@@ -35,6 +35,7 @@ import qualified Data.IntMap.Strict as IM
 import qualified Data.List
 import Data.List (foldl', nub)
 import qualified Data.Map.Strict as M
+import qualified Data.Map.Lazy as Lazy
 import qualified Data.Set as S
 import Exhaust (checkArms, checkClauses, refutableBinding, siblingsOf)
 import Core.Syntax (Name)
@@ -227,6 +228,43 @@ recFields (TRec r) = go r
     go (RV _) = Nothing
 recFields _ = Nothing
 
+-- Keep lexical provenance across local aliases. Follow it only for values
+-- that can carry a closure, after solving the captured types.
+captures :: ICtx -> SExpr -> [Capture]
+captures c x =
+  [Capture n t (M.findWithDefault [] n (icCaptures c))
+  | n <- nub (escaping x), S.member n (icBound c), Just (Forall _ _ t) <- [M.lookup n (icEnv c)]]
+
+  where
+    -- A strict application stores its evaluated arguments. In particular,
+    -- worker (T.address parent) receives only the address. Never descend
+    -- through a lambda this way: its body runs in the other actor.
+    escaping e = case unmark e of
+      SApp f _ | SVar n <- unmark f,
+                 Just (Forall _ _ (TFn _ (TAp (TC "Actor") _))) <- M.lookup n (icEnv c) -> []
+      SApp f a -> escaping f ++ escaping a
+      _ -> sFree e
+
+transfer :: ICtx -> SExpr -> SExpr -> Type -> Type -> I ()
+transfer ctx f x tf tx = do
+  -- Inspect the instantiated signature so aliases of spawn work too.
+  let record = modify (\st -> st {iTransfers=(iCurrentOwner st,iHere st,tx,captures ctx x):iTransfers st})
+  case unmark f of
+    SApp g _ | SVar n <- unmark g, Just (Forall _ _ (TFn (TAp (TC "Actor") q) (TFn msg _))) <- M.lookup n (icEnv ctx), q == msg -> record
+    _ -> do
+      -- Curried calls (spawnOn, spawnCap) have a solved result variable.
+      let chase (TV v) = do
+            sub <- gets iSub
+            maybe (pure (TV v)) chase (IM.lookup v sub)
+          chase t = pure t
+      signature <- chase tf
+      case signature of
+        TFn (TFn (TAp (TC "Self") _) _) (TAp (TC "Actor") _) -> record
+        TFn (TFn (TAp (TC "Self") _) _) (TAp (TAp (TC "Result") (TAp (TC "Actor") _)) _) -> record
+        TFn (TFn (TAp (TC "Self") _) _) _ | SApp g _ <- unmark f, SVar n <- unmark g,
+          takeWhile (/='@') n == "aside" -> record
+        _ -> pure ()
+
 inferE :: ICtx -> SExpr -> I (Type, SExpr)
 inferE ctx e0 = do
   previous<-gets iCurrentOwner
@@ -359,6 +397,7 @@ inferERaw ctx e0 = case e0 of
     (tx, x') <- inferE ctx x
     r <- freshT
     unify (describe f) tf (TFn tx r)
+    transfer ctx f x tf tx
     pure (r, SApp f' x')
   SLam ps b -> do
     pvs <- mapM (const freshT) ps
@@ -407,7 +446,9 @@ inferERaw ctx e0 = case e0 of
           (PatternInfo (PVar n) t [PatternInfo (PVar v) ty [] (icLocalIds rhsCtx) | (v,ty)<-zip ps pvs] (icLocalIds cRec0))
         forM_ (M.lookup n (icLocalIds cRec0)) $ \uid ->
           modify (\st -> st {iBinderTargets=M.insert uid key (iBinderTargets st)})
-        (rest', fin', tr) <- goBlock (localCtx restCtx) (index+1) rest
+        let deps = captures rhsScope (if null ps then rhs else SLam ps rhs)
+            next = restCtx {icCaptures=Lazy.insert n deps (icCaptures restCtx)}
+        (rest', fin', tr) <- goBlock (localCtx next) (index+1) rest
         pure (SBind key ps rhs' : rest', fin', tr)
       goBlock c index (SBindPat p rhs : rest) = do
         (tr, rhs') <- inferE c rhs
@@ -421,7 +462,9 @@ inferERaw ctx e0 = case e0 of
               ++ "; write a case with an arm for it: case ... of " ++ shown ++ " -> ... | " ++ missed ++ " -> ...")
         restCtx <- extendScoped Evidence.PatternBinding benv c
         rememberExprPattern (`BindingOf` index) (bindPattern (icLocalIds restCtx) pat)
-        (rest', fin', tfin) <- goBlock restCtx (index+1) rest
+        let deps = captures c rhs
+            next = restCtx {icCaptures=Lazy.union (Lazy.map (const deps) benv) (icCaptures restCtx)}
+        (rest', fin', tfin) <- goBlock next (index+1) rest
         pure (SBindPat p rhs' : rest', fin', tfin)
       goBlock c index (SUnit rhs : rest) = do
         (tr, rhs') <- inferE c rhs
@@ -725,7 +768,7 @@ sessionRun se0 = do
   -- statement-offset stamp instead of a file:line:col
   rwEvals <- forM (zip [1 :: Int ..] evals) $ \(evi, e) -> do
     nerrs0 <- length <$> gets iErrs
-    r <- snd <$> inferE (ICtx env cons (seSigs se) prof S.empty M.empty (Just ("<eval " ++ show evi ++ ">")) M.empty M.empty) e
+    r <- snd <$> inferE (ICtx env cons (seSigs se) prof S.empty M.empty (Just ("<eval " ++ show evi ++ ">")) M.empty M.empty M.empty) e
     modify $ \st ->
       let (old, new) = splitAt nerrs0 (iErrs st)
        in st {iErrs = old ++ map (Diag.inDefinition ("<eval " ++ show evi ++ ">")) new}
@@ -862,7 +905,7 @@ sessionInferSCC se cons written env ns = do
       nerrs0 <- gets (length . iErrs)
       -- params: PSig gets its sig's record type; others infer
       (ptys, penvs, patterns) <- unzip3 <$> mapM (sessionInferParam se cons) ps
-      let baseCtx = ICtx recEnv cons (seSigs se) (seProf se) S.empty M.empty (Just n) M.empty (M.restrictKeys env (S.fromList ns))
+      let baseCtx = ICtx recEnv cons (seSigs se) (seProf se) S.empty M.empty (Just n) M.empty M.empty (M.restrictKeys env (S.fromList ns))
       ctx <- extendScoped Evidence.ClauseParameter (M.unions penvs) baseCtx
       forM_ (zip [0 ..] patterns) $ \(i, pat) -> rememberPattern (ParameterOf n clauseIndex i) (bindPattern (icLocalIds ctx) pat)
       -- guards run left to right; a pattern guard's binds are in

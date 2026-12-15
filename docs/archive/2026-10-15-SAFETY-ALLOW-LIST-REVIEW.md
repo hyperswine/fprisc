@@ -157,3 +157,11 @@ code should not add a dependency on these paths.
 - A reason, per module, written where the module is: the table here is the
   register, but a header comment in each module naming its unsafe kind
   would make the review local.
+
+## 15 December 2026
+
+- `std/api.fpr` decodes typed requests and builds read routes. Its adapter
+  uses HTTP and stream interfaces. There are no local unsafe declarations.
+- `std/txn.fpr` runs a pure transaction body and passes retry delays to the
+  explicit IO timer. Attempts decrease and the driver retains the owner
+  throughout the decision. No local unsafe declarations.

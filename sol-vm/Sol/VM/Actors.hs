@@ -57,12 +57,20 @@ data ABox = ABox
 data ActorRuntime = ActorRuntime
   { arReg :: IORef (IM.IntMap ABox),
     arByTid :: IORef (M.Map ThreadId Int),
+    arKilled :: IORef (IM.IntMap ()),
     arNext :: IORef Int,
     arAccepts :: IORef (IM.IntMap String) -- what each registered actor takes
   }
 
 newActorRuntime :: IO ActorRuntime
-newActorRuntime = ActorRuntime <$> newIORef IM.empty <*> newIORef M.empty <*> newIORef 1 <*> newIORef IM.empty
+newActorRuntime = ActorRuntime <$> newIORef IM.empty <*> newIORef M.empty <*> newIORef IM.empty <*> newIORef 1 <*> newIORef IM.empty
+
+-- IDs are transaction-local and never reused. Preserve explicit stop reasons
+-- for forwarded calls, even after the mailbox has been reclaimed.
+deadActor :: ActorRuntime -> Integer -> IO Value
+deadActor actors pid = do
+  stopped <- IM.member (fromIntegral pid) <$> readIORef (arKilled actors)
+  pure (VData 3 1 [VStr (if stopped then "dead actor: killed" else "dead actor")])
 
 newBox :: ActorRuntime -> IO (Int, ABox)
 newBox actors = do
@@ -123,9 +131,16 @@ actorEnqueue actors to from m = do
       _ <- tryPutMVar (abSig b) ()
       pure ()
 
-actorTake :: ActorRuntime -> (Int -> Bool) -> IO Value
-actorTake actors wants = do
+-- Higher-order code can hide a mailbox in a polymorphic environment.
+-- Match the native runtime before looking at any queue, even on timeout.
+ownMailbox :: ActorRuntime -> Integer -> IO Int
+ownMailbox actors handle = do
   i <- actorSelf actors
+  if toInteger i == handle then pure i else vmPanic "receive: not the current actor's handle"
+
+actorTake :: ActorRuntime -> Integer -> (Int -> Bool) -> IO Value
+actorTake actors me wants = do
+  i <- ownMailbox actors me
   reg <- readIORef (arReg actors)
   case IM.lookup i reg of
     Nothing -> vmPanic "receive: the current actor has no mailbox"
@@ -147,9 +162,9 @@ actorTake actors wants = do
 -- mailbox signal for no longer than the time left.  A wake that finds
 -- nothing (another sender's message, a death elsewhere) re-checks and
 -- parks again: no polling interval.
-actorTakeUntil :: ActorRuntime -> (Int -> Bool) -> IO Bool -> Integer -> IO (Either Bool Value)
-actorTakeUntil actors wants gone deadline = do
-  i <- actorSelf actors
+actorTakeUntil :: ActorRuntime -> Integer -> (Int -> Bool) -> IO Bool -> Integer -> IO (Either Bool Value)
+actorTakeUntil actors me wants gone deadline = do
+  i <- ownMailbox actors me
   reg <- readIORef (arReg actors)
   case IM.lookup i reg of
     Nothing -> vmPanic "receiveUntil: the current actor has no mailbox"
@@ -246,7 +261,7 @@ actorCallWith _ actors "send" [VInt to, m] = do
     then do
       actorEnqueue actors (fromIntegral to) from m
       pure (VData 3 0 [vUnit]) -- Ok Unit: an unbounded queue never refuses
-    else pure (VData 3 1 [VStr "dead actor"]) -- as the native runtime answers
+    else deadActor actors to
 -- sendLinear: MOVE semantics.  In this profile values are immutable
 -- Haskell terms, so the move IS a send -- the verb exists for grammar
 -- parity with the AOT tiers, where it transfers the message slab
@@ -254,11 +269,11 @@ actorCallWith _ actors "send" [VInt to, m] = do
 actorCallWith applyFn actors "sendLinear" [to, m] = actorCallWith applyFn actors "send" [to, m]
 -- sendFrozen: SHARE semantics; immutable values make sharing == sending.
 actorCallWith applyFn actors "sendFrozen" [to, m] = actorCallWith applyFn actors "send" [to, m]
-actorCallWith _ actors "receive" [VInt _me] = actorTake actors (const True)
-actorCallWith _ actors "receiveFrom" [VInt _me, VInt from] = actorTake actors (== fromIntegral from)
+actorCallWith _ actors "receive" [VInt me] = actorTake actors me (const True)
+actorCallWith _ actors "receiveFrom" [VInt me, VInt from] = actorTake actors me (== fromIntegral from)
 -- Ok m, or Err "dead actor" once `from` has ended with nothing from it queued
-actorCallWith _ actors "receiveFromRes" [VInt _me, VInt from] = do
-  i <- actorSelf actors
+actorCallWith _ actors "receiveFromRes" [VInt me, VInt from] = do
+  i <- ownMailbox actors me
   reg0 <- readIORef (arReg actors)
   case IM.lookup i reg0 of
     Nothing -> vmPanic "receiveFromRes: the current actor has no mailbox"
@@ -272,11 +287,11 @@ actorCallWith _ actors "receiveFromRes" [VInt _me, VInt from] = do
             case r of
               Just m -> pure (VData 3 0 [m])
               Nothing
-                | gone -> pure (VData 3 1 [VStr "dead actor"])
+                | gone -> deadActor actors from
                 | otherwise -> takeMVar (abSig b) >> loop
        in loop
-actorCallWith _ actors "receiveFromNow" [VInt _me, VInt from] = do
-  i <- actorSelf actors
+actorCallWith _ actors "receiveFromNow" [VInt me, VInt from] = do
+  i <- ownMailbox actors me
   reg <- readIORef (arReg actors)
   case IM.lookup i reg of
     Nothing -> vmPanic "receiveFromNow: the current actor has no mailbox"
@@ -286,22 +301,23 @@ actorCallWith _ actors "receiveFromNow" [VInt _me, VInt from] = do
         case break (\(sd, _) -> sd == fromIntegral from) q of
           (pre, (_, m) : post) -> pure (pre ++ post, Just m)
           _ -> pure (q, Nothing)
-      pure $ case r of
-        Just m -> VData 3 0 [m]
-        Nothing -> VData 3 1 [VStr (if gone then "dead actor" else "empty")]
+      case r of
+        Just m -> pure (VData 3 0 [m])
+        Nothing | gone -> deadActor actors from
+        Nothing -> pure (VData 3 1 [VStr "empty"])
 -- Some m | None at the deadline (absolute Sys.uptimeMs milliseconds)
-actorCallWith _ actors "receiveUntil" [VInt _me, VInt deadline] = do
-  r <- actorTakeUntil actors (const True) (pure False) deadline
+actorCallWith _ actors "receiveUntil" [VInt me, VInt deadline] = do
+  r <- actorTakeUntil actors me (const True) (pure False) deadline
   pure $ case r of
     Right m -> VData 7 1 [m]
     Left _ -> VData 7 0 []
 -- Ok m | Err "deadline" | Err "dead actor" once `from` ended with nothing queued
-actorCallWith _ actors "receiveFromUntil" [VInt _me, VInt from, VInt deadline] = do
-  r <- actorTakeUntil actors (== fromIntegral from) (not . IM.member (fromIntegral from) <$> readIORef (arReg actors)) deadline
-  pure $ case r of
-    Right m -> VData 3 0 [m]
-    Left True -> VData 3 1 [VStr "dead actor"]
-    Left False -> VData 3 1 [VStr "deadline"]
+actorCallWith _ actors "receiveFromUntil" [VInt me, VInt from, VInt deadline] = do
+  r <- actorTakeUntil actors me (== fromIntegral from) (not . IM.member (fromIntegral from) <$> readIORef (arReg actors)) deadline
+  case r of
+    Right m -> pure (VData 3 0 [m])
+    Left True -> deadActor actors from
+    Left False -> pure (VData 3 1 [VStr "deadline"])
 -- an id is never reused, so a row outlives its actor without harm
 actorCallWith _ actors "Sys.actorAccept" [VInt who, VStr text] =
   atomicModifyIORef' (arAccepts actors) $ \m -> case IM.lookup (fromIntegral who) m of
@@ -316,6 +332,7 @@ actorCallWith _ actors "kill" [VInt i] = do
     Nothing -> pure vUnit
     Just b -> do
       mt <- readIORef (abTid b)
+      atomicModifyIORef' (arKilled actors) (\m -> (IM.insert (fromIntegral i) () m, ()))
       atomicModifyIORef' (arReg actors) (\m -> (IM.delete (fromIntegral i) m, ()))
       case mt of
         Nothing -> pure ()

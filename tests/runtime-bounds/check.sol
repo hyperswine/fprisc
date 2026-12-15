@@ -1,0 +1,49 @@
+# Run from the checkout after make fpr. Linker coverage depends on the local toolchain.
+H = use "../sol-checks/helpers".
+invoke args expected =
+  ProcessResult code out err = H.call (List.append ["env","-u","FPR_HARTS","FPR_HOME={H.root Unit}"] args) [] 120000;
+  if code == expected then out else error "{args}: exit {code}: {out}{err}".
+build exe src flags = invoke (List.append ["./fpr","build",src,"-o",exe] flags) 0.
+put path s = unwrap (H.writeFile path (unwrap (Utf8.encode s))).
+check ok label = if ok then Unit else error label.
+available name = ProcessResult code _ _ = H.call ["which",name] [] 5000; code == 0.
+stack row = case Str.words row of
+  name :: size :: _ -> if name == ".stack" or name == ".trap_stack" or name == ".irq_stack" then [parseInt size] else []
+| _ -> [].
+sizes exe args expected =
+  _ = invoke args 0;
+  rows = Str.lines (invoke ["riscv64-unknown-elf-size","-A",exe] 0);
+  actual = List.concat (List.map stack rows);
+  check (actual == expected) "{args} stack sizes {actual}".
+link exe obj ld = if not (available ld) then Unit else
+  opts = ["-T","machine/builtin/link.ld",obj,"-o",exe];
+  _ = sizes exe (ld :: opts) [65536,4096,65536];
+  _ = sizes exe (List.append [ld,"--defsym=FPR_MAIN_STACK_BYTES=32768","--defsym=FPR_TRAP_STACK_BYTES=8192","--defsym=FPR_IRQ_STACK_BYTES=16384"] opts) [32768,8192,16384];
+  _ = invoke (ld :: "--defsym=FPR_MAIN_STACK_BYTES=17" :: opts) 1;
+  print "{ld} stack checks passed".
+linkers tmp exe = if not (available "riscv64-unknown-elf-as") then print "skipping linker checks (no RISC-V assembler)" else
+  obj = "{tmp}/boot.o";
+  _ = put "{tmp}/boot.s" ".text\n.global _start\n_start: nop\n";
+  _ = invoke ["riscv64-unknown-elf-as","{tmp}/boot.s","-o",obj] 0;
+  _ = List.map (link exe obj) ["riscv64-unknown-elf-ld","ld.lld"]; Unit.
+maps args = check (Str.contains "parallel maps agree" (invoke args 0)) "parallel maps {args}".
+>! tmp = tempDir "runtime-bounds"; exe = "{tmp}/program";
+  src = "tests/conformance/render-large.fpr";
+  _ = build exe src [];
+  _ = check (invoke [exe] 0 == readPath "tests/conformance/render-large.expected") "nested render";
+  code = readPath src; direct = "{tmp}/direct.fpr";
+  _ = put direct (strcat (Str.slice code 0 (Str.indexOf "  _ = print" code)) "  print pair.\n");
+  _ = build exe direct [];
+  xs = Str.join "" (List.map (fn i -> "x") (List.range 1 4096));
+  _ = check (invoke [exe] 0 == "({xs}, 12345)\n") "direct render";
+  _ = build exe "tests/runtime-bounds/mailbox.fpr" [];
+  online = parseInt (Str.trim (invoke ["getconf","_NPROCESSORS_ONLN"] 0));
+  _ = check (parseInt (Str.trim (invoke [exe] 0)) == online) "online harts";
+  _ = check (parseInt (Str.trim (invoke ["FPR_HARTS=1",exe] 0)) == 1) "one hart";
+  _ = build exe "tests/base/parmap.fpr" [];
+  _ = List.map (fn n -> maps ["FPR_HARTS={n}",exe]) [1,2,if online < 4 then online else 4];
+  _ = build exe "tests/base/parmap.fpr" ["--harts","1"];
+  _ = maps [exe];
+  _ = invoke ["FPR_HARTS=2",exe] 2;
+  _ = print "render, FIFO, boot-sized and fixed harts passed";
+  linkers tmp exe.

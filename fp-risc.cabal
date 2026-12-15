@@ -342,6 +342,7 @@ library sol-vm
       Sol.Hal
       Sol.VM
       Sol.VM.Actors
+      Sol.VM.Debug
       Sol.VM.Vector
       Sol.MapLin
       Sol.Val

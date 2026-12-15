@@ -6,7 +6,7 @@ module Infer.State
     IEnv (..),
     I,
     IProf (..),
-    ICtx (..),
+    ICtx (..), Capture(..),
     PatternSite (..),
     PatternInfo (..),
     extend,
@@ -36,6 +36,8 @@ data OperatorScope = OperatorScope (Maybe Name) (M.Map Name Type)
 
 type TEnv = M.Map Name Scheme
 
+data Capture = Capture Name Type [Capture]
+
 data IEnv = IEnv
   { iFresh :: !Int,
     iSub :: IM.IntMap Type, -- tvar solutions
@@ -59,6 +61,7 @@ data IEnv = IEnv
     -- so a call that fixes such a variable to a float-holding type is
     -- refused where it is made
     iEqNeeds :: [(Name, Type)],
+    iTransfers :: [(Maybe Name, Maybe SourceOffset, Type, [Capture])],
     iEqInstances :: M.Map Name [(Maybe Name, Type, Maybe SourceOffset)],
     -- every lambda's and local function's parameters, when the program has a
     -- type that owes an answer (iAnswers): the linearity checker reads them
@@ -115,11 +118,12 @@ data ICtx = ICtx
     icLocalIds :: M.Map Name BinderId,
     icOwner :: Maybe Name,
     icEvidence :: M.Map Name Name,
+    icCaptures :: M.Map Name [Capture],
     icRecursiveSignatures :: TEnv -- published interfaces behind this SCC's provisional calls
   }
 
 extend :: TEnv -> ICtx -> ICtx
-extend e c = c {icEnv = M.union e (icEnv c), icBound = M.keysSet e `S.union` icBound c, icEvidence = foldr M.delete (icEvidence c) (M.keys e)}
+extend e c = c {icCaptures = M.difference (icCaptures c) e, icEnv = M.union e (icEnv c), icBound = M.keysSet e `S.union` icBound c, icEvidence = foldr M.delete (icEvidence c) (M.keys e)}
 
 
 initialIEnv :: Maybe Namespace -> IEnv
@@ -127,7 +131,7 @@ initialIEnv capture = IEnv
   { iFresh=0, iSub=IM.empty, iRSub=IM.empty, iErrs=[], iWarns=[], iNotes=[],
     iHoles=[], iHolesP=[], iHoledCons=S.empty, iNextSite=0,
     iSites=IM.empty, iPendingNumeric=IS.empty, iDefaultWork=0, iSiteExpressions=IM.empty, iSiteMarks=IM.empty, iCarriers=IM.empty,
-    iHere=Nothing, iCurrentOwner=Nothing, iSiteOwners=IM.empty, iEqNeeds=[], iEqInstances=M.empty, iAnswers=[], iParams=[], iPairs=IM.empty, iVecPlans=M.empty,
+    iHere=Nothing, iCurrentOwner=Nothing, iSiteOwners=IM.empty, iEqNeeds=[], iTransfers=[], iEqInstances=M.empty, iAnswers=[], iParams=[], iPairs=IM.empty, iVecPlans=M.empty,
     iVecRefs=IM.empty, iVecOwners=IM.empty, iDefTypes=M.empty,
     iLocalLayoutSchemes=M.empty, iLocalLayoutBindings=M.empty, iLayoutContracts=M.empty,
     iOperatorScopes=IM.empty, iCarrierChoices=IM.empty,

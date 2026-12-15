@@ -167,6 +167,7 @@ renameTops rn tops0 = map top tops0
       -- a record type's name and its field types are the module's too: a
       -- field `vary : List Variant` names this module's Variant
       TShape n fs -> TShape (look n) [(x, rt t) | (x, t) <- fs]
+      TRefine n v t p -> TRefine (look n) v (rt t) (re (S.singleton v) p)
       TCoeffect n t -> TCoeffect (look n) (rt t)
       TEffect n ops -> TEffect (look n) [(op, rt t) | (op, t) <- ops]
       TOpClass n cs -> TOpClass (look n) cs
@@ -213,6 +214,7 @@ topNames tops =
       [n | TType n _ _ _ <- tops],
       [c | TType _ _ _ cs <- tops, (c, _) <- cs],
       [n | TShape n _ <- tops],
+      [n | TRefine n _ _ _ <- tops],
       [t | TAlias t _ <- tops],
       [n | TSigDef n _ <- tops],
       [n | TStruct n _ _ <- tops],
@@ -250,6 +252,7 @@ qualifyUses aliases = map top
       TSig n (ps, r) pcs -> TSig n (map rt ps, rt r) (map qpre pcs)
       TType n l ps cs -> TType n l ps [(c, map rt tys) | (c, tys) <- cs]
       TShape n fs -> TShape n [(x, rt t) | (x, t) <- fs]
+      TRefine n v t p -> TRefine n v (rt t) (re (S.singleton v) p)
       TCoeffect n t -> TCoeffect n (rt t)
       TEffect n ops -> TEffect n [(op, rt t) | (op, t) <- ops]
       TStruct n sigs fs -> TStruct n sigs [(f, re S.empty e) | (f, e) <- fs]
@@ -403,4 +406,5 @@ renameNamesBy f = top
       TSig n (ps, r) pcs -> TSig n (map rt ps, rt r) pcs
       TType n l ps cs -> TType n l ps [(f c, map rt tys) | (c, tys) <- cs]
       TShape n fs -> TShape n [(x, rt t) | (x, t) <- fs]
+      TRefine n v t p -> TRefine n v (rt t) (re (S.singleton v) p)
       other -> other

@@ -2,6 +2,19 @@
 
 Date: 30 November 2026. Status: design proposal, not an implementation record or stable API contract.
 
+## Local experiment, 15 December 2026
+
+Run `./fpr run examples/distributed/local.fpr`. The client and worker use
+compiler-generated request and answer codecs with compact `std/wire` frames.
+Two local workers run under `Task.mapBoundedWithin` with a five-second
+deadline. An explicit registry accepts one module hash and one integer
+export. The probe checks ordered results for 7, 2 and 11, a stale hash,
+an unknown export and malformed input. All checks passed on macOS arm64.
+
+The [delivery sequence](#31-next-milestones-15-december-2026) breaks the
+first LAN milestone into independently testable steps. The local experiment
+does not yet cross a process boundary.
+
 ## 1. Intent and existing foundation
 
 Make named, typed function applications executable across heterogeneous LAN machines with minimal deployment work. The same computation should be usable locally, through local parallel collections, or through a distributed executor. Take inspiration from Unison's immutable code identity and Julia's remote execution, while retaining FP-RISC's explicit safety, ownership and service contracts.
@@ -132,6 +145,86 @@ A CLI or MVU management UI can display node capabilities, queue depth, job progr
 | E | Application validation | Run Terra II match batches and an independent numerical sweep across heterogeneous hosts; compare local and remote outputs and throughput |
 
 Start with an integer computation, then a real simulation workload. Measure dispatch latency, throughput per node, cold/warm cache transfers, compile time, queue latency, peak memory, retries, duplicates, recovery and network bytes. No benchmark targets are assumed before measurement.
+
+### 3.1 Next milestones, 15 December 2026
+
+Keep the [local example](../examples/distributed/local.fpr) as the reference
+executor. Start with the same [square function](../examples/distributed/jobs.fpr)
+and compact [Wire](../std/wire.fpr) payloads. Keep the experimental client
+and worker together in a standalone bundle until the contracts settle.
+
+#### A1. Run the same job in another process
+
+Split the example into a coordinator and a preinstalled worker connected
+by pipes. The coordinator owns the deadline. The worker owns a small
+registry mapping a module hash, export and checked signature to a typed
+decoder, pure function and encoder. Give each frame a version and bounded
+length. Include the logical job ID, input index and attempt ID in the
+request and reply. Read exactly one complete frame before dispatch.
+
+**Done when** a single local command starts both processes, returns
+`[49, 4, 121]` for `[7, 2, 11]`, and compares with direct execution.
+Test fragmented and consecutive frames, truncation, oversize, wrong version,
+unknown export, stale hash and signature mismatch. Invalid requests must
+never enter the function. A worker exit must wake the caller with an error.
+
+#### A2. Make failures reproducible with two workers
+
+Use a bounded queue and in-flight limit. Start with two processes on one
+machine. Track each job independently of its attempts. On timeout, retire
+the attempt and retry only eligible pure work within a finite budget.
+Accept one result per logical input. Cancellation prevents further
+scheduling and invalidates late replies.
+
+**Done when** tests deliberately reverse completion order, stop a worker,
+delay an expired reply until after a retry, duplicate a reply and cancel
+a batch. Every input ends in one observable outcome. Neither a stale
+success nor a stale failure can replace it. Record queue high-water marks.
+
+#### A3. Move one worker to a second architecture
+
+Use paired hosts with preinstalled exports, initially the M4 and a Linux
+x86-64 worker. Support an explicit endpoint first, then LAN discovery.
+Authenticate the peer, check the compute grant and negotiate protocol,
+integer semantics, codec and export compatibility before accepting work.
+Discovery alone never authorizes execution.
+
+**Done when** the same corpus passes locally and over the LAN, an unpaired
+or incompatible worker is refused, and disconnects complete within the
+coordinator deadline. Measure median and p95 dispatch latency, bytes per
+job and throughput for several batch sizes against local execution.
+
+#### A4. Fetch missing content and close milestone A
+
+Start with immutable input blobs, then add approved module bundles with a
+transitive dependency manifest. Verify content before publishing a cache
+entry. Separate portable content identity from compiled artifacts keyed by
+target, compiler, ABI, options and numerical contract. Bound storage and
+retain in-use entries. A cache hit still requires authorization.
+
+**Done when** a cold worker fetches each missing object once, a warm repeat
+transfers no unchanged payload, a changed dependency invalidates the right
+artifact, and interrupted or corrupt transfers cannot be executed.
+Reproduce A3 from an empty worker cache.
+
+#### B through E. Graduate the API against workloads
+
+1. **B, ordered collections.** Expose typed jobs and bounded `map`. Compare
+   empty, uneven and repeated inputs with [Task.mapBoundedWithin](../std/task.fpr).
+   Persist pending and accepted outcomes across coordinator restart. Add
+   reduction only after testing identity, chunk order and a fixed tree where required.
+2. **C, operating limits.** Stress eviction, concurrent fetches, resource limits
+   and worker drain. Record peak memory, compile time, cache hits and retries.
+3. **D, delegation.** Test three levels with ownership, cancellation and subtree
+   recovery. Defer rollout until flat scheduling measurements justify a hub.
+4. **E, application evidence.** Replay Terra II seed batches with pinned rules
+   and model hashes, then run a separate numerical sweep. Compare every
+   result and end-to-end elapsed time against the same local workload.
+   Report infrastructure failures separately from game outcomes.
+
+Keep a run manifest with source revisions, commands, platform, worker count,
+batch size, input digest and raw timing samples. Begin collecting E's local
+reference at A2 so each later change has a comparable baseline.
 
 ## 4. Open decisions
 

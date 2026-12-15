@@ -92,10 +92,10 @@ linkArtifacts inputs=do
   unless (elisions `S.isSubsetOf` S.fromList [name | ExportedSymbol name<-M.keys symbols]) (bad "elided definition has no emitting owner")
   forM_ inputs $ \a->do
     checkReferences symbols typeInstances privateNames a
-    forM_ (owned a) $ \(_,f)->forM_ (M.toList (closedImports f)) $ \(key@(CodeId name),contract)->
+    forM_ (owned a) $ \(caller,f)->forM_ (M.toList (closedImports f)) $ \(key@(CodeId name),contract)->
       case M.findWithDefault [] key privateContracts of
         [published] | sameContract contract published->pure ()
-        _->bad ("imported private contract disagrees with its home at "++name)
+        _->bad ("imported private contract disagrees with its home at "++name++" imported by "++caller)
   pure (LinkedProgram artifacts symbols)
   where
     bad why=Left ("native link: "++why)

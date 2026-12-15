@@ -73,7 +73,7 @@ import Infer (builtinEnv, canonicalTypeWith)
 import Modules (ModExport (..), hashAST)
 import Core.Opt.LocalNames (localNames)
 import Core.Analysis (qualifyPrivate)
-import Precond (PreTable, checkedName)
+import Precond (PreNote, PreTable, checkedName)
 import Safety (Measure (..), MeasureKind (..), entryFacts, linearMaximum)
 import Control.Exception (SomeException, try)
 import Data.Bits (xor)
@@ -95,6 +95,7 @@ data EmitInputs = EmitInputs
     eiNative :: Options.NativeOptions,
     eiDiagnostic :: Options.DiagnosticOptions,
     eiEspHost :: Bool,
+    eiTraceInputs :: ([(Name,String)], [PreNote]),
     eiRemarkMode :: Remark.Mode,
     eiStackBudget :: Maybe Integer,
     eiHeapBudget :: Maybe Integer,
@@ -293,7 +294,7 @@ emitNative ei = do
           (lowered, declined, entries) <- either (\e -> hPutStrLn stderr e >> exitFailure) pure
             (lowerUnitWithEntries mode capacity layouts (Options.cgTypeSpec codegen) pinnedTypeSpec
               (M.restrictKeys signatures (M.keysSet prog)) prog)
-          when (remarkMode /= Remark.Off) $
+          when (remarkMode `elem` [Remark.Hot, Remark.All, Remark.JSON]) $
             forM_ declined $ \(fn, why) ->
               hPutStrLn stderr ("remark[type-spec] " ++ fn ++ ": " ++ why)
           p <- dumpCoreIfRequested diagnostic lowered
@@ -492,15 +493,12 @@ emitNative ei = do
     either (\reason -> hPutStrLn stderr reason >> exitFailure) (const (pure ())) linkedResult
     when (isJust (oCallables opts)) (CallableReport.writeReport (oCallables opts == Just "json") anchors linked)
     when (remarkMode `elem` [Remark.Hot, Remark.All]) (mapM_ (hPutStrLn stderr) trmcNotes)
-    Remarks.writeRemarks
-      remarkMode
-      sources
-      anchors
-      ( Remarks.collect
-          (map Linked.artifactCore (M.elems (Linked.linkedArtifacts linked)))
-          (M.elems regionArtifacts)
-          fusionNotes
-      )
+    let cores = map Linked.artifactCore (M.elems (Linked.linkedArtifacts linked))
+        remarks = Remarks.collect cores (M.elems regionArtifacts) fusionNotes
+    case remarkMode of
+      Remark.Trace name -> Remarks.traceFunction name sources anchors (eiTraceInputs ei)
+        typedProductWidth (callbackMode == SpecializeCallbacks) cores remarks
+      _ -> Remarks.writeRemarks remarkMode sources anchors remarks
     either (\reason -> hPutStrLn stderr reason >> exitFailure) (const (pure ())) declarationsResult
     if oArc opts
       then either (\reason -> hPutStrLn stderr reason >> exitFailure) (pure . Just)

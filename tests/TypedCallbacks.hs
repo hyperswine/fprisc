@@ -60,6 +60,11 @@ main=do
   let withDecisions input=right (specializeClosedWithDecisions True (Namespace "test") types M.empty
         (right (Catalog.catalog types (M.singleton (T.functionName (closedRoot input)) input))) input)
       reported=withDecisions closed
+  let unrelated=close (T.Function "unrelated" [] (expr int (T.IntValue 1)))
+      shared=right (Catalog.catalog types (M.fromList [("callbacks",closed),("unrelated",unrelated)]))
+      untouchedResult=right (specializeClosedWithDecisions True (Namespace "test") types M.empty shared unrelated)
+  check "an unchanged caller does not import unrelated private contracts"
+    (not (callbackChanged untouchedResult) && M.null (closedImports (callbackClosed untouchedResult)))
   check "callback reporting preserves exact erasure and is off by default"
     (erased (callbackClosed reported)==erased output && null (callbackDecisions result))
   check "callback specialization retains its applied decision"

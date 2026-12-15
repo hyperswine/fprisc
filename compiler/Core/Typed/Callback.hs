@@ -68,10 +68,7 @@ specializeClosedFromCatalog :: Namespace -> TypeContext -> M.Map String Int -> C
 specializeClosedFromCatalog=specializeClosedWithDecisions False
 
 specializeClosedWithDecisions :: Bool -> Namespace -> TypeContext -> M.Map String Int -> Catalog -> ClosedFunction -> Either String Callbacks
-specializeClosedWithDecisions reporting namespace types arities snapshot original=do
-  -- The merge is consistent by construction; the rewritten product below
-  -- verifies before publication, so the merged input needs no separate check.
-  runCallbacks reporting namespace types arities snapshot (mergeClosedLibrary (catalogLibrary snapshot) original)
+specializeClosedWithDecisions = runCallbacks
 
 -- Helpers
 
@@ -148,7 +145,10 @@ runCallbacks reporting namespace types arities catalogView input = do
           let present = S.fromList (map binderId (codeCaptures (codes M.! label) ++ codeParameters (codes M.! label)))
            in origin {cloneBindings = [(old, uid >>= \u -> if u `S.member` present then Just u else Nothing) | (old, uid) <- cloneBindings origin]}
         cloneOrigins = M.mapWithKey retain (M.restrictKeys (origins work) retained)
-    output <- rewriteClosedWithOrigins types (\_ _ previous -> Right (finished, codes, cloneOrigins `M.union` previous)) input
+    -- Provider contracts are candidates, not dependencies. Only merge
+    -- before rewriting, where the actual code references filter imports.
+    let prepared = mergeClosedLibrary (catalogLibrary catalogView) input
+    output <- rewriteClosedWithOrigins types (\_ _ previous -> Right (finished, codes, cloneOrigins `M.union` previous)) prepared
     let restored = [D.CallbackDecision (functionName root) (targetName target) D.RetainedArityOverflow
           | ClonePlan target _ <- M.elems (M.withoutKeys (plans work) retained)]
     pure (Callbacks output retained (reverse (decisions work) ++ if reporting then restored else []) True)

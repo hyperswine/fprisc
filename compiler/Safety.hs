@@ -146,6 +146,8 @@ approvedLibraries =
     "sol/lib/ui.sol",
     "sol/lib/web.sol",
     "std/actor.fpr",
+    "std/api.fpr",
+    "std/txn.fpr",
     "std/binary.fpr",
     "std/browser.fpr",
     "std/cli.fpr",

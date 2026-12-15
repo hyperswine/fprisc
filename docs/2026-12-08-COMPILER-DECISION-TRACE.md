@@ -1,6 +1,28 @@
 # Follow one function through the compiler
 
-Date: 8 December 2026. Kind: proposal, not implemented. Baseline: `dccf11f`.
+Date: 8 December 2026. Kind: proposal with a first native implementation. Baseline: `dccf11f`.
+
+## Available since 15 December 2026
+
+```sh
+./fpr compile --system=posix --target=a64mac --trace-fn total tests/conformance/precond-require.fpr /tmp/guards.s
+./fpr compile --system=posix --target=a64mac --trace-fn=sumcount tests/bench/unbox/pair_ret.fpr /tmp/products.s
+```
+
+Select a definition by name, import alias plus name, or its hash-qualified
+identity. Ambiguous names list the alternatives. Use this flag separately
+from `--remarks`. Output goes to stderr. It includes incoming calls, even
+if inlining later removes a call. Locations are definition anchors. The
+compiler retains precondition facts and existing specialization decisions.
+A discharged obligation proves the source predicate at that site. A backend
+may still emit checks in a general arithmetic slow path.
+
+Product events describe the linked checked Core before final lowering.
+The same producer can have a register-return worker and an ordinary body
+that constructs a value. Neither observation measures heap traffic.
+No event means no recorded evidence. See
+[decision-trace.sol](../tests/sol-checks/decision-trace.sol) for checks
+against assembly, stable ordering and both specialization outcomes.
 
 ## The question
 

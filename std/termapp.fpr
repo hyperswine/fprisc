@@ -113,7 +113,7 @@ startSubs : Self msg -> (subs : List (Sub msg) | measure subs) -> List (Sub msg)
 startSubs me subs old = case subs of
     Nil -> Unit
   | Every ms msg :: r -> (if member ms msg old then startSubs me r old
-      else _ = spawn (fn self -> ticking (T.address me) ms msg); startSubs me r old).
+      else target = T.address me; _ = spawn (fn self -> ticking target ms msg); startSubs me r old).
 member : Int -> msg -> (subs : List (Sub msg) | measure subs) -> Bool .
 member ms msg subs = case subs of Nil -> False | Every m x :: r -> (if m == ms and x == msg then True else member ms msg r).
 ticking : Actor msg -> Int -> msg -> Unit .

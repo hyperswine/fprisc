@@ -6,7 +6,7 @@
 
 The [bounds register](2026-09-19-BOUNDS.md#deferred-written-down-to-be-addressed-another-time)
 covers startup allocation, rendering, ring policy and linker options.
-After `make fpr`, run `python3 tests/runtime-bounds/check.py`. This checks
+After `make fpr`, run `./fpr sol tests/runtime-bounds/check.sol`. This checks
 an oversized nested tuple through str, print and interpolation, sends and
 receives 1,048,577 ordered messages and exercises boot sizing and explicit
 single-hart sizing. Both GNU ld and LLD checked the default stack sizes,
@@ -76,7 +76,7 @@ callbacks, early exits, traps or shared effects. No compiler pass applies
 it to arbitrary loops. A new kernel needs its own maximum instruction
 gap qualification before use in a latency-bound profile.
 
-Run `python3 tests/fuel-chunks/check.py`. On one hart, two competing
+Run `./fpr sol tests/fuel-chunks/check.sol`. On one hart, two competing
 actors matched across 84 pairs for order digest, switches, values, final
 balances and preemption counts. The observer runs only during trace
 checks. Timings cover both actors from first kernel start to last finish,

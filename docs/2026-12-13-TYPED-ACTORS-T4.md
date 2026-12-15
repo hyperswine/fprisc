@@ -80,9 +80,29 @@ request.
 
 QOS uses `session` in five files; `openSession` and `callVia` replace it.
 
-## What is not caught
+## Closure isolation, 15 December 2026
 
-- A `Self` captured by a function that another actor runs.
+Native and Sol inference check captured bindings after type solving. A worker
+must use its own mailbox. Compute an address before creating the worker.
+
+```fpr
+target = T.address parent;
+child = spawn (fn mine -> T.tell target (receive mine));
+```
+
+A local callback may still receive on its owner. The check follows lexical
+aliases and recognises spawn signatures, including curried placement and
+capacity variants. It checks function-valued messages passed to send too.
+A closure that only calls `T.address parent` inside the child still captures
+the mailbox. The ticker in `std/termapp` illustrates the migration.
+
+## What is not caught statically
+
+- Higher-order launchers can hide the transfer, for example when a helper
+  wraps its function argument inside a worker. Sol now checks mailbox
+  ownership on receives, including deadline and selective reads, as the
+  native runtime already does. This protects the read even when inference
+  cannot see the environment.
 - `T.unsafeFromInt`, `T.untyped` and the `Handle.*` casts are somebody's word.
 - A pinned std module from before this keeps its source, which says `Int`, and does
   not compile. Repin with the compiler move.

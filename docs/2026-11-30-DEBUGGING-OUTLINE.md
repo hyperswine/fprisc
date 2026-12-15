@@ -1,6 +1,6 @@
 # Debugging outline: sampled logs, stuck detection and safe-mode hooks
 
-Kind: **outline**, not a design decision and not implemented. Written
+Kind: **outline** with an opt-in Sol interpreter implementation. Written
 30 November 2026 against fprisc main `9cde266`. Goal: make debugging much
 more useful and intuitive, especially in a debug or safe runtime mode,
 without changing release WCET.
@@ -8,7 +8,32 @@ without changing release WCET.
 Because Sol is pure, a function's arguments are its whole state. Watching
 how they change (or fail to) is a natural debugging surface.
 
-## What already exists
+## Sol interpreter, 15 December 2026
+
+```sh
+SOL_DEBUG_FN=step SOL_DEBUG_SAMPLE=100 SOL_DEBUG_STUCK=500 ./fpr sol example.sol
+SOL_DEBUG_FN=step SOL_DEBUG_SAMPLE=on-change ./fpr sol example.sol
+```
+
+Select one bytecode function. The default sample mode is `on-change`.
+A positive integer samples every Nth entry. Direct returns include the call
+number, arguments and result. A tail transfer emits only its entry, preserving
+constant stack space. A changed result can trigger a log with unchanged
+arguments. State is separate per VM thread and resets on transaction retry.
+
+The first run of 1,000 equal argument fingerprints triggers a warning.
+Override the threshold with `SOL_DEBUG_STUCK`. The warning fires once per
+streak, even between samples. Repeated independent calls may be legitimate.
+The fingerprint covers structural values, with opaque handles represented
+by labels. Logs retain a 256-character preview. Arguments may contain
+private data. Use test inputs when sharing stderr.
+
+Debug execution disables VM tabling, JIT and GPU dispatch for the attempt.
+Fingerprinting large structures costs time even between samples. Native
+code, bytecode and fuel ticks are unchanged. Automatic target selection,
+measure tracking and source annotations remain open.
+
+## Baseline before this work
 
 There is no `--debug` / `--safe` runtime mode, no `@trace`, and no stuck
 detector. What is already in tree, and should be reused rather than

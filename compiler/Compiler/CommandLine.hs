@@ -50,12 +50,14 @@ data CompileArguments = CompileArguments
     oWcetFacts :: Maybe FilePath, -- --wcet-facts=FILE: what `fpr wcet` needs to know of the emitted code (Wcet.Facts)
     oHeapBudget :: Maybe String, -- --heap-budget=BYTES: builtin C heap admission
     oStackBudget :: Maybe String, -- --stack-budget=BYTES: checked public C-entry stack admission
+    oTraceFn :: Maybe String,
     oRemarks :: Maybe String -- advisory reporting; validated separately, never a codegen/cache option
   }
 
 parseCompileArguments :: [String] -> CompileArguments
 parseCompileArguments = rawAbi . resolveHost . foldl step defaults . targetArgs
   where
+    targetArgs ("--trace-fn" : name : rest) = ("--trace-fn=" ++ name) : targetArgs rest
     targetArgs ("--target" : "riscv32imc" : rest) = "--target=riscv32imc" : targetArgs rest
     targetArgs (arg : rest) = arg : targetArgs rest
     targetArgs [] = []
@@ -67,7 +69,7 @@ parseCompileArguments = rawAbi . resolveHost . foldl step defaults . targetArgs
         oQosApp=False, oQosSingle=False, oPlugin=False, oRvv=False,
         oStdCheck=False, oSol=False, oPrelude=Nothing, oNoSafety=False,
         oFiles=[], oForeign=[], oNoInline=False, oCallables=Nothing, oCost=False,
-        oEditorJSON=False, oCheckOnly=False, oDepfile=Nothing, oManifest=Nothing, oStackBudget=Nothing, oHeapBudget=Nothing, oStackReport=False, oWcetFacts=Nothing, oRemarks=Nothing }
+        oEditorJSON=False, oCheckOnly=False, oDepfile=Nothing, oManifest=Nothing, oStackBudget=Nothing, oHeapBudget=Nothing, oStackReport=False, oWcetFacts=Nothing, oTraceFn=Nothing, oRemarks=Nothing }
     -- profile aliases: the AOT profiles resolved to their
     -- default ISA for this build.  bare-metal -> rv64 (QEMU virt);
     -- qos-native -> rv64 .qa is built by tools, so the alias maps the
@@ -110,6 +112,8 @@ parseCompileArguments = rawAbi . resolveHost . foldl step defaults . targetArgs
     step o "--callables" = o {oCallables=Just "summary"}
     step o a | "--callables=" `isPrefixOf` a = o {oCallables=Just (drop (length "--callables=") a)}
     step o "--cost" = o {oCost = True}
+    step o "--trace-fn" = o {oTraceFn = Just ""}
+    step o a | "--trace-fn=" `isPrefixOf` a = o {oTraceFn = Just (drop 11 a)}
     step o "--remarks" = o {oRemarks = Just "hot"}
     step o a | "--remarks=" `isPrefixOf` a = o {oRemarks = Just (drop (length "--remarks=") a)}
     step o "--lib" = o {oLib = True}

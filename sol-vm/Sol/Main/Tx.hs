@@ -20,6 +20,7 @@ import qualified Sol.ScriptIO as ScriptIO
 import Sol.Txn
 import Sol.VM
 import qualified Sol.VM as VM
+import qualified Sol.VM.Debug as Debug
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
 import System.IO (hFlush, stdout)
@@ -61,15 +62,17 @@ runTxAttempts cfg attempt = bracket newTx txCleanup $ \tx -> do
   txSetSagaJournal tx (txCfgJournalFile cfg)
   fuel <- newIORef fuelQuantum
   preempts <- newIORef 0
-  gpu <- txCfgInitGpu cfg
+  debug <- Debug.configure (txCfgBProg cfg)
+  let observing = maybe False (const True) debug
+  gpu <- if observing then pure Nothing else txCfgInitGpu cfg
   tabFlag <- lookupEnv "SOL_TABLE"
-  tab <- if tabFlag == Just "0" then pure Nothing else Just <$> newIORef M.empty
+  tab <- if observing || tabFlag == Just "0" then pure Nothing else Just <$> newIORef M.empty
   actors <- VM.newActorRuntime
   requestedExit <- newIORef (Nothing :: Maybe Int)
   pendingResults <- newIORef []
   dry <- readIORef VM.dryRunMode
   unless (txCfgDeferredRun cfg) VM.deferBegin
-  let env = VMEnv (txCfgBase cfg) (txCfgDataFile cfg) (txCfgConsTV cfg) (txCfgShapeNames cfg) (txCfgBProg cfg) (txCfgCore cfg) (txCfgJit cfg) gpu tab (mkHal (txCfgCons cfg) (txCfgScriptArgs cfg) tx preempts (txCfgRt cfg)) fuel preempts tx actors
+  let env = VMEnv (txCfgBase cfg) (txCfgDataFile cfg) (txCfgConsTV cfg) (txCfgShapeNames cfg) (txCfgBProg cfg) (txCfgCore cfg) (if observing then Nothing else txCfgJit cfg) gpu tab (mkHal (txCfgCons cfg) (txCfgScriptArgs cfg) tx preempts (txCfgRt cfg)) fuel preempts tx actors debug
       cleanup = VM.shutdownActorRuntime actors
   res <- (do
     when (txCfgDeferredRun cfg) (VM.runDeferred env)

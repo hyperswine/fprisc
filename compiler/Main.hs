@@ -65,6 +65,7 @@ usage =
       "    --profile=builtin --raw             the raw ABI: allocation-free, the C ABI of --lib/--export",
       "    --editor-json                      check only; versioned diagnostics, inputs and inferred types",
       "    --callables[=summary|json]          checked callable census/summaries (compile; stderr)",
+      "    --trace-fn NAME                     native decisions for one function (compile; stderr)",
       "    --remarks[=hot|all|json]             native optimization remarks (compile/build; stderr)",
       "    --heap-budget=BYTES                 bound cumulative builtin C heap use at every RV64 --lib C export",
       "    --stack-report                      include native stack facts in assembly (automatic for C exports)",

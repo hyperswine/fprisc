@@ -17,7 +17,7 @@ import qualified Data.Map.Strict as M
 import Data.List (intercalate)
 import Numeric (showHex)
 
-data Mode=Off | Hot | All | JSON deriving (Eq,Show)
+data Mode=Off | Hot | All | JSON | Trace String deriving (Eq,Show)
 parseMode :: Maybe String -> Either String Mode
 parseMode Nothing=Right Off
 parseMode (Just s)=case s of

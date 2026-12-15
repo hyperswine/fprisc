@@ -264,8 +264,8 @@ Precedence, loosest first:
   back (`[a, b]` may be two strings or one). 1.0-rel should say whether
   `print` output is stable, and name a round-trip form if one is wanted.
 - **[is] Limits.** Printing a structure that holds a float is refused at
-  compile time (format the float with `F64.str`). A rendering longer than
-  4096 bytes traps.
+  compile time (format the float with `F64.str`). Hosted rendering grows to fit the full value, including nested fields,
+  subject to available memory (15 December 2026 runtime bounds update).
 
 ### Equality
 

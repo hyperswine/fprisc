@@ -1,7 +1,4 @@
-# clause: v1.0 semantics §5 (text: a rendering longer than 4096 bytes traps).
-# A structure renders through a fixed 4096-byte buffer; past it the program
-# stops with a trap instead of printing a cut-off value. A bare String does
-# not go through the buffer and may be any length.
+# Hosted rendering preserves bare strings and nested values beyond 4096 bytes.
 big : unsafe Int -> List Int.
 big n = if n <= 0 then [] else 123456789 :: big (n - 1).
 main =

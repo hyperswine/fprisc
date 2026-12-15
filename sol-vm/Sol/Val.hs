@@ -164,6 +164,14 @@ veq _ _ = False
 conNames :: IORef [((Int, Int, Int), String)]
 conNames = unsafePerformIO (newIORef [])
 
+renderArgument :: Value -> String
+-- an argument that is itself an application (or a negative number) is parenthesized
+renderArgument x = case x of
+  VInt i | i < 0 -> "(" ++ render x ++ ")"
+  VData 3 _ [_] -> "(" ++ render x ++ ")"
+  VData 7 1 [_] -> "(" ++ render x ++ ")"
+  VData t' v' fs' | not (null fs'), Just _ <- lookup (t', v', length fs') (unsafePerformIO (readIORef conNames)) -> "(" ++ render x ++ ")"
+  _ -> render x
 render :: Value -> String
 render (VInt i) = show i
 render (VNum d) = renderNum d
@@ -183,25 +191,17 @@ render (VData 1 0 []) = "False"
 render (VData 1 1 []) = "True"
 render (VData 0 0 []) = "()"
 -- Result (tid 3): the Ok/Err default pattern renders by name
-render (VData 3 0 [x]) = "Ok " ++ render x
-render (VData 3 1 [x]) = "Err " ++ render x
+render (VData 3 0 [x]) = "Ok " ++ renderArgument x
+render (VData 3 1 [x]) = "Err " ++ renderArgument x
 render (VData 7 0 []) = "None"
-render (VData 7 1 [x]) = "Some " ++ render x
+render (VData 7 1 [x]) = "Some " ++ renderArgument x
 render (VData 4 0 [a, b]) = "(" ++ render a ++ ", " ++ render b ++ ")"
 render (VData 5 0 [a, b, c]) = "(" ++ render a ++ ", " ++ render b ++ ", " ++ render c ++ ")"
 -- wide tuples: tids 10..14 = Tup4..Tup8 (FPRISC builtinCons / fpr.h)
 render (VData t 0 fs) | t >= 10 && t <= 14 && length fs == t - 6 = "(" ++ intercalate ", " (map render fs) ++ ")"
 render (VData t v fs)
   | Just n <- lookup (t, v, length fs) (unsafePerformIO (readIORef conNames)) =
-      unwords (n : map arg fs)
-  where
-    -- an argument that is itself an application (or a negative number) is parenthesized
-    arg x = case x of
-      VInt i | i < 0 -> "(" ++ render x ++ ")"
-      VData 3 _ [_] -> "(" ++ render x ++ ")"
-      VData 7 1 [_] -> "(" ++ render x ++ ")"
-      VData t' v' fs' | not (null fs'), Just _ <- lookup (t', v', length fs') (unsafePerformIO (readIORef conNames)) -> "(" ++ render x ++ ")"
-      _ -> render x
+      unwords (n : map renderArgument fs)
 render (VData t v fs) = "<" ++ show t ++ "." ++ show v ++ (if null fs then "" else " " ++ unwords (map render fs)) ++ ">"
 render (VPap g _ n) = "<fn " ++ g ++ "/" ++ show n ++ ">"
 render (VDeferred _ _) = "<deferred>"

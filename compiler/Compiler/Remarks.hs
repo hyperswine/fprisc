@@ -1,7 +1,7 @@
 -- Adapt retained pass facts to the public remark vocabulary. No decisions
 -- are rediscovered by parsing rendered notes or generated assembly.
 -- See `Diagnostic.Render` for the full compiler diagnostics map.
-module Compiler.Remarks (collect,writeRemarks) where
+module Compiler.Remarks (collect,writeRemarks,traceFunction) where
 import qualified Core.Typed.Syntax as D
 import Core.Typed.Pipeline (closedDecisions)
 import qualified Diagnostic.Remark as R
@@ -11,7 +11,11 @@ import qualified Compiler.Native.Regions as Regions
 import qualified Core.Typed.Fusion as F
 import qualified Core.Typed.FusionSafety as S
 import qualified ReceiveTurns as Turns
-import Core.Syntax (definitionReferences)
+import Core.Syntax (Core(..), definitionReferences)
+import Core.Opt.PairReturns (productWorkerWidth)
+import Precond (PreNote(..), renderNote)
+import Data.List (intercalate, stripPrefix)
+import System.Exit (die)
 import Data.Graph (SCC(..),stronglyConnComp)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as Set
@@ -58,3 +62,47 @@ writeRemarks mode sources anchors remarks=do
   if mode==R.JSON then hPutStrLn stderr (R.renderInputs sources) else pure ()
   mapM_ (hPutStrLn stderr . render) (filter (R.selected mode) remarks)
   where render=if mode==R.JSON then R.renderJSON sources anchors else R.renderText sources anchors
+
+-- Match against source definitions even when no out-of-line body survives.
+traceFunction :: String -> D.Sources -> D.Anchors -> ([(String,String)], [PreNote])
+              -> Int -> Bool -> [N.NativeCore] -> [R.Remark] -> IO ()
+traceFunction query sources anchors (aliases,guards) width callbacks cores remarks =
+  case filter matches (M.keys anchors) of
+    [] -> die ("error: --trace-fn unknown definition " ++ query)
+    [name] -> report name
+    names -> die ("error: --trace-fn ambiguous " ++ query ++ ": " ++ intercalate ", " (map display names))
+  where
+    say = hPutStrLn stderr
+    labels n = [a ++ "." ++ base | let (base,suffix) = break (=='@') n,
+                 (a,h) <- aliases, suffix == '@':h]
+    display n = case labels n of a:_ -> a; [] -> n
+    matches n = query == n || query == takeWhile (/='@') n || query `elem` labels n
+    program = M.unions (map N.nativeProgram cores)
+    homes = M.unions (map (M.map N.checkedOwner . N.nativeDefinitions) cores)
+    origin n = M.findWithDefault n n homes
+    report name = do
+      let (file,line) = anchors M.! name
+          owns n = n == name || origin n == name || n == "$precond0." ++ name
+          relevant r = owns (R.owner r) || case R.reason r of
+            R.InlineAttempt n _ -> owns n
+            R.CallbackAttempt n _ -> owns n
+            _ -> False
+      say ("trace " ++ display name ++ " " ++ file ++ ":" ++ show line)
+      mapM_ (say . renderNote) [g | g <- guards, owns (pnCaller g) || pnCallee g == name]
+      if callbacks then pure () else say "callback specialization disabled by policy"
+      mapM_ (say . R.renderText sources anchors) (filter relevant remarks)
+      if width < 2 then say "product returns disabled by target or policy" else do
+        let sites = [(caller,w,k) | (caller,body) <- M.toList program,
+                      w <- Set.toAscList (definitionReferences body),
+                      Just k <- [productWorkerWidth w],
+                      Just callee <- [stripPrefix ("$worker.ret" ++ show k ++ ".") w],
+                      owns caller || owns callee]
+        mapM_ (\(caller,w,k) -> say ("product return applied: " ++ caller ++ " consumes " ++
+          show k ++ " register fields via " ++ w)) sites
+        mapM_ (\n -> say ("product materialized in checked Core: " ++ n ++
+          " returns constructed fields through ordinary result convention"))
+          [n | (n,(_,body)) <- M.toList program, owns n, productWorkerWidth n == Nothing, builds body]
+    builds (CLet _ _ e) = builds e
+    builds (CIf _ a b) = builds a || builds b
+    builds (CMk _ _ (_:_:_)) = True
+    builds _ = False

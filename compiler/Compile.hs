@@ -192,7 +192,7 @@ compileWithReport opts0 accepted report = do
       let foreignNames = S.fromList [n | TSig n _ _ <- foreignTops]
       (preludeEC, root', units, tops) <-
         checkAndLowerEffects report anchoredDiagnostics opts inp foreignNames unitAnchors solUnitHashes preludeE root0E units0E tops0E
-      (preTab, preludeE', root'', units', tops', rootBinds) <-
+      (guardNotes, preTab, preludeE', root'', units', tops', rootBinds) <-
         checkAndApplyPreconds report anchored codegen diagnostic profile checkOnly preludeEC root' units tops
       -- typecheck the merged expanded program; rewritten tops carry
       -- operator sites resolved to prims / Str.+ / s.(+)
@@ -338,7 +338,7 @@ compileWithReport opts0 accepted report = do
           eiNative = native,
           eiDiagnostic = diagnostic,
           eiEspHost = espHost,
-          eiRemarkMode = remarkMode,
+          eiRemarkMode = remarkMode, eiTraceInputs = (rootAliases, guardNotes),
           eiStackBudget = stackBudget,
           eiHeapBudget = heapBudget,
           eiOut = out,
@@ -399,7 +399,12 @@ parseCliTargets opts0 = do
   (inp, out) <- case oFiles opts0 of
     [i, o] -> pure (i, o)
     _ -> putStrLn "usage: fprc [--system=posix|bare-metal|qos-native|qos-portable] [--host=unix|esp-idf] [--profile=builtin|base|extbase|sol[,effects]] [--raw] [--lib] [--target=rv32|riscv32imc|rv64|a64|a64mac|x64|x64mac|qx64|qrv64|qa64|qa64single|qa64mac] [--plugin] [--rvv] [--stdcheck] [--prelude=FILE] <in.fpr> <out.s>" >> exitFailure >> pure ("", "")
-  remarkMode <- either (\why -> hPutStrLn stderr ("error: " ++ why) >> exitFailure) pure (Remark.parseMode (oRemarks opts0))
+  ordinary <- either (\why -> hPutStrLn stderr ("error: " ++ why) >> exitFailure) pure (Remark.parseMode (oRemarks opts0))
+  remarkMode <- case oTraceFn opts0 of
+    Nothing -> pure ordinary
+    Just "" -> hPutStrLn stderr "error: --trace-fn requires a name" >> exitFailure
+    Just name | ordinary == Remark.Off -> pure (Remark.Trace name)
+              | otherwise -> hPutStrLn stderr "error: choose --trace-fn or --remarks" >> exitFailure
   when (oCheckOnly opts0 && remarkMode /= Remark.Off) $
     hPutStrLn stderr "error: optimization remarks require native compilation; omit --check-only" >> exitFailure
   when (maybe False (`notElem` ["summary", "json"]) (oCallables opts0)) $
@@ -808,7 +813,7 @@ checkAndApplyPreconds ::
   [STop] ->
   [(String, [STop])] ->
   [STop] ->
-  IO (PreTable, [STop], [STop], [(String, [STop])], [STop], S.Set Name)
+  IO ([PreNote], PreTable, [STop], [STop], [(String, [STop])], [STop], S.Set Name)
 checkAndApplyPreconds report anchored codegen diagnostic profile checkOnly preludeEC root' units tops = do
   let preTab = preTable tops
       -- proved and caller-checked predicates stay in the program as
@@ -866,7 +871,7 @@ checkAndApplyPreconds report anchored codegen diagnostic profile checkOnly prelu
       putStrLn ("precond: runtime check: " ++ pnCaller n
                 ++ (if pnCallee n == "require" then ": require (" else " -> " ++ pnCallee n ++ " (")
                 ++ pnPred n ++ ")")
-  pure (preTab, preludeE', root'', units', tops', rootBinds)
+  pure (pnAll, preTab, preludeE', root'', units', tops', rootBinds)
 
 -- typed holes: NAMED holes typecheck everything around them and
 -- then refuse to compile, with the inferred type -- exactly the

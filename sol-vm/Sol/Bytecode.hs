@@ -32,6 +32,7 @@ import Control.Monad (foldM)
 import Control.Monad.State.Strict
 import Data.Array (Array, listArray, assocs)
 import qualified Data.Map.Strict as M
+import qualified Core.VectorRead as VectorRead
 import Sol.Lang (Core (..), Name, Prog)
 
 type Reg = Int
@@ -263,6 +264,11 @@ cExpr ci = go
               pure rd
           | not (isLocal g), Just ar <- M.lookup g (ciProg ci), length args >= ar ->
               saturatedThenApply (\rd rs -> Call rd g rs) ar args
+          -- Typed erasure specialises stores for native column layouts.
+          -- Sol's vector HAL dispatches on its own storage representation.
+          | not (isLocal g), Just (source,_) <- VectorRead.storeElement g,
+            Just ar <- M.lookup source (ciHal ci), length args >= ar ->
+              saturatedThenApply (\rd rs -> HCall rd source rs) ar args
           | not (isLocal g), Just ar <- M.lookup g (ciHal ci), length args >= ar ->
               saturatedThenApply (\rd rs -> HCall rd g rs) ar args
         _ -> do

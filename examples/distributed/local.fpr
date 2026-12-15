@@ -1,0 +1,29 @@
+# A local protocol experiment. Both sides have the same registered code.
+# No network, dynamic loading or authorization claims.
+profile extbase.
+W = use "std/wire".
+Task = use "std/task".
+Jobs = use "jobs".
+
+Request = Type (Run String String Int Int).
+Answer = Type (Done Int Int | Refused String).
+
+dispatch bytes = case W.unpickle @Request bytes of
+    Err why -> Refused "frame"
+  | Ok (Run hash name id n) ->
+      if hash == Jobs and name == "square" then Done id (Jobs.square n)
+      else Refused "export".
+
+submit request =
+  frame = W.pickle W.Compact @Request request;
+  W.unpickle @Answer (W.pickle W.Compact @Answer (dispatch frame)).
+
+main =
+  requests = [Run Jobs "square" 1 7, Run Jobs "square" 2 2, Run Jobs "square" 3 11,
+              Run "stale" "square" 4 4, Run Jobs "other" 5 5];
+  result = Task.mapBoundedWithin 5000 2 submit requests;
+  expected = [Ok (Done 1 49), Ok (Done 2 4), Ok (Done 3 121),
+              Ok (Refused "export"), Ok (Refused "export")];
+  if result == Ok expected and dispatch "bad" == Refused "frame"
+    then print "local typed jobs PASS"
+    else error "unexpected job reply or acceptance of malformed frame".

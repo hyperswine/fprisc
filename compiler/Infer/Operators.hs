@@ -168,6 +168,17 @@ checkMailboxTypes :: I ()
 checkMailboxTypes = do
   uses <- gets iEqInstances
   byType <- gets iTypeConstructors
+  transfers <- gets iTransfers
+  forM_ (reverse transfers) $ \(owner,here,arg,cs) -> do
+    t <- zonk arg
+    when (hasClosure byType S.empty t) $ do
+      bad <- captured byType cs
+      forM_ bad $ \name -> do
+        old <- gets iHere
+        oldOwner <- gets iCurrentOwner
+        modify (\st -> st {iHere=here,iCurrentOwner=owner})
+        report ("actor closure captures " ++ name ++ " holding a Self; bind T.address self before crossing the actor boundary")
+        modify (\st -> st {iHere=old,iCurrentOwner=oldOwner})
   forM_ [(n, use) | (n, us) <- M.toList uses, use@(_, t, _) <- reverse us, hasMailbox t] $ \(n, (owner, t0, here)) -> do
     t <- zonk t0
     case [m | m <- mailboxes t, holdsSelf byType S.empty m] of
@@ -180,6 +191,26 @@ checkMailboxTypes = do
         report ("use of " ++ takeWhile (/= '@') n ++ ": the message type " ++ pm ++ " holds a Self, which is its actor's own mailbox and may not be sent: send its address, T.address self")
         modify (\st -> st {iHere = old, iCurrentOwner = oldOwner})
   where
+    hasClosure table seen ty = case ty of
+      TFn {} -> True
+      TAp (TC h) _ | h `elem` handleTypes -> False
+      TAp a b -> nested a || nested b
+      TTupT fields -> any nested fields
+      TRec r -> any nested (row r)
+      TC n | S.notMember n seen -> any (hasClosure table (S.insert n seen))
+        (concatMap fieldsOf (M.findWithDefault [] n table))
+      _ -> False
+      where nested = hasClosure table seen
+    captured _ [] = pure Nothing
+    captured table (Capture name ty deps : rest) = do
+      t <- zonk ty
+      -- The domain of a worker describes its fresh argument, not a captured value.
+      found <- case t of
+        TFn {} -> captured table deps
+        _ | holdsSelf table S.empty t -> pure (Just name)
+          | hasClosure table S.empty t -> captured table deps
+          | otherwise -> pure Nothing
+      case found of Just _ -> pure found; Nothing -> captured table rest
     hasMailbox = not . null . mailboxes
     mailboxes t = [a | TAp (TC h) a <- subterms t, h `elem` handleTypes]
     subterms t = t : case t of

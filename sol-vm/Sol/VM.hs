@@ -49,6 +49,7 @@ import Sol.Mod
 import qualified Sol.Process as Process
 import qualified Sol.ScriptIO as ScriptIO
 import Sol.Txn
+import qualified Sol.VM.Debug as Debug
 import Sol.VM.Actors
 import Sol.VM.Vector
 import Sol.Val
@@ -76,7 +77,8 @@ data VMEnv = VMEnv
     vmFuel :: IORef Int,
     vmPreempts :: IORef Int,
     vmTx :: IORef TxState, -- the script transaction (run-overlap policy)
-    vmActors :: ActorRuntime
+    vmActors :: ActorRuntime,
+    vmDebug :: Maybe Debug.Debug
   }
 
 fuelQuantum :: Int
@@ -243,10 +245,13 @@ execFnRaw env name args = do
         then vmPanic ("call " ++ name ++ ": arity mismatch")
         else do
           frame <- newIORef (M.fromList (zip [0 ..] args) :: M.Map Reg Value)
-          runLoop env frame code 0
+          ticket <- case vmDebug env of
+            Nothing -> pure Nothing
+            Just d -> Debug.enter d name args
+          runLoop env ticket frame code 0
 
-runLoop :: VMEnv -> IORef (M.Map Reg Value) -> Array Int Instr -> Int -> IO Value
-runLoop env frame code = go
+runLoop :: VMEnv -> Maybe Debug.Ticket -> IORef (M.Map Reg Value) -> Array Int Instr -> Int -> IO Value
+runLoop env ticket frame code = go
   where
     fetch pc = code ! pc
     rd r = do
@@ -305,7 +310,12 @@ runLoop env frame code = go
         rd s >>= \case
           VData _ _ fs | i < length fs -> wr d (fs !! i) >> go (pc + 1)
           other -> vmPanic ("PROJ: bad value " ++ show other)
-      Ret r -> rd r
+      Ret r -> case ticket of
+        Nothing -> rd r
+        Just t -> do
+          v <- rd r
+          Debug.returned t v
+          pure v
       ErrI m -> vmPanic m
 
 -- ---- deferred work (docs/2026-12-04-MUTATION-CLASSES-AMENDMENT.md, 12.4) ----
@@ -621,7 +631,7 @@ arithN op a b = case op of
   OAdd -> pure (VNum (a + b))
   OSub -> pure (VNum (a - b))
   OMul -> pure (VNum (a * b))
-  ODiv -> if b == 0 then vmPanic "division by zero" else pure (VNum (a / b))
+  ODiv -> pure (VNum (a / b))
   OLt -> pure (vBool (a < b))
   OLe -> pure (vBool (a <= b))
   OGt -> pure (vBool (a > b))

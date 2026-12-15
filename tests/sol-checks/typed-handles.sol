@@ -37,6 +37,9 @@ printsExpected root work name =
 
 # (name, program, what the message says)
 refused = [
+  ("capture", "owner : Self Int -> Unit .\nowner parent = child = spawn (fn mine -> print (receive parent + 1)); Unit.\nmain = _ = spawn owner; Unit.\n", "actor closure captures parent"),
+  ("local-capture", "owner : Self Int -> Unit .\nowner parent = f mine = print (receive parent + 1); g = f; child = spawnOn 0 g; Unit.\nmain = _ = spawn owner; Unit.\n", "actor closure captures parent"),
+  ("send-closure", "owner : Self Int -> Unit .\nowner parent = a = spawn (fn mine -> f = receive mine; print (f 1)); _ = send a (fn x -> receive parent + x); Unit.\nmain = _ = spawn owner; Unit.\n", "actor closure captures parent"),
   ("wrong-message", "main = a = spawn (fn self -> print (receive self + 1)); _ = send a \"x\"; Unit.\n", "cannot unify Int with String"),
   ("int-handle", "hear : Int -> Unit.\nhear a = _ = send a 1; Unit.\nmain = hear (myself 0).\n", "cannot unify"),
   ("not-my-mailbox", "main = a = spawn (fn self -> print (receive self + 1)); print (receive a + 1).\n", "cannot unify"),
@@ -52,7 +55,11 @@ isRefused root work c =
   if code != 0 and Str.contains want "{out}{err}" then name else error "typed-handles: {name} was not refused: exit {code}\n{out}{err}".
 
 # the same refusals from Sol
-solRefused = [("wrong-message", "> a = spawn (fn self -> print (receive self + 1)); _ = send a \"x\"; Unit.\n", "cannot unify Int with String"),
+solRefused = [
+  ("capture", "owner : Self Int -> Unit .\nowner parent = child = spawn (fn mine -> print (receive parent + 1)); Unit.\n> _ = spawn owner; Unit.\n", "actor closure captures parent"),
+  ("local-capture", "owner : Self Int -> Unit .\nowner parent = f mine = print (receive parent + 1); g = f; child = spawnOn 0 g; Unit.\n> _ = spawn owner; Unit.\n", "actor closure captures parent"),
+  ("send-closure", "owner : Self Int -> Unit .\nowner parent = a = spawn (fn mine -> f = receive mine; print (f 1)); _ = send a (fn x -> receive parent + x); Unit.\n> _ = spawn owner; Unit.\n", "actor closure captures parent"),
+  ("wrong-message", "> a = spawn (fn self -> print (receive self + 1)); _ = send a \"x\"; Unit.\n", "cannot unify Int with String"),
   ("old-style", "f u = me = myself 0; _ = send me 1; print (receive me + 1).\n> f 0.\n", "note: actor handles are typed"),
   ("self-sent", "f u = b = spawn (fn self -> print (receive (receive self) + 1)); _ = spawn (fn self -> _ = send b self; print (receive self + 1)); Unit.\n> f 0.\n", "holds a Self")].
 # a script may define a name the builtins have: its own definition is meant, in a
@@ -84,8 +91,23 @@ witness root work =
   (sc, so, se) = fpr root work ["sol","{work}/witness.sol"];
   if sc == 0 and Str.contains want so then Unit else error "typed-handles: witness.sol exit {sc}\n{so}{se}".
 
+# A local callback may receive on its owner. Workers may capture the address
+# evaluated by the parent, and a shadowing parameter is a new mailbox.
+boundaries root work =
+  good = "{work}/own.fpr"; hidden = "{work}/hidden.sol";
+  _ = writeSource good "T = use \"std/typedactor\".\nworker : Actor Int -> Self Int -> Unit .\nworker a mine = _ = T.tell a (receive mine); Unit.\nowner : Self Int -> Unit .\nowner parent =\n  local n = receive parent + n;\n  a = T.address parent;\n  _ = spawn (worker (T.address parent));\n  _ = spawn (fn parent -> _ = T.tell a (receive parent); Unit);\n  print (local 1).\nmain = _ = spawn owner; Unit.\n";
+  (code,out,err) = fpr root work ["check",good];
+  _ = if code == 0 then Unit else error "valid captures: {out}{err}";
+  # The generic launch function erases the relationship between the argument
+  # and the child's closure. The runtime must refuse even a zero-timeout read.
+  _ = writeSource hidden "T = use \"std/typedactor\".\nlaunch work = spawn (fn mine -> work Unit).\nowner : Self Int -> Unit .\nowner parent =\n  child = launch (fn _ -> receiveUntil parent 0);\n  print (receiveFromRes parent child).\n> T.withMailbox owner.\n";
+  (rc,ro,re) = fpr root work ["sol",hidden];
+  if rc == 0 and Str.contains "not the current actor's handle" re and Str.contains "dead actor" ro
+    then Unit else error "hidden Self was not rejected: {ro}{re}".
+
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-typed-handles";
+  _ = boundaries root work;
   n = stdCompiles root work;
   same = List.map (printsExpected root work) ["typedactor","store","storewire","durable"];
   _ = witness root work;
