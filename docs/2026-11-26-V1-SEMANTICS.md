@@ -354,7 +354,8 @@ Precedence, loosest first:
 - **[is] A broken runtime invariant ends the whole program** from any actor
   (for example receiving on another actor's handle).
 - **[is] What traps:** a zero divisor; `error "msg"`; a failed precondition;
-  an index out of range (`!`, `charAt`, `Vector.get`); `chr` outside a byte; a
+  an index out of range (`!`, `charAt`, `Vector.get`; **decided 15 Dec 2026: this
+  changes**, see the next clause); `chr` outside a byte; a
   float that does not fit an `Int`; a typed hole; a refutable block pattern
   that does not match; the stack reaching its ceiling (1 GiB); the heap
   exhausted; a render over 4096 bytes. A non-exhaustive match is not among
@@ -389,8 +390,20 @@ Precedence, loosest first:
   path that ends in `error` owes nothing to the linearity check. 1.0-rel
   needs a rule for linear values on failure (the reflections page asks the
   same).
-- **[decide] Diagnostics go to two places:** type errors to standard error,
-  parse errors to standard output. Both exit 1.
+- **[decided 15 Dec 2026] Indexing has a precondition** (Jack). An index
+  that is provably out of range (`[1, 2] ! 5`) is refused at compile time.
+  Any other index is guarded at run time, and the guard raises a **runtime
+  error rather than trapping**. **Not implemented:** today the index traps,
+  as the clause above says. **Open:** what "runtime error" means for a
+  program (a trap already prints `[ERR] reason` and ends the actor), and what
+  counts as provable
+  ([pre-1.0 audit](2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md) N6).
+- **[decided 15 Dec 2026] Diagnostics go to standard error,** all of them
+  (Jack), and the tool exits 1. **Not implemented yet:** today parse errors
+  go to standard output for `run`, `build` and `compile`, and type errors go
+  to standard output for `compile`. Standard output is for the program's and
+  the tool's own results
+  ([pre-1.0 audit](2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md) N2).
 
 ## 8. Effects and trust
 

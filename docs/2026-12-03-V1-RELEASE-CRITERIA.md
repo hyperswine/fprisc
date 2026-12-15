@@ -77,6 +77,12 @@ the language; ExtBase and application modules are not (Q7).
 | Module identity hash moves from FNV-1a-64 to BLAKE3, with a pin/lock migration | Q10, goal amendment 8 Dec | BLAKE3 and `fpr repin` landed 9 Dec ([module hash](2026-12-09-BLAKE3-MODULE-HASH.md)) |
 | Trust list is a named transitional policy with a published shrink target; every unsafe function has an explicit `unsafe` signature; stale markers removed; entry/exit ownership is documented | semantics §8; style audit; goal amendment 8 Dec | `approvedLibraries` has 98 paths (84 `std/`, 14 `sol/lib/`). Shrink target and named owner are not yet published |
 | `print` output: stable or not | semantics draft `[decide]` | decided 9 Dec: stable. The conformance cases `print-*` pin the output of each printable kind (12 Dec): scalars, floats, lists, tuples, records, constructors, `Option`/`Result`, `Bytes`, functions, actor handles and `Vector`, float fields of nominal types, the refusals for floats inside structures, and the 4096-byte render trap |
+| `String` is the one string namespace; `Str` removed (bare string prims and `Str.*` become `String.*`) | D11; N1, 15 Dec | **decided, not built** ([pre-1.0 audit](2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md) N1, B2) |
+| All diagnostics to standard error | N2, 15 Dec | **decided, not built** (audit N2; semantics §7) |
+| Legacy CLI spellings removed; `fpr compile` kept; QOS checked first | N3, 15 Dec | **decided, not built**; the QOS check is not done (audit N3) |
+| No privacy modifiers; leading `_` marks "not for use" by convention; helpers such as `parseRest` and `insGo` renamed | N4, 15 Dec | **decided, not built**; needs the lexer to accept a leading `_` first (audit N4) |
+| One of each duplicate `Vector.Lin` pair dropped (`get`/`set` kept, `at`/`put` dropped, Ari's pick); the Int-only kernels' namespace | N5, 15 Dec | **decided, not built**; the kernels' namespace is still open (audit N5) |
+| Indexing (`!`, `charAt`, `Vector.get`) has a precondition: compile-time refusal when provable, else a run-time guard that raises a runtime error | N6, 15 Dec | **decided, not built**; the meaning of "runtime error" is open (audit N6; semantics §7) |
 
 Typed `Actor msg` was listed here on 3 December, moved to §4 on 8 December
 (1.0 would have frozen the `Int`-handle API), and **moved back** on 9

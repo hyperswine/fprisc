@@ -1,6 +1,6 @@
 # docs/: a chronological record
 
-- [Pre-1.0 API and bug audit](2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md) — every finding with evidence and status: fixed in a PR, decided but not built, or needing a decision.
+- [Pre-1.0 API and bug audit](2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md) — every finding with evidence and status: fixed in a PR, or decided but not built. The six open questions were decided on 15 December.
 
 - [Shared optimization analyses for FP-RISC](2026-12-15-SHARED-OPTIMIZATION-INTENT.md) — intent for escape and demand analysis, workers, reuse, code motion, fusion and automatic parallel execution.
 
