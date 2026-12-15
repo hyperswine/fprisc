@@ -2,7 +2,13 @@
 
 - [Pre-1.0 API and bug audit](2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md) — every finding with evidence and status: fixed in a PR, decided but not built, or needing a decision.
 
+- [Traversal implementation and measurements](2026-12-15-TRAVERSAL-RESULTS.md) — checked list traversals, range fusion and native and Sol costs.
+
+- [Review of recursive traversal helpers](2026-12-15-TRAVERSAL-HELPERS-REVIEW.md) — repeated list and string walks, compiler substitutions, termination proofs and fusion constraints.
+
 - [Shared optimization analyses for FP-RISC](2026-12-15-SHARED-OPTIMIZATION-INTENT.md) — intent for escape and demand analysis, workers, reuse, code motion, fusion and automatic parallel execution.
+
+- [Sol runtime memory model](2026-12-15-SOL-RUNTIME-MEMORY-PROPOSAL.md) — proposal for fixed-size frames, scoped scratch storage and shared lifetime analysis.
 
 - [Runtime bounds, turns and numerical work](2026-12-15-RUNTIME-TURNS.md) — startup sizing, tensor operations, scheduler comparisons and QOS qualification.
 

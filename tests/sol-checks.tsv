@@ -38,6 +38,7 @@ layout-raw	300	tests/sol-checks/layout-raw.sol	push
 layout-raw-i64	300	tests/sol-checks/layout-raw-i64.sol	push
 i64-raw-locals	300	tests/sol-checks/i64-raw-locals.sol	push
 list-fold-raw-int	600	tests/sol-checks/list-fold-raw-int.sol	push
+traversal-fusion	600	tests/sol-checks/traversal-fusion.sol	push
 str-interp-pieces	600	tests/sol-checks/str-interp-pieces.sol	push
 raw-int-hotspots	600	tests/sol-checks/raw-int-hotspots.sol	push
 std-deprecations	300	tests/sol-checks/std-deprecations.sol	push

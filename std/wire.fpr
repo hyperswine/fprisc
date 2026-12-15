@@ -22,6 +22,7 @@
 # The format is a contract: data written by one compiler and runtime is read by
 # any later one (it never depends on the heap's layout, unlike a memory image).
 
+ListCore = use "listcore".
 J = use "json".
 M = use "sortedmap".
 S = use "string".
@@ -61,7 +62,7 @@ tReal = 11.
 
 # ---- writing: pieces gathered in reverse, joined once --------------------------------
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 # a varint, low seven bits first (n >= 0; 64-bit Int fits in <= 10 bytes)
 varint : Int -> List String -> List String .

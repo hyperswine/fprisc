@@ -61,6 +61,11 @@ data Instr
   | ErrI String
   | -- HAL band: the one trap into Haskell (IO, STM file ops, prims)
     HCall Reg Name [Reg]
+  -- Linked in memory after loading bytecode, only outside the debugger.
+  -- These still charge the forwarded function's entry tick.
+  | ReturnArg Reg Reg
+  | ForwardCall Reg Name [Reg]
+  | Recur [Reg]
   deriving (Show, Generic, NFData, Binary)
 
 data ArithOp = OAdd | OSub | OMul | ODiv | OLt | OLe | OGt | OGe | OEq | ONe

@@ -41,6 +41,7 @@ data TxAttemptConfig = TxAttemptConfig
     txCfgConsTV :: M.Map Name (Int, Int),
     txCfgShapeNames :: M.Map Int [Name],
     txCfgBProg :: BProg,
+    txCfgLinked :: BProg,
     txCfgCore :: Prog,
     txCfgJit :: Maybe JitCtx,
     txCfgInitGpu :: IO (Maybe Gpu.GpuCtx),
@@ -72,7 +73,8 @@ runTxAttempts cfg attempt = bracket newTx txCleanup $ \tx -> do
   pendingResults <- newIORef []
   dry <- readIORef VM.dryRunMode
   unless (txCfgDeferredRun cfg) VM.deferBegin
-  let env = VMEnv (txCfgBase cfg) (txCfgDataFile cfg) (txCfgConsTV cfg) (txCfgShapeNames cfg) (txCfgBProg cfg) (txCfgCore cfg) (if observing then Nothing else txCfgJit cfg) gpu tab (mkHal (txCfgCons cfg) (txCfgScriptArgs cfg) tx preempts (txCfgRt cfg)) fuel preempts tx actors debug
+  let program = if observing then txCfgBProg cfg else txCfgLinked cfg
+      env = VMEnv (txCfgBase cfg) (txCfgDataFile cfg) (txCfgConsTV cfg) (txCfgShapeNames cfg) program (txCfgCore cfg) (if observing then Nothing else txCfgJit cfg) gpu tab (mkHal (txCfgCons cfg) (txCfgScriptArgs cfg) tx preempts (txCfgRt cfg)) fuel preempts tx actors debug
       cleanup = VM.shutdownActorRuntime actors
   res <- (do
     when (txCfgDeferredRun cfg) (VM.runDeferred env)
@@ -222,7 +224,10 @@ runTxLoop :: RetryPolicy -> FilePath -> [String] -> FilePath -> FilePath -> M.Ma
 runTxLoop = runTxLoopWithHooks (const (pure False)) (const (pure ()))
 
 runTxLoopWithHooks :: (Name -> IO Bool) -> (Name -> IO ()) -> RetryPolicy -> FilePath -> [String] -> FilePath -> FilePath -> M.Map Name (Int, Int) -> M.Map Int [Name] -> BProg -> Prog -> Maybe JitCtx -> M.Map Name (Int, Int, Int) -> [Name] -> RtCounts -> Int -> IO ()
-runTxLoopWithHooks shouldSkip onCommitted retryPolicy base scriptArgs dataFile journalFile consTV shapeNames bprog core jc cons topNames _ attempt =
+runTxLoopWithHooks shouldSkip onCommitted retryPolicy base scriptArgs dataFile journalFile consTV shapeNames bprog core jc cons topNames _ attempt = do
+  -- The linked instructions are immutable. Share them across statements
+  -- and retries, while each attempt still owns its frames and debug state.
+  let linked = VM.linkCalls core bprog
   forM_ topNames $ \n -> do
     skip <- shouldSkip n
     dry <- readIORef VM.dryRunMode
@@ -244,6 +249,7 @@ runTxLoopWithHooks shouldSkip onCommitted retryPolicy base scriptArgs dataFile j
           txCfgConsTV = consTV,
           txCfgShapeNames = shapeNames,
           txCfgBProg = bprog,
+          txCfgLinked = linked,
           txCfgCore = core,
           txCfgJit = jc,
           txCfgInitGpu = phaseIO "gpu-init" Gpu.initGPU,

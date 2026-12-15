@@ -31,6 +31,7 @@
 # Map with the tree third, the empty tree Leaf, the walkers insGo and altGo
 # answering (tree, what happened).
 
+ListCore = use "listcore".
 O = use "option".
 Ord = use "order".
 M = use "sortedmap".
@@ -222,7 +223,7 @@ foldBucket : (b -> k -> v -> b) -> b -> (kvs : List (k, v) | measure kvs) -> b .
 foldBucket f z kvs = case kvs of Nil -> z | (k, v) :: r -> foldBucket f (f z k v) r.
 
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 entries : Map k v -> List (k, v) .
 entries m = rev (fold (fn acc k v -> (k, v) :: acc) Nil m) Nil.

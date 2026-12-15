@@ -248,6 +248,7 @@ replExecCommit base scriptArgs dataFile journalFile consTV shapeNames bprog prog
       txCfgConsTV = consTV,
       txCfgShapeNames = shapeNames,
       txCfgBProg = bprog,
+      txCfgLinked = VM.linkCalls prog bprog,
       txCfgCore = prog,
       txCfgJit = jc,
       txCfgInitGpu = pure gpu,

@@ -16,6 +16,7 @@
 # A Decoder is a value; small ones combine into big ones; every failure names
 # the field path it happened at ("servers.2.port").
 
+ListCore = use "listcore".
 J = use "json".
 M = use "sortedmap".
 O = use "option".
@@ -25,7 +26,7 @@ S = use "string".
 Decoder a = Type (Decoder (J.Value -> Result a (List String, String))).
 
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 apply : Decoder a -> J.Value -> Result a (List String, String) .
 apply (Decoder f) v = f v.

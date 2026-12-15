@@ -1,0 +1,10 @@
+# Same names and arity, but the callback receives a reconstructed parent.
+Tree = Type (Leaf Int | Branch (List Tree)).
+map f xs = mapGo f xs Nil.
+mapGo : (Tree -> Int) -> (xs : List Tree | measure xs) -> List Int -> List Int .
+mapGo f xs acc = case xs of Nil -> acc | x :: r -> mapGo f r (f (Branch xs) :: acc).
+total : (tree : Tree | measure tree) -> Int .
+total tree = case tree of Leaf x -> x | Branch ts -> (case values ts of Nil -> 0 | x :: r -> x).
+values : (ts : List Tree | measure ts) -> List Int .
+values ts = map total ts.
+main = print (total (Branch [Leaf 1])).

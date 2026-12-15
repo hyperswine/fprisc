@@ -1,0 +1,7 @@
+# A traversal can invoke the callback more than once.
+L = use "std/list".
+Token 1 = Type (Token Int).
+consume (Token n) = n.
+main =
+  t = Token 4;
+  print (L.mapAccum (fn s x -> (s + x, consume t)) 0 [1,2]).

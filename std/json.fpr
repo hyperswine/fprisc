@@ -22,6 +22,7 @@
 # rendered as it was written, or it is not parsed as an Integer.
 # Strings: every escape is decoded, \uXXXX (and surrogate pairs) to UTF-8.
 
+ListCore = use "listcore".
 M = use "sortedmap".
 O = use "option".
 S = use "string".
@@ -29,7 +30,7 @@ S = use "string".
 Value = Type (Null | Boolean Bool | Integer Int | Real String | Text String | Sequence (List Value) | Object (M.SortedMap String Value)).
 
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 # ---- reading a Value -------------------------------------------------------------
 asString : Value -> O.Option String .

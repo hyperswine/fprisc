@@ -1,7 +1,7 @@
 {-# LANGUAGE FlexibleContexts #-}
 -- TRMC runs on final checked bodies, after the passes that clone/in-line
 -- callbacks. Mutation is confined to TrmcProof's fresh-cell worker protocol.
-module Core.Typed.Trmc (TrmcPlan,planTrmc,trmcClosed) where
+module Core.Typed.Trmc (TrmcPlan,planTrmc,trmcClosed,reverseHelpers) where
 import Core.Typed.Syntax
 import Core.Typed.Close
 import Core.Typed.Callback.Analysis (callbackDependencies)
@@ -344,7 +344,14 @@ reverseHelpers :: Catalog -> (S.Set Target, S.Set Target)
 reverseHelpers snapshot=(revOntos,reverses)
   where
     templates=catalogTemplates snapshot
-    revOntos=M.keysSet (M.filterWithKey rev templates)
+    workers=M.keysSet (M.filterWithKey rev templates)
+    -- A compatibility wrapper must pass both arguments unchanged to a
+    -- proven worker. Do not infer this property from a name or a cycle.
+    revOntos=workers `S.union` M.keysSet (M.filter forwards templates)
+    forwards (Template [] [xs,acc] raw _ _)=case call M.empty (strip (canonical raw)) of
+      Just (k,[arg,suffix])->S.member k workers && local xs arg && local acc suffix
+      _->False
+    forwards _=False
     reverses=M.keysSet (M.filter reverse' templates)
     rev key (Template [] [xs,acc] raw _ _)=case listCase (canonical raw) of
       Just (scrut,no,h,t,yes)|local xs scrut,local acc (strip no),

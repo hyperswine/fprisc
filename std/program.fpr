@@ -6,6 +6,7 @@
 #       path :: Nil -> run path
 #     | _ -> Program.fail 2 "usage: tool <file>"
 
+ListCore = use "listcore".
 O = use "option".
 
 # the command line after the program's own name
@@ -40,7 +41,7 @@ readLine : Unit -> O.Option String .
 readLine u = case Sys.readLine u of Ok l -> O.Some l | Err _ -> O.None.
 
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 # all of stdin's remaining lines
 readLines : Unit -> List String .
