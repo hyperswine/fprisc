@@ -182,6 +182,7 @@ approvedLibraries =
     "std/kvlog.fpr",
     "std/lens.fpr",
     "std/list.fpr",
+    "std/listcore.fpr",
     "std/live.fpr",
     "std/livejs.fpr",
     "std/livereload.fpr",
