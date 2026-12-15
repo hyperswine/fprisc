@@ -3,6 +3,7 @@
 #   Result = use "std/result".
 #   readConfig path |> Result.andThen parse |> Result.withDefault defaults
 
+ListCore = use "listcore".
 map : (a -> b) -> Result a e -> Result b e .
 map f (Ok x) = Ok (f x).
 map _ (Err e) = Err e.
@@ -31,15 +32,13 @@ isErr (Ok _) = False.
 isErr (Err _) = True.
 
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 # every value, or the FIRST failure
 collect : List (Result a e) -> Result (List a) e .
-collect rs = collectGo rs Nil.
+collect rs = traverse (fn result -> result) rs.
 collectGo : (rs : List (Result a e) | measure rs) -> List a -> Result (List a) e .
-collectGo rs acc = case rs of
-    Nil -> Ok (rev acc Nil)
-  | r :: rest -> (case r of Ok x -> collectGo rest (x :: acc) | Err e -> Err e).
+collectGo rs acc = traverseGo (fn result -> result) rs acc.
 
 # keep the successes, drop the failures
 oks : (rs : List (Result a e)) -> List a | size oks <= len rs .

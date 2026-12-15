@@ -341,13 +341,14 @@ fuseListProgramsWithHelpers reporting helpers inputs=case [p | (_,_,p)<-M.elems 
         types=programTypes (closedInput base)
     unless (M.size owners==sum (map M.size owned)) (Left "typed list fusion pipeline: duplicate source owner")
     snapshot<-Callbacks.catalogPrograms types (map (closedInput . (\(_,_,p)->p)) (M.elems inputs)) owners
+    let reverses = snd (Trmc.reverseHelpers snapshot)
     inlining<-Inline.planListHelpers 24 24 snapshot
     traverse (\(forbidden,elided,p)->do
       changed<-M.traverseWithKey (\name f->if S.member name elided then pure (f,[],[],False) else do
         (exposed,decisions,inlined)<-if not helpers || not (Inline.hasListHelperPipeline inlining f) then pure (f,[],False) else
           Inline.inlineClosedWithDecisions reporting forbidden (programNamespace (closedInput p))
             types (programArities (closedInput p)) inlining f
-        (output,notes,fused)<-ListFusion.fuseListClosedAfterInline inlined (programNamespace (closedInput p)) types snapshot (Callbacks.catalogLibrary snapshot) exposed
+        (output,notes,fused)<-ListFusion.fuseListClosedAfterInline reverses inlined (programNamespace (closedInput p)) types snapshot (Callbacks.catalogLibrary snapshot) exposed
         pure (output,notes,decisions,inlined || fused)) (closedDefinitions p)
       let output=ClosedProgram (closedInput p) (closedLayouts p) (M.map (\(f,_,_,_)->f) changed)
             (closedDecisions p++concatMap (\(_,_,ds,_)->ds) (M.elems changed))

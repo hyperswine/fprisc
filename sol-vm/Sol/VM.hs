@@ -29,10 +29,12 @@ import Control.Concurrent.MVar (putMVar)
 import Sol.Parallel (parallelBudget, parallelLease)
 import Control.Exception (finally, mask, onException)
 import Control.Monad (foldM, unless, when)
-import Data.Array (Array, (!))
+import Data.Array ((!), bounds, listArray)
+import qualified Data.Map.Lazy as ML
+import Data.Array.IO (IOArray, newArray, readArray, writeArray)
 import Data.IORef
 import Data.Int (Int64)
-import Data.List (minimumBy)
+import Data.List (minimumBy, sort)
 import qualified Data.Map.Strict as M
 import Data.Ord (comparing)
 import qualified Data.Set as S
@@ -235,31 +237,73 @@ execFn env name args = case vmTab env of
     asI (VInt i) = Just (fromIntegral i :: Int64)
     asI _ = Nothing
 
+-- Specialization leaves tiny callbacks such as identity and flipped Cons.
+-- Resolve one level of static forwarding once per call site. Only accept
+-- instructions that read existing arguments. Keep instruction offsets,
+-- argument evaluation, fuel and the target's tail dispatch unchanged.
+-- Look up callees in the original program so forwarding cycles are finite.
+linkCalls :: Lang.Prog -> BProg -> BProg
+linkCalls core prog = ML.mapWithKey prepare prog
+  where
+    -- A non-tabled tail loop already knows its own code. Avoid symbol
+    -- and table lookups on each back edge, including long generated names.
+    prepare name fn = fn {fnCode = fmap resolve (fnCode fn)}
+      where
+        canLoop = not (tabEligible core name)
+        resolve (TailCall target regs)
+          | name == target, length regs == fnArity fn, canLoop = Recur regs
+        resolve op = link op
+    link original@(Call dst name args)
+      | Just (Fn ar _ code) <- M.lookup name prog
+      , ar == length args, bounds code == (0,0) =
+          case code ! 0 of
+            Ret 0 | [src] <- args -> ReturnArg dst src
+            TailCall target regs
+              | length regs == ar, sort regs == [0 .. ar - 1] ->
+                  let sources = listArray (0, ar - 1) args
+                  in ForwardCall dst target (map (sources !) regs)
+            _ -> original
+    link other = other
+
 execFnRaw :: VMEnv -> Name -> [Value] -> IO Value
 execFnRaw env name args = do
   fuelTick env
   case M.lookup name (vmProg env) of
     Nothing -> vmPanic ("no such function: " ++ name)
-    Just (Fn ar _slots code) -> do
-      if length args /= ar
-        then vmPanic ("call " ++ name ++ ": arity mismatch")
-        else do
-          frame <- newIORef (M.fromList (zip [0 ..] args) :: M.Map Reg Value)
-          ticket <- case vmDebug env of
-            Nothing -> pure Nothing
-            Just d -> Debug.enter d name args
-          runLoop env ticket frame code 0
+    Just fn -> enterFrame env name fn args
 
-runLoop :: VMEnv -> Maybe Debug.Ticket -> IORef (M.Map Reg Value) -> Array Int Instr -> Int -> IO Value
-runLoop env ticket frame code = go
+enterFrame :: VMEnv -> Name -> Fn -> [Value] -> IO Value
+enterFrame env name fn args
+  | length args /= fnArity fn = vmPanic ("call " ++ name ++ ": arity mismatch")
+  | otherwise = do
+      -- Each activation owns a dense frame, including reentrant calls and
+      -- tail transfers. Nothing distinguishes an unwritten slot.
+      frame <- newArray (0, fnSlots fn - 1) Nothing
+      let load :: Reg -> [Value] -> IO ()
+          load _ [] = pure ()
+          load r (x:xs) = writeSlot frame r x >> load (r + 1) xs
+      load 0 args
+      ticket <- case vmDebug env of
+        Nothing -> pure Nothing
+        Just d -> Debug.enter d name args
+      runLoop env ticket frame name fn 0
+
+type Frame = IOArray Reg (Maybe Value)
+
+-- Preserve the strictness of the original register map. Never leave a
+-- delayed register computation holding on to its source frame.
+writeSlot :: Frame -> Reg -> Value -> IO ()
+writeSlot frame r v = v `seq` writeArray frame r (Just v)
+
+runLoop :: VMEnv -> Maybe Debug.Ticket -> Frame -> Name -> Fn -> Int -> IO Value
+runLoop env ticket frame name fn = go
   where
-    fetch pc = code ! pc
-    rd r = do
-      m <- readIORef frame
-      case M.lookup r m of
-        Just v -> pure v
-        Nothing -> vmPanic ("read of unwritten slot r" ++ show r)
-    wr r v = modifyIORef' frame (M.insert r v)
+    fetch pc = fnCode fn ! pc
+    rd :: Reg -> IO Value
+    rd r = readArray frame r >>= \case
+      Just v -> pure v
+      Nothing -> vmPanic ("read of unwritten slot r" ++ show r)
+    wr = writeSlot frame
 
     go pc = case fetch pc of
       LoadI r i -> wr r (VInt i) >> go (pc + 1)
@@ -276,14 +320,28 @@ runLoop env ticket frame code = go
           VData t v _ | t == boolT -> if v == 0 then go l else go (pc + 1)
           other -> vmPanic ("JZ: non-bool " ++ show other)
       LabelI {} -> go (pc + 1)
+      ReturnArg d src -> do
+        v <- rd src
+        fuelTick env
+        wr d v
+        go (pc + 1)
+      ForwardCall d g as -> do
+        vs <- mapM rd as
+        fuelTick env
+        wr d =<< execFnTail env g vs
+        go (pc + 1)
       Call d g as -> do
         vs <- mapM rd as
         wr d =<< execFn env g vs
         go (pc + 1)
+      Recur as -> do
+        vs <- mapM rd as
+        fuelTick env
+        enterFrame env name fn vs
       TailCall g as -> do
         vs <- mapM rd as
         -- the last action of this activation: GHC compiles it as a jump,
-        -- so nothing of this frame (the IORef, the continuation) survives
+        -- so nothing of this frame (the array, the continuation) survives
         execFnTail env g vs
       HCall d g as -> do
         vs <- mapM rd as

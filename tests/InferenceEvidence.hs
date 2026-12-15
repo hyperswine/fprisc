@@ -38,6 +38,12 @@ main = do
     (case M.lookup "first" (inferenceSchemes scoped) of
       Just (Forall [v] [] (TFn (TV a) (TV b)))->v==a && a==b
       _->False)
+  let checked text = let ts = either (error.errorBundlePretty) id (parse program "scheme.fpr" text)
+                     in inferTopsChecked (Namespace "scheme") aotProf (sigTable ts) (structTable ts) ts
+  check "nested open rows are fresh at each call"
+    (null (inferenceErrors (checked "inner x = x.box.item. both = (inner {box = {item = True, tag = 1}}, inner {box = {item = 3}, other = True}).")))
+  check "rigid signature variables cannot specialize to Int"
+    (not (null (inferenceErrors (checked "lie : a -> a . lie x = x + 1."))))
   let tops = either (error.errorBundlePretty) id (parse program "evidence.fpr" source)
       sigs = sigTable tops; structs = structTable tops
       legacy = inferTopsInterfaces aotProf sigs structs tops

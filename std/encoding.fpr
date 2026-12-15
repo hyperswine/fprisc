@@ -7,11 +7,12 @@
 # stopped being what it claimed (a 0-based byte position, as every position is).
 # A String is bytes, so these work on any data.
 
+ListCore = use "listcore".
 S = use "string".
 Bytes = use "binary".
 
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 # ---- hexadecimal (lower-case) --------------------------------------------------------
 hexDigit : Int -> String .

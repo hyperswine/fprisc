@@ -162,25 +162,31 @@ instantiate sc = do
   Forall _ _ t <- freshenScheme sc
   pure t
 
+-- One simultaneous substitution. Free variables and replacement terms
+-- are left alone, even when the new IDs overlap the old namespace.
+substituteTypeVars :: IM.IntMap Type -> IM.IntMap Row -> Type -> Type
+substituteTypeVars tm rm = goT
+  where
+    goT = \case
+      TV v -> fromMaybe (TV v) (IM.lookup v tm)
+      TAp a b -> TAp (goT a) (goT b)
+      TFn a b -> TFn (goT a) (goT b)
+      TRec r -> TRec (goR r)
+      TTupT ts -> TTupT (map goT ts)
+      TLayout t -> TLayout (goT t)
+      o -> o
+    goR = \case
+      RV v -> fromMaybe (RV v) (IM.lookup v rm)
+      RExt lb ty r -> RExt lb (goT ty) (goR r)
+      RNil -> RNil
+
 -- Also used in an isolated state when snapshotting evidence: quantified
 -- variables must be renamed away from the solver's metavariable namespace.
 freshenScheme :: Scheme -> I Scheme
 freshenScheme (Forall tvs rvs t) = do
   tm <- IM.fromList <$> mapM (\v -> (,) v <$> freshT) tvs
   rm <- IM.fromList <$> mapM (\v -> (,) v <$> freshR) rvs
-  let goT = \case
-        TV v -> fromMaybe (TV v) (IM.lookup v tm)
-        TAp a b -> TAp (goT a) (goT b)
-        TFn a b -> TFn (goT a) (goT b)
-        TRec r -> TRec (goR r)
-        TTupT ts -> TTupT (map goT ts)
-        TLayout t -> TLayout (goT t)
-        o -> o
-      goR = \case
-        RV v -> fromMaybe (RV v) (IM.lookup v rm)
-        RExt lb ty r -> RExt lb (goT ty) (goR r)
-        RNil -> RNil
-  pure (Forall [v | TV v <- IM.elems tm] [v | RV v <- IM.elems rm] (goT t))
+  pure (Forall [v | TV v <- IM.elems tm] [v | RV v <- IM.elems rm] (substituteTypeVars tm rm t))
 
 -- Snapshot free metavariables with the final solution while preserving
 -- quantifiers. The temporary fresh supply cannot change the checking run's
@@ -215,19 +221,7 @@ skolemize :: Scheme -> I Type
 skolemize (Forall tvs rvs t) = do
   tm <- IM.fromList <$> mapM (\v -> (,) v <$> freshSk) tvs
   rm <- IM.fromList <$> mapM (\v -> (,) v <$> freshR) rvs
-  let goT = \case
-        TV v -> fromMaybe (TV v) (IM.lookup v tm)
-        TAp a b -> TAp (goT a) (goT b)
-        TFn a b -> TFn (goT a) (goT b)
-        TRec r -> TRec (goR r)
-        TTupT ts -> TTupT (map goT ts)
-        TLayout t -> TLayout (goT t)
-        o -> o
-      goR = \case
-        RV v -> fromMaybe (RV v) (IM.lookup v rm)
-        RExt lb ty r -> RExt lb (goT ty) (goR r)
-        RNil -> RNil
-  pure (goT t)
+  pure (substituteTypeVars tm rm t)
 
 -- Does the definition keep the signature's promise?  Run the match again
 -- against rigid constants and say so when it does not.  The probe is

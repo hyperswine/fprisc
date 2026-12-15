@@ -719,6 +719,12 @@ test-suite SolReplIncremental
   main-is:            SolReplIncremental.hs
   build-depends: sol-vm
 
+test-suite SolFrames
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            SolFrames.hs
+  build-depends:      sol-vm
+
 test-suite SolSerial
   import:             unit-test
   type:               exitcode-stdio-1.0

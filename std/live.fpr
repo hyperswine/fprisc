@@ -96,6 +96,7 @@
 # keep it alive, or ends it (None).  Objects and pages share one port and one
 # keep-alive connection.
 
+ListCore = use "listcore".
 TCP = use "tcp".
 ST = use "stream".
 H = use "http".
@@ -311,7 +312,7 @@ byKey db keyOf one ek os ns =
   L.each (fn o -> if M.member (keyOf o) new then Unit else KV.post (ek (keyOf o)) J.Null db) os.
 
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 # ---- messages between the actors --------------------------------------------------------
 # to the register; a request whose answer is waited for ends with its Reply
@@ -670,14 +671,14 @@ withLast arg w = case w of
 replay app path = case KV.history path "$event" of
     Err why -> Err why
   | Ok events ->
-      (_, res) = L.fold (fn acc e ->
+      (_, res) = L.foldWhile (fn acc e ->
           (index, sofar) = acc;
           (_, v) = e;
-          (index + 1, (case sofar of
-              Err why -> Err why
+          case sofar of
+              Err why -> L.Stop acc
             | Ok model -> (case evOf app.codec v of
-                Err why -> Err "event {index}: {why}"
-              | Ok ev -> (case app.update ev model of (m2, _) -> Ok m2)))))
+                Err why -> L.Stop (index, Err "event {index}: {why}")
+              | Ok ev -> (case app.update ev model of (m2, _) -> L.Continue (index + 1, Ok m2))))
         (1, Ok app.init) events;
       res.
 
@@ -902,13 +903,16 @@ bootstrap statics dynamics = JS.program [JS.Assign (JS.Field (JS.Name "window") 
 # node already in place and changes nothing.
 firstPaint : List String -> List String -> String .
 firstPaint s d = strJoin "" (paintGo s d 0 Nil).
-paintGo : (s : List String | measure s) -> List String -> Int -> List String -> List String .
-paintGo s d i acc = case s of
-    Nil -> L.reverse acc
-  | x :: rest -> (case d of
-        Nil -> paintGo rest Nil (i + 1) (x :: acc)
-      | y :: more -> paintGo rest more (i + 1)
-          (if y == G.cutMark then x :: acc else "</span>" :: G.esc y :: "\">" :: str i :: "<span data-slot=\"" :: x :: acc)).
+paintGo : List String -> List String -> Int -> List String -> List String .
+paintGo s d i acc =
+  (_, pieces) = L.mapAccum paintSlot (d, i) s;
+  L.revOnto acc (L.concat pieces).
+
+# Each static fragment consumes at most one dynamic slot, including cuts.
+paintSlot (d, i) x = case d of
+    Nil -> ((Nil, i + 1), [x])
+  | y :: more -> ((more, i + 1),
+      if y == G.cutMark then [x] else [x, "<span data-slot=\"", str i, "\">", G.esc y, "</span>"]).
 
 # the upgrade, then THIS actor is the session's reader and a new one its writer.
 # The page says which protocol it speaks (lv=3) and, for routes, the address

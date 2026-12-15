@@ -14,6 +14,7 @@
 # k = SHA-512(R || A || message) mod L, after refusing an S of L or more, a
 # key or R that does not decode, and the wrong lengths. It is not constant
 # time: everything it handles is public.
+ListCore = use "listcore".
 Sha = use "sha".
 
 p = BITSHIFTL 1 255 - 19.
@@ -111,7 +112,7 @@ encodeY y = strJoin "" (eyGo y 32 Nil).
 eyGo : Int -> (n : Int | measure n) -> List String -> List String .
 eyGo y n acc = if n <= 0 then rev acc Nil else eyGo (BITSHIFTR y 8) (n - 1) (chr (band y 255) :: acc).
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 validKey : String -> Bool .
 validKey key = case decode key of Ok _ -> True | Err _ -> False.

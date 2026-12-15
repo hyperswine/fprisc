@@ -5,6 +5,7 @@ profile extbase.
 # write withholding the broadcast.  Driven through `Live.turn`, no server.
 #   ./fpr run tests/std/liveturn.fpr /tmp/turn.log
 Live = use "std/live".
+View = use "std/view".
 Journal = use "std/journal".
 File = use "std/file".
 Program = use "std/program".
@@ -45,7 +46,10 @@ show label r = case r of (m, cmds, held) ->
   _ = List.map (fn l -> print "  {l}") m.log;
   print "  left for the driver: [{strJoin ", " (List.map cmdName cmds)}]  held: {held}".
 
-main = case Program.args Unit of
+main =
+  markup = Live.firstPaint ["a","b","c"] [View.cutMark,"<"];
+  _ = if markup == "ab<span data-slot=\"1\">&lt;</span>c" then Unit else error markup;
+  case Program.args Unit of
     [path] -> run path
   | _ -> Program.fail 2 "usage: liveturn LOG".
 

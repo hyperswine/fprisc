@@ -1,0 +1,7 @@
+# Stopping early does not guarantee a single invocation of a callback.
+L = use "std/list".
+Token 1 = Type (Token Int).
+consume (Token n) = n.
+main =
+  t = Token 4;
+  print (L.foldWhile (fn s x -> L.Continue (s + x + consume t)) 0 [1,2]).

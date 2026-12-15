@@ -20,6 +20,7 @@
 # is std/termapp (ExtBase): a framework, like std/live. It lived here until
 # 9 Dec 2026.
 
+ListCore = use "listcore".
 OS = use "os".
 S = use "string".
 O = use "option".
@@ -28,7 +29,7 @@ Key = Type (Char String | Enter | Escape | Backspace | Tab | BackTab | Up | Down
           | Home | End | PageUp | PageDown | Insert | Delete | F Int | Ctrl String | Alt String).
 
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 # ---- the screen ------------------------------------------------------------------------
 esc = chr 27.

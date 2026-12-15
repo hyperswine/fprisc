@@ -11,6 +11,7 @@
 # so the compiler proves it terminates and `fpr build --cost` closes a
 # caller's equation to len xs x work f (docs/2026-10-02-RESOURCE-BOUNDS.md).
 
+ListCore = use "listcore".
 O = use "option".
 Ord = use "order".
 
@@ -86,13 +87,13 @@ isEmpty : List a -> Bool .
 isEmpty xs = case xs of Nil -> True | _ -> False.
 
 reverse : (xs : List a) -> List a | size reverse <= len xs .
-reverse xs = revOnto xs Nil.
+reverse xs = ListCore.revOnto xs Nil.
 # `xs` reversed, in front of `acc`
 revOnto : (xs : List a | measure xs) -> List a -> List a .
-revOnto xs acc = case xs of Nil -> acc | x :: r -> revOnto r (x :: acc).
+revOnto xs acc = ListCore.revOnto xs acc.
 
 append : (xs : List a) -> (ys : List a) -> List a | size append <= len xs + len ys .
-append xs ys = revOnto (reverse xs) ys.
+append xs ys = ListCore.revOnto (reverse xs) ys.
 
 concat : List (List a) -> List a .
 concat xss = concatGo (reverse xss) Nil.
@@ -121,10 +122,20 @@ lastWhere p xs i last = case xs of
   | x :: r -> lastWhere p r (i + 1) (if p x then i else last).
 mapWhereGo : (a -> Bool) -> (a -> a) -> (xs : List a | measure xs) -> Int -> List a -> List a .
 mapWhereGo p f xs n acc = case xs of
-    Nil -> revOnto acc Nil
+    Nil -> ListCore.revOnto acc Nil
   | x :: r ->
-      if n < 0 then revOnto acc xs
+      if n < 0 then ListCore.revOnto acc xs
       else mapWhereGo p f r (n - 1) ((if p x then f x else x) :: acc).
+
+# One output per input in order. The final state is returned first.
+mapAccum : (s -> a -> (s, b)) -> s -> List a -> (s, List b) .
+mapAccum f state xs = mapAccumGo f state xs Nil.
+mapAccumGo : (s -> a -> (s, b)) -> s -> (xs : List a | measure xs) -> List b -> (s, List b) .
+mapAccumGo f state xs acc = case xs of
+    Nil -> (state, reverse acc)
+  | x :: rest ->
+      (next, y) = f state x;
+      mapAccumGo f next rest (y :: acc).
 
 # each element with its position, from 0
 indexedMap : (Int -> a -> b) -> (xs : List a) -> List b | size indexedMap <= len xs .
@@ -203,6 +214,15 @@ minimum cmp xs = case xs of Nil -> O.None | x :: r -> O.Some (fold (fn m y -> Or
 maximum : (a -> a -> Ord.Ordering) -> List a -> O.Option a .
 maximum cmp xs = case xs of Nil -> O.None | x :: r -> O.Some (fold (fn m y -> Ord.max cmp m y) x r).
 
+# Stop returns its payload immediately, including on the first element.
+FoldStep s = Type (Continue s | Stop s).
+foldWhile : (s -> a -> FoldStep s) -> s -> (xs : List a | measure xs) -> s .
+foldWhile step state xs = case xs of
+    Nil -> state
+  | x :: rest -> (case step state x of
+        Stop result -> result
+      | Continue next -> foldWhile step next rest).
+
 # ---- searching ---------------------------------------------------------------------
 find : (a -> Bool) -> List a -> O.Option a .
 find p xs = findGo p xs.
@@ -255,7 +275,7 @@ setAt i v xs = if i < 0 then xs else setAtGo i v xs Nil.
 setAtGo : Int -> a -> (xs : List a | measure xs) -> List a -> List a .
 setAtGo i v xs acc = case xs of
     Nil -> reverse acc
-  | x :: r -> if i == 0 then revOnto acc (v :: r) else setAtGo (i - 1) v r (x :: acc).
+  | x :: r -> if i == 0 then ListCore.revOnto acc (v :: r) else setAtGo (i - 1) v r (x :: acc).
 
 # Drop the element at index `i` (from 0).  A negative index or one past the
 # end is a no-op: the list is answered unchanged, never a trap.  Matches
@@ -265,7 +285,7 @@ removeAt i xs = if i < 0 then xs else removeAtGo i xs Nil.
 removeAtGo : Int -> (xs : List a | measure xs) -> List a -> List a .
 removeAtGo i xs acc = case xs of
     Nil -> reverse acc
-  | x :: r -> if i == 0 then revOnto acc r else removeAtGo (i - 1) r (x :: acc).
+  | x :: r -> if i == 0 then ListCore.revOnto acc r else removeAtGo (i - 1) r (x :: acc).
 
 # `(prefix, suffix)` after `n` elements.  `n <= 0` answers `(Nil, xs)`;
 # `n` past the end answers `(xs, Nil)`.  Neither case traps.  terra-ii's

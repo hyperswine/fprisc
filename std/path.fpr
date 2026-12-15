@@ -6,11 +6,12 @@
 # Pure string work: nothing here touches the file system, so it behaves the
 # same everywhere.  "/" separates; a Path is just a String.
 
+ListCore = use "listcore".
 S = use "string".
 O = use "option".
 
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 isAbsolute : String -> Bool .
 isAbsolute p = S.startsWith "/" p.

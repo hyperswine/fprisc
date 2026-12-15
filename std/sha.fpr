@@ -16,8 +16,9 @@
 # password hash -- those are different jobs and would be different functions.
 # Written in FP-RISC, 32-bit words in exact Ints.
 
+ListCore = use "listcore".
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 m32 : Int -> Int .
 m32 x = band x 4294967295.

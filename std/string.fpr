@@ -14,6 +14,7 @@
 #     here panics, and out-of-range slices clamp.
 # The subject string comes LAST, so calls chain with `|>`.
 
+ListCore = use "listcore".
 O = use "option".
 Ord = use "order".
 
@@ -26,7 +27,7 @@ isEmpty : String -> Bool
 isEmpty s = strlen s == 0.
 
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 # ---- joining and splitting -------------------------------------------------------
 # one allocation, however many pieces (the strJoin primitive)
@@ -71,14 +72,11 @@ splitGo fuel sep s from acc =
 # on "\n"; a trailing newline does not make an empty last line, and "\r\n" ends a line too
 lines : String -> List String .
 lines s = linesGo (strlen s + 1) s 0 Nil.
-# one pass: each line is cut once, its "\r" left out; gathered like split
+# Keep the reverse at the scanner exits so native specialization can build
+# directly in order. Streaming callers use the identity finalizer.
 linesGo : (fuel : Int | measure fuel) -> String -> Int -> List String -> List String .
-linesGo fuel s from acc | fuel <= 0 = rev acc Nil.
-linesGo fuel s from acc | from >= strlen s = rev acc Nil.
 linesGo fuel s from acc =
-  at = charFrom s 10 from (strlen s);
-  if at < 0 then rev (lineAt s from (strlen s) :: acc) Nil
-  else linesGo (fuel - 1) s (at + 1) (lineAt s from at :: acc).
+  scanLines (fn xs -> rev xs Nil) fuel (fn xs x -> x :: xs) s from acc.
 lineAt : String -> Int -> Int -> String .
 lineAt s from end | end > from and charAt s (end - 1) == 13 = substr s from (end - 1 - from).
 lineAt s from end = substr s from (end - from).
@@ -91,12 +89,8 @@ words : String -> List String .
 words s = wordsGo (strlen s + 1) s 0 (strlen s) Nil.
 # gathered like split; fuel bounds the steps (each one moves pos on)
 wordsGo : (fuel : Int | measure fuel) -> String -> Int -> Int -> List String -> List String .
-wordsGo fuel s pos n acc | fuel <= 0 = rev acc Nil.
-wordsGo fuel s pos n acc | pos >= n = rev acc Nil.
-wordsGo fuel s pos n acc | isSpace (charAt s pos) = wordsGo (fuel - 1) s (pos + 1) n acc.
 wordsGo fuel s pos n acc =
-  stop = wordEnd s (pos + 1) n;
-  wordsGo (fuel - 1) s stop n (substr s pos (stop - pos) :: acc).
+  scanWords (fn xs -> rev xs Nil) fuel (fn xs x -> x :: xs) s pos n acc.
 # the first space at or after pos, or n
 # (the runtime's strFindSpace: isSpace (charAt s pos) from pos to n - 1)
 wordEnd : String -> Int -> Int -> Int .
@@ -111,22 +105,26 @@ wordEnd s pos n = strFindSpace s pos n.
 foldWords : (b -> String -> b) -> b -> String -> b .
 foldWords step z s = foldWordsGo (strlen s + 1) step s 0 (strlen s) z.
 foldWordsGo : (fuel : Int | measure fuel) -> (b -> String -> b) -> String -> Int -> Int -> b -> b .
-foldWordsGo fuel step s pos n acc | fuel <= 0 = acc.
-foldWordsGo fuel step s pos n acc | pos >= n = acc.
-foldWordsGo fuel step s pos n acc | isSpace (charAt s pos) = foldWordsGo (fuel - 1) step s (pos + 1) n acc.
-foldWordsGo fuel step s pos n acc =
+foldWordsGo fuel step s pos n acc = scanWords (fn x -> x) fuel step s pos n acc.
+scanWords : (b -> c) -> (fuel : Int | measure fuel) -> (b -> String -> b) -> String -> Int -> Int -> b -> c .
+scanWords finish fuel step s pos n acc | fuel <= 0 = finish acc.
+scanWords finish fuel step s pos n acc | pos >= n = finish acc.
+scanWords finish fuel step s pos n acc | isSpace (charAt s pos) = scanWords finish (fuel - 1) step s (pos + 1) n acc.
+scanWords finish fuel step s pos n acc =
   stop = wordEnd s (pos + 1) n;
-  foldWordsGo (fuel - 1) step s stop n (step acc (substr s pos (stop - pos))).
+  scanWords finish (fuel - 1) step s stop n (step acc (substr s pos (stop - pos))).
 
 foldLines : (b -> String -> b) -> b -> String -> b .
 foldLines step z s = foldLinesGo (strlen s + 1) step s 0 z.
 foldLinesGo : (fuel : Int | measure fuel) -> (b -> String -> b) -> String -> Int -> b -> b .
-foldLinesGo fuel step s from acc | fuel <= 0 = acc.
-foldLinesGo fuel step s from acc | from >= strlen s = acc.
-foldLinesGo fuel step s from acc =
+foldLinesGo fuel step s from acc = scanLines (fn x -> x) fuel step s from acc.
+scanLines : (b -> c) -> (fuel : Int | measure fuel) -> (b -> String -> b) -> String -> Int -> b -> c .
+scanLines finish fuel step s from acc | fuel <= 0 = finish acc.
+scanLines finish fuel step s from acc | from >= strlen s = finish acc.
+scanLines finish fuel step s from acc =
   at = charFrom s 10 from (strlen s);
-  if at < 0 then step acc (lineAt s from (strlen s))
-  else foldLinesGo (fuel - 1) step s (at + 1) (step acc (lineAt s from at)).
+  end = if at < 0 then strlen s else at;
+  scanLines finish (fuel - 1) step s (end + 1) (step acc (lineAt s from end)).
 
 # ---- searching ---------------------------------------------------------------------
 # where `p` first occurs, from 0; `indexFrom i` looks at or after position i

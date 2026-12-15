@@ -1,0 +1,17 @@
+# Compare the same workload against two std trees. Include captured callbacks,
+# empty lists, late and early failures and a large complete traversal.
+L = use "std/list".
+R = use "std/result".
+S = use "std/string".
+O = use "std/option".
+
+trial n =
+  xs = L.range 1 n;
+  ys = L.indexedMap (fn i x -> n + i + x) xs;
+  last = O.withDefault 0 (L.find (fn x -> x >= n) xs);
+  rs = L.map (fn x -> if x == n then Err x else Ok x) xs;
+  late = R.withDefault [] (R.collect rs);
+  early = R.withDefault [] (R.collect (Err 1 :: rs));
+  text = strJoin "" (L.repeat n "α beta\r\n");
+  L.sum ys + last + L.length late + L.length early + L.length (S.lines text) + L.length (S.words text).
+main = print (trial 0, trial 8, trial 100000).
