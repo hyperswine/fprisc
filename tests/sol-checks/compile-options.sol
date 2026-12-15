@@ -1,0 +1,23 @@
+# `fpr compile` names a flag it does not know (pre-1.0 API audit, 15 Dec 2026).
+# An unknown flag used to become an input file: in front of the two files it
+# failed with "withBinaryFile: does not exist", after them with the bare usage
+# line, and neither said which flag was wrong. Usage goes to standard error.
+H = use "helpers".
+env root work = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")].
+fprCall root env args = ProcessResult code out err = H.call (["{root}/fpr"] + args) env 180000; (code, out, err).
+refused root work env name args needle =
+  (code, out, err) = fprCall root env args;
+  if code == 0 then _ = print "FAIL {name}: exit 0; the flag must be refused\n{out}{err}"; [name]
+  else if not (Str.contains needle err) then _ = print "FAIL {name}: stderr lacks {needle}\n{out}{err}"; [name]
+  else _ = print "PASS {name}"; [].
+>! root = H.root Unit; work = tempDir "fpr-compile-options"; e = env root work;
+  src = "{work}/hi.fpr"; out = "{work}/hi.s";
+  _ = H.writeFile src (unwrap (Utf8.encode "main = print \"hi\".\n"));
+  (okCode, okOut, okErr) = fprCall root e ["compile","--system=posix",src,out];
+  failed = if okCode == 0 then _ = print "PASS known-flags"; [] else _ = print "FAIL known-flags: exit {okCode}\n{okOut}{okErr}"; ["known-flags"];
+  failed = List.append failed (refused root work e "leading" ["compile","--no-safty",src,out] "fpr compile: unknown option --no-safty");
+  failed = List.append failed (refused root work e "trailing" ["compile",src,out,"--targt=x64"] "fpr compile: unknown option --targt=x64");
+  failed = List.append failed (refused root work e "bare" ["--profle=base",src,out] "fpr compile: unknown option --profle=base");
+  failed = List.append failed (refused root work e "stdcheck-usage" ["stdcheck"] "usage: fpr stdcheck");
+  _ = print "compile-options: {List.len failed} failures";
+  H.settle "compile-options" root failed.

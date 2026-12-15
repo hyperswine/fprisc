@@ -71,7 +71,21 @@ import Compiler.Compile.Emit (EmitInputs (..), emitNative)
 compileMain :: IO ()
 compileMain = do
   args <- getArgs
-  compileWithArguments (parseCompileArguments args) (const (pure ()))
+  let parsed = parseCompileArguments args
+  -- A flag the parser does not know used to become an input file, so a typo
+  -- such as --no-safty failed with "withBinaryFile: does not exist" (or the
+  -- bare usage line), never naming the flag. The check sits here, on the
+  -- command line, rather than in parseCompileArguments, whose other callers
+  -- build their argument lists themselves.
+  case [a | a@('-' : _ : _) <- oFiles parsed] of
+    bad : _ -> do
+      hPutStrLn stderr ("fpr compile: unknown option " ++ bad)
+      hPutStrLn stderr compileUsage
+      exitFailure
+    [] -> compileWithArguments parsed (const (pure ()))
+
+compileUsage :: String
+compileUsage = "usage: fpr compile [--system=posix|bare-metal|qos-native|qos-portable] [--host=unix|esp-idf] [--profile=builtin|base|extbase|sol[,effects]] [--raw] [--lib] [--target=rv32|riscv32imc|rv64|a64|a64mac|x64|x64mac|qx64|qrv64|qa64|qa64single|qa64mac] [--plugin] [--rvv] [--stdcheck] [--prelude=FILE] <in.fpr> <out.s>"
 
 -- Return interfaces only after the SAME normal checker has accepted the unit.
 -- No diagnostic parsing, alternate inference path, argv mutation, or code
@@ -389,7 +403,7 @@ runStdCheckMode :: CompileArguments -> IO ()
 runStdCheckMode opts0 = do
   inp <- case oFiles opts0 of
     [i] -> pure i
-    _ -> putStrLn "usage: fprc --stdcheck <in.fpr>" >> exitFailure >> pure ""
+    _ -> hPutStrLn stderr "usage: fpr stdcheck <in.fpr>" >> exitFailure >> pure ""
   tops <- parseFile inp
   ok <- runStdCheck tops
   if ok then exitSuccess else exitFailure
@@ -398,7 +412,7 @@ parseCliTargets :: CompileArguments -> IO (FilePath, FilePath, Remark.Mode)
 parseCliTargets opts0 = do
   (inp, out) <- case oFiles opts0 of
     [i, o] -> pure (i, o)
-    _ -> putStrLn "usage: fprc [--system=posix|bare-metal|qos-native|qos-portable] [--host=unix|esp-idf] [--profile=builtin|base|extbase|sol[,effects]] [--raw] [--lib] [--target=rv32|riscv32imc|rv64|a64|a64mac|x64|x64mac|qx64|qrv64|qa64|qa64single|qa64mac] [--plugin] [--rvv] [--stdcheck] [--prelude=FILE] <in.fpr> <out.s>" >> exitFailure >> pure ("", "")
+    _ -> hPutStrLn stderr compileUsage >> exitFailure >> pure ("", "")
   ordinary <- either (\why -> hPutStrLn stderr ("error: " ++ why) >> exitFailure) pure (Remark.parseMode (oRemarks opts0))
   remarkMode <- case oTraceFn opts0 of
     Nothing -> pure ordinary
