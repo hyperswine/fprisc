@@ -871,9 +871,8 @@ mkHal cons scriptArgs tx preempts rt =
     toD (VNum d) = d
     toD v = unsafePerformIO (vmPanic ("Numeric op: not a number: " ++ render v))
 
-    numDivH a b =
-      let (x, y) = (toD a, toD b)
-       in if y == 0 then vmPanic "Num.div: division by zero" else pure (VNum (x / y))
+    -- Num.div is the same floating divide as SSA FDiv, even at zero.
+    numDivH a b = pure (VNum (toD a / toD b))
     f32 :: Double -> Double
     f32 d = realToFrac (realToFrac d :: Float)
     -- runtime float_toInt: truncation, exact for every finite value; NaN

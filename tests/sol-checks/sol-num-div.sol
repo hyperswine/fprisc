@@ -11,6 +11,7 @@ refused ctx text = ProcessResult c o e = script ctx "0" text;
   must "not refused: {text}" (c != 0 and o == "" and Str.contains "cannot unify" e) "exit {c}\n{o}{e}".
 >! root = H.root Unit; work = tempDir "fpr-sol-num-div"; ctx = (root, work);
   _ = runs ctx "> print (F64.str (Num.div 7 2 + 1.0)).\n" "4.5";
+  _ = runs ctx "> print (F64.str (Num.div 1 0)).\n> print (F64.str (Numeric.div 0 0)).\n" "Inf\nNaN";
   _ = runs ctx "> print (F64.str (Numeric.div 1 4)).\n" "0.25";
   _ = runs ctx "> print (F64.str (Numeric.inexact 3 / 2.0)).\n" "1.5";
   _ = runs ctx "> v = Vector.Lin.map (fn x -> Num.div x 4) (Vector.Lin.fromList (List.range 1 400));\n  (s, w) = Vector.Lin.fold (fn a x -> a + x) 0.0 v;\n  _ = Vector.Lin.free w;\n  print (F64.str s).\n" "20050";

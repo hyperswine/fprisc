@@ -261,7 +261,7 @@ actorCallWith _ actors "send" [VInt to, m] = do
     then do
       actorEnqueue actors (fromIntegral to) from m
       pure (VData 3 0 [vUnit]) -- Ok Unit: an unbounded queue never refuses
-    else deadActor actors to
+    else pure (VData 3 1 [VStr "dead actor"]) -- send reports delivery, only watchers see the reason
 -- sendLinear: MOVE semantics.  In this profile values are immutable
 -- Haskell terms, so the move IS a send -- the verb exists for grammar
 -- parity with the AOT tiers, where it transfers the message slab

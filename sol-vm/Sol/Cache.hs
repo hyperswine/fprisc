@@ -47,7 +47,7 @@ import System.Posix.Files (deviceID, fileID, fileSize, getFileStatus, modificati
 import Sol.JitCore (BinderSigs)
 import Sol.Bytecode (BProg)
 import Sol.Diagnostic (diagnostic)
-import Sol.Lang (Name, Prog, STop)
+import Sol.Lang (ConstructorDisplay, Name, Prog, STop)
 
 data Prepared = Prepared
   { preparedCons :: M.Map Name (Int, Int, Int),
@@ -56,7 +56,8 @@ data Prepared = Prepared
     preparedCode :: BProg,
     preparedRuns :: [Name],
     preparedSigs :: BinderSigs,
-    preparedNotes :: [String]
+    preparedNotes :: [String],
+    preparedDisplay :: ConstructorDisplay
   } deriving (Generic, NFData, Binary)
 
 -- (qualified alias prefix, resolved module path, AST+content stamp, trusted)
@@ -65,7 +66,7 @@ type ImportStamp = (String, FilePath, BS.ByteString, Bool)
 -- Changing the artifact format/meaning requires a new schema, even though a
 -- rebuilt executable normally also invalidates all entries through its identity.
 schema :: Int
-schema = 12 -- Prepared includes checked scalar binder evidence
+schema = 13 -- Prepared retains declared constructor float widths
 
 fingerprint :: BS.ByteString -> Word64
 fingerprint = BS.foldl' (\h b -> (h `xor` fromIntegral b) * 0x100000001b3) 0xcbf29ce484222325

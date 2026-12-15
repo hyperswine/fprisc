@@ -10,7 +10,6 @@ conformance:sol:precond-fixed-width	Unsupported on Sol: I32 requires a native Ba
 conformance:sol:prelude-name-clash	Sol does not refuse redefinition of prelude function names in all shapes.
 conformance:sol:prelude-struct-ctor-clash	Sol does not refuse redefinition of prelude struct/constructor names.
 conformance:sol:print-bytes	Sol Val.render formats Bytes as `<bytes N>` instead of native `BytesOf ...`.
-conformance:sol:print-float-fields	Sol Val.render omits parentheses around negative float fields and prints full Double precision for F32 fields.
 conformance:sol:print-opaque	Sol Val.render prints `<fn name/arity>` and raw actor/handle formatting instead of native `<fn>`.
 conformance:sol:print-records	Sol Val.render prints records with per-run type IDs (`<tid.arity ...>`) instead of field names.
 conformance:sol:print-scalars	Unsupported on Sol: fixed-width `I64.truncN` primitive is native-only.

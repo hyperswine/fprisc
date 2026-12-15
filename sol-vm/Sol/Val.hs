@@ -28,6 +28,8 @@ module Sol.Val where
 
 import qualified Data.Array as A
 import Data.Unique (Unique)
+import qualified Sol.FMath as FMath
+import Sol.Lang (ConstructorDisplay)
 import Sol.Effects (DeferredRef)
 import qualified Sol.Cap as Cap
 import qualified Sol.Digest as Digest
@@ -161,8 +163,16 @@ veq _ _ = False
 -- `render` is pure everywhere it is used, so the table is read through
 -- unsafePerformIO rather than threaded through every caller.
 {-# NOINLINE conNames #-}
-conNames :: IORef [((Int, Int, Int), String)]
+conNames :: IORef ConstructorDisplay
 conNames = unsafePerformIO (newIORef [])
+
+renderField :: Int -> Value -> String
+renderField digits (VNum d) | digits > 0 =
+  let s = FMath.dtoa d digits
+   in case s of
+        '-' : _ -> "(" ++ s ++ ")"
+        _ -> s
+renderField _ x = renderArgument x
 
 renderArgument :: Value -> String
 -- an argument that is itself an application (or a negative number) is parenthesized
@@ -200,8 +210,8 @@ render (VData 5 0 [a, b, c]) = "(" ++ render a ++ ", " ++ render b ++ ", " ++ re
 -- wide tuples: tids 10..14 = Tup4..Tup8 (FPRISC builtinCons / fpr.h)
 render (VData t 0 fs) | t >= 10 && t <= 14 && length fs == t - 6 = "(" ++ intercalate ", " (map render fs) ++ ")"
 render (VData t v fs)
-  | Just n <- lookup (t, v, length fs) (unsafePerformIO (readIORef conNames)) =
-      unwords (n : map renderArgument fs)
+  | Just (n, digits) <- lookup (t, v, length fs) (unsafePerformIO (readIORef conNames)) =
+      unwords (n : zipWith renderField digits fs)
 render (VData t v fs) = "<" ++ show t ++ "." ++ show v ++ (if null fs then "" else " " ++ unwords (map render fs)) ++ ">"
 render (VPap g _ n) = "<fn " ++ g ++ "/" ++ show n ++ ">"
 render (VDeferred _ _) = "<deferred>"

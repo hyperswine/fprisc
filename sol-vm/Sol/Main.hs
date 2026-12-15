@@ -228,12 +228,10 @@ runFileWith report editor as0 = do
   when checkOnly $ do
     putStrLn ("sol --check: " ++ path ++ " OK")
     exitSuccess
-  let Prepared cons shapes prog bprog runList sigs _ = prepared
+  let Prepared cons shapes prog bprog runList sigs _ display = prepared
   -- user constructors only (the builtins have their own spellings in render),
   -- by their BASE name: `L.O.Some` prints as `Some`
-  writeIORef VM.conNames
-    [ ((t, v, ar), reverse (takeWhile (/= '.') (reverse c)))
-    | (c, (t, v, ar)) <- M.toList cons, M.notMember c builtinCons ]
+  writeIORef VM.conNames display
   when dumpAsm $ do
     forM_ (M.toList bprog) $ \(n, fn) -> putStrLn (disasm n fn)
 
@@ -1008,7 +1006,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   -- dominant warm-start cost (docs/2026-10-29-SOL-STARTUP-ANALYSIS.md).
   let live = reachableFns bprog runList
       shake m = M.restrictKeys m live
-  let prepared = Prepared cons shapes (shake specialized) (shake bprog) runList (projectBinderSigs (shake checked)) (reverse notes)
+  let prepared = Prepared cons shapes (shake specialized) (shake bprog) runList (projectBinderSigs (shake checked)) (reverse notes) (constructorDisplay tops cons)
   -- Lowering/bytecode can fail lazily. Publish a checked interface only after
   -- every compiler phase succeeds; execution and transactions are never cached.
   case session of
@@ -1103,10 +1101,8 @@ runEval expr scriptArgs = do
   trusted <- readIORef trustRef
   ptops <- preludeTops
   prepared <- compilePrepared "<eval>" src ptops utops expanded trusted
-  let Prepared cons shapes prog bprog runList sigs _ = prepared
-  writeIORef VM.conNames
-    [ ((t, v, ar), reverse (takeWhile (/= '.') (reverse c)))
-    | (c, (t, v, ar)) <- M.toList cons, M.notMember c builtinCons ]
+  let Prepared cons shapes prog bprog runList sigs _ display = prepared
+  writeIORef VM.conNames display
   jitFlag <- lookupEnv "SOL_JIT"
   initialJit <- case jitFlag of
     Just "0" -> pure Nothing

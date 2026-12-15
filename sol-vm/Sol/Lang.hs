@@ -80,6 +80,20 @@ collectCons tops = withAliases (M.union builtinCons (M.fromList user))
     withAliases m = foldl' (\acc (t, tgt) -> maybe acc (\e -> M.insert t e acc) (M.lookup tgt m)) m
                             [(t, tgt) | TAlias t tgt <- tops]
 
+-- The VM stores both float widths as Double. Preserve the declared field
+-- widths alongside the display names for scripts, cached runs and the REPL.
+type ConstructorDisplay = [((Int, Int, Int), (Name, [Int]))]
+
+constructorDisplay :: [STop] -> M.Map Name (Int, Int, Int) -> ConstructorDisplay
+constructorDisplay tops cons =
+  [ (tag, (reverse (takeWhile (/= '.') (reverse c)), map digits fields))
+  | TType _ _ _ ctors <- tops, (c, fields) <- ctors, M.notMember c builtinCons
+  , Just tag <- [M.lookup c cons] ]
+  where
+    digits (TCon "F32" []) = 7
+    digits (TCon "F64" []) = 15
+    digits _ = 0
+
 collectShapes :: [STop] -> M.Map [Name] Int
 collectShapes tops = M.fromList (zip allShapes [100 ..])
   where
