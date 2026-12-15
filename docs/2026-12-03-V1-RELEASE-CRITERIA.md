@@ -61,10 +61,10 @@ the language; ExtBase and application modules are not (Q7).
 
 | Item | Decided by | Status (8 Dec, `bb980031`) |
 |---|---|---|
-| `Vec.*` becomes `Vector.*` | Q18 | not started |
-| HAMT is `Map`, the tree is `SortedMap`; `MutMap`/`HashMap` names go | Q8, Q17 | not started |
-| Shift names, and fixed-width shift counts as a precondition instead of masking | Q15 | `Int` shifts done (2 Dec); fixed-width masking and the `shr`/`sar` names not done |
-| Named truncations are `truncN` | Q16 | `trunc` exists under the old names |
+| `Vec.*` becomes `Vector.*` | Q18 | **done** (checked 15 Dec, [pre-1.0 audit](2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md)): `builtinEnv` has only `Vector.*`/`Vector.Lin.*`; `Vec.len` is an unbound name |
+| HAMT is `Map`, the tree is `SortedMap`; `MutMap`/`HashMap` names go | Q8, Q17 | **done** (checked 15 Dec): `std/map` is the HAMT with `Map 1` and `Map.Lin.*`, `std/sortedmap` is `SortedMap`; no `MutMap`/`HashMap` name is exported |
+| Shift names, and fixed-width shift counts as a precondition instead of masking | Q15 | **done** (checked 15 Dec): `shr` is arithmetic and `shrU` logical on `I32`/`I64`; the count is a compile-time builtin precondition `0 <= k < n` (`Precond.builtinPres`), refused when unproved or false |
+| Named truncations are `truncN` | Q16 | **done** (checked 15 Dec): `I32.truncN`, `I64.truncN`, and `I32.truncNI64` in place of `I32.ofI64`; `I32.trunc` and `I32.ofI64` are unbound |
 | Typed `Actor msg`; `spawn` and `send` stop taking `Int` | Q4 | design page: [typed actors proposal](2026-12-02-TYPED-ACTORS-PROPOSAL.md) (2 Dec). [T0](2026-12-13-TYPED-ACTORS-T0.md), typed names beside the `Int` ones, and [T1](2026-12-13-TYPED-ACTORS-T1.md), one request shape, landed 13 Dec, and so did [T2](2026-12-13-TYPED-ACTORS-T2.md), the typed builtins behind a flag, and [T3](2026-12-13-TYPED-ACTORS-T3.md), which makes them the default, and [T4](2026-12-13-TYPED-ACTORS-T4.md), which removes the `Int` ones: **done in this repository**; QOS and the app repositories are to be moved; changes the types of every actor program. Confirmed for 1.0 on 9 Dec, reversing the 8 Dec move to §4 |
 | `sendArc` becomes `sendFrozen`; `Rc.*`, `--arc`, `FPR_BUILTIN_ARC` go | ARC amendment A1–A5 | `sendFrozen`, `Rc.*` removal and `Debug.arcLive` landed; option C removed `--arc`, `ARC=1` images and `FPR_BUILTIN_ARC`, retaining the ownership pass internally for `--heap-budget` units. The `sendArc` alias is removed (12 Dec): it is an unbound-name error that names `sendFrozen` |
 | Native `Bytes` for arbitrary octets, one meaning on native and Sol | D10, amended 8 Dec | native `Bytes` and `Utf8` landed with Sol's operations ([native Bytes](2026-12-09-NATIVE-BYTES.md)); std binary surfaces still use byte strings. The UTF-8-valid `String` guarantee moves to 2.0; 1.0 `String` is bytes |
