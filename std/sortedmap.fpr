@@ -18,6 +18,7 @@
 #     `!=`.  Ask what you mean: `SortedMap.equal a b` (same keys, `==` values) or
 #     `SortedMap.equalBy valuesEqual a b`.
 
+ListCore = use "listcore".
 O = use "option".
 Ord = use "order".
 
@@ -245,7 +246,7 @@ foldGo f z t = case t of
   | Node _ l k v r -> foldGo f (f (foldGo f z l) k v) r.
 
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 entries : SortedMap k v -> List (k, v) .
 entries m = rev (fold (fn acc k v -> (k, v) :: acc) Nil m) Nil.

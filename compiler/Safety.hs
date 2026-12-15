@@ -527,7 +527,7 @@ measureCheckCG cg tops = (M.fromList [(mFn m, m) | m <- concat oks], concat errs
       where
         missing = [g | g <- grp, not (M.member g measureOf)]
         gtab = M.fromList [(g, (measureOf M.! g, pnamesOf g, arityOf g)) | g <- grp]
-        results = [(n, measureErrs gtab n (sigFacts n) (cgClauses cg n)) | n <- grp]
+        results = [(n, measureErrs cg gtab n (sigFacts n) (cgClauses cg n)) | n <- grp]
         es = concat [e | (_, (e, _)) <- results]
         steps = concat [[1 | Structural <- ds] ++ [negate d | Lin d _ <- ds] | (_, (_, ds)) <- results]
         step = if null steps then 1 else minimum steps
@@ -547,10 +547,32 @@ pnameOf (PVar v) = Just v
 pnameOf (PSig v _) = Just v
 pnameOf _ = Nothing
 
+-- Certify a traversal from its clauses, never its spelling. The wrapper
+-- passes the original callback to a worker which only applies it to the
+-- current head, carries it unchanged over the tail and never lets it escape.
+-- The terminal expression must not see the callback (including shadowing).
+mapsHeads :: CallGraph -> Name -> Bool
+mapsHeads cg name
+  | [([PVar f,PVar xs],[],body)] <- cgClauses cg name
+  , (SVar worker,[vf,vxs,nil]) <- mspine body []
+  , worker `notElem` [f,xs], var f vf, var xs vxs, var "Nil" nil
+  , [([PVar g,PVar ys,PVar acc],[],loop)] <- cgClauses cg worker
+  , SCase scrut [(PCon "Nil" [],done),(PCon "Cons" [PVar x,PVar rest],next)] <- unmark loop
+  , var ys scrut
+  , (SVar finish,[a]) <- mspine done [], var acc a
+  , (SVar self,[vg,tailArg,cell]) <- mspine next [], self == worker
+  , var g vg, var rest tailArg
+  , SBin "::" hd tl <- unmark cell, var acc tl
+  , (SVar apply,[arg]) <- mspine hd [], apply == g, var x arg
+  , let names = [g,ys,acc,x,rest,worker,finish]
+  = f /= xs && length (nub names) == length names
+  | otherwise = False
+  where var v e = case unmark e of SVar w -> w == v; _ -> False
+
 -- one clause at a time; a clause with no group calls owes nothing.
 -- Returns the errors and, per verified call, how the measure dropped.
-measureErrs :: M.Map Name (SExpr, [Name], Int) -> Name -> [(SExpr, Name, SExpr)] -> [([SPat], [SGuard], SExpr)] -> ([Diagnostic.Diagnostic], [Delta])
-measureErrs gtab n sigFacts cls = (concat es, concat ds)
+measureErrs :: CallGraph -> M.Map Name (SExpr, [Name], Int) -> Name -> [(SExpr, Name, SExpr)] -> [([SPat], [SGuard], SExpr)] -> ([Diagnostic.Diagnostic], [Delta])
+measureErrs cg gtab n sigFacts cls = (concat es, concat ds)
   where
     emit=issue Diagnostic.MeasureError n
     (mexpr, _, _) = gtab M.! n
@@ -562,7 +584,7 @@ measureErrs gtab n sigFacts cls = (concat es, concat ds)
           ([emit (n ++ " (clause " ++ show ci ++ "): the measure names a param this clause does not bind as a plain variable")], [])
       | bindsAny mvars b =
           ([emit (n ++ " (clause " ++ show ci ++ "): a measure variable is rebound in the body -- rename the binding")], [])
-      | otherwise = let rs = map callErr calls in (concat [e | Left e <- rs], [d | Right d <- rs])
+      | otherwise = (concat [e | Left e <- calls], [d | Right d <- calls])
       where
         pnames = [v | Just v <- pnameL]
         pnameL = map pnameOf ps
@@ -583,7 +605,22 @@ measureErrs gtab n sigFacts cls = (concat es, concat ds)
             Just vs2 <- mapM pnameOf ps2 =
               Just (renameVars (M.fromList (zip vs' vs2)))
           | otherwise = Nothing
-        calls = mcollect (ownFacts ++ priorFacts) S.empty b
+        -- Only a complete, unguarded RHS over the measured list qualifies.
+        -- The missing final parameter is its head, a strict subterm. Check
+        -- captured arguments normally so no other recursive use escapes.
+        facts0 = ownFacts ++ priorFacts
+        calls
+          | null g, SVar xs <- mexpr
+          , (SVar walk,[callback,input]) <- mspine b []
+          , SVar v <- unmark input, v == xs, walk `notElem` concatMap patVars ps
+          , M.notMember walk gtab
+          , (SVar callee,args) <- mspine callback [], callee `notElem` concatMap patVars ps
+          , Just (SVar measured,params,arity) <- M.lookup callee gtab
+          , length args + 1 == arity, drop (length args) params == [measured]
+          , measured `notElem` take (length args) params
+          , mapsHeads cg walk
+          = Right Structural : map callErr (concatMap (mcollect facts0 S.empty) args)
+          | otherwise = map callErr (mcollect facts0 S.empty b)
         callErr (callee, args, facts, smaller)
           | (_, _, ar) <- gtab M.! callee, length args < ar =
               Left [emit (n ++ " (clause " ++ show ci ++ "): " ++ callee ++ " is used as a value (" ++ show (length args) ++ " of " ++ show ar ++ " arguments), so it can be called with any arguments and the measure cannot be verified -- call it directly with all its arguments")]

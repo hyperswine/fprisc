@@ -1,0 +1,3 @@
+# Shared below std/list so core modules such as result can reverse onto a suffix.
+revOnto : (xs : List a | measure xs) -> List a -> List a .
+revOnto xs acc = case xs of Nil -> acc | x :: r -> revOnto r (x :: acc).

@@ -8,6 +8,7 @@
 # are the convenient ones; `open` / `withOpen` give a Stream (std/stream.fpr)
 # for a file too big to hold, or one you read and write in place.
 
+ListCore = use "listcore".
 OS = use "os".
 IO = use "os".
 S = use "string".
@@ -123,7 +124,7 @@ withOpen path mode f = case open path mode of
 # run and every file system.  Errors are the system's own words.
 
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 # the names in a directory (not paths), sorted; no "." or ".."
 list : String -> Result (List String) String .

@@ -15,6 +15,7 @@
 # `--flag` alone is true.  Arguments that do not start with "--" are left for
 # you (Config.positional).
 
+ListCore = use "listcore".
 J = use "json".
 M = use "sortedmap".
 O = use "option".
@@ -23,7 +24,7 @@ D = use "decode".
 H = use "hostfs".
 
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 load : { defaults : J.Value, file : O.Option String, envPrefix : String, args : List String } -> Result J.Value String .
 load c = case fileLayer c.file of

@@ -1,0 +1,8 @@
+# A map over the measured list hands only strict subterms to the callback.
+L = use "std/list".
+Tree = Type (Leaf Int | Branch (List Tree)).
+total : Int -> (tree : Tree | measure tree) -> Int .
+total n tree = case tree of Leaf x -> n + x | Branch ts -> L.sum (values n ts).
+values : Int -> (ts : List Tree | measure ts) -> List Int .
+values n ts = L.map (total n) ts.
+main = print (total 10 (Branch [Branch [Leaf 2], Leaf 4])).

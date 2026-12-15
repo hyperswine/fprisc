@@ -1,0 +1,38 @@
+L = use "std/list".
+R = use "std/result".
+O = use "std/option".
+S = use "std/string".
+
+Token 1 = Type (Token Int).
+advance (Token n) x = (Token (n + x), n).
+untilThree (Token n) x = if x == 3 then L.Stop (Token n) else L.Continue (Token (n + x)).
+visit x =
+  _ = print x;
+  if x > 2 then error "visited past failure" else if x == 2 then Err "first" else Ok x.
+step n x = if x == 3 then L.Stop n else if x > 3 then error "past stop" else L.Continue (10 * n + x).
+checkIt ok = if ok then Unit else error "traversal mismatch".
+main =
+  _ = checkIt (R.collect [Ok 3, Ok 2, Ok 1] == Ok [3,2,1]);
+  _ = checkIt (R.collect [Ok 1, Err "first", Err "second"] == Err "first");
+  _ = checkIt (R.traverse visit [1,2,3] == Err "first");
+  _ = checkIt (L.revOnto [1,2] [3,4] == [2,1,3,4]);
+  _ = checkIt (L.foldWhile step 0 [1,2,3,4] == 12 and L.foldWhile step 5 [] == 5);
+  _ = checkIt (L.foldWhile step 5 [3,4] == 5 and L.foldWhile step 0 [1,2] == 12);
+  _ = checkIt (L.find (fn x -> x > 2) [1,3,4] == O.Some 3);
+  _ = checkIt (L.indexedMap (fn i x -> i + x) [3,4] == [3,5]);
+  add n x = (n + x, n);
+  _ = checkIt (L.mapAccum add 7 [] == (7, []));
+  _ = checkIt (L.mapAccum add 7 [1,2,3] == (13, [7,8,10]));
+  (n, ys) = L.mapAccum add 0 (L.range 1 50000);
+  _ = checkIt (n == 1250025000 and L.length ys == 50000);
+  (Token end, prior) = L.mapAccum advance (Token 1) [1,2];
+  _ = checkIt (end == 4 and prior == [1,2]);
+  Token count = L.foldWhile untilThree (Token 5) [1,2,3,4];
+  _ = checkIt (count == 8);
+  _ = checkIt (R.collectGo [Ok 3] [2,1] == Ok [1,2,3]);
+  _ = checkIt (S.linesGo 1 "α\nβ" 0 ["prior"] == ["prior","α"]);
+  _ = checkIt (S.wordsGo 1 "α β" 0 5 [] == ["α"]);
+  _ = checkIt (S.lines "" == [] and S.words "" == []);
+  _ = checkIt (S.lines "α\r\n\nβ\n" == ["α","","β"]);
+  _ = checkIt (S.words "  α\t β\r\n γ " == ["α","β","γ"]);
+  print "traversals ok".

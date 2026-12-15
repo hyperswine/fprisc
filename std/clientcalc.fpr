@@ -79,7 +79,7 @@ intGo env e = case e of
       Opt.Some v -> v | Opt.None -> error "ClientCalc.At: index out of bounds")
   | TextLength xs -> L.length (textListGo env xs).
 intsGo : Env -> (xs : List IntExpr | measure xs) -> List Int .
-intsGo env xs = case xs of Nil -> Nil | x :: r -> intGo env x :: intsGo env r.
+intsGo env xs = L.map (intGo env) xs.
 boolean : (String -> Int) -> BoolExpr -> Bool .
 boolean env e = boolGo (Env env noString noSequence) e.
 evalBool : Env -> BoolExpr -> Bool .
@@ -109,7 +109,7 @@ textGo env e = case e of
   | TextAt xs index -> (case L.get (intGo env index) (textListGo env xs) of
       Opt.Some s -> s | Opt.None -> "").
 textsGo : Env -> (xs : List TextExpr | measure xs) -> List String .
-textsGo env xs = case xs of Nil -> Nil | x :: r -> textGo env x :: textsGo env r.
+textsGo env xs = L.map (textGo env) xs.
 evalList : Env -> IntListExpr -> List Int .
 evalList env e = listGo env e.
 listGo : Env -> (e : IntListExpr | measure e) -> List Int .
@@ -162,7 +162,7 @@ astInt e = case e of
       (method (n "xs") "reduce" [JS.Function ["a", "b"] [JS.Return (JS.Choose (JS.Binary JS.Greater (n "a") (n "b")) (n "a") (n "b"))]]) (astInt fallback))]) [astList xs]
   | At xs index -> call "_at" [astList xs, astInt index].
 astIntList : (xs : List IntExpr | measure xs) -> List JS.Expr .
-astIntList xs = case xs of Nil -> Nil | x :: r -> astInt x :: astIntList r.
+astIntList xs = L.map astInt xs.
 jsBool e = JS.expr (astBool e).
 astBool : (e : BoolExpr | measure e) -> JS.Expr .
 astBool e = case e of
@@ -184,7 +184,7 @@ astText e = case e of
   | Trim value -> method (astText value) "trim" Nil
   | TextAt xs index -> call "_textAt" [astTexts xs, astInt index].
 astTextList : (xs : List TextExpr | measure xs) -> List JS.Expr .
-astTextList xs = case xs of Nil -> Nil | x :: r -> astText x :: astTextList r.
+astTextList xs = L.map astText xs.
 jsList e = JS.expr (astList e).
 astList : (e : IntListExpr | measure e) -> JS.Expr .
 astList e = case e of

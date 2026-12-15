@@ -28,6 +28,7 @@
 #
 # Data comes last, as everywhere in std.
 
+ListCore = use "listcore".
 O = use "option".
 K = use "keys".
 
@@ -271,9 +272,7 @@ onto es done = case es of
     Nil -> done
   | e :: more -> onto more (e :: done).
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of
-    Nil -> acc
-  | x :: more -> rev more (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 asksQuit : (es : List Effect | measure es) -> Bool .
 asksQuit es = case es of
     Nil -> False

@@ -20,6 +20,7 @@ import Core.Typed.Walk (allBinders,mapChildrenM,renameUses)
 import Core.Identity
 import Type.Syntax
 import Ownership.TypeShape (linShapeT)
+import Control.Monad (guard)
 import Control.Monad.State.Strict
 import Data.Functor.Const (Const(..))
 import Data.List (foldl')
@@ -28,7 +29,7 @@ import qualified Data.Set as S
 
 data Kind
   = KFold | KMap | KFilter | KMapFilter | KFilterMapped
-  | KMapRange | KBuildRange | KLengthRange | KRange | KSum | KProduct | KLength
+  | KMapRange | KForward | KBuildRange | KLengthRange | KRange | KSum | KProduct | KLength
   deriving (Eq,Show)
 data Composition
   = FoldMap | FoldFilter | MapMap | FilterFilter
@@ -65,11 +66,11 @@ occurs uid e=uid `elem` directUses e || any (occurs uid) (children e)
 occurrences :: BinderId -> Expr -> Int
 occurrences uid e=length (filter (==uid) (directUses e))+sum (map (occurrences uid) (children e))
 
-fuseListClosedAfterInline :: Bool -> Namespace -> TypeContext -> Catalog -> CodeLibrary -> ClosedFunction -> Either String (ClosedFunction,[FusionNote],Bool)
-fuseListClosedAfterInline inlined (Namespace namespace) types@(TypeContext linears _) snapshot library input=do
+fuseListClosedAfterInline :: S.Set Target -> Bool -> Namespace -> TypeContext -> Catalog -> CodeLibrary -> ClosedFunction -> Either String (ClosedFunction,[FusionNote],Bool)
+fuseListClosedAfterInline reverses inlined (Namespace namespace) types@(TypeContext linears _) snapshot library input=do
   let source=mergeClosedLibrary library input
       env=FusionEnv
-        { feInlined=inlined,
+        { feInlined=inlined, feReverses=reverses,
           feNamespace=namespace,
           feLinears=linears,
           feSnapshot=snapshot,
@@ -87,6 +88,7 @@ fuseListClosedAfterInline inlined (Namespace namespace) types@(TypeContext linea
 
 data FusionEnv = FusionEnv
   { feInlined :: Bool,
+    feReverses :: S.Set Target,
     feNamespace :: String,
     feLinears :: [String],
     feSnapshot :: Catalog,
@@ -491,16 +493,15 @@ fuseRange env scope (Site old KMap head' [f, src] prefix) = case matchSite (feSa
       let prefixes = prefix ++ innerPrefix
           scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
       checked <- checkSingleCallback env scope' (globalName head') f MapRange
-      -- The forward worker admits effectful and trapping callbacks. Bind
-      -- this fallback to the reviewed std/list revision, including map,
-      -- reverse and foldRange; older and custom modules keep their path.
-      let stdHash = "dce015ec6fe59be4"
-          forward = "mapRangeForward@" ++ stdHash
-          target = case checked of
+      let hash = moduleHash (globalName rh)
+          forward = "mapRangeForward@" ++ hash
+      forwardOk <- case checked of
+        Nothing | not (null hash), moduleHash (globalName head') == hash ->
+          verifiedCombinator env forward KForward
+        _ -> pure False
+      let target = case checked of
             Just _ -> Just mrName
-            Nothing | moduleHash (globalName rh) == stdHash
-                    , moduleHash (globalName head') == stdHash
-                    , M.member forward (catalogSchemas (feSnapshot env)) -> Just forward
+            Nothing | forwardOk -> Just forward
             _ -> Nothing
       case target of
         Nothing -> pure Nothing
@@ -759,7 +760,7 @@ verifiedCombinator env name kind = do
     Just ok -> pure ok
     Nothing -> do
       source <- lookupTemplate env (RootTarget name)
-      let ok = maybe False (checkCombinatorShape (feSnapshot env) (feSafety env) kind) source
+      let ok = maybe False (checkCombinatorShape (feReverses env) (feSnapshot env) (feSafety env) kind) source
       modify (\(Build n cs ns v ch) -> Build n cs ns (M.insert name ok v) ch)
       pure ok
 
@@ -796,23 +797,24 @@ functionClause safety params body = case exprNode (stripSafe safety body) of
       | otherwise = Nothing
     bindPattern p = case patNode p of Bind b -> Just b; _ -> Nothing
 
-checkCombinatorShape :: Catalog -> Safety.Safety -> Kind -> Template -> Bool
-checkCombinatorShape snapshot safety kind (Template [] params body _ EntryCode) = case functionClause safety params body of
+checkCombinatorShape :: S.Set Target -> Catalog -> Safety.Safety -> Kind -> Template -> Bool
+checkCombinatorShape reverses snapshot safety kind (Template [] params body _ EntryCode) = case functionClause safety params body of
   Just (ps, body') -> case kind of
     KFold -> case ps of
       [f, z, xs] -> case applicationSpine (stripSafe safety body') of
         (h, [vf, vz, vxs]) | isLocalOf f vf, isLocalOf z vz, isLocalOf xs vxs ->
-          workerShape snapshot safety (globalName h) "foldGo" (foldWorker safety)
+          workerShape snapshot safety (globalName h) "foldGo" (foldWorker safety (globalName h))
         _ -> False
       _ -> False
-    KMap -> wrapperNil snapshot safety ps body' "mapGo" (mapWorker safety)
-    KFilter -> wrapperNil snapshot safety ps body' "filterGo" (filterWorker safety)
+    KMap -> wrapperNil snapshot safety ps body' "mapGo" (mapWorker reverses safety)
+    KFilter -> wrapperNil snapshot safety ps body' "filterGo" (const (filterWorker safety))
     KMapFilter -> wrapperNil2 snapshot safety ps body' "mapFilterGo" (mapFilterWorker safety)
     KFilterMapped -> wrapperNil2 snapshot safety ps body' "filterMappedGo" (filterMappedWorker safety)
+    KForward -> strictLets safety body && forwardShape reverses snapshot safety ps body'
     KMapRange -> case ps of
       [f, a, b] -> case applicationSpine (stripSafe safety body') of
         (h, [vf, va, vb, vnil]) | isLocalOf f vf, isLocalOf a va, isLocalOf b vb, isNilExpr vnil ->
-          workerShape snapshot safety (globalName h) "mapRangeGo" (mapRangeWorker safety)
+          workerShape snapshot safety (globalName h) "mapRangeGo" (mapRangeWorker safety (globalName h))
         _ -> False
       _ -> False
     KBuildRange | strictLets safety body -> case ps of
@@ -835,7 +837,7 @@ checkCombinatorShape snapshot safety kind (Template [] params body _ EntryCode) 
     KRange -> case ps of
       [a, b] -> case applicationSpine (stripSafe safety body') of
         (h, [va, vb, vnil]) | isLocalOf a va, isLocalOf b vb, isNilExpr vnil ->
-          workerShape snapshot safety (globalName h) "rangeGo" (rangeWorker safety)
+          workerShape snapshot safety (globalName h) "rangeGo" (rangeWorker safety (globalName h))
         _ -> False
       _ -> False
     KLength -> case ps of
@@ -847,14 +849,14 @@ checkCombinatorShape snapshot safety kind (Template [] params body _ EntryCode) 
     KSum -> sumProductShape safety ps body'
     KProduct -> sumProductShape safety ps body'
   Nothing -> False
-checkCombinatorShape _ _ _ _ = False
+checkCombinatorShape _ _ _ _ _ = False
 
 -- map f xs = mapGo f xs Nil (filter likewise); the worker carries the
 -- semantic evidence, so the wrapper only has to forward its parameters.
-wrapperNil :: Catalog -> Safety.Safety -> [Binder] -> Expr -> String -> ([Binder] -> Expr -> Bool) -> Bool
+wrapperNil :: Catalog -> Safety.Safety -> [Binder] -> Expr -> String -> (String -> [Binder] -> Expr -> Bool) -> Bool
 wrapperNil snapshot safety [f, xs] body worker check = case applicationSpine (stripSafe safety body) of
   (h, [vf, vxs, vnil]) | isLocalOf f vf, isLocalOf xs vxs, isNilExpr vnil ->
-    workerShape snapshot safety (globalName h) worker check
+    workerShape snapshot safety (globalName h) worker (check (globalName h))
   _ -> False
 wrapperNil _ _ _ _ _ _ = False
 
@@ -886,17 +888,17 @@ workerShape snapshot safety name worker check = baseName name == worker && case 
   _ -> False
 
 -- foldGo f z xs = case xs of Nil -> z | x::r -> foldGo f (f z x) r
-foldWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
-foldWorker safety [f, z, xs] body = case listCase safety body of
+foldWorker :: Safety.Safety -> String -> [Binder] -> Expr -> Bool
+foldWorker safety name [f, z, xs] body = case listCase safety body of
   Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut, isLocalOf z nilExpr ->
     case applicationSpine (stripSafe safety consExpr) of
-      (_, [vf, update, vr]) | isLocalOf f vf, isLocalOf r vr ->
+      (self, [vf, update, vr]) | globalName self == name, isLocalOf f vf, isLocalOf r vr ->
         case applicationSpine (stripSafe safety update) of
           (fu, [uz, ux]) | isLocalOf f fu, isLocalOf z uz, isLocalOf x ux -> True
           _ -> False
       _ -> False
   _ -> False
-foldWorker _ _ _ = False
+foldWorker _ _ _ _ = False
 
 -- lengthGo xs n = case xs of Nil -> n | _::r -> lengthGo r (n + 1)
 lengthWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
@@ -912,15 +914,15 @@ lengthWorker safety [xs, n] body = case listTailCase safety body of
 lengthWorker _ _ _ = False
 
 -- rangeGo a b acc = case b < a of True -> acc | False -> rangeGo a (b-1) (b::acc)
-rangeWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
-rangeWorker safety [a, b, acc] body = case boolCase safety body of
+rangeWorker :: Safety.Safety -> String -> [Binder] -> Expr -> Bool
+rangeWorker safety name [a, b, acc] body = case boolCase safety body of
   Just (test, thenExpr, elseExpr) | isLocalOf acc thenExpr ->
     case applicationSpine (stripSafe safety test) of
       (lt, [vb, va]) | globalName lt == "<", isLocalOf b vb, isLocalOf a va ->
         case applicationSpine (stripSafe safety elseExpr) of
-          (_, [va', dec, cons]) | isLocalOf a va' ->
+          (self, [va', dec, cons]) | globalName self == name, isLocalOf a va' ->
             case applicationSpine (stripSafe safety dec) of
-              (sub, [vb', one]) | globalName sub == "-", isLocalOf b vb', isIntLiteral one ->
+              (sub, [vb', one]) | globalName sub == "-", isLocalOf b vb', IntValue 1 <- exprNode (unNote one) ->
                 case consArgs safety cons of
                   Just (hd, tl) -> isLocalOf b hd && isLocalOf acc tl
                   Nothing -> False
@@ -928,18 +930,68 @@ rangeWorker safety [a, b, acc] body = case boolCase safety body of
           _ -> False
       _ -> False
   _ -> False
-rangeWorker _ _ _ = False
+rangeWorker _ _ _ _ = False
+
+-- Accept the ascending variant only when its complete call chain preserves
+-- order. In particular the lower-end check precedes every callback and the
+-- last element is visited without incrementing the upper endpoint.
+forwardShape :: S.Set Target -> Catalog -> Safety.Safety -> [Binder] -> Expr -> Bool
+forwardShape reverses snapshot safety [f,a,b] body
+  | (rev,[folded]) <- spine body
+  , RootTarget (globalName rev) `S.member` reverses
+  , (foldHead,[step,nil,lo,hi]) <- spine folded
+  , isNilExpr nil, isLocalOf a lo, isLocalOf b hi
+  , ClosureValue key [captured] <- exprNode (unNote step), captured == binderId f
+  , Just (Template [fun] [acc,i] cell _ ClosureCode) <- M.lookup (CodeTarget key) (catalogTemplates snapshot)
+  , strictLets safety cell
+  , Just (value,rest) <- consArgs safety cell, isLocalOf acc rest
+  , (apply,[arg]) <- spine value, isLocalOf fun apply, isLocalOf i arg
+  , Just ([cb,z,l,h],wrapper) <- clause foldHead
+  , Just (empty,done,nonempty) <- branch wrapper
+  , binary ">" l h empty, isLocalOf z done
+  , Just (guarded,call,fallback) <- branch nonempty, isLocalOf z fallback
+  , (lt,[dec,upper]) <- spine guarded, globalName lt == "<", isLocalOf h upper
+  , offset "-" l dec
+  , (worker,args) <- spine call, locals [cb,z,l,h] args
+  , Just ([g,s,x,y],loop) <- clause worker
+  , Just (test,more,lastStep) <- branch loop, binary "<" x y test
+  , (self,[vg,update,inc,vy]) <- spine more, globalName self == globalName worker
+  , isLocalOf g vg, offset "+" x inc, isLocalOf y vy
+  = applies g s x update && applies g s x lastStep
+  where
+    spine = applicationSpine . unNote
+    -- The second comparison deliberately checks a - 1. Match the
+    -- scrutinee binding itself rather than discarding a possibly trapping let.
+    branch e = case exprNode (unNote e) of
+      Let v rhs rest | isLocalOf v rest -> branch rhs
+      Let v rhs rest
+        | MatchTail CaseMatch [scrut] [Alternative [tp] [] t, Alternative [fp] [] no] _ <- exprNode (unNote rest)
+        , isLocalOf v scrut, ConstructorPattern "True" [] <- patNode tp
+        , ConstructorPattern "False" [] <- patNode fp -> Just (rhs,t,no)
+      If test t no -> Just (test,t,no)
+      _ -> Nothing
+    clause e = do
+      Template [] params raw _ EntryCode <- M.lookup (RootTarget (globalName e)) (catalogTemplates snapshot)
+      guard (case exprNode (unNote raw) of MatchTail (FunctionMatch _) _ _ _ -> True; _ -> False)
+      functionClause safety params raw
+    locals bs es = length bs == length es && and (zipWith isLocalOf bs es)
+    binary op x y e = let (h,args) = spine e in globalName h == op && locals [x,y] args
+    applies g s x e = let (h,args) = spine e in isLocalOf g h && locals [s,x] args
+    offset op x e = case spine e of
+      (h,[v,one]) | IntValue 1 <- exprNode (unNote one) -> globalName h == op && isLocalOf x v
+      _ -> False
+forwardShape _ _ _ _ _ = False
 
 -- mapRangeGo f a b acc = case b < a of True -> acc | False -> mapRangeGo f a (b-1) (f b::acc)
-mapRangeWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
-mapRangeWorker safety [f, a, b, acc] body = case boolCase safety body of
+mapRangeWorker :: Safety.Safety -> String -> [Binder] -> Expr -> Bool
+mapRangeWorker safety name [f, a, b, acc] body = case boolCase safety body of
   Just (test, thenExpr, elseExpr) | isLocalOf acc thenExpr ->
     case applicationSpine (stripSafe safety test) of
       (lt, [vb, va]) | globalName lt == "<", isLocalOf b vb, isLocalOf a va ->
         case applicationSpine (stripSafe safety elseExpr) of
-          (_, [vf, va', dec, cons]) | isLocalOf f vf, isLocalOf a va' ->
+          (self, [vf, va', dec, cons]) | globalName self == name, isLocalOf f vf, isLocalOf a va' ->
             case applicationSpine (stripSafe safety dec) of
-              (sub, [vb', one]) | globalName sub == "-", isLocalOf b vb', isIntLiteral one ->
+              (sub, [vb', one]) | globalName sub == "-", isLocalOf b vb', IntValue 1 <- exprNode (unNote one) ->
                 case consArgs safety cons of
                   Just (hd, tl) -> case applicationSpine (stripSafe safety hd) of
                     (fu, [vb'']) | isLocalOf f fu, isLocalOf b vb'' -> isLocalOf acc tl
@@ -949,7 +1001,7 @@ mapRangeWorker safety [f, a, b, acc] body = case boolCase safety body of
           _ -> False
       _ -> False
   _ -> False
-mapRangeWorker _ _ _ = False
+mapRangeWorker _ _ _ _ = False
 
 buildRangeWorker :: Safety.Safety -> String -> [Binder] -> Expr -> Bool
 buildRangeWorker safety name [f, a, b, acc] body = case boolCase safety body of
@@ -986,13 +1038,13 @@ lengthRangeWorker safety [a, b, n] body = case boolCase safety body of
 lengthRangeWorker _ _ _ = False
 
 -- mapGo f xs acc = case xs of Nil -> reverse acc | x::r -> mapGo f r (f x::acc)
-mapWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
-mapWorker safety [f, xs, acc] body = case listCase safety body of
+mapWorker :: S.Set Target -> Safety.Safety -> String -> [Binder] -> Expr -> Bool
+mapWorker reverses safety name [f, xs, acc] body = case listCase safety body of
   Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut ->
     case applicationSpine (stripSafe safety nilExpr) of
-      (rev, [va]) | baseName (globalName rev) == "reverse", isLocalOf acc va ->
+      (rev, [va]) | RootTarget (globalName rev) `S.member` reverses, isLocalOf acc va ->
         case applicationSpine (stripSafe safety consExpr) of
-          (_, [vf, vr, cons]) | isLocalOf f vf, isLocalOf r vr ->
+          (self, [vf, vr, cons]) | globalName self == name, isLocalOf f vf, isLocalOf r vr ->
             case consArgs safety cons of
               Just (hd, tl) -> case applicationSpine (stripSafe safety hd) of
                 (fu, [vx]) | isLocalOf f fu, isLocalOf x vx -> isLocalOf acc tl
@@ -1001,7 +1053,7 @@ mapWorker safety [f, xs, acc] body = case listCase safety body of
           _ -> False
       _ -> False
   _ -> False
-mapWorker _ _ _ = False
+mapWorker _ _ _ _ _ = False
 
 -- filterGo p xs acc = case xs of Nil -> reverse acc | x::r ->
 --   case p x of True -> filterGo p r (x::acc) | False -> filterGo p r acc

@@ -16,6 +16,7 @@
 # it yourself if the peer is not trusted: `maxBytes`).  Frames from a client
 # MUST be masked; one that is not ends the connection with 1002, as the RFC says.
 
+ListCore = use "listcore".
 ST = use "stream".
 D = use "digest".
 E = use "encoding".
@@ -26,7 +27,7 @@ L = use "list".
 Message = Type (Text String | Binary String | Ping String | Closed Int | Failed String).
 
 rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+rev xs acc = ListCore.revOnto xs acc.
 
 headerOf : String -> (hs : List (String, String) | measure hs) -> O.Option String .
 headerOf name hs = case hs of
