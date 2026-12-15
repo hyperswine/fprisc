@@ -1,5 +1,7 @@
 # docs/: a chronological record
 
+- [Shared optimization analyses for FP-RISC](2026-12-15-SHARED-OPTIMIZATION-INTENT.md) — intent for escape and demand analysis, workers, reuse, code motion, fusion and automatic parallel execution.
+
 - [Runtime bounds, turns and numerical work](2026-12-15-RUNTIME-TURNS.md) — startup sizing, tensor operations, scheduler comparisons and QOS qualification.
 
 - [MVU event turns and frame decisions](2026-12-15-MVU-CODATA.md) — internal codata, differential checks and QOS Portable benchmarks.
