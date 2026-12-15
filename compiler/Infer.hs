@@ -346,12 +346,30 @@ inferERaw ctx e0 = case e0 of
     -- through F64.str/F32.str (str of the resulting String is the
     -- identity; print of it prints the bytes), a float-containing
     -- structure is refused, anything else is untouched.
+    -- the head of an application is not a value: drop the strvalue! site
+    -- the SVar case below makes for it, the str! site here guards the call
+    firstHeadSite <- gets iNextSite
     (tf, _) <- inferE ctx (SVar h)
+    modify (\st -> st {iSites = IM.filterWithKey (\k (op, _) -> k < firstHeadSite || op /= "strvalue!") (iSites st)})
     (ta, a') <- inferE ctx arg
     r <- freshT
     unify h tf (TFn ta r)
     site <- newSite "str!" ta
     pure (r, SApp (SVar h) (SApp (SVar (markerPrefix ++ show site ++ "#str!")) a'))
+  -- `str` or `print` passed as a value (`List.map str xs`) has no argument
+  -- for the str! guard above to rewrite, so `List.map str [1.5]` handed raw
+  -- float bits to the tid-directed render and crashed. A strvalue! site on
+  -- the argument type refuses a float there, and a type variable carries the
+  -- requirement to the callers as (==)'s does. Eta-expanding here instead
+  -- would let a bare float through F64.str, but the typed desugaring
+  -- (planExpr) has no plan for a generated wrapper around a reference.
+  SVar h | h `elem` ["str", "print"], not (S.member h (icBound ctx)), Just sc <- M.lookup h (icEnv ctx) -> do
+    tf <- instantiate sc
+    ta <- freshT
+    r <- freshT
+    unify h tf (TFn ta r)
+    _ <- newSite "strvalue!" ta
+    pure (tf, SVar h)
   SVar n -> do
     (t, e') <-
       case M.lookup n (icEnv ctx) of

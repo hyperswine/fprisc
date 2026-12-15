@@ -1,0 +1,6 @@
+# clause: v1.0 semantics §5. `str` as a value still renders what holds no
+# float, and an applied `str` still routes a bare float through F64.str.
+main =
+  _ = print (List.map str [1, 2]);
+  _ = print (List.map (fn x -> str x) [1.5, 2.25]);
+  print (List.map F64.str [0.5]).

@@ -145,6 +145,7 @@ consume tokens values operators expectValue = case tokens of
 
 evaluate source = tokenize source |>? (fn tokens -> consume tokens [] [] True).
 
+resultText : Result F64 String -> String .
 resultText result = case result of
   Ok value -> "= {value}"
   | Err e -> "error: {e}".

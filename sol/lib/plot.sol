@@ -208,7 +208,10 @@ dotGo bx tracks i dur b = case tracks of
   cys = joinSemi (map (fn p -> fmtN (sy bx (snd2 p))) t);
   b2 = BStr.append "<circle cx=\"{fmtN (sx bx x0)}\" cy=\"{fmtN (sy bx y0)}\" r=\"6\" fill=\"{colAt i}\"><animate attributeName=\"cx\" dur=\"{dur}s\" repeatCount=\"indefinite\" values=\"{cxs}\"/><animate attributeName=\"cy\" dur=\"{dur}s\" repeatCount=\"indefinite\" values=\"{cys}\"/></circle>{base.nl}" b;
   dotGo bx r (i + 1) dur b2.
-joinSemi : (xs : List a | measure xs) -> String .
+# typed at F64 (its only use): a float rendered through a type variable is
+# refused since 15 Dec 2026, natively it crashed and in Sol it printed
+# 1.0e-5 where F64.str prints 1e-5
+joinSemi : (xs : List F64 | measure xs) -> String .
 joinSemi xs = case xs of
     [] -> ""
   | x :: r -> (if isNil r then "{x}" else "{x};{joinSemi r}").

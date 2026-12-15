@@ -102,7 +102,19 @@ ambiguousOp op at gs =
 -- variable there passes the requirement to the caller (decided 27 Nov 2026).
 checkEqInstances :: I ()
 checkEqInstances = do
-  needs0 <- gets iEqNeeds
+  eqNeeds <- gets iEqNeeds
+  checkFloatNeeds eqNeeds (\f pt -> "(==) in " ++ f ++ " reaches " ++ pt ++ " here: structural equality is tid-directed and floats are raw bits -- compare the float fields individually with F64.==/F32.== (v1)")
+  -- Rendering has the same hazard as (==): a polymorphic `show x = "{x}"`
+  -- applied to 1.5 or (1, 1.5) used to reach the tid-directed render and
+  -- crash with SIGSEGV (V1-CONFORMANCE-AND-DEFECTS §4). Refusing it the way
+  -- (==) is refused keeps one rule for both; typed per-type renderers
+  -- would be the alternative, and they need the implicit Show that Q2
+  -- leaves out of 1.0.
+  strNeeds <- gets iStrNeeds
+  checkFloatNeeds strNeeds (\f pt -> "str/print in " ++ f ++ " reaches " ++ pt ++ " here: render is tid-directed and floats are raw bits -- format float fields individually with F64.str/F32.str (v1)")
+
+checkFloatNeeds :: [(Name, Type)] -> (Name -> String -> String) -> I ()
+checkFloatNeeds needs0 message = do
   insts <- gets iEqInstances
   -- each definition's own body type, in the same variables as its sites
   types <- gets iDefTypes >>= traverse zonk
@@ -149,7 +161,7 @@ checkEqInstances = do
                     old <- gets iHere
                     oldOwner <- gets iCurrentOwner
                     modify (\st -> st {iHere = here, iCurrentOwner = owner})
-                    report ("(==) in " ++ f ++ " reaches " ++ pt ++ " here: structural equality is tid-directed and floats are raw bits -- compare the float fields individually with F64.==/F32.== (v1)")
+                    report (message f pt)
                     modify (\st -> st {iHere = old, iCurrentOwner = oldOwner})
                     pure (acc, S.insert (f, owner, here) rep)
               | otherwise -> pure (acc ++ [(g, q) | Just g <- [owner], Just gt <- [M.lookup g types], v <- varsOf held, q <- paths v gt], rep))
@@ -375,6 +387,8 @@ resolveOrdinarySite prof sigs env k op t0 = do
             _ -> OpPrim ""
           else if op == "str!"
             then resolveStrSite t
+          else if op == "strvalue!"
+            then resolveStrValueSite t
             else if op == "neg"
               then resolveNegSite sigs env t
               else resolveBinaryOpSite sigs env op t
@@ -483,7 +497,30 @@ resolveStrSite t = case t of
       then do
         p <- prettyT t
         OpPrim "" <$ report ("str/print of " ++ p ++ ": render is tid-directed and floats are raw bits -- format float fields individually with F64.str/F32.str (v1)")
-      else pure (OpPrim "")
+      else do
+        -- a type variable here is decided by the callers, as for (==):
+        -- remember it, and checkEqInstances follows it to each call
+        owner <- gets iCurrentOwner
+        case owner of
+          Just o | not (S.null (fst (ftv t))) -> modify (\st -> st {iStrNeeds = (o, t) : iStrNeeds st})
+          _ -> pure ()
+        pure (OpPrim "")
+
+-- `str` or `print` as a value: nothing can route a float through F64.str,
+-- so any float the argument type holds is refused, a bare one included
+resolveStrValueSite :: Type -> I OpTarget
+resolveStrValueSite t = do
+  byType <- gets iTypeConstructors
+  if mentionsFloat t || floatOutsideRawField byType t
+    then do
+      p <- prettyT t
+      OpPrim "" <$ report ("str/print passed as a value at " ++ p ++ ": render is tid-directed and floats are raw bits -- pass F64.str/F32.str, or (fn x -> str x) for a bare float (v1)")
+    else do
+      owner <- gets iCurrentOwner
+      case owner of
+        Just o | not (S.null (fst (ftv t))) -> modify (\st -> st {iStrNeeds = (o, t) : iStrNeeds st})
+        _ -> pure ()
+      pure (OpPrim "")
 
 resolveNegSite :: Sigs -> TEnv -> Type -> I OpTarget
 resolveNegSite sigs env t = case t of
