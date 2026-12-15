@@ -1,5 +1,6 @@
 # docs/: a chronological record
 
+- [WSL 2 x86-64 benchmarks](2026-12-16-WSL-X64-BENCHMARKS.md) records checked timings for three native programs.
 - [Native Linux x86-64 benchmarks](2026-12-15-LINUX-X64-BENCHMARKS.md) records five checked runs each of nbody, spectralnorm and fannkuchredux.
 
 - [Native build cache and garbage collection](2026-12-15-BUILD-CACHE.md) covers deduplication, eviction and migration.
