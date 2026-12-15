@@ -332,6 +332,8 @@ Default suggested fix: Split into named steps / a `|>` pipeline of smaller funct
 
 Bare HAL string names (`strlen`, `charAt`, `substr`, `chr`, `strcat`) instead of `Str.*` (DESIGN_PATTERNS §6 D1, proposed).
 
+**Superseded 15 Dec 2026 (Jack):** the namespace is `String.*` and `Str` is removed ([pre-1.0 audit](2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md) N1). Read every `Str.*` in the rows below as `String.*`.
+
 Default suggested fix: Use `Str.*` (DESIGN_PATTERNS §6 D1, proposed)
 
 This category is too large for a full table here. Showing 5 examples (, 5 of 64 low). 59 further sites are counted in the summary table.
