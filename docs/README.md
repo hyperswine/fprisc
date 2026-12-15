@@ -1,5 +1,7 @@
 # docs/: a chronological record
 
+- [Native Linux x86-64 benchmarks](2026-12-15-LINUX-X64-BENCHMARKS.md) records five checked runs each of nbody, spectralnorm and fannkuchredux.
+
 - [Native build cache and garbage collection](2026-12-15-BUILD-CACHE.md) covers deduplication, eviction and migration.
 
 - [Render and equality resolution: intent](2026-12-15-RENDER-RESOLUTION-INTENT.md) — scopes the real fix for a render or == site at a type variable: a deferred requirement on the scheme, solved by a resolution profile at each instantiation, then specialised to a direct call.
