@@ -67,3 +67,4 @@ arc-removal	300	tests/sol-checks/arc-removal.sol	push
 decision-trace	300	tests/sol-checks/decision-trace.sol	push
 typed-handles	900	tests/sol-checks/typed-handles.sol	push
 compile-options	120	tests/sol-checks/compile-options.sol	push
+artifact-cache	240	tests/sol-checks/artifact-cache.sol	push

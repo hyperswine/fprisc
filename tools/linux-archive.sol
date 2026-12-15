@@ -16,6 +16,7 @@
 # ~/.cache/fprisc-linux/<arch>), which must be a directory the container
 # runtime shares (colima shares $HOME). Uses whatever `docker` context is set.
 profile sol, effects.
+LinuxCache = use "linux-cache".
 CLI = use "../sol/lib/cli".
 Ops = use "../sol/lib/ops".
 
@@ -24,6 +25,7 @@ ArchiveConfig = Record {
   rev : String,
   out : String,
   cache : String,
+  packages : String,
   version : String,
   root : String,
   source : String
@@ -58,7 +60,7 @@ smokeSteps archive = Str.join " && " [
 buildImage : Unit -> Unit | coeffect ArchiveEnv | effect Ops.Process, Ops.Warning.
 buildImage Unit =
   cfg = get ArchiveEnv;
-  _ = Ops.runCommand ["mkdir","-p",cfg.out,"{cfg.cache}/build","{cfg.cache}/cabal"];
+  _ = Ops.runCommand ["mkdir","-p",cfg.out,"{cfg.cache}/build","{cfg.cache}/cabal",cfg.packages];
   _ = perform Ops.Warning.report "image for {cfg.platform}";
   Ops.runCommand ["docker","build","-q","--platform",cfg.platform,"-t","fprisc-linux-build","{cfg.root}/packaging/linux"].
 
@@ -67,12 +69,12 @@ buildArchive Unit =
   cfg = get ArchiveEnv;
   _ = perform Ops.Warning.report "building {cfg.rev}";
   steps = if cfg.version == "" then buildSteps else buildSteps + " && " + releaseSteps;
-  Ops.runCommand [
+  [
     "docker","run","--rm","--platform",cfg.platform,
     "-e","REV={cfg.rev}","-e","VERSION={cfg.version}",
     "-v","{cfg.source}:/src:ro","-v","{cfg.out}:/out",
     "-v","{cfg.cache}/build:/build","-v","{cfg.cache}/cabal:/root/.cabal",
-    "fprisc-linux-build","sh","-c",steps].
+    "-v",LinuxCache.mount cfg.packages,"fprisc-linux-build"] + LinuxCache.locked steps |> Ops.runCommand.
 
 smokeTestArchive : Unit -> Unit | coeffect ArchiveEnv | effect Ops.Process, Ops.Warning.
 smokeTestArchive Unit =
@@ -91,12 +93,13 @@ resolveConfig argv =
   rev = Ops.queryCommand ["git","rev-parse","--short",CLI.valueOr "HEAD" "rev" parsed];
   out = CLI.valueOr "" "out" parsed;
   home = (case unwrap (Env.get "HOME") of EnvText h -> h | EnvMissing -> error "HOME is not set");
+  packages = LinuxCache.packages home (CLI.valueOr "" "cache" parsed);
   cache = CLI.valueOr "{home}/.cache/fprisc-linux/{arch}" "cache" parsed;
   _ = (if out == "" then error "expected --out DIRECTORY [--platform linux/amd64|linux/arm64] [--rev REV] [--cache DIR]" else Unit);
   common = Ops.queryCommand ["git","-C",root,"rev-parse","--path-format=absolute","--git-common-dir"];
   source = Str.slice common 0 (Str.len common - 5);
   version = CLI.valueOr "" "version" parsed;
-  { platform = platform, rev = rev, out = out, cache = cache, version = version, root = root, source = source }.
+  { platform = platform, rev = rev, out = out, cache = cache, packages = packages, version = version, root = root, source = source }.
 
 # Each stage is its own statement, so `sol --resume` skips the ones that
 # finished. The configuration statement runs again on every resume.

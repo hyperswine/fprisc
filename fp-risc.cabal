@@ -179,6 +179,7 @@ library
       Compiler.Compile.Link
       Compiler.Compile.TypedReport
       Compiler.Compile.Emit
+      Compiler.Fingerprint
       Compiler.Encoding.A64
       Compiler.Native.Core
       Compiler.Native.Linked
@@ -305,6 +306,7 @@ library sol-vm
     ghc-options:      -O0
   exposed-modules:
       Build
+      BuildCache
       Pkg
       Project
       Sol.Cache
@@ -718,6 +720,12 @@ test-suite SolReplIncremental
   type:               exitcode-stdio-1.0
   main-is:            SolReplIncremental.hs
   build-depends: sol-vm
+
+test-suite ArtifactCache
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            ArtifactCache.hs
+  build-depends:      sol-vm
 
 test-suite SolFrames
   import:             unit-test

@@ -26,7 +26,7 @@ import System.IO (hPutStrLn, stderr)
 data TargetConfig = TargetConfig
   { tcTarget :: Target,
     tcTargetName :: String,
-    tcCacheTag :: String,
+    tcCacheTag :: String -> String,
     tcRvv :: Bool,
     tcDirectFormat :: ObjectFormat,
     tcModuleFinal :: String -> String
@@ -94,10 +94,9 @@ buildTargetConfig
   -> Bool -- ^ espHost
   -> Maybe Integer -- ^ heapBudget
   -> M.Map String Int -- ^ halAr
-  -> String -- ^ contractHash
   -> String -- ^ compilerStamp (executable fingerprint for cache invalidation)
   -> TargetConfig
-buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr contractHash compilerStamp =
+buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr compilerStamp =
   TargetConfig
     { tcTarget = tgt,
       tcTargetName = tname,
@@ -208,7 +207,7 @@ buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr contra
         ++ (if a64 || x64 then "-native1" else "")
         ++ Options.nativeOptionFlags (a64 && not qapp) native
 
-    tag =
+    tag contractHash =
       "g" ++ show codegenRev ++ (if null compilerStamp then "" else "-b" ++ compilerStamp)
         ++ backendTag ++ Options.optimizationFlags codegen
         ++ "rt3pc6-c" ++ take 12 contractHash ++ "-" ++ tname ++ (if rvv then "-rvv" else "")

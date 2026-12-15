@@ -28,6 +28,7 @@ import Data.Char (isAlphaNum, isDigit, isHexDigit, isLower, isSpace)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, sort)
 import Data.Maybe (fromMaybe, isJust)
 import qualified Build
+import qualified BuildCache
 import qualified Compile
 import qualified Compiler.Options as Options
 import Frontend.ProjectProfile (parseProfileString)
@@ -897,6 +898,7 @@ doctorMain version args = do
   section "caches and state"
   fprCache <- getXdgDirectory XdgCache "fpr"
   row "fpr cache" (fprCache ++ "  (build, run, rt, unit-obj)")
+  BuildCache.report
   solCache <- Sol.Cache.cacheDirectory
   row "sol cache" solCache
   solState <- Sol.Txn.stateDirectoryPath

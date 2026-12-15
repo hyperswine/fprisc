@@ -1,5 +1,7 @@
 # docs/: a chronological record
 
+- [Native build cache and garbage collection](2026-12-15-BUILD-CACHE.md) covers deduplication, eviction and migration.
+
 - [Render and equality resolution: intent](2026-12-15-RENDER-RESOLUTION-INTENT.md) — scopes the real fix for a render or == site at a type variable: a deferred requirement on the scheme, solved by a resolution profile at each instantiation, then specialised to a direct call.
 
 - [Pre-1.0 API and bug audit](2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md) — every finding with evidence and status: fixed in a PR, or decided but not built. The six open questions were decided on 15 December.

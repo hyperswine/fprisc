@@ -28,6 +28,7 @@ import qualified Publish
 import qualified Project
 import qualified Pkg
 import qualified Build
+import qualified BuildCache
 import qualified Commit
 import qualified Repin
 import qualified Compile
@@ -56,6 +57,7 @@ usage =
       "  fpr run [-- args...]                   in a project: build and run its entry point",
       "  fpr test [-v] [FILE...]                in a project: run tests/*.fpr|*.sol; exit 0 passes each",
       "  fpr pkg add|install|list|remove|pack   manage source-only library packages (.fpr/deps, fpr.lock)",
+      "  fpr cache stats|doctor|compact|gc [--dry-run] [--max-mib=N]",
       "  fpr doctor                             toolchain, C compiler, SDK, caches and the project",
       "  fpr build <prog.fpr> [-o out] [--module]          an executable for this machine (the posix system)",
       "  fpr run <prog.fpr> [args...]           build and run it; a `profile sol.` program runs on the VM",
@@ -109,6 +111,7 @@ main = do
     ("check" : rest) -> Project.checkMain version rest
     ("test" : rest) -> Project.testMain version rest
     ("pkg" : rest) -> Pkg.pkgMain version rest
+    ("cache" : rest) -> BuildCache.command rest
     ("doctor" : rest) -> Project.doctorMain version rest
     ("build" : rest) | Project.projectMode rest -> Project.buildMain version rest
     ("run" : rest) | Project.projectMode rest -> Project.runMain version rest

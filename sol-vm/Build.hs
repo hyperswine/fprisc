@@ -20,6 +20,8 @@ import Data.List (isInfixOf)
 import Control.Monad (unless, when)
 import Data.Maybe (fromMaybe)
 import qualified Compile
+import qualified BuildCache as Cache
+import Compiler.Fingerprint (compilerFingerprint)
 import Codegen (codegenRev)
 import qualified Compiler.Options as Options
 import Frontend.Normalize (declaredProfile)
@@ -289,13 +291,11 @@ objectFor cc cflags rtdir hdrTime src = do
 -- assemble one cached unit .s into a cached .o unless its object is fresh
 unitObjectFor :: String -> [String] -> FilePath -> FilePath -> IO FilePath
 unitObjectFor cc unitFlags uodir src = do
-  let obj = uodir </> (takeFileName src ++ ".o")
-  fresh <- do
-    e <- doesFileExist obj
-    if not e then pure False else do
-      ts <- getModificationTime src
-      to <- getModificationTime obj
-      pure (to >= ts)
+  let dir = takeDirectory (takeDirectory uodir)
+  key <- Cache.intern dir src
+  Cache.touch src
+  let obj = uodir </> (key ++ ".o")
+  fresh <- doesFileExist obj
   unless fresh $ do
     pid <- getProcessID
     let tmp = obj ++ ".tmp." ++ show pid ++ ".o"
@@ -305,6 +305,9 @@ unitObjectFor cc unitFlags uodir src = do
       hPutStrLn stderr ("fpr build: " ++ cc ++ " failed on " ++ src)
       exitWith code
     renameFile tmp obj
+    _ <- Cache.intern dir obj
+    pure ()
+  Cache.touch obj
   pure obj
 
 -- the profile the file declares (`profile sol.` or a .sol name means the VM)
@@ -330,7 +333,7 @@ buildMain args = do
   when (pEmbed p && Options.driverCostProbe (Options.driverOptions configuration)) $
     hPutStrLn stderr "fpr build --embed does not support the process-exit cost probe" >> exitFailure
   when (pRelease p) $ releaseGuard "build" configuration
-  out <- build configuration p
+  out <- Cache.withCache (build configuration p)
   hPutStrLn stderr ("fpr build: " ++ out)
 
 -- QOS owns its installed desktop builder. Resolve it from the real compiler
@@ -396,6 +399,10 @@ runMainIn dir args = do
   -- kept under a key of everything that made it (runKey), so a script starts
   -- as fast as it runs.  FPR_NO_RUN_CACHE=1 builds afresh into a temp file.
   configuration <- Options.readCompilerOptions
+  Cache.withCache $ runNative configuration p
+
+runNative :: Options.CompilerOptions -> Plan -> IO ()
+runNative configuration p = do
   exe <- if Options.driverNoRunCache (Options.driverOptions configuration) then do
       tmp <- getTemporaryDirectory
       pid <- getProcessID
@@ -407,7 +414,7 @@ runMainIn dir args = do
           kept = dir </> (takeBaseName (pSource p) ++ "-" ++ key)
       createDirectoryIfMissing True dir
       have <- doesFileExist kept
-      if have && pRemarks p==Nothing then pure kept else do
+      if have && pRemarks p==Nothing then Cache.touch kept >> pure kept else do
         pid <- getProcessID
         let fresh = kept ++ ".tmp" ++ show pid -- built beside it, renamed whole: two runs at once never see half a file
         _ <- build configuration p {pOut = Just fresh}
@@ -426,12 +433,12 @@ runMainIn dir args = do
 runKey :: Options.CompilerOptions -> Plan -> IO String
 runKey configuration p = do
   home <- fprHome
-  self <- getExecutablePath
+  self <- compilerFingerprint
   srcs <- map fst <$> sourceClosure (pSource p)
   let rtDirs = [home </> "runtime", home </> "machine" </> "posix", home </> "machine" </> "unix"]
   rtFiles <- fmap concat (mapM listed rtDirs)
   preludeFiles <- preludeParts (home </> "core" </> "prelude.fpr")
-  stamps <- mapM stamp (self : preludeFiles ++ rtFiles ++ pWith p)
+  stamps <- (self :) <$> mapM stamp (preludeFiles ++ rtFiles ++ pWith p)
   bodies <- map (show . snd) <$> sourceClosure (pSource p)
   let driver = Options.driverOptions configuration
       foreignDecls = Options.driverForeign driver

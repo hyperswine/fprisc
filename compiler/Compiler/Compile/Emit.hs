@@ -75,13 +75,8 @@ import Core.Opt.LocalNames (localNames)
 import Core.Analysis (qualifyPrivate)
 import Precond (PreNote, PreTable, checkedName)
 import Safety (Measure (..), MeasureKind (..), entryFacts, linearMaximum)
-import Control.Exception (SomeException, try)
-import Data.Bits (xor)
-import Data.Char (ord)
-import Data.Word (Word64)
-import Numeric (showHex)
-import System.Directory (makeAbsolute, createDirectoryIfMissing, doesFileExist, getFileSize, getModificationTime)
-import System.Environment (getExecutablePath)
+import Compiler.Fingerprint (compilerFingerprint)
+import System.Directory (makeAbsolute, createDirectoryIfMissing, doesFileExist)
 import System.Exit (exitFailure)
 import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.IO (hPutStrLn, stderr)
@@ -142,7 +137,7 @@ data EmitInputs = EmitInputs
 
 emitNative :: EmitInputs -> IO ()
 emitNative ei = do
-  compilerStamp <- compilerBinaryStamp
+  compilerStamp <- compilerFingerprint
   -- the path facts of the units, in the order emitted (--wcet-facts)
   unitPaths <- newIORef []
   let opts = eiOpts ei
@@ -275,8 +270,8 @@ emitNative ei = do
       sourceExt = M.union checkedExt (checkedCallArities checkedLowering)
       extFor = M.union (if oArc opts then arcExterns else M.empty) sourceExt
       halAr = buildHalArities (oBase opts) preludeE' units' root'
-      contractHash = hashAST [t | t@(TSig n _ _) <- tops, M.member n preTab]
-      targetCfg = buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr contractHash compilerStamp
+      contracts = [(n,t) | t@(TSig n _ _) <- tops, M.member n preTab]
+      targetCfg = buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr compilerStamp
       tgt = tcTarget targetCfg
       irPolicy = tgtPolicy tgt
       backend = nmBackend (tgtNative tgt)
@@ -442,12 +437,18 @@ emitNative ei = do
             elide = Linked.artifactElided artifact
             unitProgram = Regions.resultProgram placed
             unitProducts = resultProducts placed
+            -- Checked wrappers carry the underlying function after the dot.
+            -- Keep contracts of all definitions and all references, including
+            -- elided stubs. Unrelated signatures cannot affect this unit.
+            names = M.keysSet unitProgram `S.union` programReferences unitProgram
+            checked = S.fromList [drop 1 (dropWhile (/= '.') n) | n <- S.toList names, "$precond" `isPrefixOf` n]
+            contractHash = hashAST [t | (n,t) <- contracts, S.member n names || S.member n checked]
             path =
               pathBase
                 ++ "-c"
                 ++ coreCacheIdentityWithProducts unitProducts S.empty elide (CallArities ext halAr) unitProgram
                 ++ "-"
-                ++ tag
+                ++ tag contractHash
                 ++ ".s"
         reportTurnsOf placed
         checkWidth unitProgram
@@ -632,24 +633,6 @@ wcetFacts measures preTab tops interfaces root units = Wcet.Facts (map (function
     plain = \case TC c -> Just c; _ -> Nothing
     parameterNames n = concat (take 1 [zipWith patternName [1 :: Int ..] ps | TBind n' ps _ _ <- tops, n' == n])
     patternName i = \case PVar v -> v; PSig v _ -> v; _ -> "_" ++ show i
-
--- Fast, zero-allocation-overhead executable fingerprint (size + mtime) so
--- rebuilding ./fpr invalidates unit caches automatically without bumping
--- codegenRev (which stays the explicit binary/module ABI revision).
-compilerBinaryStamp :: IO String
-compilerBinaryStamp = do
-  res <- tryAny $ do
-    exe <- getExecutablePath
-    sz <- getFileSize exe
-    mt <- getModificationTime exe
-    let raw = show sz ++ ":" ++ show mt
-        h = foldl (\acc c -> (acc `xor` fromIntegral (ord c)) * 1099511628211) (14695981039346656037 :: Word64) raw
-        hex = showHex h ""
-    pure (replicate (max 0 (12 - length hex)) '0' ++ take 12 hex)
-  pure (either (const "") id res)
-  where
-    tryAny :: IO a -> IO (Either SomeException a)
-    tryAny = try
 
 -- Only lookups that can start at the image's own table (-1) observe it:
 -- the prelude's modResolve/modHas (FPRLive resolve probes), Mod.fn, and

@@ -5,7 +5,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # the system, and so the glibc floor, stays bookworm (2.36)
 RUN echo "deb http://deb.debian.org/debian bookworm-backports main" > /etc/apt/sources.list.d/backports.list \
  && apt-get update && apt-get install -y --no-install-recommends \
-      build-essential curl ca-certificates git pkg-config patchelf binutils file xz-utils \
+      util-linux build-essential curl ca-certificates git pkg-config patchelf binutils file xz-utils \
       libgmp-dev libffi-dev libncurses-dev zlib1g-dev cmake libssl-dev openssh-client \
       libgit2-dev libarchive-dev libegl-dev libgl-dev libarchive-tools \
     && apt-get install -y --no-install-recommends -t bookworm-backports libcurl4-openssl-dev \

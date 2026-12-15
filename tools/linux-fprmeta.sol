@@ -18,6 +18,7 @@
 # ~/.cache/fprisc-linux/<arch>). Uses whatever `docker` context is set; pin
 # one with DOCKER_CONTEXT.
 B = use "../sol/lib/build".
+LinuxCache = use "linux-cache".
 CLI = use "../sol/lib/cli".
 buildSteps = Str.join " && " [
   "git config --global --add safe.directory /src", "git config --global --add safe.directory /src/.git",
@@ -43,18 +44,19 @@ smokeSteps = Str.join " && " [
   rev = B.query ["git","rev-parse",CLI.valueOr "HEAD" "rev" parsed];
   given = CLI.valueOr "" "out" parsed;
   home = (case unwrap (Env.get "HOME") of EnvText h -> h | EnvMissing -> error "HOME is not set");
+  packages = LinuxCache.packages home (CLI.valueOr "" "cache" parsed);
   cache = CLI.valueOr "{home}/.cache/fprisc-linux/{arch}" "cache" parsed;
   _ = (if given == "" then error "expected --out DIRECTORY [--platform linux/amd64|linux/arm64] [--rev REV] [--cache DIR]" else Unit);
   _ = B.command ["mkdir","-p",given];
   out = B.query ["realpath",given];
   common = B.query ["git","-C",root,"rev-parse","--path-format=absolute","--git-common-dir"];
   source = Str.slice common 0 (Str.len common - 5);
-  _ = B.command ["mkdir","-p","{cache}/build","{cache}/cabal"];
+  _ = B.command ["mkdir","-p","{cache}/build","{cache}/cabal",packages];
   _ = print "linux-fprmeta: image for {platform}";
   _ = B.command ["docker","build","-q","--platform",platform,"-t","fprisc-linux-build","{root}/packaging/linux"];
   _ = print "linux-fprmeta: building and packaging {rev}";
-  _ = B.command ["docker","run","--rm","--platform",platform,"-e","REV={rev}","-v","{source}:/src:ro","-v","{out}:/out",
-                 "-v","{cache}/build:/build","-v","{cache}/cabal:/root/.cabal","fprisc-linux-build","sh","-c",buildSteps];
+  _ = B.command (["docker","run","--rm","--platform",platform,"-e","REV={rev}","-v","{source}:/src:ro","-v","{out}:/out",
+                 "-v","{cache}/build:/build","-v","{cache}/cabal:/root/.cabal","-v",LinuxCache.mount packages,"fprisc-linux-build"] + LinuxCache.locked buildSteps);
   _ = print "linux-fprmeta: clean smoke test";
   _ = B.command ["docker","run","--rm","--platform",platform,"-v","{out}:/out:ro","debian:bookworm-slim","sh","-c",smokeSteps];
   print "linux-fprmeta: passed ({out}/fprmeta)".
