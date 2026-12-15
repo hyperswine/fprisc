@@ -81,7 +81,7 @@ the language; ExtBase and application modules are not (Q7).
 | All diagnostics to standard error | N2, 15 Dec | **decided, not built** (audit N2; semantics §7) |
 | Legacy CLI spellings removed; `fpr compile` kept; QOS checked first | N3, 15 Dec | **decided, not built**; the QOS check is not done (audit N3) |
 | No privacy modifiers; leading `_` marks "not for use" by convention; helpers such as `parseRest` and `insGo` renamed | N4, 15 Dec | **decided, not built**; needs the lexer to accept a leading `_` first (audit N4) |
-| One of each duplicate `Vector.Lin` pair dropped (`get`/`set` kept, `at`/`put` dropped, Ari's pick); the Int-only kernels' namespace | N5, 15 Dec | **decided, not built**; the kernels' namespace is still open (audit N5) |
+| One of each duplicate `Vector.Lin` pair dropped (`get`/`set` kept, `at`/`put` dropped, Ari's pick); the 22 `Int`-only kernels move to an experimental namespace, not 1.0 API | N5, 15 Dec | **decided, not built** (audit N5); the kernels' move is in progress on `ari/vector-experimental` |
 | Indexing (`!`, `charAt`, `Vector.get`) has a precondition: compile-time refusal when provable, else a run-time guard that raises a runtime error | N6, 15 Dec | **decided, not built**; the meaning of "runtime error" is open (audit N6; semantics §7) |
 
 Typed `Actor msg` was listed here on 3 December, moved to §4 on 8 December
