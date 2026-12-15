@@ -81,7 +81,24 @@
                       * two, inline in the channel block.  spawnCap sets
                       * another: Static n never grows (a WCET bound),
                       * Dynamic n doubles from the buddy when full. */
+/* Keep explicit initial reservations bounded. Best-effort growth is
+ * constrained by the allocator and wrap-safe 32-bit cursor arithmetic.
+ * A deployment can lower this ceiling. Admitted inboxes keep their own
+ * aggregate message and byte checks before publication. */
 #define RING_MAX (1u << 20)
+#ifndef FPR_DYNAMIC_RING_MAX
+#if UINTPTR_MAX > UINT32_MAX
+#define FPR_DYNAMIC_RING_MAX (1u << 30)
+#else
+#define FPR_DYNAMIC_RING_MAX RING_MAX
+#endif
+#endif
+_Static_assert(FPR_DYNAMIC_RING_MAX >= RING_MAX && FPR_DYNAMIC_RING_MAX <= (1u << 30) &&
+               !(FPR_DYNAMIC_RING_MAX & (FPR_DYNAMIC_RING_MAX - 1)),
+               "Dynamic ring ceiling must be a power of two from 2^20 to 2^30");
+#if UINTPTR_MAX <= UINT32_MAX
+_Static_assert(FPR_DYNAMIC_RING_MAX <= (1u << 24), "ring backing must fit a 32-bit allocation");
+#endif
 /* Opt-in best-effort Dynamic n rings start inline and acquire their
  * requested capacity when the first inline ring fills. */
 #ifndef FPR_LAZY_DYNAMIC_RINGS
@@ -173,8 +190,20 @@ typedef struct chblk {
   fpr_pends_t pends;
   fpr_slab_t *dp[DP_N];
   struct chblk *nx;
+#ifdef FPR_BOOT_HARTS
+  uw stamp[];
+#else
   uw stamp[FPR_NHARTS];
+#endif
 } chblk_t;
+static uw channel_block_size(void) {
+#ifdef FPR_BOOT_HARTS
+  uw mask = _Alignof(chblk_t) - 1;
+  return (sizeof(chblk_t) + fpr_live_harts * sizeof(uw) + mask) & ~mask;
+#else
+  return sizeof(chblk_t);
+#endif
+}
 
 typedef struct fpr_acb {
   uint32_t tid, var; /* var = status word (atomic; doubles as header) */
@@ -766,7 +795,7 @@ static struct {
   uw phase; /* 4 only while inside hal_wfi */
   uw loops;
   volatile uint64_t wfi_at;
-} __attribute__((aligned(64))) hart_progress[FPR_NHARTS];
+} __attribute__((aligned(64))) FPR_PER_HART(hart_progress);
 
 static void chb_drain(chan_t *ch); /* below reap: releases what a dead actor's rings still hold */
 static int chb_matured(chblk_t *b) {
@@ -843,7 +872,7 @@ static chan_t *chb_take(void) {
   }
   fpr_unlock(&chb_lock);
   if (b) chb_drain(b->ch); /* a send that raced the kill landed here: release it */
-  if (!b) { b = (chblk_t *)fpr_fl_take(&chb_fl, sizeof(chblk_t)); fresh = 1; }
+  if (!b) { b = (chblk_t *)fpr_fl_take(&chb_fl, channel_block_size()); fresh = 1; }
   if (!b) {
     fresh = 1;
     /* fresh backing: the floor-sized block carves several channel
@@ -851,7 +880,7 @@ static chan_t *chb_take(void) {
     /* Buddy payloads and loader grants need only be word-aligned.
      * Channel members require cache-line alignment; reserve headroom so
      * even an exact-sized grant still fits four whole channel blocks. */
-    uw align = _Alignof(chblk_t), sz = sizeof(chblk_t);
+    uw align = _Alignof(chblk_t), sz = channel_block_size();
     uw want = sz * 4 + align - 1;
     fpr_chb_carves++;
     char *p = (char *)big_block(want);
@@ -874,7 +903,7 @@ static chan_t *sh_chan(acb_t *a) { return &a->ch[SHIDX]; }
 static void chb_limbo_put(chan_t *ch) {
   chblk_t *b = (chblk_t *)ch; /* ch is the block's first member */
   fpr_lock(&chb_lock);
-  for (uw i = 0; i < FPR_NHARTS; i++)
+  for (uw i = 0; i < FPR_HART_SLOTS; i++)
     b->stamp[i] = (i < fpr_live_harts) ? fpr_harts[i].epoch : 0;
   b->nx = 0;
   if (chb_limbo_tail) chb_limbo_tail->nx = b; else chb_limbo = b;
@@ -1064,8 +1093,8 @@ static void release_host_resources(acb_t *a) {
 static acb_t *par_owner;
 /* Only the lease owner accesses these slots. Its reaper takes over after
  * running clears. Release/acquire on the lease publishes both tables. */
-static acb_t *par_workers[FPR_NHARTS];
-static unsigned char par_used[FPR_NHARTS];
+static acb_t *FPR_PER_HART(par_workers);
+static unsigned char FPR_PER_HART(par_used);
 /* Dead actor identities remain valid runtime handles. Limit replacements
  * after exceptional batches as well as live workers during healthy use. */
 static uw par_retired;
@@ -1184,11 +1213,17 @@ typedef struct {
 #endif
   acb_t *ring[XCAP];
 } xring_t;
+#ifdef FPR_BOOT_HARTS
+static xring_t *wake_rings;
+#define XR(src, dst) wake_rings[(src) * fpr_live_harts + (dst)]
+#else
 static xring_t xr[FPR_NHARTS][FPR_NHARTS];
+#define XR(src, dst) xr[src][dst]
+#endif
 /* where each hart's loop is (1 drained, 2 entering steal, 3 past steal,
  * 4 entering wfi, 5 back from wfi) and how many turns it has taken --
  * the deadlock dump's answer to "is hart N looping or stuck?" */
-static uw hart_loops_at_quiet[FPR_NHARTS];
+static uw FPR_PER_HART(hart_loops_at_quiet);
 
 
 /* The overflow of every ring into one hart: a lock-free stack (Treiber push,
@@ -1204,7 +1239,7 @@ typedef struct {
 #endif
   acb_t *head;
 } xoverflow_t;
-static xoverflow_t xov[FPR_NHARTS];
+static xoverflow_t FPR_PER_HART(xov);
 static uw xov_pushes; /* how often a ring was full (the deadlock dump reports it) */
 
 static void xov_push(uw dst, acb_t *a) {
@@ -1216,7 +1251,7 @@ static void xov_push(uw dst, acb_t *a) {
 }
 
 static void xpush(uw src, uw dst, acb_t *a) {
-  xring_t *x = &xr[src][dst];
+  xring_t *x = &XR(src, dst);
   TR(a, 2);
   uint32_t tail = __atomic_load_n(&x->rt, __ATOMIC_RELAXED);
   /* A stale head only understates available space. Refresh it when all
@@ -1234,6 +1269,25 @@ static void xpush(uw src, uw dst, acb_t *a) {
 
 /* ---- Actor subsystems (split from actors.c; single-TU layout) ---- */
 #include "actors_sched.inc"
+static void init_actor_tables(void);
 #include "actors_chan.inc"
 #include "actors_api.inc"
 #include "actors_sys.inc"
+
+static void init_actor_tables(void) {
+  FPR_INIT_HARTS(hart_progress);
+  FPR_INIT_HARTS(par_workers);
+  FPR_INIT_HARTS(par_used);
+  FPR_INIT_HARTS(hart_loops_at_quiet);
+  FPR_INIT_HARTS(xov);
+  FPR_INIT_HARTS(sched_stats_by_hart);
+  FPR_INIT_HARTS(spin_windows);
+  FPR_INIT_HARTS(mem_hart_key);
+#if !defined(FPR_NO_BLOCK_CACHE) && !defined(FPR_ADMISSION_TEST)
+  FPR_INIT_HARTS(blk_cache);
+#endif
+#ifdef FPR_BOOT_HARTS
+  /* Unix hosts are 64-bit and hart ids fit in int. */
+  wake_rings = fpr_hart_storage(fpr_live_harts * fpr_live_harts, sizeof(xring_t), _Alignof(xring_t));
+#endif
+}

@@ -1,0 +1,33 @@
+# Replay observable pre-codata behavior on native and Sol. The late reload
+# and update tripwires also catch a successor forced after a quit.
+profile extbase.
+MV = use "std/mvu".
+T = use "std/typedactor".
+reload me info env = case info.name of
+    "bad" -> Err "refused"
+  | "late" -> error "reload after quit"
+  | _ -> Ok (env + 1).
+update me env ev model = case ev of
+    MV.EReload info -> (model * 10 + env, Nil)
+  | MV.EReloadRefused info why ->
+      if why == "refused" then (model * 10 + 7, Nil) else error "refusal reason lost"
+  | MV.ETick -> (model * 10 + env, Nil)
+  | MV.EKey k -> (model * 10 + k, MV.MQuit :: Nil)
+  | MV.EResize w h -> (model * 10 + w + h, Nil)
+  | _ -> error "update after quit".
+change name = MV.EReload {name=name, from="a", to="b", version="1"}.
+main =
+  me = T.current Unit;
+  app = MV.MApp (fn x -> 0) update (fn m -> 0) (fn vp m -> 0)
+    (fn self env vp m -> 0) (fn m -> "done") (fn m -> Nil);
+  live = fn events -> MV.applyLiveEvs me reload 1 app events (0,0) 0;
+  _ = print (live Nil);
+  _ = print (live [MV.ETick]);
+  _ = print (live [change "bad",MV.ETick]);
+  _ = print (live [MV.ETick,change "ok",change "bad",MV.ETick]);
+  _ = print (live [change "ok",change "ok",MV.ETick]);
+  _ = print (live [MV.EKey 5,change "late"]);
+  _ = print (live [MV.ETick,change "ok",MV.EKey 5,change "late",MV.EKeyUp 0]);
+  _ = print (live [MV.ETick,MV.EKey 6]);
+  _ = print (MV.applyLiveEvs me reload 1 app [MV.ETick,change "late"] (0,1) 1);
+  print (MV.applyEvs me 1 app [MV.EResize 2 3,MV.EKey 6,MV.ETick] (0,0)).

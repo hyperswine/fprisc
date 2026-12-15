@@ -1,0 +1,9 @@
+# A nested value crosses the old 4095-byte boundary in both str and interpolation.
+double s = strcat s s.
+quad s = double (double s).
+main =
+  s = quad (quad (quad (quad (quad (quad "x")))));
+  pair = (s, 12345);
+  _ = print (strlen (str pair));
+  _ = print (str pair == "({s}, 12345)");
+  print ("A{pair}B{pair}C" == "A({s}, 12345)B({s}, 12345)C").

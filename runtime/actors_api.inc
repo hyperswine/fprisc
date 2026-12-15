@@ -181,7 +181,7 @@ static void admission_rollback(void *arg) {
   if (ad->acb) fpr_fl_put(&acb_unpublished, ad->acb, sizeof(acb_t));
   if (ad->entry_hold) fpr_slab_unhold(ad->entry_hold, 0);
   inbox_charges_put(ad->inbox_charges);
-  if (ad->channels) fpr_fl_put(&chb_fl, ad->channels, sizeof(chblk_t));
+  if (ad->channels) fpr_fl_put(&chb_fl, ad->channels, channel_block_size());
   if (ad->buckets) fpr_bkt_put(ad->buckets);
   if (ad->stack) stack_recycle(ad->stack, ad->stack_size);
   if (ad->grant) fpr_slab_release(ad->grant);
@@ -436,7 +436,7 @@ static int ring_push(acb_t *a, chan_t *c, uw key, V m, uw charge) {
     }
     uint32_t ncap = rv->cap * 2;
     if (FPR_LAZY_DYNAMIC_RINGS && ncap < a->mbcap) ncap = a->mbcap;
-    int can = c->dyn && rv->cap < RING_MAX;
+    int can = c->dyn && rv->cap < FPR_DYNAMIC_RING_MAX;
     if (locked) fpr_unlock(&a->shlock);
     if (!can) return 0;
 #ifdef FPR_ADMISSION_TEST
@@ -1412,7 +1412,7 @@ FPR_FN(fpr_g_Par_x2ehealth, par_health, 1);
 static V par_finish(V ignored) {
   (void)ignored;
   if (fpr_hart()->current == __atomic_load_n(&par_owner, __ATOMIC_ACQUIRE)) {
-    __builtin_memset(par_used, 0, sizeof par_used);
+    __builtin_memset(par_used, 0, sizeof *par_used * FPR_HART_SLOTS);
     par_release(fpr_hart()->current);
   }
   return V_UNIT;
@@ -1426,7 +1426,7 @@ static V g_sched_set_tau(V n) { __atomic_store_n(&g_tau, (uw)UNTAG(n), __ATOMIC_
 static V g_sched_max_wait(V d) {
   (void)d;
   uw maximum = 0;
-  for (uw i = 0; i < FPR_NHARTS; i++) {
+  for (uw i = 0; i < FPR_HART_SLOTS; i++) {
     uw value = __atomic_load_n(&sched_stats_by_hart[i].max_wait, __ATOMIC_RELAXED);
     if (value > maximum) maximum = value;
   }
@@ -1435,7 +1435,7 @@ static V g_sched_max_wait(V d) {
 static V g_sched_steals(V d) {
   (void)d;
   uw total = 0;
-  for (uw i = 0; i < FPR_NHARTS; i++)
+  for (uw i = 0; i < FPR_HART_SLOTS; i++)
     total += __atomic_load_n(&sched_stats_by_hart[i].steals, __ATOMIC_RELAXED);
   return TAG((sw)total);
 }
@@ -1450,7 +1450,7 @@ static V g_fuel_quantum(V d) { (void)d; return TAG(FUEL_QUANTUM); }
 static V g_fuel_preempts(V d) {
   (void)d;
   uw t = 0;
-  for (int i = 0; i < FPR_NHARTS; i++) t += fpr_harts[i].fuel_preempts;
+  for (int i = 0; i < FPR_HART_SLOTS; i++) t += fpr_harts[i].fuel_preempts;
   return TAG((sw)t);
 }
 

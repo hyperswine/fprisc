@@ -254,29 +254,30 @@ static V g_growlog(V u) {
 }
 FPR_FN(fpr_g_Sys_x2egrowLog, g_growlog, 1);
 
-V fpr_prim_fn_print(V v) {
-  /* a String prints as itself, straight to the console: like `str`, it
-   * never enters the fixed render buffer, so a string of ANY length
-   * prints.  (It used to panic "render buffer full" past 4095 bytes.) */
-  const char *out;
+static void console_value(V v, int newline) {
+  uint8_t small[256];
+  const uint8_t *out = small;
+  V scratch = 0;
   uw n;
   if (!ISINT(v) && TID(v) == T_STR) {
-    out = (const char *)((str_t *)v)->bytes;
+    out = ((str_t *)v)->bytes;
     n = ((str_t *)v)->len;
-  } else if (!ISINT(v) && TID(v) == T_BIGINT) {
-    str_t *s = bi_to_str((const bigint_t *)v);
-    out = (const char *)s->bytes;
-    n = s->len;
   } else {
-    rpos = 0;
-    render(v);
-    out = rbuf;
-    n = (uw)rpos;
+    n = render_into(v, small, sizeof small);
+    if (n > sizeof small) {
+      scratch = fpr_alloc_raw(n);
+      out = (uint8_t *)scratch;
+      if (render_into(v, (uint8_t *)scratch, n) != n) fpr_trap("print: unstable render");
+    }
   }
   fpr_lock(&fpr_con_lock);
-  hal_console_bytes(out, n);
-  hal_putc('\n');
+  hal_console_bytes((const char *)out, n);
+  if (newline) hal_putc('\n');
   fpr_unlock(&fpr_con_lock);
+  if (scratch) fpr_free_raw(scratch);
+}
+V fpr_prim_fn_print(V v) {
+  console_value(v, 1);
   return V_UNIT;
 }
 
@@ -334,9 +335,7 @@ V fpr_prim_fn_strcat(V a, V b) {
 V fpr_prim_fn_error(V s) { fpr_panic(s); }
 
 void fpr_render_to_uart(V v) {
-  rpos = 0;
-  render(v);
-  hal_console_bytes(rbuf, (uw)rpos);
+  console_value(v, 0);
 }
 
 /* string helpers exposed through the fpr_g_ contract (0-based) */

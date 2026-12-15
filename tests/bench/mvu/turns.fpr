@@ -1,0 +1,33 @@
+# Headless QOS Portable. One key followed by an empty poll each frame.
+profile extbase.
+MV = use "std/mvu".
+T = use "std/typedactor".
+limit = 100000.
+service : Self (MV.Rv Int Int) -> Unit .
+service self =
+  _ = Sys.loop True (fn key ->
+    case T.take self of
+        MV.Dims to -> _ = T.reply to (80,24); (True,key)
+      | MV.Render st vs sc fr to -> _ = T.reply to (1,0); (True,key)
+      | MV.Poll to -> _ = T.reply to (if key then (4,1,1) else (0,0,0)); (True,not key));
+  Unit.
+sample n =
+  (g,mb) = Sys.memStats 0;
+  _ = print "sample {n} {Sys.mtime Unit} {g} {mb} {Sys.memInfo 0}";
+  Unit.
+update me env ev m = case ev of
+    MV.EKey k ->
+      n = m + k;
+      _ = if n % 10000 == 0 then sample n else Unit;
+      (n, if n == limit then MV.MQuit :: Nil else Nil)
+  | _ -> (m,Nil).
+main =
+  srv = spawn service;
+  cfg = {env=0, mt=0, tick=0, input=Some srv, render=srv};
+  app = MV.MApp (fn env -> 0) update (fn m -> m / 100) (fn vp m -> m)
+    (fn self env vp m -> m) (fn m -> "turns {m}") (fn m -> MV.SKeys :: Nil);
+  t = Sys.mtime Unit;
+  result = MV.run (T.current Unit) cfg app;
+  elapsed = Sys.mtime Unit - t;
+  _ = T.stop srv;
+  "{result} ticks={elapsed}".

@@ -1,0 +1,7 @@
+profile extbase.
+MV = use "std/mvu".
+# Exercise early wake, sub-microsecond remainder, exact deadline, overshoot.
+main =
+  _ = print (MV.paceDelay 0 100 100 110, MV.paceDelay 0 100 100 199);
+  _ = print (MV.paceDelay 0 100 100 200, MV.paceDelay 0 100 100 220);
+  print (MV.tickWait 0 0 0).

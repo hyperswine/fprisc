@@ -33,7 +33,7 @@
 -- FPR_UNSAFE_SUGGEST=1 prints paste-ready signatures (with the
 -- INFERRED types) for every violation, so adopting the discipline is
 -- mechanical rather than archaeological.
-module Safety (SafetyResult, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, safetyCheck, trustedLibraryPaths, trustedLibraryChecker, Measure (..), MeasureKind (..), measureCheck, entryFacts, linearMaximum) where
+module Safety (SafetyResult, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, safetyCheck, trustedLibraryPaths, trustedLibraryChecker, Measure (..), MeasureKind (..), measureCheck, recursionChecks, entryFacts, linearMaximum) where
 
 import Data.Char (isHexDigit)
 import Data.IORef (newIORef, readIORef, writeIORef)
@@ -282,12 +282,8 @@ checkSafety preludeNames tops notes = SafetyResult errs suggests measTable
            ++ [n | AcyclicSCC n <- sccs, n `elem` callsOf n])
     -- declared termination measures: verified by measureCheckCG below,
     -- shared with the std proof pass (StdBridge) so both see ONE language
-    (measTable, mErrs) = measureCheckCG cg tops
+    ((measTable, mErrs), prodRes) = recursionChecksCG cg tops
     proven = M.keysSet measTable
-    declaredMeasures = S.fromList [n | TSig n _ pres <- tops, pr@(Just (_, p)) <- pres, not (reservedEntry pr), (Just _, _) <- [splitMeasure p]]
-    -- coinductive declarations and guarded producer productivity (kept out of
-    -- safetyMeasures: productivity alone never derives a WCET or memory bound)
-    prodRes = checkProductivity tops sccs (cgClauses cg) callsOf (proven `S.union` declaredMeasures)
     productive = prodVerified prodRes
     -- a recursive local function cannot carry a signature or a measure, so
     -- its enclosing top-level function owes the marker whatever its own
@@ -484,6 +480,18 @@ data Measure = Measure
   deriving (Eq, Show)
 
 data Delta = Structural | Lin Integer Integer -- how the measure changed, and its floor at the call
+
+-- Run both checks on the original clauses, before lifting handler lambdas.
+-- A delayed constructor is a productivity witness, never a time bound.
+recursionChecks :: [STop] -> ((M.Map Name Measure, [Diagnostic.Diagnostic]), ProductivityResult)
+recursionChecks tops = recursionChecksCG (callGraphOf tops) tops
+
+recursionChecksCG :: CallGraph -> [STop] -> ((M.Map Name Measure, [Diagnostic.Diagnostic]), ProductivityResult)
+recursionChecksCG cg tops =
+  let checked = measureCheckCG cg tops
+      declared = S.fromList [n | TSig n _ pres <- tops, pr@(Just (_, p)) <- pres, not (reservedEntry pr), (Just _, _) <- [splitMeasure p]]
+      skip = M.keysSet (fst checked) `S.union` declared
+  in (checked, checkProductivity tops (cgSccs cg) (cgClauses cg) (cgCalls cg) skip)
 
 measureCheck :: [STop] -> (M.Map Name Measure, [String])
 measureCheck tops = let (measures,errors)=measureCheckCG (callGraphOf tops) tops

@@ -1,0 +1,31 @@
+--- a/tests/bench/mvu/turns.fpr
++++ b/tests/bench/mvu/turns.fpr
+@@ -1,15 +1,15 @@
+-# Headless QOS Portable. One key followed by an empty poll each frame.
++# Headless QOS Portable. Four keys followed by an empty poll each frame.
+ profile extbase.
+ MV = use "std/mvu".
+ T = use "std/typedactor".
+-limit = 100000.
++limit = 1000000.
+ service : Self (MV.Rv Int Int) -> Unit .
+ service self =
+-  _ = Sys.loop True (fn key ->
++  _ = Sys.loop 4 (fn key ->
+     case T.take self of
+         MV.Dims to -> _ = T.reply to (80,24); (True,key)
+       | MV.Render st vs sc fr to -> _ = T.reply to (1,0); (True,key)
+-      | MV.Poll to -> _ = T.reply to (if key then (4,1,1) else (0,0,0)); (True,not key));
++      | MV.Poll to -> _ = T.reply to (if key > 0 then (4,1,1) else (0,0,0)); (True,if key == 0 then 4 else key - 1));
+   Unit.
+ sample n =
+   (g,mb) = Sys.memStats 0;
+@@ -18,7 +18,7 @@
+ update me env ev m = case ev of
+     MV.EKey k ->
+       n = m + k;
+-      _ = if n % 10000 == 0 then sample n else Unit;
++      _ = if n % 100000 == 0 then sample n else Unit;
+       (n, if n == limit then MV.MQuit :: Nil else Nil)
+   | _ -> (m,Nil).
+ main =

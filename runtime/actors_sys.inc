@@ -299,7 +299,7 @@ FPR_FN(fpr_g_Sys_x2eactInfo, g_actInfo, 1);
 #define MEM_CAP 1024 /* its rings start here and grow (Dynamic) */
 int fpr_mem_own;
 uw fpr_mem_reqs, fpr_mem_waits, fpr_mem_direct, fpr_mem_frees, fpr_mem_denied, fpr_mem_inline;
-static acb_t mem_hart_key[FPR_NHARTS]; /* var pinned READY: never "dead" */
+static acb_t FPR_PER_HART(mem_hart_key); /* var pinned READY: never "dead" */
 
 /* ---- THE HARTS' BLOCK CACHES (docs/2026-11-11-HART-BLOCK-CACHE.md) -------
  * A block that goes home is usually wanted again at once, by the same
@@ -332,11 +332,11 @@ typedef struct {
   void *blk[CACHE_ORDERS][CACHE_DEPTH];
   void *warm[CACHE_DEPTH]; uw warm_size[CACHE_DEPTH]; /* guarded stacks (stack_recycle) */
 } blkcache_t;
-static blkcache_t blk_cache[FPR_NHARTS];
+static blkcache_t FPR_PER_HART(blk_cache);
 uw fpr_mem_cache_hits, fpr_mem_cache_puts, fpr_mem_cache_flushes;
 uw fpr_mem_cached_bytes(void) {
   uw bytes = 0;
-  for (uw i = 0; i < FPR_NHARTS; i++) {
+  for (uw i = 0; i < FPR_HART_SLOTS; i++) {
     blkcache_t *c = &blk_cache[i];
     fpr_lock(&c->mu);
     for (int o = 0; o < CACHE_ORDERS; o++) bytes += c->n[o] * buddy_order_bytes(o);
@@ -425,7 +425,7 @@ static int warm_put(void *p, uw size) {
 /* every hart's cache back to the buddy: 1 when anything went */
 static int cache_flush(void) {
   int any = 0;
-  for (uw i = 0; i < FPR_NHARTS; i++) {
+  for (uw i = 0; i < FPR_HART_SLOTS; i++) {
     blkcache_t *c = &blk_cache[i];
     void *out[CACHE_ORDERS * CACHE_DEPTH + CACHE_DEPTH];
     uw warm_sizes[CACHE_DEPTH];
@@ -575,7 +575,7 @@ static V mem_body(V me) {
 FPR_FN(mem_entry, mem_body, 1);
 void fpr_mem_spawn(void) {
   if (!fpr_mem_own || fpr_plane_memory || mem_act) return;
-  for (uw i = 0; i < FPR_NHARTS; i++) {
+  for (uw i = 0; i < FPR_HART_SLOTS; i++) {
     mem_hart_key[i].tid = T_ACTOR;
     mem_hart_key[i].var = ST_READY;
   }

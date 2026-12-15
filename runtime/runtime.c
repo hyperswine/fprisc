@@ -43,7 +43,7 @@
 char *fpr_heap_lo, *fpr_heap_hi;
 
 /* per-hart control blocks; tp points at ours (see fpr.h essay) */
-fpr_hart_t fpr_harts[FPR_NHARTS];
+fpr_hart_t FPR_PER_HART(fpr_harts);
 uw fpr_live_harts = FPR_NHARTS; /* hosted boots may lower this (fpr.h) */
 
 /* process-loading growth hook; NULL for a normal machine boot */
@@ -73,7 +73,8 @@ void fpr_hart_secondary(int id);  /* actors.c: tp setup + hart loop */
 __attribute__((weak)) void fpr_rvv_enable(void) {}
 
 /* the hart pools live forever: static bucket arrays, no recycler */
-static void *hart_bkts[FPR_NHARTS][FPR_NBUCKETS];
+typedef void *hart_buckets[FPR_NBUCKETS];
+static hart_buckets FPR_PER_HART(hart_bkts);
 
 static void hart_init(int id) {
   fpr_hart_t *h = &fpr_harts[id];
@@ -109,8 +110,12 @@ void fpr_set_tp(fpr_hart_t *h) { fpr_posix_hart = h; }
 void fpr_set_tp(fpr_hart_t *h) { __asm__ volatile("mv tp, %0" ::"r"(h)); }
 #endif
 
+static void init_region_tables(void);
 void fpr_rt_init(void) {
-  for (int i = 0; i < FPR_NHARTS; i++) hart_init(i);
+  FPR_INIT_HARTS(fpr_harts);
+  FPR_INIT_HARTS(hart_bkts);
+  init_region_tables();
+  for (int i = 0; i < FPR_HART_SLOTS; i++) hart_init(i);
   /* buddy over heap + process regions TOGETHER: the ONE lower
    * allocator (per-actor slabs, stacks, acbs, and process slots all
    * come from here).  Init before actors: actor 0's stack is a buddy
@@ -1111,3 +1116,11 @@ static inline __attribute__((always_inline)) V alloc_window(fpr_hart_t *h, uw ra
 #include "prims.inc"
 #include "logs.inc"
 #include "numeric.inc"
+
+static void init_region_tables(void) {
+  FPR_INIT_HARTS(bootstrap_scopes);
+#ifndef FPR_BUILTIN
+  FPR_INIT_HARTS(region_seq_next);
+  FPR_INIT_HARTS(boot_pends);
+#endif
+}

@@ -69,19 +69,16 @@ data Plan = Plan
 usage :: String
 usage = "usage: fpr build --target=qos-portable [-v]  (installed QOS SDK project)\n       fpr build <prog.fpr> [-o out] [--harts N] [--cc CC] [-v] [--keep] [--module | --embed] [--release]\n                 [--target=linux-aarch64|linux-x86_64|linux-riscv64 --cc CROSS-GCC]\n                 [--target=macos-x86_64]  (on a Mac: x86-64 Mach-O, runs under Rosetta)\n                 [--with hal.c]... [--cflag F]... [--link F]...\n       fpr run <prog.fpr> [args...]\n       fpr build|run <prog.fpr> --host=esp-idf [-o dir] [--port P] [-v]"
 
--- The hart CAP compiled in is this machine's processor count (it was a flat 2,
--- so a server on a ten-core machine ran on two threads).  The running program
--- uses the cores IT finds, up to the cap (machine/unix/main.c), so a binary
--- built here and run on a smaller machine does not oversubscribe it; a
--- cross-build for a bigger one says --harts.  (docs/2026-09-19-BOUNDS.md: the arrays are
--- still static per hart; discovering the count at boot is the full fix.)
+-- Zero selects boot-sized Unix tables. Explicit --harts and embedded
+-- hosts keep fixed storage and their compile-time single-hart fast paths.
 plan :: [String] -> IO Plan
-plan args = do
-  cores <- onlineCores
-  go (Plan "" Nothing (max 2 cores) False False False False Nothing [] [] [] "unix" Nothing False Nothing Nothing [] Nothing False Nothing) args
+plan args =
+  go (Plan "" Nothing 0 False False False False Nothing [] [] [] "unix" Nothing False Nothing Nothing [] Nothing False Nothing) args
   where
     go p ("-o" : o : rest) = go p {pOut = Just o} rest
-    go p ("--harts" : n : rest) = go p {pHarts = read n} rest
+    go p ("--harts" : n : rest) = case reads n of
+      [(count, "")] | count > 0 -> go p {pHarts = count} rest
+      _ -> hPutStrLn stderr "--harts requires a positive integer" >> exitFailure
     go p ("--cc" : c : rest) = go p {pCC = Just c} rest
     go p ("--embed" : rest) = go p {pEmbed = True} rest
     go p ("--module" : rest) = go p {pModule = True} rest
@@ -215,7 +212,7 @@ build configuration p = do
       -- Scheduler probes instrument the cached runtime as well as the observer HAL.
       schedProbeFlags = ["-DFPR_SCHED_PROBE" | "-DFPR_SCHED_PROBE" `elem` pCFlags p]
       embedFlags = if pEmbed p then ["-fPIC", "-DFPR_POSIX_EMBED"] else []
-      cflags = archFlags ++ embedFlags ++ ["-O2", "-w", "-DFPR_POSIX", "-DFPR_POSIX_CODEGEN_REV=" ++ show codegenRev, "-DFPR_NHARTS=" ++ show (pHarts p), "-I" ++ runtime, "-I" ++ machine </> "posix", "-I" ++ machine </> "unix"] ++ fixed ++ schedProbeFlags ++ ["-DFPR_COST_PROBE" | costProbe] ++ ["-DFPR_LAYOUT_CHECK" | layoutCheck] ++ ["-DFPR_LAYOUT_FAULT" | layoutFault] ++ ["-DFPR_LAYOUT_REPORT" | layoutReport] ++ ["-DFPR_BUMP_CHECK" | bumpCheck] ++ ["-DFPR_LEGACY_CELLS" | not compactCells] ++ ["-DFPR_UNIT_TICKS" | not tickWeight]
+      cflags = archFlags ++ embedFlags ++ ["-O2", "-w", "-DFPR_POSIX", "-DFPR_POSIX_CODEGEN_REV=" ++ show codegenRev, if pHarts p == 0 then "-DFPR_BOOT_HARTS" else "-DFPR_NHARTS=" ++ show (pHarts p), "-I" ++ runtime, "-I" ++ machine </> "posix", "-I" ++ machine </> "unix"] ++ fixed ++ schedProbeFlags ++ ["-DFPR_COST_PROBE" | costProbe] ++ ["-DFPR_LAYOUT_CHECK" | layoutCheck] ++ ["-DFPR_LAYOUT_FAULT" | layoutFault] ++ ["-DFPR_LAYOUT_REPORT" | layoutReport] ++ ["-DFPR_BUMP_CHECK" | bumpCheck] ++ ["-DFPR_LEGACY_CELLS" | not compactCells] ++ ["-DFPR_UNIT_TICKS" | not tickWeight]
       linux = if tOS == "linux" then ["-no-pie", "-Wl,-z,noexecstack"] else []
       -- the runtime's objects are cached per hart count, rebuilt only
       -- when their source is newer: a warm build compiles the program

@@ -92,9 +92,9 @@
 # THE std PLACEMENT, honestly: std's charter is "no unbounded worst
 # case", and an MVU loop is unbounded BY DESIGN.  The contract here is
 # per-frame: one drain+update+render iteration is the WCET-carrying
-# unit (the loop itself is declared unsafe).  Teaching --stdcheck a
-# bounded-step-loop scheme is named future work, as is the registry
-# hook (tick/vp addressable live, the snake-CLI pattern).
+# unit. The checker separates event productivity and batch descent
+# from the opaque clock and service waits. The live tick/vp registry
+# hook remains future work.
 #
 # Every actor the driver talks to is typed (std/typedactor): `me` is a Me,
 # cfg.render an `Actor Rv`, cfg.input an `Option (Actor Rv)` (None: no input,
@@ -244,43 +244,85 @@ ascii2code c = 0 - c.        # negative = literal ascii
 
 # ---- update + commands ------------------------------------------------------
 
+# Commands finish in order even when a quit occurs midway through the list.
+# The stop applies to the next event, never to the remaining log commands.
+TurnStatus = Type (Running | Quitting).
+CacheStatus = Type (Unchanged | Invalidated).
+FramePlan = Type (KeepFrame | DrawCached | DrawRebuilt).
+commands : (cs : List MC | measure cs) -> TurnStatus -> TurnStatus .
+commands cs status = case cs of
+    Nil -> status
+  | MQuit :: rest -> commands rest Quitting
+  | MLog s :: rest -> _ = Sys.logAt 0 s; commands rest status.
+
+updateOne me env app ev m status =
+  MApp ini upd sk vw vl dn sbs = app;
+  (next, cs) = upd me env ev m;
+  (next, commands cs status).
+
+# Compatibility adapters. The original resize helper drains its entire list
+# and accumulates quit. Live delivery below stops at the first quitting event.
+quitFlag Running q = q.
+quitFlag Quitting q = 1.
+doCmds : (cs : List MC | measure cs) -> Int -> Int .
+doCmds cs q = quitFlag (commands cs Running) q.
 applyEvs : Me -> a -> MApp -> (evs : List Ev | measure evs) -> (b, Int) -> (b, Int) .
 applyEvs me env app evs mq = case evs of
     Nil -> mq
   | e :: r ->
       (m, q) = mq;
-      MApp ini upd sk vw vl dn sbs = app;
-      (m2, cs) = upd me env e m;
-      applyEvs me env app r (m2, doCmds cs q).
-# The runner owns the env. An adapter attaches/gates a candidate and returns
-# a COMPLETE successor env, or Err with the old env left usable. Call it only
-# between updates; deliver the result event with the corresponding env.
+      (next, status) = updateOne me env app e m Running;
+      applyEvs me env app r (next, quitFlag status q).
+
+# Only a ready turn can accept another event. The handler performs the update
+# once. The suspension constructs its successor without replaying effects.
+# No continuation is stored in the frame state or sent to the render worker.
+EventTurn state = CoType (TurnStopped state | TurnReady state (Ev -> Inf (EventTurn state))).
+eventTurn : (Ev -> state -> (state, TurnStatus)) -> state -> TurnStatus -> EventTurn state .
+eventTurn step state status = case status of
+    Quitting -> TurnStopped state
+  | Running -> TurnReady state (fn ev ->
+      (next, outcome) = step ev state;
+      delay (eventTurn step next outcome)).
+consumeTurn : (events : List Ev | measure events) -> EventTurn state -> (state, TurnStatus) .
+consumeTurn events turn = case turn of
+    TurnStopped final -> (final, Quitting)
+  | TurnReady state accept -> (case events of
+        Nil -> (state, Running)
+      | ev :: rest -> consumeTurn rest (force (accept ev))).
+
 noReload : Me -> Reload -> env -> Result env String .
 noReload me info env = Err "this runner has no reload adapter".
-applyLiveEvs : Me -> (Me -> Reload -> env -> Result env String) -> env -> MApp -> (evs : List Ev | measure evs) -> (model, Int) -> Int -> (env, model, Int, Int) .
-applyLiveEvs me reload env app evs mq changed = case evs of
-    Nil -> (m, q) = mq; (env, m, q, changed)
-  | e :: r ->
-      (env1, ev1, changed1) = case e of
-          EReload info -> (case reload me info env of
-              Ok next -> (next, EReload info, 1)
-            | Err why -> (env, EReloadRefused info why, changed))
-        | _ -> (env, e, changed);
-      (m, q) = mq;
-      MApp ini upd sk vw vl dn sbs = app;
-      (m2, cs) = upd me env1 ev1 m;
-      q2 = doCmds cs q;
-      # MQuit is a turn boundary too: do not attach another candidate after quit.
-      if q2 == 1 then (env1, m2, q2, changed1)
-      else applyLiveEvs me reload env1 app r (m2, q2) changed1.
+# Attach before update. Refusal preserves both the current environment and
+# any earlier invalidation in this batch.
+liveStep me reload app ev state =
+  (env, model, dirty) = state;
+  (env1, delivered, dirty1) = case ev of
+      EReload info -> (case reload me info env of
+          Ok next -> (next, ev, Invalidated)
+        | Err why -> (env, EReloadRefused info why, dirty))
+    | _ -> (env, ev, dirty);
+  (next, status) = updateOne me env1 app delivered model Running;
+  ((env1, next, dirty1), status).
 
-doCmds : (cs : List MC | measure cs) -> Int -> Int .
-doCmds cs q = case cs of
-    Nil -> q
-  | MQuit :: r -> doCmds r 1
-  | MLog s :: r ->
-      _ = Sys.logAt 0 s;
-      doCmds r q.
+# Empty and single-event turns have no successor to allocate.
+liveBatch me reload app events state = case events of
+    Nil -> (state, Running)
+  | ev :: rest ->
+      result = liveStep me reload app ev state;
+      case rest of
+          Nil -> result
+        | _ -> (next, status) = result;
+            consumeTurn rest (eventTurn (liveStep me reload app) next status).
+
+# Preserve the old tuple interface for direct callers, including supplied flags.
+applyLiveEvs : Me -> (Me -> Reload -> env -> Result env String) -> env -> MApp -> (evs : List Ev | measure evs) -> (model, Int) -> Int -> (env, model, Int, Int) .
+applyLiveEvs me reload env app evs mq changed =
+  (model, q) = mq;
+  events = if q == 1 then (case evs of Nil -> Nil | e :: _ -> e :: Nil) else evs;
+  (state, status) = liveBatch me reload app events (env, model, Unchanged);
+  (next, m, dirty) = state;
+  (next, m, quitFlag status q, case dirty of Invalidated -> 1 | Unchanged -> changed).
 
 # ---- the statics cache: skey is the identity --------------------------------
 # cache = (key, statics); the statics value is pointer-stable while
@@ -317,11 +359,18 @@ renderStep self parent state = case T.takeFrom self parent of
 
 # ---- the loop ---------------------------------------------------------------
 
-waitTick : Int -> Int -> Int -> Int .
-waitTick mt t0 tick = Sys.loop 0 (fn _ ->
+# One clock observation has a bounded decision. Negative means done.
+# Zero still retries (sub-microsecond remainder or early mailbox wake).
+# The effectful runner has no finite iteration bound on a stalled clock.
+paceDelay : Int -> Int -> Int -> Int -> Int .
+paceDelay mt t0 tick now =
+  if now - t0 >= tick then 0 - 1 else (tick - (now - t0)) / 10.
+paceStep mt t0 tick last =
   now = Sys.mtime Unit;
-  if now - t0 >= tick then (False, now)
-  else _ = Sys.sleepUs ((tick - (now - t0)) / 10); (True, 0)).
+  us = paceDelay mt t0 tick now;
+  if us < 0 then (False, now)
+  else _ = Sys.sleepUs us; (True, 0).
+waitTick mt t0 tick = Sys.loop 0 (fn last -> paceStep mt t0 tick last).
 tickWait mt t0 0 = 0.
 tickWait mt t0 tick = waitTick mt t0 tick.
 
@@ -389,26 +438,34 @@ loopEvents me cfg app rw vp cache ms t0 tickMs evs0 =
   env = cfg.env;
   Ms model fr sc lastR ltt = ms;
   (evs, ltt2) = dueTick evs0 t0 ltt tickMs;
-  (env2, m2, quit, changed) = applyLiveEvs me cfg.reload env app evs (model, 0) 0;
-  cache1 = liveCache cache changed;
-  if quit == 1 then
-    (False, (cfg, cache, Ms m2 fr sc (0, 0) ltt2, Ok (finishWorker rw app m2 fr sc lastR)))
-  else frame me {cfg | env = env2} app rw vp cache1 (Ms m2 fr sc lastR ltt2) t0.
+  (state, status) = liveBatch me cfg.reload app evs (env, model, Unchanged);
+  (env2, m2, dirty) = state;
+  case status of
+      Quitting -> (False, (cfg, cache, Ms m2 fr sc (0, 0) ltt2, Ok (finishWorker rw app m2 fr sc lastR)))
+    | Running -> planFrame me {cfg | env = env2} app rw vp cache dirty (Ms m2 fr sc lastR ltt2) t0.
+
+framePlan dirty previous key retain drawn = case dirty of
+    Invalidated -> DrawRebuilt
+  | Unchanged -> if previous != key then DrawRebuilt
+      else if retain == 1 and drawn == 1 then KeepFrame else DrawCached.
+planFrame me cfg app rw vp cache dirty ms t0 =
+  Ms model fr sc lastR ltt = ms;
+  (previous, statics) = cache;
+  key = skeyOf app model;
+  case framePlan dirty previous key cfg.retain cfg.drawn of
+      KeepFrame -> retainedFrame me cfg app rw vp cache ms t0
+    | DrawCached -> drawFrame me cfg app rw vp cache ms t0 0 statics
+    | DrawRebuilt ->
+        (fresh, built) = rebuild app vp key model;
+        (k, st) = fresh;
+        drawFrame me cfg app rw vp fresh ms t0 built st.
 # Force the statics build after a successful swap even when skey is unchanged.
 # This generation marker is separate from the app key (which may be any Int).
 liveCache cache changed = (key, st) = cache; (key, st, changed).
 frame : Me -> _ -> MApp -> Actor (Rq _ _ _) -> (Int, Int) -> (Int, _, Int) -> Ms -> Int -> _ .
 frame me cfg app rw vp cache ms t0 =
-  mt = cfg.mt; tick = cfg.tick;
-  Ms m2 fr sc lastR ltt = ms;
-  (vw, vh) = vp;
-  key = skeyOf app m2;
-  (oldKey, oldSt, changed) = cache;
-  (cache2, rebuilt) = liveEnsure app vp (oldKey, oldSt) key m2 changed;
-  (k2, st2) = cache2;
-  if cfg.retain == 1 and cfg.drawn == 1 and rebuilt == 0 then
-    retainedFrame me cfg app rw vp cache2 ms t0
-  else drawFrame me cfg app rw vp cache2 ms t0 rebuilt st2.
+  (key, st, changed) = cache;
+  planFrame me cfg app rw vp (key, st) (if changed == 1 then Invalidated else Unchanged) ms t0.
 drawFrame me cfg app rw vp cache2 ms t0 rebuilt st2 =
   Ms m2 fr sc lastR ltt = ms;
   (vw, vh) = vp;
@@ -527,9 +584,10 @@ runStartedResult deadline me cfg app =
 run2 me cfg app rw vp m0 = serviceValue "run" (run2Result me cfg app rw vp m0).
 run2Result me cfg app rw vp m0 =
   (w0, h0) = vp;
-  (m1, quit) = applyEvs me cfg.env app (EResize w0 h0 :: Nil) (m0, 0);
-  if quit == 1 then Ok (finishWorker rw app m1 0 0 (0, 0))
-  else run3Result me cfg app rw vp m1.
+  (m1, status) = updateOne me cfg.env app (EResize w0 h0) m0 Running;
+  case status of
+      Quitting -> Ok (finishWorker rw app m1 0 0 (0, 0))
+    | Running -> run3Result me cfg app rw vp m1.
 run3 me cfg app rw vp m1 = serviceValue "run" (run3Result me cfg app rw vp m1).
 run3Result me cfg app rw vp m1 =
   MApp ini upd sk vw vl dn sbs = app;
@@ -554,8 +612,8 @@ gameApp (LiveApp ini upd sbs vw) = MApp ini (gUpd upd) gSk gVw (gLiveVl vw) gDn 
 gUpd upd me env ev m = upd env ev m.
 gSk m = 0.
 gVw vp m = 0.
-gVl vw self env vp m = vw m.
-gLiveVl vw self env vp m = vw env m.
+gVl viewModel self env vp m = viewModel m.
+gLiveVl viewLive self env vp m = viewLive env m.
 gDn m = "game over".
 
 # ---- textRender: the reference render service (headless) --------------------

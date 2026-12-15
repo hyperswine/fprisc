@@ -133,20 +133,32 @@ static void *hart_thread(void *arg) {
   return 0;
 }
 
+#ifdef FPR_BOOT_HARTS
+void *fpr_hart_storage(uw count, uw size, uw alignment) {
+  void *storage;
+  if (alignment < sizeof(void *)) alignment = sizeof(void *);
+  if (!count || size > SIZE_MAX / count ||
+      posix_memalign(&storage, alignment, count * size)) {
+    fprintf(stderr, "cannot allocate runtime tables for %lu harts\n", (unsigned long)fpr_live_harts);
+    exit(2);
+  }
+  return __builtin_memset(storage, 0, count * size);
+}
+#endif
+
 int main(int argc, char **argv) {
   fpr_set_tp(0); /* x28 holds whatever the loader left: "no hart" until boot sets one */
   fpr_posix_argc = argc;
   fpr_posix_argv = argv;
-  /* FPR_HARTS=n lowers (or raises up to the compile cap) the live hart
-   * count -- FPR_HARTS=1 is the determinism switch for byte-compared
-   * runs.  The default is the cores THIS machine has online, up to the
-   * compile cap: the cap is the build machine's count (fpr build), and a
-   * binary carried to a smaller machine must not run more hart threads
-   * than it has cores to spin them on. */
-  {
-    long online = sysconf(_SC_NPROCESSORS_ONLN);
-    if (online >= 1 && (uw)online < fpr_live_harts) fpr_live_harts = (uw)online;
-  }
+  /* Fix the table size before any secondary starts. Allow a two-hart
+   * test even on a single-core host, as the old default build did. */
+  long online = sysconf(_SC_NPROCESSORS_ONLN);
+#ifdef FPR_BOOT_HARTS
+  long cap = online > 1 ? online : 2;
+#else
+  long cap = FPR_NHARTS;
+#endif
+  fpr_live_harts = (online >= 1 && online < cap) ? online : cap;
   /* A reader that has gone (`prog | head`) is EPIPE on the write, which the
    * console path ignores like a closed stdout, and a socket's peer is an
    * Err -- never a death by SIGPIPE.  os_io.c set this only once a file
@@ -164,8 +176,8 @@ int main(int argc, char **argv) {
   const char *e = fpr_posix_harts_env();
   if (e && *e) {
     char *end; long n = strtol(e, &end, 10);
-    if (*end || n < 1 || n > FPR_NHARTS) {
-      fprintf(stderr, "FPR_HARTS=%s: must be 1..%d (this binary was built for at most %d harts)\n", e, (int)FPR_NHARTS, (int)FPR_NHARTS);
+    if (*end || n < 1 || n > cap) {
+      fprintf(stderr, "FPR_HARTS=%s: must be 1..%d (at most %d harts available)\n", e, (int)cap, (int)cap);
       exit(2);
     }
     fpr_live_harts = (uw)n;

@@ -131,6 +131,18 @@ static inline uint32_t fpr_imm_var(V v) { return (uint32_t)IMM_PAYLOAD(v); }
 #ifndef FPR_NHARTS
 #define FPR_NHARTS 2
 #endif
+/* Only ordinary Unix executables opt into boot sizing. All storage lives
+ * until process exit, with the same alignment as a static array. */
+#ifdef FPR_BOOT_HARTS
+#define FPR_HART_SLOTS fpr_live_harts
+#define FPR_PER_HART(name) *name
+void *fpr_hart_storage(uw count, uw size, uw alignment);
+#define FPR_INIT_HARTS(name) ((name) = fpr_hart_storage(fpr_live_harts, sizeof *(name), __alignof__(*(name))))
+#else
+#define FPR_HART_SLOTS FPR_NHARTS
+#define FPR_PER_HART(name) name[FPR_NHARTS]
+#define FPR_INIT_HARTS(name) ((void)0)
+#endif
 #define FPR_NBUCKETS 512
 /* One default managed layout on 64-bit runtimes. Builtin and RV32 retain
  * their independent heap contracts. The old prefix is a diagnostic rollback,
@@ -591,7 +603,7 @@ typedef struct {
                                    * quiescence clock for deferred
                                    * channel-block reuse (actors.c) */
   uw fuel_preempts;
-  char rbuf[FPR_RBUF_SZ];         /* per-hart render buffer (str/print) */
+  char rbuf[FPR_RBUF_SZ];         /* reserved for existing QOS hart layouts */
   int rpos;
   /* two-tier bounded-latency scheduler (docs/2026-10-02-SCHED-MODEL.md) */
   struct fpr_acb *bl_head, *bl_tail; /* ready backlog (owner-only) */
@@ -688,9 +700,9 @@ extern uint64_t fpr_cost_buddy_allocs, fpr_cost_buddy_frees;
 #define FPR_COST_ADD(h, field, n) ((void)0)
 #endif
 
-extern fpr_hart_t fpr_harts[FPR_NHARTS];
+extern fpr_hart_t FPR_PER_HART(fpr_harts);
 /* how many hart blocks are LIVE this run (threads actually started):
- * FPR_NHARTS is the compile-time cap and the static array size; the
+ * FPR_HART_SLOTS is the allocated count (fixed on static targets); the
  * hosted boots (posix main.c, qosapp entry.c) may run fewer -- env
  * FPR_HARTS, or the host's resolved core count under qosp.  Scheduler
  * scans, the deadlock detector, and spawnOn bounds all use this. */
@@ -871,6 +883,32 @@ static inline void fpr_fuel_set(fpr_hart_t *h, sw n) { h->fuel = n; }
 static inline sw fpr_fuel_left(fpr_hart_t *h) { return h->fuel; }
 #endif
 
+void fpr_cpanic(const char *msg) __attribute__((noreturn));
+
+/* Opt-in for counted native kernels only. A step charges weight BEFORE
+ * doing work. Reserve only a prefix that cannot exhaust the counter.
+ * At the boundary charge exactly one step, park, then do that step on
+ * the resumed hart. The caller must finish the entire returned prefix:
+ * no effects, calls, traps, early exits, fuel reads or nested ticks.
+ * The caller bounds straight-line work by its choice of limit (1..128).
+ * weight is the original positive tick cost, not a new fuel quantum. */
+static inline uw fpr_fuel_chunk(uw remaining, uw limit, sw weight) {
+  if (!remaining) return 0;
+  if (!limit || limit > 128 || weight <= 0) fpr_cpanic("invalid counted fuel policy");
+  fpr_hart_t *h = fpr_hart();
+  sw left = fpr_fuel_left(h);
+  if (left <= weight) {
+    fpr_fuel_set(h, left > 0 ? left - weight : 0);
+    fpr_fuel_exhausted();
+    return 1;
+  }
+  uw count = (uw)(left - 1) / (uw)weight;
+  if (count > remaining) count = remaining;
+  if (count > limit) count = limit;
+  fpr_fuel_set(h, left - (sw)count * weight);
+  return count;
+}
+
 /* test-and-test-and-set with EXPONENTIAL BACKOFF (AMO acquire/release;
  * A is in imac).  The concurrency rule (docs/2026-08-25-MEMORY.md): no spin site
  * may burn a hart at full rate -- a loser backs off exponentially
@@ -889,7 +927,6 @@ static inline void fpr_backoff(uw *delay) {
   for (uw i = 0; i < *delay; i++) __asm__ volatile("nop");
   if (*delay < FPR_BACKOFF_CAP) *delay <<= 1;
 }
-void fpr_cpanic(const char *msg) __attribute__((noreturn));
 static inline void fpr_lock(fpr_lock_t *l) {
 #ifdef FPR_SIMPLE_RISC
   /* Exactly one non-preemptible core, no interrupt handlers. A held lock

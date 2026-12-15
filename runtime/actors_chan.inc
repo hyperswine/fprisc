@@ -96,7 +96,7 @@ static int hart_quiet(fpr_hart_t *h) {
 static struct spin_window {
   uw configured, current;
   int initialized;
-} spin_windows[FPR_NHARTS];
+} FPR_PER_HART(spin_windows);
 
 static int spin_until(acb_t *a, pred_t pred, uw arg) {
   fpr_hart_t *h = fpr_hart();
@@ -772,10 +772,11 @@ static acb_t ended_acb;
 V fpr_ended_actor(void) { return (V)&ended_acb; }
 
 void fpr_actors_init(void) { /* hart 0, before fpr_smp_go */
+  init_actor_tables();
   par_owner = 0;
   par_retired = 0;
-  __builtin_memset(par_workers, 0, sizeof par_workers);
-  __builtin_memset(par_used, 0, sizeof par_used);
+  __builtin_memset(par_workers, 0, sizeof *par_workers * FPR_HART_SLOTS);
+  __builtin_memset(par_used, 0, sizeof *par_used * FPR_HART_SLOTS);
   fpr_irq_hart = fpr_live_harts - 1; /* interrupts belong to the last hart */
   for (uw i = 0; i < fpr_live_harts; i++) hal_timer_park(i);
   main_acb.tid = T_ACTOR;

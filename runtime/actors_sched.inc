@@ -50,7 +50,7 @@ static struct {
   uw max_wait;
   uw steals;
   uw activity;
-} __attribute__((aligned(64))) sched_stats_by_hart[FPR_NHARTS];
+} __attribute__((aligned(64))) FPR_PER_HART(sched_stats_by_hart);
 
 static void backlog_add(fpr_hart_t *h, acb_t *a);
 static void ship(acb_t *a);
@@ -619,7 +619,7 @@ static void slp_wfi_arm(fpr_hart_t *h);
 static int incoming_pending(fpr_hart_t *h) {
   for (uw s = 0; s < fpr_live_harts; s++) {
     if (s == h->id) continue;
-    xring_t *x = &xr[s][h->id];
+    xring_t *x = &XR(s, h->id);
     if (__atomic_load_n(&x->rt, __ATOMIC_ACQUIRE) != x->rh) return 1;
   }
   return __atomic_load_n(&xov[h->id].head, __ATOMIC_ACQUIRE) != 0;
@@ -642,7 +642,7 @@ static void drain_admit(fpr_hart_t *h, acb_t *a) {
 static void drain(fpr_hart_t *h) {
   for (uw s = 0; s < fpr_live_harts; s++) {
     if (s == h->id) continue;
-    xring_t *x = &xr[s][h->id];
+    xring_t *x = &XR(s, h->id);
     uint32_t rt = __atomic_load_n(&x->rt, __ATOMIC_ACQUIRE);
     uint32_t head = __atomic_load_n(&x->rh, __ATOMIC_RELAXED);
     while (head != rt) {
@@ -798,7 +798,7 @@ static void deadlock_dump(void) {
   }
   for (uw sx = 0; sx < fpr_live_harts; sx++)
     for (uw dx = 0; dx < fpr_live_harts; dx++) {
-      xring_t *x = &xr[sx][dx];
+      xring_t *x = &XR(sx, dx);
       if (x->rt == x->rh) continue;
       char buf[64], *p = buf, *e = buf + sizeof buf - 1;
       dl_put(&p, e, "dl: xring "); dl_num(&p, e, sx); dl_put(&p, e, "->"); dl_num(&p, e, dx);
@@ -865,7 +865,7 @@ static void hart_reg_lost(fpr_hart_t *h, acb_t *last) {
   dl_num(&p, e, (uw)seen);
   dl_put(&p, e, " (hart ");
   uw which = (uw)-1;
-  for (uw i = 0; i < FPR_NHARTS; i++) if (seen == &fpr_harts[i]) which = i;
+  for (uw i = 0; i < FPR_HART_SLOTS; i++) if (seen == &fpr_harts[i]) which = i;
   if (which == (uw)-1) dl_put(&p, e, "none"); else dl_num(&p, e, which);
   dl_put(&p, e, ") after actor ");
   dl_num(&p, e, last ? last->id : 0);

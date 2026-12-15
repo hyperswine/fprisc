@@ -7,8 +7,10 @@ Decision = Type (Retry | RetryAfter Int | Stop).
 Fail = Effect { raise : Failure -> Decision }.
 choose : Failure -> Decision | effect Fail .
 choose failure = perform Fail.raise failure.
-backoff : (k : Int | measure k) -> Int | pure .
-backoff k = if k <= 0 then 10 else if k >= 7 then 1000 else 2 * backoff (k - 1).
+backoffSteps : (k : Int | measure k) -> Int -> Int | pure .
+backoffSteps k ms = if k <= 0 then ms else backoffSteps (k - 1) (ms * 2).
+backoff : Int -> Int | pure .
+backoff k = if k >= 7 then 1000 else backoffSteps k 10.
 fixed (RolledBack cause k left) = case cause of
     C.Conflict -> RetryAfter (backoff k)
   | C.Refused why -> Stop.

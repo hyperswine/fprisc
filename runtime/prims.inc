@@ -1111,35 +1111,21 @@ V fpr_prim_fn__x21_x3d(V a, V b) { return BOOL(!veq(a, b)); }
 /* Lists "[1, 2]", atoms ":done", bools, unit "()", tuples via the
  * generic "<t.v fields>" form for known-arity builtins, bare "<t.v>"
  * for user types and record shapes (no field counts in headers yet). */
-/* render buffers are PER HART (fpr_hart_t.rbuf): `str` and string
- * interpolation run concurrently on different harts. */
-#define rbuf (fpr_hart()->rbuf)
-#define rpos (fpr_hart()->rpos)
-/* Overflow used to be SILENT: `if (rpos < CAP) ...` dropped every
- * character past 4095 and returned a short string, so a large
- * interpolation ("{bigString}") produced a truncated page with no
- * error anywhere -- valid HTML, cut mid-token. Renders are bounded by
- * design (this buffer is per-hart and fixed), so overflowing it is a
- * program error and says so. The common case that USED to hit this --
- * interpolating a value that is already a String -- no longer routes
- * through the buffer at all; see fpr_prim_fn_str. */
-static void remit(char c) {
-  if (rpos >= FPR_RBUF_SZ - 1)
-    fpr_trap("str/print: render buffer full (4096B) -- build large "
-             "strings with strcat, not interpolation");
-  rbuf[rpos++] = c;
+/* A render can park in bigint conversion. Keep the cursor on the actor's
+ * stack. When a value outgrows the short buffer, finish counting and
+ * replay into the exact destination, with no retained high-water mark. */
+typedef struct { uint8_t *bytes; uw capacity, used; } render_sink;
+static void render_bytes(render_sink *dst, const void *src, uw len) {
+  if (len > ~(uw)0 - sizeof(str_t) - dst->used) fpr_trap("str/print: size overflow");
+  if (dst->used + len <= dst->capacity && len)
+    __builtin_memcpy(dst->bytes + dst->used, src, len);
+  dst->used += len;
 }
-static void render_bytes(const void *src, uw len) {
-  if (len > (uw)(FPR_RBUF_SZ - 1 - rpos))
-    fpr_trap("str/print: render buffer full (4096B) -- build large "
-             "strings with strcat, not interpolation");
-  __builtin_memcpy(rbuf + rpos, src, len);
-  rpos += len;
-}
-static void remits(const char *s) {
+static void remit(render_sink *dst, char c) { render_bytes(dst, &c, 1); }
+static void remits(render_sink *dst, const char *s) {
   uw len = 0;
   while (s[len]) len++;
-  render_bytes(s, len);
+  render_bytes(dst, s, len);
 }
 /* Sizing an integer piece needs only its decimal width. */
 static uw decimal_width(sw value) {
@@ -1170,22 +1156,20 @@ static inline __attribute__((always_inline)) void write_decimal(uint8_t *dest, u
   if (value < 0) dest[0] = '-';
 }
 
-static void rdec(sw n) {
+static void rdec(render_sink *dst, sw n) {
+  uint8_t digits[24];
   uw width = decimal_width(n);
-  if (width > (uw)(FPR_RBUF_SZ - 1 - rpos))
-    fpr_trap("str/print: render buffer full (4096B) -- build large "
-             "strings with strcat, not interpolation");
-  write_decimal((uint8_t *)rbuf + rpos, width, n);
-  rpos += width;
+  write_decimal(digits, width, n);
+  render_bytes(dst, digits, width);
 }
-static void rdec64(int64_t n) {
+static void rdec64(render_sink *dst, int64_t n) {
   char b[24]; int i = 24;
   uint64_t m = n < 0 ? (uint64_t)0 - (uint64_t)n : (uint64_t)n;
   do { b[--i] = (char)('0' + m % 10u); m /= 10u; } while (m);
   if (n < 0) b[--i] = '-';
-  render_bytes(b + i, (uw)(24 - i));
+  render_bytes(dst, b + i, (uw)(24 - i));
 }
-static void render(V v);
+static void render(render_sink *dst, V v);
 static uw dtoa(char *,double,int);
 /* C6 stage 3b: a raw field of a user constructor, by its mask: 'd' (F64),
  * 'f' (F32), 'w' (I64, stage 3c) or 0 (a word to render by its tag) */
@@ -1194,29 +1178,29 @@ static char raw_field_kind(V obj,uw i) {
   uw f32, i64m, raw = fpr_layout_raw_mask(TID(obj), ((hdr_t *)obj)->var, &f32, &i64m);
   return RAW_FIELD(raw, i) ? (RAW_FIELD(i64m, i) ? 'w' : RAW_FIELD(f32, i) ? 'f' : 'd') : 0;
 }
-static void renderField(V obj,uw i) {
+static void renderField(render_sink *dst, V obj,uw i) {
   V v=((V *)(obj+8))[i];
 #ifndef FPR_BUILTIN_RAW
   char rk=raw_field_kind(obj,i);
-  if(rk=='w') { rdec64((int64_t)v); return; } /* an I64 field: a signed decimal, as a boxed I64 prints */
+  if(rk=='w') { rdec64(dst, (int64_t)v); return; } /* an I64 field: a signed decimal, as a boxed I64 prints */
   if(rk) {
     union { V u; double d; } d={v}; union { uint32_t u; float f; } f={(uint32_t)v};
     char b[40]; uw n=dtoa(b,rk=='d'?d.d:(double)f.f,rk=='d'?15:7);
-    render_bytes(b, n);
+    render_bytes(dst, b, n);
     return;
   }
 #endif
 #ifdef FPR_BUILTIN_RAW
   char k=fpr_in_heap(obj)?fpr_builtin_field_kind(obj,i):'t';
-  if(k=='w'||k=='a') { rdec((sw)v); return; }
+  if(k=='w'||k=='a') { rdec(dst, (sw)v); return; }
   if(k=='d'||k=='f') {
     union { V u; double d; } d={v}; union { uint32_t u; float f; } f={(uint32_t)v};
     char b[40]; uw n=dtoa(b,k=='d'?d.d:(double)f.f,k=='d'?15:7);
-    render_bytes(b, n);
+    render_bytes(dst, b, n);
     return;
   }
 #endif
-  render(v);
+  render(dst, v);
 }
 /* ---- constructor names --------------------------------------------------
  * The root unit of a program carries a table of every constructor in the
@@ -1233,9 +1217,9 @@ static const fpr_con_t *con_find(uw tid, uw var) {
     if (c->tid == tid && (shape || c->var == var)) return c;
   return 0;
 }
-static void render(V v);
+static void render(render_sink *dst, V v);
 /* an argument of a constructor: parenthesized when it is itself an application */
-static void renderArg(V obj, int i) {
+static void renderArg(render_sink *dst, V obj, int i) {
   V f = ((V *)((char *)obj + 8))[i];
   int paren = 0;
 #ifndef FPR_BUILTIN_RAW
@@ -1254,116 +1238,122 @@ static void renderArg(V obj, int i) {
             (fh->tid == T_BITS && fh->var == 7 &&
              (int32_t)(uint32_t)((bits_t *)f)->val < 0);
   }
-  if (paren) remit('(');
-  renderField(obj, i);
-  if (paren) remit(')');
+  if (paren) remit(dst, '(');
+  renderField(dst, obj, i);
+  if (paren) remit(dst, ')');
 }
-static void rfields(V obj, int n) { /* "<t.v f1 f2>" tail */
-  for (int i = 0; i < n; i++) { remit(' '); renderField(obj,i); }
+static void rfields(render_sink *dst, V obj, int n) { /* "<t.v f1 f2>" tail */
+  for (int i = 0; i < n; i++) { remit(dst, ' '); renderField(dst, obj,i); }
 }
-static void render(V v) {
-  if (ISINT(v)) { rdec(UNTAG(v)); return; }
+static void render(render_sink *dst, V v) {
+  if (ISINT(v)) { rdec(dst, UNTAG(v)); return; }
   if (ISIMM(v)) {
     switch (IMM_CODE(v)) {
-      case IMM_UNIT: remits("()"); return;
-      case IMM_BOOL: remits(IMM_PAYLOAD(v) ? "True" : "False"); return;
-      case IMM_NIL:  remits("[]"); return;
-      case IMM_NONE: remits("None"); return;
-      case IMM_BYTE: rdec((sw)IMM_PAYLOAD(v)); return;
-      default: remits("<imm>"); return;
+      case IMM_UNIT: remits(dst, "()"); return;
+      case IMM_BOOL: remits(dst, IMM_PAYLOAD(v) ? "True" : "False"); return;
+      case IMM_NIL:  remits(dst, "[]"); return;
+      case IMM_NONE: remits(dst, "None"); return;
+      case IMM_BYTE: rdec(dst, (sw)IMM_PAYLOAD(v)); return;
+      default: remits(dst, "<imm>"); return;
     }
   }
   hdr_t *h = (hdr_t *)v;
   switch (h->tid) {
     case T_STR: {
       str_t *s = (str_t *)v;
-      render_bytes(s->bytes, s->len);
+      render_bytes(dst, s->bytes, s->len);
       break;
     }
-    case T_BOOL: remits(h->var ? "True" : "False"); break;
-    case T_UNIT: remits("()"); break;
-    case T_ATOM: remit(':'); renderField(v,0); break;
+    case T_BOOL: remits(dst, h->var ? "True" : "False"); break;
+    case T_UNIT: remits(dst, "()"); break;
+    case T_ATOM: remit(dst, ':'); renderField(dst, v,0); break;
     case T_LIST:
-      if (h->var == 0) { remits("[]"); break; }
-      remit('[');
+      if (h->var == 0) { remits(dst, "[]"); break; }
+      remit(dst, '[');
       for (V c = v;;) {
         V *cf = (V *)((char *)c + 8);
-        renderField(c,0);
+        renderField(dst, c,0);
         c = cf[1];
         if (!ISPTR(c) || ((hdr_t *)c)->tid != T_LIST || ((hdr_t *)c)->var != 1) break;
-        remits(", ");
+        remits(dst, ", ");
       }
-      remit(']');
+      remit(dst, ']');
       break;
-    case T_RESULT: remits(h->var ? "Err " : "Ok "); renderArg(v, 0); break;
-    case T_OPTION: if (h->var) { remits("Some "); renderArg(v, 0); } else { remits("None"); } break;
+    case T_RESULT: remits(dst, h->var ? "Err " : "Ok "); renderArg(dst, v, 0); break;
+    case T_OPTION: if (h->var) { remits(dst, "Some "); renderArg(dst, v, 0); } else { remits(dst, "None"); } break;
     case T_TUP2:
-      remit('('); renderField(v,0); remits(", "); renderField(v,1); remit(')');
+      remit(dst, '('); renderField(dst, v,0); remits(dst, ", "); renderField(dst, v,1); remit(dst, ')');
       break;
     case T_TUP3:
-      remit('('); renderField(v,0); remits(", "); renderField(v,1); remits(", ");
-      renderField(v,2); remit(')');
+      remit(dst, '('); renderField(dst, v,0); remits(dst, ", "); renderField(dst, v,1); remits(dst, ", ");
+      renderField(dst, v,2); remit(dst, ')');
       break;
     case T_TUP4: case T_TUP5: case T_TUP6: case T_TUP7: case T_TUP8: {
       uw ta = 4 + (h->tid - T_TUP4);
-      remit('(');
-      for (uw i = 0; i < ta; i++) { if (i) remits(", "); renderField(v,i); }
-      remit(')');
+      remit(dst, '(');
+      for (uw i = 0; i < ta; i++) { if (i) remits(dst, ", "); renderField(dst, v,i); }
+      remit(dst, ')');
       break;
     }
     case T_BIGINT: {
       str_t *s = bi_to_str((const bigint_t *)v);
-      render_bytes(s->bytes, s->len);
+      render_bytes(dst, s->bytes, s->len);
       break;
     }
     case T_BITS:
-      if (h->var == 4) rdec64((int64_t)u64(v));
-      else if (h->var == 7) rdec64((int32_t)(uint32_t)((bits_t *)v)->val);
+      if (h->var == 4) rdec64(dst, (int64_t)u64(v));
+      else if (h->var == 7) rdec64(dst, (int32_t)(uint32_t)((bits_t *)v)->val);
       else if (h->var == 5 || h->var == 6) {
         char b[40];
         uw n = dtoa(b, h->var == 5 ? boxed_dbits(v) : (double)boxed_fbits(v), h->var == 5 ? 15 : 7);
-        render_bytes(b, n);
+        render_bytes(dst, b, n);
       }
-      else rdec((sw)((bits_t *)v)->val);
+      else rdec(dst, (sw)((bits_t *)v)->val);
       break;
-    case T_PAP: remits("<fn>"); break;
+    case T_PAP: remits(dst, "<fn>"); break;
     case T_PVEC:
-      remits("Vector [");
-      for (uw i = 0; i < h->var; i++) { if (i) remits(", "); renderField(v,i); }
-      remit(']');
+      remits(dst, "Vector [");
+      for (uw i = 0; i < h->var; i++) { if (i) remits(dst, ", "); renderField(dst, v,i); }
+      remit(dst, ']');
       break;
     default:
       if (h->tid > T_TUPN && h->tid < T_TUPN_END) { /* a wide tuple: its arity is in its typeid */
-        remit('(');
-        for (uw i = 0; i < h->tid - T_TUPN; i++) { if (i) remits(", "); renderField(v,i); }
-        remit(')');
+        remit(dst, '(');
+        for (uw i = 0; i < h->tid - T_TUPN; i++) { if (i) remits(dst, ", "); renderField(dst, v,i); }
+        remit(dst, ')');
         break;
       }
       {
         const fpr_con_t *c = con_find(h->tid, h->var);
         if (c && h->tid < 0x10000000u) { /* a record: {a = 1, b = x} */
           const char *n = c->name;
-          remit('{');
+          remit(dst, '{');
           for (uw i = 0; i < c->arity; i++) {
-            if (i) remits(", ");
+            if (i) remits(dst, ", ");
             const char *start = n;
             while (*n && *n != ',') n++;
-            render_bytes(start, (uw)(n - start));
+            render_bytes(dst, start, (uw)(n - start));
             if (*n) n++;
-            remits(" = ");
-            renderField(v, i);
+            remits(dst, " = ");
+            renderField(dst, v, i);
           }
-          remit('}');
+          remit(dst, '}');
           break;
         }
         if (c) {
-          remits(c->name);
-          for (uw i = 0; i < c->arity; i++) { remit(' '); renderArg(v, (int)i); }
+          remits(dst, c->name);
+          for (uw i = 0; i < c->arity; i++) { remit(dst, ' '); renderArg(dst, v, (int)i); }
           break;
         }
       }
-      remit('<'); rdec(h->tid); remit('.'); rdec(h->var); remit('>'); break;
+      remit(dst, '<'); rdec(dst, h->tid); remit(dst, '.'); rdec(dst, h->var); remit(dst, '>'); break;
   }
+}
+
+static uw render_into(V v, uint8_t *bytes, uw capacity) {
+  render_sink dst = {bytes, capacity, 0};
+  render(&dst, v);
+  return dst.used;
 }
 
 static inline str_t *alloc_string_bytes(uw bytes) {
@@ -1376,7 +1366,7 @@ static inline str_t *alloc_string_bytes(uw bytes) {
 
 V fpr_prim_fn_str(V v) {
   /* a String renders as itself: return it unchanged rather than
-   * copying it through the fixed render buffer. This is what makes
+   * copying it through a temporary buffer. This is what makes
    * "{s}" safe for strings of any size (and it saves the copy). */
   if (ISINT(v)) {
     sw value = UNTAG(v);
@@ -1389,23 +1379,21 @@ V fpr_prim_fn_str(V v) {
   }
   if (TID(v) == T_STR) return v;
   if (TID(v) == T_BIGINT) return (V)bi_to_str((const bigint_t *)v);
-  rpos = 0;
-  render(v);
-  /* Allocating can park this actor for a slab grant. Another actor on the
-   * same hart may then render into rbuf (or this actor may migrate). Keep
-   * the rendered bytes on this actor's stack BEFORE that allocation. */
-  uint8_t snapshot[FPR_RBUF_SZ];
-  uw n = (uw)rpos;
-  __builtin_memcpy(snapshot, rbuf, n);
-  return (V)fpr_mkstr(snapshot, n);
+  uint8_t small[256];
+  uw n = render_into(v, small, sizeof small);
+  if (n <= sizeof small) return (V)fpr_mkstr(small, n);
+  str_t *out = alloc_string_bytes(sizeof(str_t) + n);
+  out->tid = T_STR; out->var = 0; out->len = n;
+  if (render_into(v, out->bytes, n) != n) fpr_trap("str: unstable render");
+  return (V)out;
 }
 
 /* An interpolation's pieces in one tuple (Core.Opt.Pipeline buildStrings):
  * one String and one copy, however many pieces, where a strcat chain made
  * a String per piece and copied the front again at every step.  A String
  * piece is copied; anything else renders as str would, twice (to size, then
- * to copy): render is deterministic, and nothing allocates between a render
- * and its copy, so the hart's buffer cannot change under it. */
+ * to copy): render is deterministic and writes directly
+ * into the result on the second pass. */
 static uw pieces_arity(V t) {
   if (ISINT(t)) fpr_trap("string pieces: not a tuple");
   uw tid = TID(t);
@@ -1434,7 +1422,7 @@ static inline __attribute__((always_inline)) V strcat_pieces(const V *p, uw n) {
     if (ISINT(v)) { len = decimal_width(UNTAG(v)); k = PIECE_INT; }
     else if (TID(v) == T_STR) { len = ((str_t *)v)->len; k = PIECE_STR; }
     else if (TID(v) == T_BIGINT) len = bi_to_str((const bigint_t *)v)->len;
-    else { rpos = 0; render(v); len = (uw)rpos; }
+    else len = render_into(v, 0, 0);
     if (i < PIECES_KEPT) { kept[i] = len; kind[i] = k; }
     if (len > ~(uw)0 - sizeof(str_t) - total) fpr_trap("string pieces: size overflow");
     total += len;
@@ -1462,10 +1450,10 @@ static inline __attribute__((always_inline)) V strcat_pieces(const V *p, uw n) {
       str_copy(at, x->bytes, x->len);
       at += x->len;
     } else {
-      rpos = 0;
-      render(v);
-      __builtin_memcpy(at, rbuf, (uw)rpos);
-      at += (uw)rpos;
+      uw remaining = total - (uw)(at - out->bytes);
+      uw width = render_into(v, at, remaining);
+      if (width > remaining) fpr_trap("string pieces: unstable render");
+      at += width;
     }
   }
   return (V)out;

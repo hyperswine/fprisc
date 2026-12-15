@@ -1,5 +1,9 @@
 # docs/: a chronological record
 
+- [Runtime bounds, turns and numerical work](2026-12-15-RUNTIME-TURNS.md) — startup sizing, tensor operations, scheduler comparisons and QOS qualification.
+
+- [MVU event turns and frame decisions](2026-12-15-MVU-CODATA.md) — internal codata, differential checks and QOS Portable benchmarks.
+
 - [Multicore Sol maps](2026-12-15-SOL-MAP-CORES.md) — M4 latency, CPU thresholds and Metal selection.
 
 - [Sol integer maps on Apple Silicon](2026-12-15-SOL-METAL-MAPS.md) — dispatch policy, precision, M4 results and reproduction.

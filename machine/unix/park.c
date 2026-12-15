@@ -29,7 +29,7 @@ typedef struct {
   uint64_t bell_at;  /* probe: when the doorbell was rung */
 #endif
 } hart_park_t;
-static hart_park_t parks[FPR_NHARTS];
+static hart_park_t FPR_PER_HART(parks);
 static pthread_once_t parks_once = PTHREAD_ONCE_INIT;
 #define PARK_CAP (20ull * 10000) /* 20 ms of mtime */
 /* SPIN BEFORE SLEEPING (2026-10-01, docs/2026-10-01-XHART.md): a hart that
@@ -41,12 +41,13 @@ static pthread_once_t parks_once = PTHREAD_ONCE_INIT;
  * the window (0 = sleep at once, the old behaviour). */
 static uint64_t spin_ns;
 static void parks_init(void) {
+  FPR_INIT_HARTS(parks);
   pthread_condattr_t a;
   pthread_condattr_init(&a);
 #ifndef __APPLE__
   pthread_condattr_setclock(&a, CLOCK_MONOTONIC); /* macOS waits RELATIVE instead */
 #endif
-  for (uw i = 0; i < FPR_NHARTS; i++) {
+  for (uw i = 0; i < FPR_HART_SLOTS; i++) {
     pthread_mutex_init(&parks[i].mu, 0);
     pthread_cond_init(&parks[i].cv, &a);
     parks[i].bell = 0;
@@ -59,7 +60,7 @@ static void parks_init(void) {
 }
 static hart_park_t *park_of(uw hart) {
   pthread_once(&parks_once, parks_init);
-  return &parks[hart % FPR_NHARTS];
+  return &parks[hart % FPR_HART_SLOTS];
 }
 static uint64_t mono_ns(void) {
   struct timespec t;

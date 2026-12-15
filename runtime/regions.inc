@@ -208,7 +208,7 @@ struct fpr_scope {
   uw decline_run; /* declines since the last copy: each waits twice as long */
   fpr_pool_t ap;
 };
-static struct fpr_scope *bootstrap_scopes[FPR_NHARTS];
+static struct fpr_scope *FPR_PER_HART(bootstrap_scopes);
 static struct fpr_scope **scope_push(struct fpr_scope *scope) {
   fpr_hart_t *h = fpr_hart();
   struct fpr_scope **head = h->current ? fpr_acb_scope_slot(h->current)
@@ -468,8 +468,8 @@ uw fpr_region_opens_count(void) { return __atomic_load_n(&region_opens, __ATOMIC
 uw fpr_region_cycles_count(void) { return __atomic_load_n(&region_cycles, __ATOMIC_RELAXED); }
 uw fpr_region_call_opens_count(void) { return __atomic_load_n(&region_call_opens, __ATOMIC_RELAXED); }
 uw fpr_pend_grows_count(void) { return __atomic_load_n(&pend_grows, __ATOMIC_RELAXED); }
-static uw region_seq_next[FPR_NHARTS];
-static fpr_pends_t boot_pends[FPR_NHARTS];
+static uw FPR_PER_HART(region_seq_next);
+static fpr_pends_t FPR_PER_HART(boot_pends);
 static fpr_pends_t *pends_of(fpr_hart_t *h) { return h->current ? fpr_acb_pends(h->current) : &boot_pends[h->id]; }
 static struct fpr_scope **scope_head(fpr_hart_t *h) {
   return h->current ? fpr_acb_scope_slot(h->current) : &bootstrap_scopes[h->id];

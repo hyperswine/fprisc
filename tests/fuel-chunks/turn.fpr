@@ -1,0 +1,12 @@
+T = use "std/typedactor".
+Probe.run : Int -> Int .
+Probe.report : Unit -> Unit .
+worker boss id self = _ = send boss (Probe.run id); Unit.
+main = T.withMailbox (fn self ->
+  me = T.address self;
+  a = spawn (worker me 1);
+  b = spawn (worker me 2);
+  x = receiveFrom self a;
+  y = receiveFrom self b;
+  _ = print (x, y);
+  Probe.report Unit).

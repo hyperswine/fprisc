@@ -1,0 +1,353 @@
+{
+  "host": "Apple M4 arm64",
+  "base": "362a05a8",
+  "script": "tests/bench/parmap/models.sol",
+  "training": "fit linear 3 17 quadratic 1.25096749226006 -0.5 0.373488293343653 rbf 508/512",
+  "method": "Map medians in microseconds from calls 11 through 25 across three rotated runs. Trace counts from separate passes. CPU labels indicate lanes. Forced Metal falls back to auto CPU if ineligible.",
+  "cases": [
+    {
+      "model": "linear",
+      "n": 1024,
+      "median_us": {
+        "single": 7.0,
+        "cpu": 7.0,
+        "metal": 169.0,
+        "auto": 7.0
+      },
+      "forced": {
+        "metal": 25
+      },
+      "auto25": {
+        "cpu1": 25
+      },
+      "last30of120": {
+        "cpu1": 30
+      }
+    },
+    {
+      "model": "linear",
+      "n": 4096,
+      "median_us": {
+        "single": 13.0,
+        "cpu": 13.0,
+        "metal": 172.0,
+        "auto": 13.0
+      },
+      "forced": {
+        "metal": 25
+      },
+      "auto25": {
+        "cpu1": 25
+      },
+      "last30of120": {
+        "cpu1": 30
+      }
+    },
+    {
+      "model": "linear",
+      "n": 32768,
+      "median_us": {
+        "single": 54.0,
+        "cpu": 41.0,
+        "metal": 195.0,
+        "auto": 42.0
+      },
+      "forced": {
+        "metal": 25
+      },
+      "auto25": {
+        "cpu2": 25
+      },
+      "last30of120": {
+        "cpu2": 30
+      }
+    },
+    {
+      "model": "linear",
+      "n": 131072,
+      "median_us": {
+        "single": 294.0,
+        "cpu": 148.0,
+        "metal": 355.0,
+        "auto": 151.0
+      },
+      "forced": {
+        "metal": 25
+      },
+      "auto25": {
+        "cpu10": 25
+      },
+      "last30of120": {
+        "cpu10": 30
+      }
+    },
+    {
+      "model": "linear",
+      "n": 524288,
+      "median_us": {
+        "single": 807.0,
+        "cpu": 186.0,
+        "metal": 514.0,
+        "auto": 187.0
+      },
+      "forced": {
+        "metal": 25
+      },
+      "auto25": {
+        "cpu10": 25
+      },
+      "last30of120": {
+        "cpu10": 30
+      }
+    },
+    {
+      "model": "linear",
+      "n": 1048576,
+      "median_us": {
+        "single": 1509.0,
+        "cpu": 321.0,
+        "metal": 776.0,
+        "auto": 331.0
+      },
+      "forced": {
+        "metal": 25
+      },
+      "auto25": {
+        "cpu10": 25
+      },
+      "last30of120": {
+        "cpu10": 30
+      }
+    },
+    {
+      "model": "quadratic",
+      "n": 1024,
+      "median_us": {
+        "single": 6.0,
+        "cpu": 6.0,
+        "metal": 6.0,
+        "auto": 6.0
+      },
+      "forced": {
+        "cpu1": 25
+      },
+      "auto25": {
+        "cpu1": 25
+      },
+      "last30of120": {
+        "cpu1": 30
+      }
+    },
+    {
+      "model": "quadratic",
+      "n": 4096,
+      "median_us": {
+        "single": 10.0,
+        "cpu": 11.0,
+        "metal": 11.0,
+        "auto": 11.0
+      },
+      "forced": {
+        "cpu1": 25
+      },
+      "auto25": {
+        "cpu1": 25
+      },
+      "last30of120": {
+        "cpu1": 30
+      }
+    },
+    {
+      "model": "quadratic",
+      "n": 32768,
+      "median_us": {
+        "single": 54.0,
+        "cpu": 41.0,
+        "metal": 41.0,
+        "auto": 42.0
+      },
+      "forced": {
+        "cpu4": 25
+      },
+      "auto25": {
+        "cpu4": 25
+      },
+      "last30of120": {
+        "cpu4": 30
+      }
+    },
+    {
+      "model": "quadratic",
+      "n": 131072,
+      "median_us": {
+        "single": 203.0,
+        "cpu": 67.0,
+        "metal": 77.0,
+        "auto": 76.0
+      },
+      "forced": {
+        "cpu10": 25
+      },
+      "auto25": {
+        "cpu10": 25
+      },
+      "last30of120": {
+        "cpu10": 30
+      }
+    },
+    {
+      "model": "quadratic",
+      "n": 524288,
+      "median_us": {
+        "single": 798.0,
+        "cpu": 190.0,
+        "metal": 172.0,
+        "auto": 199.0
+      },
+      "forced": {
+        "cpu10": 25
+      },
+      "auto25": {
+        "cpu10": 25
+      },
+      "last30of120": {
+        "cpu10": 30
+      }
+    },
+    {
+      "model": "quadratic",
+      "n": 1048576,
+      "median_us": {
+        "single": 1562.0,
+        "cpu": 302.0,
+        "metal": 307.0,
+        "auto": 304.0
+      },
+      "forced": {
+        "cpu10": 25
+      },
+      "auto25": {
+        "cpu10": 25
+      },
+      "last30of120": {
+        "cpu10": 30
+      }
+    },
+    {
+      "model": "rbf",
+      "n": 1024,
+      "median_us": {
+        "single": 24.0,
+        "cpu": 24.0,
+        "metal": 185.0,
+        "auto": 24.0
+      },
+      "forced": {
+        "metal": 25
+      },
+      "auto25": {
+        "cpu1": 25
+      },
+      "last30of120": {
+        "cpu1": 30
+      }
+    },
+    {
+      "model": "rbf",
+      "n": 4096,
+      "median_us": {
+        "single": 69.0,
+        "cpu": 44.0,
+        "metal": 188.0,
+        "auto": 47.0
+      },
+      "forced": {
+        "metal": 25
+      },
+      "auto25": {
+        "cpu2": 25
+      },
+      "last30of120": {
+        "cpu2": 30
+      }
+    },
+    {
+      "model": "rbf",
+      "n": 32768,
+      "median_us": {
+        "single": 478.0,
+        "cpu": 162.0,
+        "metal": 239.0,
+        "auto": 149.0
+      },
+      "forced": {
+        "metal": 25
+      },
+      "auto25": {
+        "cpu10": 25
+      },
+      "last30of120": {
+        "cpu10": 30
+      }
+    },
+    {
+      "model": "rbf",
+      "n": 131072,
+      "median_us": {
+        "single": 1865.0,
+        "cpu": 473.0,
+        "metal": 309.0,
+        "auto": 523.0
+      },
+      "forced": {
+        "metal": 25
+      },
+      "auto25": {
+        "cpu10": 25
+      },
+      "last30of120": {
+        "cpu10": 30
+      }
+    },
+    {
+      "model": "rbf",
+      "n": 524288,
+      "median_us": {
+        "single": 7247.0,
+        "cpu": 1612.0,
+        "metal": 628.0,
+        "auto": 885.0
+      },
+      "forced": {
+        "metal": 25
+      },
+      "auto25": {
+        "cpu10": 9,
+        "metal": 16
+      },
+      "last30of120": {
+        "metal": 30
+      }
+    },
+    {
+      "model": "rbf",
+      "n": 1048576,
+      "median_us": {
+        "single": 13843.0,
+        "cpu": 3204.0,
+        "metal": 1031.0,
+        "auto": 1062.0
+      },
+      "forced": {
+        "metal": 25
+      },
+      "auto25": {
+        "cpu10": 3,
+        "metal": 22
+      },
+      "last30of120": {
+        "metal": 30
+      }
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+--- a/runtime/fpr.h
++++ b/runtime/fpr.h
+@@ -675,7 +675,7 @@
+ void fpr_scheduler_scan_costs(uint64_t *entries, uint64_t *held_ns);
+ void fpr_scheduler_costs(uint64_t *admissions, uint64_t *selection, uint64_t *clock);
+ uint64_t hal_probe_ns(void); /* machine/posix/hal.c: a fine monotonic clock */
+-#define FPR_PROBE_NOW() hal_probe_ns()
++#define FPR_PROBE_NOW() 0ULL
+ #else
+ #define FPR_PROBE_NOW() 0
+ #endif
+--- a/runtime/runtime.c
++++ b/runtime/runtime.c
+@@ -770,7 +770,7 @@
+   praw("\n");
+ }
+ #endif
+-#ifdef FPR_COST_PROBE
++#if defined(FPR_COST_PROBE) && !defined(FPR_QOSAPP)
+ /* Allocation sites (FPR_ALLOC_SITES=<file> on a probe build, host.c): each
+  * allocation's return-address chain, a few frames deep along the frame
+  * pointers, counted in a fixed table; host.c writes it at exit and
+--- a/runtime/logs.inc
++++ b/runtime/logs.inc
+@@ -167,8 +167,18 @@
+   V *t = (V *)fpr_alloc(sizeof(hdr_t) + 2 * sizeof(V));
+   ((hdr_t *)t)->tid = T_TUP2;
+   ((hdr_t *)t)->var = 0;
++#ifdef FPR_COST_PROBE
++  uint64_t count=0, bytes=0;
++  for(uw i=0; i<fpr_live_harts; ++i){
++    count+=__atomic_load_n(&fpr_harts[i].cost_alloc_requests,__ATOMIC_RELAXED);
++    bytes+=__atomic_load_n(&fpr_harts[i].cost_alloc_bytes,__ATOMIC_RELAXED);
++  }
++  FPR_FLD(t,0)=TAG((sw)count);
++  FPR_FLD(t,1)=TAG((sw)bytes);
++#else
+   FPR_FLD(t, 0) = TAG((sw)__atomic_load_n(&fpr_grow_count, __ATOMIC_RELAXED));
+   FPR_FLD(t, 1) = TAG((sw)(__atomic_load_n(&fpr_grow_bytes, __ATOMIC_RELAXED) >> 20));
++#endif
+   return (V)t;
+ }
+ FPR_FN(fpr_g_Sys_x2ememStats, g_memstats, 1);

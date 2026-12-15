@@ -1,0 +1,16 @@
+# Hold the whole FIFO at once, including the first slot above 2^20.
+T = use "std/typedactor".
+fill : Actor Int -> (n : Int | measure n) -> Unit.
+fill me n | n <= 0 = Unit.
+fill me n = case send me n of
+    Ok _ -> fill me (n - 1)
+  | Err e -> error "mailbox refused at {n}: {e}".
+drain : Self Int -> (n : Int | measure n) -> Unit.
+drain self n | n <= 0 = Unit.
+drain self n =
+  v = receive self;
+  if v == n then drain self (n - 1) else error "out of order: {v} vs {n}".
+main = T.withMailbox (fn self ->
+  _ = fill (T.address self) 1048577;
+  _ = drain self 1048577;
+  print (Sys.harts Unit)).

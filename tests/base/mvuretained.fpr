@@ -1,0 +1,42 @@
+# One event per turn. The retained driver must still poll and update when the
+# complete visible key stays unchanged. First frame and key changes must draw.
+profile extbase.
+MV = use "std/mvu".
+T = use "std/typedactor".
+service : Self (MV.Rv Int Int) -> Unit .
+service self =
+  _ = Sys.loop True (fn sendKey ->
+    case T.take self of
+        MV.Dims to -> _ = T.reply to (80,24); (True,sendKey)
+      | MV.Render st vs sc fr to ->
+          _ = if st == vs and st == fr and sc == fr + 1 then Unit else error "bad retained frame";
+          _ = T.reply to (1,0);
+          (True,sendKey)
+      | MV.Poll to ->
+          _ = T.reply to (if sendKey then (4,1,1) else (0,0,0));
+          (True,not sendKey));
+  Unit.
+update me env ev m = case ev of
+    MV.EResize w h -> (if w == 80 and h == 24 then 0 else error "dimensions",Nil)
+  | MV.EKey k -> (m + k, if m == 7 then MV.MQuit :: Nil else Nil)
+  | _ -> error "unexpected event".
+key m = m / 3.
+# Exhaust the old render decision table before driving real services.
+check key changed retain drawn =
+  dirty = if changed == 1 then MV.Invalidated else MV.Unchanged;
+  plan = MV.framePlan dirty 0 key retain drawn;
+  actual = case plan of MV.DrawRebuilt -> 2 | MV.DrawCached -> 1 | MV.KeepFrame -> 0;
+  old = if key != 0 or changed == 1 then 2 else if retain == 1 and drawn == 1 then 0 else 1;
+  if actual == old then Unit else error "render plan".
+both f = _ = f 0; f 1.
+main =
+  _ = both (fn k -> both (fn c -> both (fn r -> both (check k c r))));
+  srv = spawn service;
+  cfg = {env=0, mt=0, tick=0, input=Some srv, render=srv};
+  app = MV.MApp (fn env -> 99) update key (fn vp m -> key m)
+    (fn self env vp m -> key m) (fn m -> "count {m}") (fn m -> MV.SKeys :: Nil);
+  result = MV.runRetainedResultWithin 500 (T.current Unit) cfg app;
+  _ = T.stop srv;
+  case result of
+      Ok text -> if text == "count 8 [mvu: 3 frames, 3 statics builds]" then print text else error text
+    | Err why -> error why.

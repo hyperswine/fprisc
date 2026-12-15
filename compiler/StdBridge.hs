@@ -43,7 +43,9 @@ import Core.Syntax (Name)
 import Frontend.Syntax
 import qualified StdCheck as SC
 import Precond (splitMeasure)
-import Safety (Measure (..), MeasureKind (..), measureCheck)
+import Safety (Measure (..), MeasureKind (..), recursionChecks)
+import Productivity (ProductivityResult (..))
+import qualified Diagnostic.Syntax as Diagnostic
 
 -- | True when every obligation was proven or guarded; the caller turns
 -- False into a non-zero exit so a proof failure fails the build.
@@ -76,7 +78,9 @@ runStdCheck tops0 = do
       postOf n = M.findWithDefault SC.top n posts
       -- the frontend's verified measures, over the bridge's canonical
       -- parameter names (matched by position with the first clause's)
-      (measures, _) = measureCheck tops0
+      ((measures, measureErrors), productivity) = recursionChecks tops0
+      recursionErrors = map Diagnostic.renderLegacyDiagnostic (measureErrors ++ prodDeclErrors productivity)
+                     ++ M.elems (prodRejectReasons productivity)
       measureOf n pnames = case M.lookup n measures of
         Just (Measure _ mps (MLinear cs k0) step _ _) ->
           let ren = M.fromList (zip mps pnames)
@@ -162,8 +166,12 @@ runStdCheck tops0 = do
   mapM_
     (\(n, err) -> putStrLn ("std: " ++ n ++ ": NOT in the checkable fragment (" ++ err ++ ")" ++ if declaredSafe n then "  <-- signed Int function: this is an error" else "  (inferred unsafe, opaque cost)"))
     failed
-  case [n | (n, _) <- failed, declaredSafe n] of
-    (_ : _) -> putStrLn "stdcheck: FAILED (signed functions outside the fragment)" >> pure False
+  mapM_ (putStrLn . ("productive producer: " ++)) (S.toAscList (prodVerified productivity))
+  mapM_ putStrLn ["structural descent: " ++ n ++ " on " ++ arg
+                 | (n, Measure {mKind = MStructural arg}) <- M.toAscList measures]
+  mapM_ putStrLn recursionErrors
+  case recursionErrors ++ [n | (n, _) <- failed, declaredSafe n] of
+    (_ : _) -> putStrLn "stdcheck: FAILED (recursion or signed fragment obligations)" >> pure False
     [] -> case SC.compile prog of
       Left errs -> mapM_ (putStrLn . SC.showErr) errs >> putStrLn "stdcheck: FAILED" >> pure False
       Right c -> do

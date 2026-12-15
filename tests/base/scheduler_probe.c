@@ -20,13 +20,13 @@ static uint64_t probe_ns(void) {
 static struct {
   _Atomic uint64_t role, fuel, slots, total_ns, max_ns, harts;
 } records[ACTORS];
-static struct { uw actor; uint64_t start; } running[FPR_NHARTS];
+static struct { uw actor; uint64_t start; } running[64];
 static _Atomic uint64_t window_start, window_end;
 #define OBSERVERS_CLOSED (1u << 31)
 static _Atomic unsigned observers;
 static void require(int yes) { if (!yes) fpr_cpanic("scheduler probe contract"); }
 void fpr_sched_probe(unsigned event, uw hart, uw actor) {
-  require(hart < FPR_NHARTS && hart < 64 && actor < ACTORS);
+  require(hart < fpr_live_harts && hart < 64 && actor < ACTORS);
   if (event == FPR_SCHED_DISPATCH) {
     running[hart].actor = actor;
     running[hart].start = probe_ns();
@@ -65,7 +65,7 @@ void fpr_sched_probe(unsigned event, uw hart, uw actor) {
 static V role(V value) {
 #ifdef FPR_SCHED_PROBE
   uw hart = fpr_hart()->id;
-  require(hart < FPR_NHARTS && running[hart].actor < ACTORS);
+  require(hart < fpr_live_harts && hart < 64 && running[hart].actor < ACTORS);
   atomic_store_explicit(&records[running[hart].actor].role, (uint64_t)UNTAG(value), memory_order_relaxed);
 #else
   (void)value;

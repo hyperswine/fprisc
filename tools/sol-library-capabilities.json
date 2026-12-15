@@ -52,6 +52,12 @@
       "note": "Vec smoke coverage only; CSV helpers are a numeric subset, not the general CSV parser."
     },
     {
+      "module": "sol/lib/tensor.sol",
+      "status": "experimental",
+      "gate": "import-and-call",
+      "note": "tests/sol-checks/tensor.sol covers strided views, broadcast, reduction and batched matmul."
+    },
+    {
       "module": "sol/lib/plot.sol",
       "status": "experimental",
       "gate": "import-and-call",

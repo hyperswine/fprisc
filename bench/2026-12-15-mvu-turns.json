@@ -1,0 +1,170 @@
+{
+  "host": "Apple M4, QOS Portable v25, QOS 513d075, FP-RISC 362a05a8 vs working tree",
+  "unit": "microseconds per drawn frame, inclusive of startup and shutdown",
+  "tests": [
+    {
+      "keys_per_turn": 1,
+      "host_harts": 1,
+      "before": [
+        7.61612,
+        7.59252,
+        7.47649,
+        7.63965,
+        7.56235
+      ],
+      "after": [
+        7.57969,
+        7.63327,
+        7.56499,
+        7.56256,
+        7.59393
+      ],
+      "before_median": 7.59252,
+      "after_median": 7.57969,
+      "percent": -0.17
+    },
+    {
+      "keys_per_turn": 4,
+      "host_harts": 1,
+      "before": [
+        13.37159,
+        13.58133,
+        14.42411,
+        13.13142,
+        13.02362
+      ],
+      "after": [
+        13.84999,
+        13.60699,
+        14.27402,
+        14.00681,
+        13.30234
+      ],
+      "before_median": 13.37159,
+      "after_median": 13.84999,
+      "percent": 3.58
+    },
+    {
+      "keys_per_turn": 1,
+      "host_harts": 10,
+      "before": [
+        19.60341,
+        21.14788,
+        8.76975,
+        28.16805,
+        19.36297,
+        43.75271,
+        47.63743,
+        38.57978,
+        108.43826,
+        18.87653,
+        17.50552,
+        16.0656,
+        13.6424,
+        15.37578,
+        14.06981,
+        15.46159,
+        16.83799
+      ],
+      "after": [
+        25.98339,
+        21.47953,
+        24.38233,
+        21.53323,
+        17.91457,
+        20.78986,
+        37.99838,
+        32.71033,
+        36.07679,
+        19.28192,
+        15.36773,
+        13.29291,
+        10.04589,
+        12.04794,
+        16.62961,
+        17.13879,
+        16.92807
+      ],
+      "before_median": 18.87653,
+      "after_median": 19.28192,
+      "percent": 2.15
+    },
+    {
+      "keys_per_turn": 4,
+      "host_harts": 10,
+      "before": [
+        28.0473,
+        29.48965,
+        32.09572,
+        22.95516,
+        29.9201
+      ],
+      "after": [
+        32.85757,
+        30.68501,
+        28.02649,
+        26.18066,
+        50.66119
+      ],
+      "before_median": 29.48965,
+      "after_median": 30.68501,
+      "percent": 4.05
+    }
+  ],
+  "allocations": [
+    {
+      "version": "pre",
+      "keys_per_turn": 1,
+      "frames": 90000,
+      "requests_per_frame": 171.011,
+      "bytes_per_frame": 7088.371
+    },
+    {
+      "version": "post",
+      "keys_per_turn": 1,
+      "frames": 90000,
+      "requests_per_frame": 171.021,
+      "bytes_per_frame": 7088.691
+    },
+    {
+      "version": "pre",
+      "keys_per_turn": 4,
+      "frames": 225000,
+      "requests_per_frame": 303.04,
+      "bytes_per_frame": 12417.3
+    },
+    {
+      "version": "post",
+      "keys_per_turn": 4,
+      "frames": 225000,
+      "requests_per_frame": 325.08,
+      "bytes_per_frame": 13490.58
+    }
+  ],
+  "soak": [
+    {
+      "version": "pre",
+      "host_harts": 1,
+      "events": 10000000,
+      "draws": 2499999,
+      "us_per_frame": 13.23245,
+      "samples": 100,
+      "used_KiB_min": 5632,
+      "used_KiB_max": 5632,
+      "used_KiB_final": 5632,
+      "denied": 0
+    },
+    {
+      "version": "post",
+      "host_harts": 1,
+      "events": 10000000,
+      "draws": 2499999,
+      "us_per_frame": 13.22765,
+      "samples": 100,
+      "used_KiB_min": 5632,
+      "used_KiB_max": 5632,
+      "used_KiB_final": 5632,
+      "denied": 0
+    }
+  ]
+}
