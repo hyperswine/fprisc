@@ -15,6 +15,6 @@ rounds1 v k acc =
   (s, v2) = sumAt v 0 1000000 0;
   rounds v2 (k - 1) (acc + s).
 main =
-  (t, v) = rounds (Vector.Lin.iota 1000000) 50 0;
+  (t, v) = rounds (Vector.Lin.Experimental.iota 1000000) 50 0;
   _ = Vector.Lin.free v;
   print "vecread 50x1M = {t}".

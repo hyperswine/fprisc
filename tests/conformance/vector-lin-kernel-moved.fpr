@@ -1,0 +1,4 @@
+# clause: audit N5 (15 Dec 2026). The old spelling of an Int-only kernel is
+# unbound, not aliased, and the error names the new home. An alias would keep
+# the kernel in the frozen surface.
+main = print "{Vector.Lin.zipAdd (Vector.Lin.fromList [1]) (Vector.Lin.fromList [2])}".

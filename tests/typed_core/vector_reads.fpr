@@ -17,9 +17,9 @@ run u =
   _ = Vector.Lin.free temporary;
   print "vector-reads {a} {b} {c} {flag} {row.x} {row.ok} {n} {d}".
 main = case Sys.args Unit of
-    ["at"] -> v = Vector.Lin.iota 2; (x,next) = Vector.Lin.at (index "before-at" 2) v; _ = Vector.Lin.free next; print "{x}"
-  | ["get"] -> v = Vector.Lin.iota 2; (x,next) = Vector.Lin.get (index "before-get" (-1)) v; _ = Vector.Lin.free next; print "{x}"
-  | ["pattern"] -> v = Vector.Lin.iota 2; (99,next) = Vector.Lin.at (index "before-pattern" 0) v; _ = Vector.Lin.free next; print "unreachable"
-  | ["index"] -> v = Vector.Lin.iota 2; (x,next) = Vector.Lin.at (index "before-index" (1 / 0)) v; _ = Vector.Lin.free next; print "{x}"
-  | ["discard"] -> v = Vector.Lin.iota 2; (_,next) = Vector.Lin.at (index "before-discard" 2) v; _ = Vector.Lin.free next; print "unreachable"
+    ["at"] -> v = Vector.Lin.Experimental.iota 2; (x,next) = Vector.Lin.at (index "before-at" 2) v; _ = Vector.Lin.free next; print "{x}"
+  | ["get"] -> v = Vector.Lin.Experimental.iota 2; (x,next) = Vector.Lin.get (index "before-get" (-1)) v; _ = Vector.Lin.free next; print "{x}"
+  | ["pattern"] -> v = Vector.Lin.Experimental.iota 2; (99,next) = Vector.Lin.at (index "before-pattern" 0) v; _ = Vector.Lin.free next; print "unreachable"
+  | ["index"] -> v = Vector.Lin.Experimental.iota 2; (x,next) = Vector.Lin.at (index "before-index" (1 / 0)) v; _ = Vector.Lin.free next; print "{x}"
+  | ["discard"] -> v = Vector.Lin.Experimental.iota 2; (_,next) = Vector.Lin.at (index "before-discard" 2) v; _ = Vector.Lin.free next; print "unreachable"
   | _ -> run Unit.

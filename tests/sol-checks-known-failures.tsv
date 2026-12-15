@@ -16,4 +16,4 @@ conformance:sol:print-scalars	Unsupported on Sol: fixed-width `I64.truncN` primi
 conformance:sol:print-tuples	Sol Val.render formats wide tuples (>8) with raw type IDs (`<tid.0 ...>`).
 conformance:sol:reply-in-state	Sol module splicing prefixes diagnostic name as `'T.serveEach'` instead of `'serveEach'`.
 conformance:sol:unknown-type	Sol reports unification error instead of `unknown type Strng` diagnostic.
-conformance:sol:vector-pipeline-captures	Sol missing `Vector.Lin.iota` primitive.
+conformance:sol:vector-pipeline-captures	Sol missing `Vector.Lin.Experimental.iota` primitive.

@@ -66,7 +66,7 @@ loop me r fb n stop =
 main = T.withMailbox (fn me ->
   _ = nl >> puts "frames: linear frame relay (sendLinear), Arc-flat steady state" >> nl;
   r = spawn (render (T.address me));
-  fbA = Vector.Lin.iota wMax;
+  fbA = Vector.Lin.Experimental.iota wMax;
   fb1 = loop me r fbA 1 1;
   base = Debug.arcLive 0;
   _ = puts "after frame 1:    Debug.arcLive = {base}" >> nl;

@@ -40,7 +40,7 @@ Tree = Type (Leaf c | Split col thr l r).
 # ---- small helpers ----------------------------------------------------------
 
 neqB a b = case a of True -> (case b of True -> False | False -> True) | False -> b.
-cvec n v = Vector.Lin.axpb 0 v (Vector.Lin.iota n).
+cvec n v = Vector.Lin.Experimental.axpb 0 v (Vector.Lin.Experimental.iota n).
 
 fminf : F64 -> F64 -> F64 .
 fminf a b = case b < a of True -> b | False -> a.

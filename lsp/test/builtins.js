@@ -53,7 +53,7 @@ for (const [name, entry] of Object.entries(db)) {
   }
 }
 assert.equal(db['Vector.Lin.map'].variants.fpr.sig, 'Vector.Lin.map : (a -> b) -> (Vector 1 a) -> Vector 1 b');
-assert.equal(db['Vector.Lin.zipAdd'].variants.fpr.sig, 'Vector.Lin.zipAdd : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int');
+assert.equal(db['Vector.Lin.Experimental.zipAdd'].variants.fpr.sig, 'Vector.Lin.Experimental.zipAdd : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int');
 assert.equal(db['I32.toInt'].sig, 'I32.toInt : I32 -> Result Int String');
 // Sol's strict table replaces legacy rows, and its families are comprehensions
 assert.equal(db['Num.sin'].variants.sol.sig, 'Num.sin : F64 -> F64');

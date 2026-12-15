@@ -37,7 +37,7 @@ step last st v =
 
 run last =
   h0 = heapUsed Unit;
-  ((k, fo, t), v) = Sys.loopWith (Vector.Lin.axpb 0 0 (Vector.Lin.iota (2 * cells))) (0, 0, 0) (fn st v -> step last st v);
+  ((k, fo, t), v) = Sys.loopWith (Vector.Lin.Experimental.axpb 0 0 (Vector.Lin.Experimental.iota (2 * cells))) (0, 0, 0) (fn st v -> step last st v);
   grew = heapUsed Unit - h0;
   _ = Vector.Lin.free v;
   (grew, k, t).

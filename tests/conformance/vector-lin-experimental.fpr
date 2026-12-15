@@ -1,0 +1,11 @@
+# clause: audit N5 (15 Dec 2026). The Int-only Vector.Lin kernels are
+# Vector.Lin.Experimental.<name>, outside the 1.0 API. This pins the new
+# spelling on kernels that native and Sol both run (zipAdd, zipSub, zipMul);
+# the rest are covered natively by tests/typed_ir. dot and scale are left out
+# on purpose: they are in the builtin table but have no native runtime symbol
+# (fails to link on main too), so no run-and-print test can name them yet.
+main =
+  a = Vector.Lin.Experimental.zipAdd (Vector.Lin.fromList [1, 2]) (Vector.Lin.fromList [3, 4]);
+  b = Vector.Lin.Experimental.zipSub (Vector.Lin.fromList [9, 7]) (Vector.Lin.fromList [3, 4]);
+  c = Vector.Lin.Experimental.zipMul a b;
+  print "{Vector.Lin.toList c}".

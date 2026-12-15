@@ -5,6 +5,6 @@ weighted e a x = a + e*x.
 pipeline c d e seed v =
   Vector.Lin.fold (weighted e) seed (Vector.Lin.filter (above d) (Vector.Lin.map (shift c) v)).
 main =
-  (total,v) = pipeline 1 0 2 4611686018427387903 (Vector.Lin.iota 3);
+  (total,v) = pipeline 1 0 2 4611686018427387903 (Vector.Lin.Experimental.iota 3);
   _ = Vector.Lin.free v;
   print total.

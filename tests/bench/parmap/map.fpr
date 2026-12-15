@@ -6,8 +6,8 @@ V = use "std/vector".
 mix n x = if n == 0 then x else mix (n - 1) ((x * 48271 + 1) % 2147483647).
 trial n rounds =
   xs = L.range 0 (n - 1);
-  a = Vector.Lin.iota n;
-  b = Vector.Lin.iota n;
+  a = Vector.Lin.Experimental.iota n;
+  b = Vector.Lin.Experimental.iota n;
   t0 = Sys.timeUs Unit;
   lst = L.map (mix rounds) xs;
   t1 = Sys.timeUs Unit;

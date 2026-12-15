@@ -26,6 +26,6 @@ main =
   (l,v) = Vector.Lin.at 0 (local "ok"); _ = Vector.Lin.free v;
   (c,v) = Vector.Lin.at 2 (copies 5.5 3); _ = Vector.Lin.free v;
   (s,v) = Vector.Lin.at 0 (from [6.5]); _ = Vector.Lin.free v;
-  (m,v) = Vector.Lin.at 0 (convert (fn n -> F64.ofInt n) (Vector.Lin.iota 2)); _ = Vector.Lin.free v;
+  (m,v) = Vector.Lin.at 0 (convert (fn n -> F64.ofInt n) (Vector.Lin.Experimental.iota 2)); _ = Vector.Lin.free v;
   v = Vector.Lin.push 7.5 (explicit Unit); (e,v) = Vector.Lin.at 0 v; _ = Vector.Lin.free v;
   print "typed-layouts {x} {y} {p} {q} {z} {l} {c} {s} {m} {e} {shadow 10} {localShadow 2} {na} {ia} {nb} {ib}".

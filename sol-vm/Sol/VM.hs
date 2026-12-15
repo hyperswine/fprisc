@@ -706,7 +706,7 @@ builtinArities =
         ("Vector.Lin.set", 3), ("Vector.Lin.pack", 3), ("Vector.Lin.map", 2), ("Vector.Lin.filter", 2), ("Vector.Lin.fold", 3),
         ("Vector.Lin.toList", 1), ("Vector.Lin.fromList", 1), ("Vector.Lin.free", 1),
         ("Vector.fromList", 1), ("Vector.toList", 1), ("Vector.len", 1), ("Vector.get", 2), ("Vector.set", 3), ("Vector.push", 2), ("Vector.map", 2), ("Vector.fold", 3), ("Vector.filter", 2), ("Vector.Lin.freeze", 1),
-        ("Vector.Lin.zipAdd", 2), ("Vector.Lin.zipSub", 2), ("Vector.Lin.zipMul", 2), ("Vector.Lin.dot", 2), ("Vector.Lin.scale", 2),
+        ("Vector.Lin.Experimental.zipAdd", 2), ("Vector.Lin.Experimental.zipSub", 2), ("Vector.Lin.Experimental.zipMul", 2), ("Vector.Lin.Experimental.dot", 2), ("Vector.Lin.Experimental.scale", 2),
         ("sortListWith", 2),
         ("nodeGet", 2), ("nodeWith", 4), ("nodeSet", 3),
         ("mapLinStrings", 1), ("mapLinInts", 1), ("mapLinReserve", 2), ("mapLinInsert", 3), ("mapLinInsertWith", 4), ("mapLinSlot", 2), ("mapLinValueAt", 2), ("mapLinSetAt", 3), ("mapLinRemoveAt", 2), ("mapLinRemove", 2), ("mapLinSize", 1), ("mapLinCapacity", 1), ("mapLinFold", 3), ("mapLinToList", 1), ("mapLinFree", 1),

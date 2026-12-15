@@ -920,8 +920,13 @@ static int gpu_axpb_exact(vec_t *x, sw a, sw b) {
     if (n) { BODY; }                                                 \
   } while (0)
 
+/* The Int-only kernels below (iota .. burst) are registered as
+ * Vector.Lin.Experimental.<name>, not Vector.Lin.<name>: they are outside the
+ * 1.0 API (audit N5, 15 Dec 2026). The symbol is the mangled source name, so
+ * renaming the source name renames it here and in the builtin table together;
+ * a C-only alias would let the old spelling link without the compiler knowing. */
 static V h_iota(V nv) {
-  if (!ISINT(nv)) fpr_cpanic("Vector.Lin.iota: not an Int");
+  if (!ISINT(nv)) fpr_cpanic("Vector.Lin.Experimental.iota: not an Int");
   sw n = UNTAG(nv);
   V v = h_new(V_UNIT);
   for (sw i = 0; i < n; i++) v = h_push(TAG(i), v);
@@ -1002,7 +1007,7 @@ static V h_copyInto(V srcv, V dstv) {
 }
 
 static V h_axpb(V av, V bv, V vec) {
-  vec_t *x = vnum(vec, "Vector.Lin.axpb: not a Vector");
+  vec_t *x = vnum(vec, "Vector.Lin.Experimental.axpb: not a Vector");
   sw a = UNTAG(av), b = UNTAG(bv);
   if (gpu_axpb_exact(x, a, b)) return (V)x;
   VS_BLOCKS(x, { for (uw i = 0; i < n; i++) p[i] = a * p[i] + b; });
@@ -1010,28 +1015,28 @@ static V h_axpb(V av, V bv, V vec) {
 }
 
 static V h_sar(V kv, V vec) {
-  vec_t *x = vnum(vec, "Vector.Lin.shr: not a Vector");
+  vec_t *x = vnum(vec, "Vector.Lin.Experimental.shr: not a Vector");
   sw k = UNTAG(kv);
   VS_BLOCKS(x, { for (uw i = 0; i < n; i++) p[i] >>= k; });
   return (V)x;
 }
 
 static V h_minS(V kv, V vec) {
-  vec_t *x = vnum(vec, "Vector.Lin.minS: not a Vector");
+  vec_t *x = vnum(vec, "Vector.Lin.Experimental.minS: not a Vector");
   sw k = UNTAG(kv);
   VS_BLOCKS(x, { for (uw i = 0; i < n; i++) p[i] = p[i] < k ? p[i] : k; });
   return (V)x;
 }
 
 static V h_maxS(V kv, V vec) {
-  vec_t *x = vnum(vec, "Vector.Lin.maxS: not a Vector");
+  vec_t *x = vnum(vec, "Vector.Lin.Experimental.maxS: not a Vector");
   sw k = UNTAG(kv);
   VS_BLOCKS(x, { for (uw i = 0; i < n; i++) p[i] = p[i] > k ? p[i] : k; });
   return (V)x;
 }
 
 static V h_ges(V kv, V vec) {
-  vec_t *x = vnum(vec, "Vector.Lin.ges: not a Vector");
+  vec_t *x = vnum(vec, "Vector.Lin.Experimental.ges: not a Vector");
   sw k = UNTAG(kv);
   VS_BLOCKS(x, { for (uw i = 0; i < n; i++) p[i] = p[i] >= k; });
   return (V)x;
@@ -1053,16 +1058,16 @@ static vec_t *vzip2(V dv, V sv, const char *who) {
     return (V)_d;                                                            \
   } while (0)
 
-static V h_zipAdd(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.zipAdd", A + B); }
-static V h_zipMul(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.zipMul", A * B); }
-static V h_zipMin(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.zipMin", A < B ? A : B); }
-static V h_zipLt(V dv, V sv)  { VS_ZIP(dv, sv, "Vector.Lin.zipLt", A < B); }
-static V h_zipDiv(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.zipDiv", B == 0 ? 0 : A / B); }
+static V h_zipAdd(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.Experimental.zipAdd", A + B); }
+static V h_zipMul(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.Experimental.zipMul", A * B); }
+static V h_zipMin(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.Experimental.zipMin", A < B ? A : B); }
+static V h_zipLt(V dv, V sv)  { VS_ZIP(dv, sv, "Vector.Lin.Experimental.zipLt", A < B); }
+static V h_zipDiv(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.Experimental.zipDiv", B == 0 ? 0 : A / B); }
 
 /* gather: idx[i] := src[idx[i]] (out of range -> 0); src threads back */
 static V h_gather(V iv, V sv) {
-  vec_t *x = vnum(iv, "Vector.Lin.gather: not a Vector");
-  vec_t *s = vnum(sv, "Vector.Lin.gather: not a Vector");
+  vec_t *x = vnum(iv, "Vector.Lin.Experimental.gather: not a Vector");
+  vec_t *s = vnum(sv, "Vector.Lin.Experimental.gather: not a Vector");
   VS_BLOCKS(x, {
     for (uw i = 0; i < n; i++) {
       sw ix = p[i];
@@ -1074,10 +1079,10 @@ static V h_gather(V iv, V sv) {
 
 /* blend: dst[i] := mask[i] ? src[i] : dst[i]; mask and src consumed */
 static V h_blend(V mv, V sv, V dv) {
-  vec_t *m = vnum(mv, "Vector.Lin.blend: not a Vector");
-  vec_t *s = vnum(sv, "Vector.Lin.blend: not a Vector");
-  vec_t *d = vnum(dv, "Vector.Lin.blend: not a Vector");
-  if (m->len != d->len || s->len != d->len) fpr_trap("Vector.Lin.blend: length mismatch");
+  vec_t *m = vnum(mv, "Vector.Lin.Experimental.blend: not a Vector");
+  vec_t *s = vnum(sv, "Vector.Lin.Experimental.blend: not a Vector");
+  vec_t *d = vnum(dv, "Vector.Lin.Experimental.blend: not a Vector");
+  if (m->len != d->len || s->len != d->len) fpr_trap("Vector.Lin.Experimental.blend: length mismatch");
   {
     uw n = d->len;
     sw *pd = (sw *)d->cols[0]->base, *pm = (sw *)m->cols[0]->base,
@@ -1102,10 +1107,10 @@ FPR_FN(fpr_g_Par_x2esplitTail, par_split_tail, 2);
 
 /* slice: fresh copy of [off, off+n) (0-based); original threads back */
 static V h_slice(V ov, V nv, V vec) {
-  vec_t *x = vnum(vec, "Vector.Lin.slice: not a Vector");
-  if (!ISINT(ov) || !ISINT(nv)) fpr_cpanic("Vector.Lin.slice: bounds not Ints");
+  vec_t *x = vnum(vec, "Vector.Lin.Experimental.slice: not a Vector");
+  if (!ISINT(ov) || !ISINT(nv)) fpr_cpanic("Vector.Lin.Experimental.slice: bounds not Ints");
   sw off = UNTAG(ov), n = UNTAG(nv);
-  if (off < 0 || n < 0 || (uw)(off + n) > x->len) fpr_cpanic("Vector.Lin.slice: out of range");
+  if (off < 0 || n < 0 || (uw)(off + n) > x->len) fpr_cpanic("Vector.Lin.Experimental.slice: out of range");
   V c = h_new(V_UNIT);
   for (sw i = 0; i < n; i++) c = h_push(TAG(*(sw *)vl_slot(x->cols[0], (uw)(off + i))), c);
   return mktup2(c, (V)x);
@@ -1113,11 +1118,11 @@ static V h_slice(V ov, V nv, V vec) {
 
 /* burst: dst[off..] := src, contiguously; src consumed */
 static V h_burst(V ov, V sv, V dv) {
-  vec_t *s = vnum(sv, "Vector.Lin.burst: not a Vector");
-  vec_t *d = vnum(dv, "Vector.Lin.burst: not a Vector");
-  if (!ISINT(ov)) fpr_cpanic("Vector.Lin.burst: offset not an Int");
+  vec_t *s = vnum(sv, "Vector.Lin.Experimental.burst: not a Vector");
+  vec_t *d = vnum(dv, "Vector.Lin.Experimental.burst: not a Vector");
+  if (!ISINT(ov)) fpr_cpanic("Vector.Lin.Experimental.burst: offset not an Int");
   sw off = UNTAG(ov);
-  if (off < 0 || (uw)off + s->len > d->len) fpr_cpanic("Vector.Lin.burst: out of range");
+  if (off < 0 || (uw)off + s->len > d->len) fpr_cpanic("Vector.Lin.Experimental.burst: out of range");
   VS_BLOCKS(s, {
     sw *pd = (sw *)d->cols[0]->base + off;
     for (uw i = 0; i < n; i++) pd[i] = p[i];
@@ -1131,18 +1136,18 @@ static V h_burst(V ov, V sv, V dv) {
  * per-lane sign handling, and per-lane block-id tests; these are the
  * remaining shapes for that (vsub.vv, vmseq.vv/.vx, vmax.vv). */
 
-static V h_zipSub(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.zipSub", A - B); }
-static V h_zipEq(V dv, V sv)  { VS_ZIP(dv, sv, "Vector.Lin.zipEq", A == B); }
-static V h_zipMax(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.zipMax", A > B ? A : B); }
+static V h_zipSub(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.Experimental.zipSub", A - B); }
+static V h_zipEq(V dv, V sv)  { VS_ZIP(dv, sv, "Vector.Lin.Experimental.zipEq", A == B); }
+static V h_zipMax(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.Experimental.zipMax", A > B ? A : B); }
 
 static V h_absv(V vec) {
-  vec_t *x = vnum(vec, "Vector.Lin.absv: not a Vector");
+  vec_t *x = vnum(vec, "Vector.Lin.Experimental.absv: not a Vector");
   VS_BLOCKS(x, { for (uw i = 0; i < n; i++) p[i] = p[i] < 0 ? -p[i] : p[i]; });
   return (V)x;
 }
 
 static V h_eqS(V kv, V vec) {
-  vec_t *x = vnum(vec, "Vector.Lin.eqS: not a Vector");
+  vec_t *x = vnum(vec, "Vector.Lin.Experimental.eqS: not a Vector");
   sw k = UNTAG(kv);
   VS_BLOCKS(x, { for (uw i = 0; i < n; i++) p[i] = p[i] == k; });
   return (V)x;
@@ -1150,28 +1155,28 @@ static V h_eqS(V kv, V vec) {
 
 #pragma GCC pop_options
 
-FPR_FN(fpr_g_Vector_x2eLin_x2eiota, h_iota, 1);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2eiota, h_iota, 1);
 FPR_FN(fpr_g_Vector_x2eLin_x2edup, h_dup, 1);
 FPR_FN(fpr_g_Vector_x2eLin_x2ecopyInto, h_copyInto, 2);
-FPR_FN(fpr_g_Vector_x2eLin_x2eaxpb, h_axpb, 3);
-FPR_FN(fpr_g_Vector_x2eLin_x2eshr, h_sar, 2);
-FPR_FN(fpr_g_Vector_x2eLin_x2eminS, h_minS, 2);
-FPR_FN(fpr_g_Vector_x2eLin_x2emaxS, h_maxS, 2);
-FPR_FN(fpr_g_Vector_x2eLin_x2eges, h_ges, 2);
-FPR_FN(fpr_g_Vector_x2eLin_x2ezipAdd, h_zipAdd, 2);
-FPR_FN(fpr_g_Vector_x2eLin_x2ezipMul, h_zipMul, 2);
-FPR_FN(fpr_g_Vector_x2eLin_x2ezipMin, h_zipMin, 2);
-FPR_FN(fpr_g_Vector_x2eLin_x2ezipLt, h_zipLt, 2);
-FPR_FN(fpr_g_Vector_x2eLin_x2ezipDiv, h_zipDiv, 2);
-FPR_FN(fpr_g_Vector_x2eLin_x2egather, h_gather, 2);
-FPR_FN(fpr_g_Vector_x2eLin_x2eblend, h_blend, 3);
-FPR_FN(fpr_g_Vector_x2eLin_x2eslice, h_slice, 3);
-FPR_FN(fpr_g_Vector_x2eLin_x2eburst, h_burst, 3);
-FPR_FN(fpr_g_Vector_x2eLin_x2ezipSub, h_zipSub, 2);
-FPR_FN(fpr_g_Vector_x2eLin_x2ezipEq, h_zipEq, 2);
-FPR_FN(fpr_g_Vector_x2eLin_x2ezipMax, h_zipMax, 2);
-FPR_FN(fpr_g_Vector_x2eLin_x2eabsv, h_absv, 1);
-FPR_FN(fpr_g_Vector_x2eLin_x2eeqS, h_eqS, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2eaxpb, h_axpb, 3);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2eshr, h_sar, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2eminS, h_minS, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2emaxS, h_maxS, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2eges, h_ges, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2ezipAdd, h_zipAdd, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2ezipMul, h_zipMul, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2ezipMin, h_zipMin, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2ezipLt, h_zipLt, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2ezipDiv, h_zipDiv, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2egather, h_gather, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2eblend, h_blend, 3);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2eslice, h_slice, 3);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2eburst, h_burst, 3);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2ezipSub, h_zipSub, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2ezipEq, h_zipEq, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2ezipMax, h_zipMax, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2eabsv, h_absv, 1);
+FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2eeqS, h_eqS, 2);
 
 /* ==== MapLin: the LINEAR hash table (std/map.fpr: Map 1) ====================
  * docs/2026-11-10-MUTMAP.md.  A MapLin is a vec_t with rep VR_MAP and three

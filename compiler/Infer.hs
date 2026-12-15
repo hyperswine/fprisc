@@ -731,6 +731,13 @@ removedBuiltins =
     ("intMin", "removed in v1.0: Int is exact and has no minimum; write the bound you mean, e.g. 0 - 2 ^ 62, the old value"),
     ("Rc.retain", "removed in v1.0: Base has no user-visible refcounting (ARC amendment A4); a value lives as long as it is used"),
     ("Rc.release", "removed in v1.0: Base has no user-visible refcounting (ARC amendment A4); free Mem.alloc storage with Mem.free, and put short-lived values in Sys.arena (fn _ -> ...) so they are reclaimed when it returns")
+  ] ++
+  -- The Int-only Vector.Lin kernels moved under Vector.Lin.Experimental (audit
+  -- N5, 15 Dec 2026). The old spelling is unbound, not aliased: an alias would
+  -- keep the kernels in the frozen surface. Naming the new home in the error
+  -- is the one thing a user who hit it needs, and costs no name in scope.
+  [ ("Vector.Lin." ++ k, "moved in v1.0 to Vector.Lin.Experimental." ++ k ++ ", outside the 1.0 API (the Int-only kernels are experimental)")
+  | k <- ["iota", "axpb", "shr", "minS", "maxS", "ges", "eqS", "zipAdd", "zipSub", "zipMul", "zipDiv", "zipMin", "zipMax", "zipLt", "zipEq", "dot", "scale", "absv", "gather", "blend", "slice", "burst"]
   ]
 
 -- Helpers

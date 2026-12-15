@@ -79,10 +79,10 @@ mote : Int -> Int -> Int -> Mote .
 mote w h i = { x = spread i 7919 (w * sc), y = spread i 104729 (h * sc),
                vx = spread i 31 (2 * maxV) - maxV, vy = spread i 37 (2 * maxV) - maxV }.
 records : Int -> Int -> Int -> Swarm .
-records n w h = Records (Vector.Lin.map (mote w h) (Vector.Lin.iota n)).
+records n w h = Records (Vector.Lin.map (mote w h) (Vector.Lin.Experimental.iota n)).
 columns : Int -> Int -> Int -> Swarm .
-columns n w h = Columns (Vector.Lin.map (fn i -> spread i 7919 (w * sc)) (Vector.Lin.iota n)) (Vector.Lin.map (fn i -> spread i 104729 (h * sc)) (Vector.Lin.iota n))
-                        (Vector.Lin.map (fn i -> spread i 31 (2 * maxV) - maxV) (Vector.Lin.iota n)) (Vector.Lin.map (fn i -> spread i 37 (2 * maxV) - maxV) (Vector.Lin.iota n)).
+columns n w h = Columns (Vector.Lin.map (fn i -> spread i 7919 (w * sc)) (Vector.Lin.Experimental.iota n)) (Vector.Lin.map (fn i -> spread i 104729 (h * sc)) (Vector.Lin.Experimental.iota n))
+                        (Vector.Lin.map (fn i -> spread i 31 (2 * maxV) - maxV) (Vector.Lin.Experimental.iota n)) (Vector.Lin.map (fn i -> spread i 37 (2 * maxV) - maxV) (Vector.Lin.Experimental.iota n)).
 swarmOf : Int -> Int -> Int -> Int -> Swarm .
 swarmOf mode n w h = if mode == 1 then columns n w h else records n w h.
 freeSwarm : Swarm -> Unit .
@@ -134,38 +134,38 @@ stepCols : Int -> Int -> Int -> Int -> Int -> Vector 1 Int -> Vector 1 Int -> Ve
 stepCols px py pulse w h xs ys vxs vys =
   (xa, xb) = Vector.Lin.dup xs;
   (ya, yb) = Vector.Lin.dup ys;
-  dx = Vector.Lin.axpb (0 - 1) px xa;                  # px - x
-  dy = Vector.Lin.axpb (0 - 1) py ya;
+  dx = Vector.Lin.Experimental.axpb (0 - 1) px xa;                  # px - x
+  dy = Vector.Lin.Experimental.axpb (0 - 1) py ya;
   (dx1, dx2) = Vector.Lin.dup dx;
   (dx3, dx4) = Vector.Lin.dup dx2;
   (dx5, dx6) = Vector.Lin.dup dx4;
   (dy1, dy2) = Vector.Lin.dup dy;
   (dy3, dy4) = Vector.Lin.dup dy2;
   (dy5, dy6) = Vector.Lin.dup dy4;
-  far = Vector.Lin.ges pulse (Vector.Lin.zipAdd (Vector.Lin.zipMul dx1 dx3) (Vector.Lin.zipMul dy1 dy3));   # dx*dx + dy*dy >= pulse
+  far = Vector.Lin.Experimental.ges pulse (Vector.Lin.Experimental.zipAdd (Vector.Lin.Experimental.zipMul dx1 dx3) (Vector.Lin.Experimental.zipMul dy1 dy3));   # dx*dx + dy*dy >= pulse
   (farX, farY) = Vector.Lin.dup far;
-  ax = Vector.Lin.blend farX (Vector.Lin.shr 7 dx5) (Vector.Lin.axpb (0 - 1) 0 (Vector.Lin.shr 2 dx6));      # far ? dx/128 : -(dx/4)
-  ay = Vector.Lin.blend farY (Vector.Lin.shr 7 dy5) (Vector.Lin.axpb (0 - 1) 0 (Vector.Lin.shr 2 dy6));
-  (vx1, vx2) = Vector.Lin.dup (Vector.Lin.maxS (0 - 192) (Vector.Lin.minS 192 (Vector.Lin.zipAdd vxs ax)));
-  (vy1, vy2) = Vector.Lin.dup (Vector.Lin.maxS (0 - 192) (Vector.Lin.minS 192 (Vector.Lin.zipAdd vys ay)));
-  (Vector.Lin.maxS 0 (Vector.Lin.minS (w * 256 - 1) (Vector.Lin.zipAdd xb vx1)), Vector.Lin.maxS 0 (Vector.Lin.minS (h * 256 - 1) (Vector.Lin.zipAdd yb vy1)), vx2, vy2).
+  ax = Vector.Lin.Experimental.blend farX (Vector.Lin.Experimental.shr 7 dx5) (Vector.Lin.Experimental.axpb (0 - 1) 0 (Vector.Lin.Experimental.shr 2 dx6));      # far ? dx/128 : -(dx/4)
+  ay = Vector.Lin.Experimental.blend farY (Vector.Lin.Experimental.shr 7 dy5) (Vector.Lin.Experimental.axpb (0 - 1) 0 (Vector.Lin.Experimental.shr 2 dy6));
+  (vx1, vx2) = Vector.Lin.dup (Vector.Lin.Experimental.maxS (0 - 192) (Vector.Lin.Experimental.minS 192 (Vector.Lin.Experimental.zipAdd vxs ax)));
+  (vy1, vy2) = Vector.Lin.dup (Vector.Lin.Experimental.maxS (0 - 192) (Vector.Lin.Experimental.minS 192 (Vector.Lin.Experimental.zipAdd vys ay)));
+  (Vector.Lin.Experimental.maxS 0 (Vector.Lin.Experimental.minS (w * 256 - 1) (Vector.Lin.Experimental.zipAdd xb vx1)), Vector.Lin.Experimental.maxS 0 (Vector.Lin.Experimental.minS (h * 256 - 1) (Vector.Lin.Experimental.zipAdd yb vy1)), vx2, vy2).
 # the cell of every mote, as one Int column; the two position columns come back
 cellsOf : Int -> Vector 1 Int -> Vector 1 Int -> (Vector 1 Int, Vector 1 Int, Vector 1 Int) .
 cellsOf w xs ys =
   (xa, xb) = Vector.Lin.dup xs;
   (ya, yb) = Vector.Lin.dup ys;
-  (Vector.Lin.zipAdd (Vector.Lin.axpb w 0 (Vector.Lin.shr 8 ya)) (Vector.Lin.shr 8 xa), xb, yb).
+  (Vector.Lin.Experimental.zipAdd (Vector.Lin.Experimental.axpb w 0 (Vector.Lin.Experimental.shr 8 ya)) (Vector.Lin.Experimental.shr 8 xa), xb, yb).
 # how many lanes equal the player's cell: a 0/1 mask summed
 bitesIn : Int -> Vector 1 Int -> Int .
 bitesIn pc idx =
-  (n, mask) = Vector.Lin.fold (fn a b -> a + b) 0 (Vector.Lin.eqS pc idx);
+  (n, mask) = Vector.Lin.fold (fn a b -> a + b) 0 (Vector.Lin.Experimental.eqS pc idx);
   _ = Vector.Lin.free mask;
   n.
 
 # ---- the picture: how many motes in each cell ------------------------------------
 bump : Int -> Vector 1 Int -> Vector 1 Int .
 bump i s = (c, s2) = Vector.Lin.at i s; Vector.Lin.put i (c + 1) s2.
-blankScreen w h = Vector.Lin.axpb 0 0 (Vector.Lin.iota (w * h)).
+blankScreen w h = Vector.Lin.Experimental.axpb 0 0 (Vector.Lin.Experimental.iota (w * h)).
 pictureRecords : Vector 1 Mote -> Int -> Int -> Int -> Int -> (List String, Vector 1 Mote) .
 pictureRecords v w h px py =
   (screen, v2) = Vector.Lin.fold (fn s m -> bump ((m.y / 256) * w + m.x / 256) s) (blankScreen w h) v;

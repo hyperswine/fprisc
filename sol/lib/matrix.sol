@@ -202,8 +202,8 @@ mMulVecC m v =
   u3 = Vector.Lin.free v3;
   vo.
 MatOps = Struct {
-  (+) = fn a b -> mZip Vector.Lin.zipAdd a b,
-  (-) = fn a b -> mZip Vector.Lin.zipSub a b,
+  (+) = fn a b -> mZip Vector.Lin.Experimental.zipAdd a b,
+  (-) = fn a b -> mZip Vector.Lin.Experimental.zipSub a b,
   (*) = fn a b -> mMulC a b
 }.
 MatVec = Struct {
