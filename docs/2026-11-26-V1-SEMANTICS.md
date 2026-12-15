@@ -354,7 +354,7 @@ Precedence, loosest first:
 - **[is] A broken runtime invariant ends the whole program** from any actor
   (for example receiving on another actor's handle).
 - **[is] What traps:** a zero divisor; `error "msg"`; a failed precondition;
-  an index out of range (`!`, `charAt`, `Vec.get`); `chr` outside a byte; a
+  an index out of range (`!`, `charAt`, `Vector.get`); `chr` outside a byte; a
   float that does not fit an `Int`; a typed hole; a refutable block pattern
   that does not match; the stack reaching its ceiling (1 GiB); the heap
   exhausted; a render over 4096 bytes. A non-exhaustive match is not among
