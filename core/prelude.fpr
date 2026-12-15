@@ -372,7 +372,7 @@ logServe : unsafe Int -> LogSt -> Unit .
 logServe self st =
   # Each request has its own arena. Only the bounded rings survive a turn;
   # loopWith transfers that state without requiring room in our mailbox.
-  (final, buffer) = Sys.loopWith (Vector.Lin.iota 0) st (logStep self);
+  (final, buffer) = Sys.loopWith (Vector.Lin.Experimental.iota 0) st (logStep self);
   Vector.Lin.free buffer.
 logStep : unsafe Int -> LogSt -> Vector 1 Int -> (Bool, LogSt, Vector 1 Int) .
 logStep self st buffer =

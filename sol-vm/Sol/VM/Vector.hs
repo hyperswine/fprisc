@@ -365,11 +365,11 @@ vecCallWith vh name args = case (name, args) of
   ("Vector.Lin.free", [VVec _]) -> pure vUnit -- ForeignPtr finalizers reclaim
   -- the operator surface (VecOps in the prelude): elementwise + - *,
   -- the dot product, and scalar scaling -- both operands are consumed
-  ("Vector.Lin.zipAdd", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OAdd a b
-  ("Vector.Lin.zipSub", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OSub a b
-  ("Vector.Lin.zipMul", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OMul a b
-  ("Vector.Lin.dot", [VVec a, VVec b]) -> vecDotWith (vhArith vh) a b
-  ("Vector.Lin.scale", [k, VVec v]) -> vecScaleWith (vhArith vh) k v
+  ("Vector.Lin.Experimental.zipAdd", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OAdd a b
+  ("Vector.Lin.Experimental.zipSub", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OSub a b
+  ("Vector.Lin.Experimental.zipMul", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OMul a b
+  ("Vector.Lin.Experimental.dot", [VVec a, VVec b]) -> vecDotWith (vhArith vh) a b
+  ("Vector.Lin.Experimental.scale", [k, VVec v]) -> vecScaleWith (vhArith vh) k v
   ("Vector.Lin.toList", [VVec r]) -> do
     xs <- toListVec r
     pure (foldr (\x acc -> VData listT 1 [x, acc]) (VData listT 0 []) xs)
@@ -533,7 +533,7 @@ vecDotWith arithFn sra srb = do
   sa <- readIORef sra
   sb <- readIORef srb
   let n = vLen sa
-  when (vLen sb /= n) $ vmPanic ("Vector.Lin.dot: lengths differ (" ++ show n ++ " vs " ++ show (vLen sb) ++ ")")
+  when (vLen sb /= n) $ vmPanic ("Vector.Lin.Experimental.dot: lengths differ (" ++ show n ++ " vs " ++ show (vLen sb) ++ ")")
   case (vRep sa, vCols sa, vRep sb, vCols sb) of
     (RScalar KNum, [CD _ fpa], RScalar KNum, [CD _ fpb]) ->
       withForeignPtr fpa $ \pa -> withForeignPtr fpb $ \pb -> do

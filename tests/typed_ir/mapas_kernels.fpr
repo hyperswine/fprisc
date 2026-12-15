@@ -7,4 +7,4 @@ probeWfold z v = Vector.Lin.fold plus z (Vector.Lin.map half v).
 sumF : F64 -> F64 -> F64 .
 sumF acc x = acc + x.
 sumI acc x = acc + x.
-main = v = Vector.Lin.iota 10; w = probeConvert v; (s, u) = Vector.Lin.fold sumF 0.0 w; _ = Vector.Lin.free u; (t, x) = probeWfold 7 (Vector.Lin.iota 10); (t2, y) = Vector.Lin.fold sumI 0 x; _ = Vector.Lin.free y; print "{F64.str s} {t} {t2}".
+main = v = Vector.Lin.Experimental.iota 10; w = probeConvert v; (s, u) = Vector.Lin.fold sumF 0.0 w; _ = Vector.Lin.free u; (t, x) = probeWfold 7 (Vector.Lin.Experimental.iota 10); (t2, y) = Vector.Lin.fold sumI 0 x; _ = Vector.Lin.free y; print "{F64.str s} {t} {t2}".

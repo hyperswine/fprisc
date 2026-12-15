@@ -13,10 +13,10 @@ computed v = Vector.Lin.map plus (Vector.Lin.map (adder (2 + 1)) (Vector.Lin.map
 filters v = Vector.Lin.filter positive (Vector.Lin.filter positive v).
 main = case Sys.args Unit of
     ["staged"] -> callback = adder (mark 3);
-      result = consume (Vector.Lin.map twice (Vector.Lin.map callback (Vector.Lin.iota 3)));
+      result = consume (Vector.Lin.map twice (Vector.Lin.map callback (Vector.Lin.Experimental.iota 3)));
       print "staged {result}"
-  | _ -> a = consume (maps (Vector.Lin.iota 4));
-      b = consume (captured (Vector.Lin.iota 4) 3);
-      c = consume (computed (Vector.Lin.iota 4));
-      d = consume (filters (Vector.Lin.iota 4));
+  | _ -> a = consume (maps (Vector.Lin.Experimental.iota 4));
+      b = consume (captured (Vector.Lin.Experimental.iota 4) 3);
+      c = consume (computed (Vector.Lin.Experimental.iota 4));
+      d = consume (filters (Vector.Lin.Experimental.iota 4));
       print "fusion {a} {b} {c} {d}".

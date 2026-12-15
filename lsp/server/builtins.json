@@ -2518,312 +2518,312 @@
    }
   }
  },
- "Vector.Lin.iota": {
-  "sig": "Vector.Lin.iota : Int -> Vector 1 Int",
+ "Vector.Lin.Experimental.iota": {
+  "sig": "Vector.Lin.Experimental.iota : Int -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Construct the integer vector 0 through n-1. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.iota : Int -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.iota : Int -> Vector 1 Int",
     "doc": "Construct the integer vector 0 through n-1. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "Vector.Lin.axpb": {
-  "sig": "Vector.Lin.axpb : Int -> Int -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.axpb": {
+  "sig": "Vector.Lin.Experimental.axpb : Int -> Int -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Transform every integer lane x to a*x+b, with a and b supplied before the vector. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.axpb : Int -> Int -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.axpb : Int -> Int -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Transform every integer lane x to a*x+b, with a and b supplied before the vector. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "Vector.Lin.shr": {
-  "sig": "Vector.Lin.shr : Int -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.shr": {
+  "sig": "Vector.Lin.Experimental.shr : Int -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Apply an arithmetic right shift by the supplied count to each integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.shr : Int -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.shr : Int -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Apply an arithmetic right shift by the supplied count to each integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "Vector.Lin.minS": {
-  "sig": "Vector.Lin.minS : Int -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.minS": {
+  "sig": "Vector.Lin.Experimental.minS : Int -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Take the minimum of the scalar and each integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.minS : Int -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.minS : Int -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Take the minimum of the scalar and each integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "Vector.Lin.maxS": {
-  "sig": "Vector.Lin.maxS : Int -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.maxS": {
+  "sig": "Vector.Lin.Experimental.maxS : Int -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Take the maximum of the scalar and each integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.maxS : Int -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.maxS : Int -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Take the maximum of the scalar and each integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "Vector.Lin.ges": {
-  "sig": "Vector.Lin.ges : Int -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.ges": {
+  "sig": "Vector.Lin.Experimental.ges : Int -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Compare each integer lane against the scalar with greater-than-or-equal, producing mask lanes. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.ges : Int -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.ges : Int -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Compare each integer lane against the scalar with greater-than-or-equal, producing mask lanes. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "Vector.Lin.zipAdd": {
-  "sig": "Vector.Lin.zipAdd : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.zipAdd": {
+  "sig": "Vector.Lin.Experimental.zipAdd : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Add corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.zipAdd : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.zipAdd : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Add corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "Vector.Lin.zipAdd : Vector 1 a -> Vector 1 a -> Vector 1 a",
+    "sig": "Vector.Lin.Experimental.zipAdd : Vector 1 a -> Vector 1 a -> Vector 1 a",
     "doc": "Add corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Vector.Lin.dot": {
-  "sig": "Vector.Lin.dot : (Vector 1 Int) -> (Vector 1 Int) -> Int",
+ "Vector.Lin.Experimental.dot": {
+  "sig": "Vector.Lin.Experimental.dot : (Vector 1 Int) -> (Vector 1 Int) -> Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Multiply corresponding integer lanes and sum the products. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.dot : (Vector 1 Int) -> (Vector 1 Int) -> Int",
+    "sig": "Vector.Lin.Experimental.dot : (Vector 1 Int) -> (Vector 1 Int) -> Int",
     "doc": "Multiply corresponding integer lanes and sum the products. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "Vector.Lin.dot : Vector 1 a -> Vector 1 a -> a",
+    "sig": "Vector.Lin.Experimental.dot : Vector 1 a -> Vector 1 a -> a",
     "doc": "Multiply corresponding integer lanes and sum the products. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Vector.Lin.scale": {
-  "sig": "Vector.Lin.scale : Int -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.scale": {
+  "sig": "Vector.Lin.Experimental.scale : Int -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Multiply every integer lane by the supplied scalar. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.scale : Int -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.scale : Int -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Multiply every integer lane by the supplied scalar. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "Vector.Lin.scale : a -> Vector 1 a -> Vector 1 a",
+    "sig": "Vector.Lin.Experimental.scale : a -> Vector 1 a -> Vector 1 a",
     "doc": "Multiply every integer lane by the supplied scalar. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Vector.Lin.zipMul": {
-  "sig": "Vector.Lin.zipMul : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.zipMul": {
+  "sig": "Vector.Lin.Experimental.zipMul : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Multiply corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.zipMul : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.zipMul : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Multiply corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "Vector.Lin.zipMul : Vector 1 a -> Vector 1 a -> Vector 1 a",
+    "sig": "Vector.Lin.Experimental.zipMul : Vector 1 a -> Vector 1 a -> Vector 1 a",
     "doc": "Multiply corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Vector.Lin.zipMin": {
-  "sig": "Vector.Lin.zipMin : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.zipMin": {
+  "sig": "Vector.Lin.Experimental.zipMin : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Take the pairwise minimum of two integer vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.zipMin : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.zipMin : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Take the pairwise minimum of two integer vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "Vector.Lin.zipLt": {
-  "sig": "Vector.Lin.zipLt : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.zipLt": {
+  "sig": "Vector.Lin.Experimental.zipLt : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Compare corresponding integer lanes with less-than, producing mask lanes. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.zipLt : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.zipLt : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Compare corresponding integer lanes with less-than, producing mask lanes. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "Vector.Lin.zipDiv": {
-  "sig": "Vector.Lin.zipDiv : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.zipDiv": {
+  "sig": "Vector.Lin.Experimental.zipDiv : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Divide corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.zipDiv : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.zipDiv : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Divide corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "Vector.Lin.gather": {
-  "sig": "Vector.Lin.gather : (Vector 1 Int) -> (Vector 1 Int) -> (Vector 1 Int, Vector 1 Int)",
+ "Vector.Lin.Experimental.gather": {
+  "sig": "Vector.Lin.Experimental.gather : (Vector 1 Int) -> (Vector 1 Int) -> (Vector 1 Int, Vector 1 Int)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Gather lanes by an index vector; return the gathered vector and the retained source owner. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.gather : (Vector 1 Int) -> (Vector 1 Int) -> (Vector 1 Int, Vector 1 Int)",
+    "sig": "Vector.Lin.Experimental.gather : (Vector 1 Int) -> (Vector 1 Int) -> (Vector 1 Int, Vector 1 Int)",
     "doc": "Gather lanes by an index vector; return the gathered vector and the retained source owner. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "Vector.Lin.blend": {
-  "sig": "Vector.Lin.blend : (Vector 1 Int) -> (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.blend": {
+  "sig": "Vector.Lin.Experimental.blend : (Vector 1 Int) -> (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Select lanes from two integer vectors using a mask vector. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.blend : (Vector 1 Int) -> (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.blend : (Vector 1 Int) -> (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Select lanes from two integer vectors using a mask vector. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "Vector.Lin.slice": {
-  "sig": "Vector.Lin.slice : Int -> Int -> (Vector 1 Int) -> (Vector 1 Int, Vector 1 Int)",
+ "Vector.Lin.Experimental.slice": {
+  "sig": "Vector.Lin.Experimental.slice : Int -> Int -> (Vector 1 Int) -> (Vector 1 Int, Vector 1 Int)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Extract a slice by offset and length, returning its vector and the retained source owner. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.slice : Int -> Int -> (Vector 1 Int) -> (Vector 1 Int, Vector 1 Int)",
+    "sig": "Vector.Lin.Experimental.slice : Int -> Int -> (Vector 1 Int) -> (Vector 1 Int, Vector 1 Int)",
     "doc": "Extract a slice by offset and length, returning its vector and the retained source owner. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "Vector.Lin.burst": {
-  "sig": "Vector.Lin.burst : Int -> (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.burst": {
+  "sig": "Vector.Lin.Experimental.burst : Int -> (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Copy a source vector into a destination vector at the supplied offset. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.burst : Int -> (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.burst : Int -> (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Copy a source vector into a destination vector at the supplied offset. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "Vector.Lin.zipSub": {
-  "sig": "Vector.Lin.zipSub : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.zipSub": {
+  "sig": "Vector.Lin.Experimental.zipSub : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Subtract corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.zipSub : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.zipSub : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Subtract corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "Vector.Lin.zipSub : Vector 1 a -> Vector 1 a -> Vector 1 a",
+    "sig": "Vector.Lin.Experimental.zipSub : Vector 1 a -> Vector 1 a -> Vector 1 a",
     "doc": "Subtract corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Vector.Lin.zipEq": {
-  "sig": "Vector.Lin.zipEq : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.zipEq": {
+  "sig": "Vector.Lin.Experimental.zipEq : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Compare corresponding integer lanes for equality, producing mask lanes. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.zipEq : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.zipEq : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Compare corresponding integer lanes for equality, producing mask lanes. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "Vector.Lin.zipMax": {
-  "sig": "Vector.Lin.zipMax : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.zipMax": {
+  "sig": "Vector.Lin.Experimental.zipMax : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Take the pairwise maximum of two integer vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.zipMax : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.zipMax : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Take the pairwise maximum of two integer vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "Vector.Lin.absv": {
-  "sig": "Vector.Lin.absv : (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.absv": {
+  "sig": "Vector.Lin.Experimental.absv : (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Take the absolute value of every integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.absv : (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.absv : (Vector 1 Int) -> Vector 1 Int",
     "doc": "Take the absolute value of every integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "Vector.Lin.eqS": {
-  "sig": "Vector.Lin.eqS : Int -> (Vector 1 Int) -> Vector 1 Int",
+ "Vector.Lin.Experimental.eqS": {
+  "sig": "Vector.Lin.Experimental.eqS : Int -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Compare each integer lane with the scalar for equality, producing mask lanes. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.Lin.eqS : Int -> (Vector 1 Int) -> Vector 1 Int",
+    "sig": "Vector.Lin.Experimental.eqS : Int -> (Vector 1 Int) -> Vector 1 Int",
     "doc": "Compare each integer lane with the scalar for equality, producing mask lanes. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
@@ -6986,12 +6986,12 @@
  "VecOps.(+)": {
   "sig": "VecOps.(+) a b",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nVecOps.(+) = fn a b -> Vector.Lin.zipAdd a b\n```",
+  "doc": "```\nVecOps.(+) = fn a b -> Vector.Lin.Experimental.zipAdd a b\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "VecOps.(+) a b",
-    "doc": "```\nVecOps.(+) = fn a b -> Vector.Lin.zipAdd a b\n```",
+    "doc": "```\nVecOps.(+) = fn a b -> Vector.Lin.Experimental.zipAdd a b\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -6999,12 +6999,12 @@
  "VecOps.(-)": {
   "sig": "VecOps.(-) a b",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nVecOps.(-) = fn a b -> Vector.Lin.zipSub a b\n```",
+  "doc": "```\nVecOps.(-) = fn a b -> Vector.Lin.Experimental.zipSub a b\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "VecOps.(-) a b",
-    "doc": "```\nVecOps.(-) = fn a b -> Vector.Lin.zipSub a b\n```",
+    "doc": "```\nVecOps.(-) = fn a b -> Vector.Lin.Experimental.zipSub a b\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -7012,12 +7012,12 @@
  "VecOps.(*)": {
   "sig": "VecOps.(*) a b",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nVecOps.(*) = fn a b -> Vector.Lin.dot a b\n```",
+  "doc": "```\nVecOps.(*) = fn a b -> Vector.Lin.Experimental.dot a b\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "VecOps.(*) a b",
-    "doc": "```\nVecOps.(*) = fn a b -> Vector.Lin.dot a b\n```",
+    "doc": "```\nVecOps.(*) = fn a b -> Vector.Lin.Experimental.dot a b\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -7025,12 +7025,12 @@
  "VecScale.(*)": {
   "sig": "VecScale.(*) k v",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nVecScale.(*) = fn k v -> Vector.Lin.scale (0 + k) v\n```",
+  "doc": "```\nVecScale.(*) = fn k v -> Vector.Lin.Experimental.scale (0 + k) v\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "VecScale.(*) k v",
-    "doc": "```\nVecScale.(*) = fn k v -> Vector.Lin.scale (0 + k) v\n```",
+    "doc": "```\nVecScale.(*) = fn k v -> Vector.Lin.Experimental.scale (0 + k) v\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -7038,12 +7038,12 @@
  "VecScaleF64.(*)": {
   "sig": "VecScaleF64.(*) k v",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nVecScaleF64.(*) = fn k v -> Vector.Lin.scale (F64.ofInt 0 + k) v\n```",
+  "doc": "```\nVecScaleF64.(*) = fn k v -> Vector.Lin.Experimental.scale (F64.ofInt 0 + k) v\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "VecScaleF64.(*) k v",
-    "doc": "```\nVecScaleF64.(*) = fn k v -> Vector.Lin.scale (F64.ofInt 0 + k) v\n```",
+    "doc": "```\nVecScaleF64.(*) = fn k v -> Vector.Lin.Experimental.scale (F64.ofInt 0 + k) v\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -11777,12 +11777,12 @@
  "VecOps": {
   "sig": "VecOps ",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVecOps = Struct {\n  (+) = fn a b -> Vector.Lin.zipAdd a b,\n  (-) = fn a b -> Vector.Lin.zipSub a b,\n  (*) = fn a b -> Vector.Lin.dot a b\n}.\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVecOps = Struct {\n  (+) = fn a b -> Vector.Lin.Experimental.zipAdd a b,\n  (-) = fn a b -> Vector.Lin.Experimental.zipSub a b,\n  (*) = fn a b -> Vector.Lin.Experimental.dot a b\n}.\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "VecOps ",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVecOps = Struct {\n  (+) = fn a b -> Vector.Lin.zipAdd a b,\n  (-) = fn a b -> Vector.Lin.zipSub a b,\n  (*) = fn a b -> Vector.Lin.dot a b\n}.\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVecOps = Struct {\n  (+) = fn a b -> Vector.Lin.Experimental.zipAdd a b,\n  (-) = fn a b -> Vector.Lin.Experimental.zipSub a b,\n  (*) = fn a b -> Vector.Lin.Experimental.dot a b\n}.\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -11790,12 +11790,12 @@
  "VecScale": {
   "sig": "VecScale ",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVecScale = Struct {\n  (*) = fn k v -> Vector.Lin.scale (0 + k) v\n}.\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVecScale = Struct {\n  (*) = fn k v -> Vector.Lin.Experimental.scale (0 + k) v\n}.\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "VecScale ",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVecScale = Struct {\n  (*) = fn k v -> Vector.Lin.scale (0 + k) v\n}.\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVecScale = Struct {\n  (*) = fn k v -> Vector.Lin.Experimental.scale (0 + k) v\n}.\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -11803,12 +11803,12 @@
  "VecScaleF64": {
   "sig": "VecScaleF64 ",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVecScaleF64 = Struct {\n  (*) = fn k v -> Vector.Lin.scale (F64.ofInt 0 + k) v\n}.\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVecScaleF64 = Struct {\n  (*) = fn k v -> Vector.Lin.Experimental.scale (F64.ofInt 0 + k) v\n}.\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "VecScaleF64 ",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVecScaleF64 = Struct {\n  (*) = fn k v -> Vector.Lin.scale (F64.ofInt 0 + k) v\n}.\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVecScaleF64 = Struct {\n  (*) = fn k v -> Vector.Lin.Experimental.scale (F64.ofInt 0 + k) v\n}.\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -15939,12 +15939,12 @@
  "logServe": {
   "sig": "logServe : unsafe Int -> LogSt -> Unit",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogServe self st =\n  # Each request has its own arena. Only the bounded rings survive a turn;\n  # loopWith transfers that state without requiring room in our mailbox.\n  (final, buffer) = Sys.loopWith (Vector.Lin.iota 0) st (logStep self);\n  Vector.Lin.free buffer.\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogServe self st =\n  # Each request has its own arena. Only the bounded rings survive a turn;\n  # loopWith transfers that state without requiring room in our mailbox.\n  (final, buffer) = Sys.loopWith (Vector.Lin.Experimental.iota 0) st (logStep self);\n  Vector.Lin.free buffer.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "logServe : unsafe Int -> LogSt -> Unit",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogServe self st =\n  # Each request has its own arena. Only the bounded rings survive a turn;\n  # loopWith transfers that state without requiring room in our mailbox.\n  (final, buffer) = Sys.loopWith (Vector.Lin.iota 0) st (logStep self);\n  Vector.Lin.free buffer.\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogServe self st =\n  # Each request has its own arena. Only the bounded rings survive a turn;\n  # loopWith transfers that state without requiring room in our mailbox.\n  (final, buffer) = Sys.loopWith (Vector.Lin.Experimental.iota 0) st (logStep self);\n  Vector.Lin.free buffer.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }

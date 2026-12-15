@@ -4,6 +4,8 @@
 
 - [Pre-1.0 API and bug audit](2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md) — every finding with evidence and status: fixed in a PR, or decided but not built. The six open questions were decided on 15 December.
 
+- [Vector.Lin.Experimental](2026-12-15-VECTOR-LIN-EXPERIMENTAL.md) — the 22 Int-only kernels moved out of the 1.0 API, why that namespace, and what did not move cleanly.
+
 - [Traversal implementation and measurements](2026-12-15-TRAVERSAL-RESULTS.md) — checked list traversals, range fusion and native and Sol costs.
 
 - [Review of recursive traversal helpers](2026-12-15-TRAVERSAL-HELPERS-REVIEW.md) — repeated list and string walks, compiler substitutions, termination proofs and fusion constraints.

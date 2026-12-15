@@ -13,7 +13,7 @@ owned n size v = if n == 0 then total size v 0 else owned (n - 1) size (update s
 main = case Sys.args Unit of
     [mode, count] -> n = parseInt count;
       if n < 0 then error "negative steps" else
-      if mode == "owned" then print (owned n 2048 (Vector.Lin.iota 2048)) else
+      if mode == "owned" then print (owned n 2048 (Vector.Lin.Experimental.iota 2048)) else
       xs = L.range 0 2047;
       if mode == "plain" then print (plain n xs) else
       if mode == "region" then print (region n xs) else error "unknown mode"

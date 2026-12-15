@@ -65,7 +65,7 @@ main =
   (rowTotal, rows2) = Vector.Lin.fold sumRow 0.0 rows;
   _ = Vector.Lin.free rows2;
   _ = expect "mixed vector" (rowTotal == 8.5);
-  ints = Vector.Lin.iota 16 |> Vector.Lin.map (fn x -> x + 1);
+  ints = Vector.Lin.Experimental.iota 16 |> Vector.Lin.map (fn x -> x + 1);
   (intTotal, ints2) = Vector.Lin.fold (fn a b -> a + b) 0 ints;
   _ = Vector.Lin.free ints2;
   _ = expect "integer vector" (intTotal == 136);
