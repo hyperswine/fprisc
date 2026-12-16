@@ -2,9 +2,9 @@
 #
 #   Game = use "std/game".
 #
-#   init   : flags -> (model, Game.Cmd msg)
-#   update : msg -> model -> (model, Game.Cmd msg)
-#   subs   : model -> List (Game.Sub msg)
+#   init   : flags -> (model, M.Cmd Game.Effect msg)
+#   update : msg -> model -> (model, M.Cmd Game.Effect msg)
+#   subs   : model -> List (M.Sub Game.Sub msg)
 #   view   : model -> Game.Element
 #
 #   app = Game.app init update subs view
@@ -29,6 +29,8 @@
 # Data comes last, as everywhere in std.
 
 M = use "mvucore".
+MV = use "mvu".
+AC = use "actor".
 L = use "list".
 ListCore = use "listcore".
 O = use "option".
@@ -101,12 +103,17 @@ append name text = Append name text.
 # A press and a release are separate inputs, so a game that holds state while
 # a key is down asks for `Keys` to fill it and `KeysUp` to empty it. A decoder
 # may answer None on either; the input is then nobody's.
-Sub = Type (Keys decode | KeysUp decode | Wheel decode).
+Sub = Type (Keys decode | KeysUp decode | Wheel decode | Resized decode
+  | Port (Actor (MV.PortQ (String,String))) decode | Reload decode | ReloadRefused decode).
 
 tick ms msg = M.Every ms msg.
 keys decode = M.Listen (Keys decode).
 keysUp decode = M.Listen (KeysUp decode).
 wheel decode = M.Listen (Wheel decode).
+resized decode = M.Listen (Resized decode).
+port source decode = M.Listen (Port source decode).
+reload decode = M.Listen (Reload decode).
+reloadRefused decode = M.Listen (ReloadRefused decode).
 
 # ---- standard evdev keycodes -----------------------------------------------------------------
 # The names live in std/keys (with the modifier helpers); these re-export the
@@ -135,7 +142,8 @@ app init update subs view = M.App init update (fn m -> M.SubBatch (subs m)) view
 # What a runner hands in. A runner turns its platform's events into these;
 # Elapsed carries the tick's own period, so two tick subscriptions of
 # different periods are told apart. Key is a press, KeyUp a release.
-Input = Type (Key code | KeyUp code | Scroll dy dx | Elapsed ms).
+Input = Type (Key code | KeyUp code | Scroll dy dx | Elapsed ms | Resize Int Int
+  | Message String String | Reloaded MV.Reload | Refused MV.Reload String).
 
 # What a runner performs, flat and in order.
 Effect = Type (ELog s | ESound n v | EMusic n v | ECapture | EQuit | ETask task toMsg | ELatest key rev job onResult | ECancel key | EAfter Int msg | ERun (Unit -> msg)).
@@ -163,6 +171,10 @@ taken (M.Listen (Keys f)) (Key code) = f code.
 taken (M.Listen (KeysUp f)) (KeyUp code) = f code.
 taken (M.Listen (Wheel f)) (Scroll dy dx) = f dy dx.
 taken (M.Every ms msg) (Elapsed period) = if ms == period then O.Some msg else O.None.
+taken (M.Listen (Resized f)) (Resize width height) = O.Some (f width height).
+taken (M.Listen (Port source f)) (Message tag arg) = f tag arg.
+taken (M.Listen (Reload f)) (Reloaded info) = O.Some (f info).
+taken (M.Listen (ReloadRefused f)) (Refused info why) = O.Some (f info why).
 taken s input = O.None.
 
 # the shortest tick period the model asks for, or 0 for none: a runner's clock
@@ -187,6 +199,7 @@ wantsKeys subs = case subs of
     Nil -> False
   | M.Listen (Keys f) :: more -> True
   | M.Listen (KeysUp f) :: more -> True
+  | M.Listen (Wheel f) :: more -> True
   | s :: more -> wantsKeys more.
 
 # start: the first model and what init asked for
@@ -348,6 +361,142 @@ drainJobs fuel a slots m done = case slots of
 # Drivers enqueue newest first. Snapshot the ready items before delivery so
 # a reply scheduling After 0 cannot monopolize the current frame.
 schedule now delay work pending = (now + delay,work) :: pending.
-ready now pending =
-  (due,waiting) = L.partition (fn entry -> case entry of (at,work) -> at <= now) pending;
-  (L.reverse due,waiting).
+ready now pending = readyGo now pending Nil Nil.
+readyGo : Int -> (xs : List (Int,a) | measure xs) -> List (Int,a) -> List (Int,a) -> (List (Int,a), List (Int,a)) .
+readyGo now xs due waiting = case xs of
+    Nil -> (due,L.reverse waiting)
+  | (at,work) :: rest -> if at <= now then readyGo now rest ((at,work) :: due) waiting
+      else readyGo now rest due ((at,work) :: waiting).
+
+# The host supplies render/input services, audio handlers and an optional
+# storage worker. The frame engine owns render lifetime and region resets.
+driver config = M.driver (fn application -> launch config application).
+launch config (M.App initFn updateFn subsFn viewFn) =
+  application = M.App initFn updateFn subsFn viewFn;
+  (me,worker,port) = config.frame.env;
+  MV.game me config.frame (MV.App (ini config application) (upd config application)
+    (sbs application) (vw application)).
+
+portOf (me, worker, port) = port.
+
+ini config app env = case start app config.flags of (m, es) ->
+  (case perform config app env es { game = m, snap = 0, over = False, pending = Nil, jobs = Nil, tasks = Nil, nextId = 1, port = portOf env } Nil of (w, cs) -> w).
+
+upd config app env ev w | w.over = (w, MV.MQuit :: Nil).
+upd config app env (MV.EMsg tag arg) w = case w.port of
+    Some worker -> deliverTask config app env tag arg w
+  | None -> dispatch config app env (MV.EMsg tag arg) w.
+upd config app env MV.ETick w = case w.pending of
+    Nil -> dispatch config app env MV.ETick w
+  | _ -> wake config app env w.
+upd config app env ev w = dispatch config app env ev w.
+
+wake config app env w =
+  (due,waiting) = ready (Sys.uptimeMs Unit) w.pending;
+  (awake,cs) = deliver config app env { w | pending = waiting } due;
+  if awake.over then (awake,cs) else dispatch config app env MV.ETick awake.
+
+deliver : _ -> _ -> _ -> _ -> (due : List _ | measure due) -> _ .
+deliver config app env w due = case due of
+    Nil -> (w,Nil)
+  | (at,work) :: rest ->
+      (model,es) = apply app (work Unit) w.game;
+      (next,cs) = perform config app env es { w | game = model } Nil;
+      if next.over then (next,cs) else deliver config app env next rest.
+
+dispatch config app env ev w =
+  (next,es) = step app (input app w ev) w.game;
+  (after,cs) = perform config app env es { w | game = next } Nil;
+  if after.over then (after,cs) else stepPendingJobs config app env after.
+
+deliverTask config app env tag arg w =
+  colon = strIndexOf ":" tag;
+  id = parseInt (substr tag 0 colon);
+  kind = substr tag (colon + 1) (strlen tag - colon - 1);
+  res = if kind == "ok" then Ok arg else Err arg;
+  case takeTask id w.tasks Nil of
+      (Nil, tasks2) -> stepPendingJobs config app env { w | tasks = tasks2 }
+    | (toMsg :: rest, tasks2) ->
+        (case apply app (toMsg res) w.game of (m2, es) ->
+          (case perform config app env es { w | game = m2, tasks = tasks2 } Nil of (w2, cs2) ->
+            if w2.over then (w2, cs2) else stepPendingJobs config app env w2)).
+
+takeTask : Int -> (ts : List (Int, a) | measure ts) -> List (Int, a) -> (List a, List (Int, a)) .
+takeTask id ts acc = case ts of
+    Nil -> (Nil, L.revOnto acc Nil)
+  | (tid, toMsg) :: more ->
+      if tid == id then ([toMsg], L.revOnto acc more)
+      else takeTask id more ((tid, toMsg) :: acc).
+stepPendingJobs config app env w = case w.jobs of
+    Nil -> (w, Nil)
+  | s :: more ->
+      (case stepJobs app w.jobs w.game of (jobs2, m2, es2) ->
+        perform config app env es2 { w | game = m2, jobs = jobs2 } Nil).
+input app w ev = case ev of
+    MV.EKey k -> (Key k)
+  | MV.EKeyUp k -> (KeyUp k)
+  | MV.EWheel dy dx -> (Scroll dy dx)
+  | MV.EResize width height -> (Resize width height)
+  | MV.EMsg tag arg -> (Message tag arg)
+  | MV.EReload info -> (Reloaded info)
+  | MV.EReloadRefused info why -> (Refused info why)
+  | MV.ETick -> Elapsed (clock (periods (subscriptions app w.game))).
+
+# the one tick period of a model's subscriptions, 0 for none (mods/gameclock)
+clock ps = case ps of Nil -> 0 | p :: rest -> agree p rest.
+agree : Int -> (ps : List Int | measure ps) -> Int .
+agree p ps = case ps of Nil -> p | q :: rest ->
+  if q == p then agree p rest else error "game: incompatible tick periods".
+
+sbs app w =
+  ss = subscriptions app w.game;
+  period = clock (periods ss);
+  ticks = (if period > 0 then MV.STick period :: Nil else case (w.pending,w.jobs) of (Nil,Nil) -> Nil | _ -> [MV.STick 1]);
+  base = (if wantsKeys ss then MV.SKeys :: ticks else ticks);
+  case selectPort w.port ss of Some source -> MV.SPort source :: base | None -> base.
+selectPort : Option (Actor (MV.PortQ (String,String))) -> (ss : List (M.Sub Sub msg) | measure ss) -> Option (Actor (MV.PortQ (String,String))) .
+selectPort prior ss = case ss of
+    Nil -> prior
+  | sub :: rest -> selectPort (addPort prior sub) rest.
+addPort prior sub = case sub of
+    M.Listen (Port source decode) -> (case prior of
+        None -> Some source
+      | Some other -> if source == other then prior else error "game: only one message port per frame")
+  | _ -> prior.
+
+vw app w = case view app w.game of Layers world overlay -> (world, overlay, w.snap).
+
+# perform a transition's effects in order; the commands the frame loop takes
+# (it knows only quit) come back. Storage tasks go to the background worker
+# when storage is available, and their results arrive via MV.SPort.
+# One loop over the effects still to do: a task answered at once (no
+# storage) puts its own effects in front of the rest, so the order is the
+# same as performing them first, and a quit drops whatever was left.
+perform config app env es0 w0 cs0 =
+  (_, wf, csf) = Sys.loop (es0, w0, cs0) (fn st ->
+    (es, w, cs) = st;
+    case es of
+      Nil -> (False, (Nil, w, cs))
+    | ELog s :: more -> _ = print s; (True, (more, w, cs))
+    | ESound n v :: more -> _ = config.sound n v; (True, (more, w, cs))
+    | EMusic n v :: more -> _ = config.music n v; (True, (more, w, cs))
+    | ECapture :: more -> (True, (more, { w | snap = w.snap + 1 }, cs))
+    | EQuit :: more -> (False, (Nil, { w | over = True }, MV.MQuit :: Nil))
+    | ETask task toMsg :: more ->
+        (case env of (me, worker, port) ->
+          (case worker of None ->
+            (case apply app (toMsg (Err noStorage)) w.game of (m2, es2) ->
+              (True, (L.append es2 more, { w | game = m2 }, cs)))
+          | Some a ->
+            id = w.nextId;
+            _ = AC.sendSure me a (id, task);
+            (True, (more, { w | tasks = (id, toMsg) :: w.tasks, nextId = id + 1 }, cs))))
+    | EAfter ms msg :: more ->
+        (True, (more, { w | pending = schedule (Sys.uptimeMs Unit) ms (fn _ -> msg) w.pending }, cs))
+    | ERun work :: more ->
+        (True, (more, { w | pending = schedule (Sys.uptimeMs Unit) 0 work w.pending }, cs))
+    | ELatest key rev job onResult :: more ->
+        (True, (more, { w | jobs = submitJob key rev job onResult w.jobs }, cs))
+    | ECancel key :: more ->
+        (True, (more, { w | jobs = cancelJob key w.jobs }, cs)));
+  (wf, csf).
