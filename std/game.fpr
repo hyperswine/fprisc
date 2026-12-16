@@ -28,6 +28,8 @@
 #
 # Data comes last, as everywhere in std.
 
+M = use "mvucore".
+L = use "list".
 ListCore = use "listcore".
 O = use "option".
 K = use "keys".
@@ -50,20 +52,18 @@ K = use "keys".
 #             next chunk boundary any superseded active state is discarded and
 #             the newest input starts. The result arrives as `onResult rev res`.
 # Cancel key  release both active and pending state for `key`
-Cmd = Type (None | Batch cs | Log s | Sound n v | Music n v | Capture | Quit | Attempt task toMsg | Latest key rev job onResult | Cancel key).
-
-none = None.
-batch : List Cmd -> Cmd .
-batch cs = Batch cs.
-log : String -> Cmd .
-log s = Log s.
-sound n v = Sound n v.
-music n v = Music n v.
-capture = Capture.
-quit = Quit.
-attempt task toMsg = Attempt task toMsg.
-latest key rev job onResult = Latest key rev job onResult.
-cancel key = Cancel key.
+# Game-specific work is carried by Perform. Chunked jobs keep their step
+# function so the driver can yield between chunks and replace pending work.
+none = M.CmdNone.
+batch cs = M.Batch cs.
+log s = M.Perform (ELog s).
+sound n v = M.Perform (ESound n v).
+music n v = M.Perform (EMusic n v).
+capture = M.Perform ECapture.
+quit = M.Quit.
+attempt task toMsg = M.Perform (ETask task toMsg).
+latest key rev job onResult = M.Perform (ELatest key rev job onResult).
+cancel key = M.Cancel key.
 
 # ---- replaceable computation ---------------------------------------------------------------
 Step = Type (More state | Done result).
@@ -93,7 +93,7 @@ readLatest name = ReadLatest name.
 append name text = Append name text.
 
 # ---- what the model is interested in ---------------------------------------------------------
-# Tick ms msg    msg every ms milliseconds
+# M.Every ms msg    msg every ms milliseconds
 # Keys decode    a pressed key's code -> the game's message, or None
 # KeysUp decode  a released key's code -> the game's message, or None
 # Wheel decode   a wheel movement (dy, dx) -> the game's message, or None
@@ -101,12 +101,12 @@ append name text = Append name text.
 # A press and a release are separate inputs, so a game that holds state while
 # a key is down asks for `Keys` to fill it and `KeysUp` to empty it. A decoder
 # may answer None on either; the input is then nobody's.
-Sub = Type (Tick ms msg | Keys decode | KeysUp decode | Wheel decode).
+Sub = Type (Keys decode | KeysUp decode | Wheel decode).
 
-tick ms msg = Tick ms msg.
-keys decode = Keys decode.
-keysUp decode = KeysUp decode.
-wheel decode = Wheel decode.
+tick ms msg = M.Every ms msg.
+keys decode = M.Listen (Keys decode).
+keysUp decode = M.Listen (KeysUp decode).
+wheel decode = M.Listen (Wheel decode).
 
 # ---- standard evdev keycodes -----------------------------------------------------------------
 # The names live in std/keys (with the modifier helpers); these re-export the
@@ -129,8 +129,7 @@ keyDelete = K.keyDelete.
 Element = Type (Layers world overlay).
 layers world overlay = Layers world overlay.
 
-App = Type (App ini upd sbs vw).
-app init update subs view = App init update subs view.
+app init update subs view = M.App init update (fn m -> M.SubBatch (subs m)) view.
 
 # ---- the pure core: one input, one transition ------------------------------------------------
 # What a runner hands in. A runner turns its platform's events into these;
@@ -139,86 +138,77 @@ app init update subs view = App init update subs view.
 Input = Type (Key code | KeyUp code | Scroll dy dx | Elapsed ms).
 
 # What a runner performs, flat and in order.
-Effect = Type (ELog s | ESound n v | EMusic n v | ECapture | EQuit | ETask task toMsg | ELatest key rev job onResult | ECancel key).
+Effect = Type (ELog s | ESound n v | EMusic n v | ECapture | EQuit | ETask task toMsg | ELatest key rev job onResult | ECancel key | EAfter Int msg | ERun (Unit -> msg)).
 
 # the commands of a transition as effects, in the order they were asked for
-effects : Cmd -> List Effect .
-effects c = flat c Nil.
-flat : (c : Cmd | measure c) -> List Effect -> List Effect .
-flat c rest = case c of
-    None -> rest
-  | Log s -> ELog s :: rest
-  | Sound n v -> ESound n v :: rest
-  | Music n v -> EMusic n v :: rest
-  | Capture -> ECapture :: rest
-  | Quit -> EQuit :: rest
-  | Attempt task toMsg -> ETask task toMsg :: rest
-  | Latest key rev job onResult -> ELatest key rev job onResult :: rest
-  | Cancel key -> ECancel key :: rest
-  | Batch cs -> flatAll cs rest.
-flatAll : (cs : List Cmd | measure cs) -> List Effect -> List Effect .
-flatAll cs rest = case cs of
-    Nil -> rest
-  | c :: more -> flat c (flatAll more rest).
+effects c = L.map effectOf (M.flattenCmd c).
+effectOf cmd = case cmd of
+    M.Perform e -> e
+  | M.Quit -> EQuit
+  | M.Cancel key -> ECancel key
+  | M.After ms msg -> EAfter ms msg
+  | M.Run work -> ERun work
+  | M.Latest key rev work -> ELatest key rev (Job work (fn msg -> Done msg)) (fn _ msg -> msg)
+  | _ -> error "Game.effectOf: expected a flattened command".
 
 # the message an input is, to the first subscription that takes it
-decode : (subs : List Sub | measure subs) -> Input -> O.Option msg .
+decode : (subs : List (M.Sub Sub msg) | measure subs) -> Input -> O.Option msg .
 decode subs input = case subs of
     Nil -> O.None
   | s :: more -> (case taken s input of
         O.Some msg -> O.Some msg
       | O.None -> decode more input).
-taken : Sub -> Input -> O.Option msg .
-taken (Keys f) (Key code) = f code.
-taken (KeysUp f) (KeyUp code) = f code.
-taken (Wheel f) (Scroll dy dx) = f dy dx.
-taken (Tick ms msg) (Elapsed period) = if ms == period then O.Some msg else O.None.
+taken : M.Sub Sub msg -> Input -> O.Option msg .
+taken (M.Listen (Keys f)) (Key code) = f code.
+taken (M.Listen (KeysUp f)) (KeyUp code) = f code.
+taken (M.Listen (Wheel f)) (Scroll dy dx) = f dy dx.
+taken (M.Every ms msg) (Elapsed period) = if ms == period then O.Some msg else O.None.
 taken s input = O.None.
 
 # the shortest tick period the model asks for, or 0 for none: a runner's clock
-period : (subs : List Sub | measure subs) -> Int .
+period : (subs : List (M.Sub Sub msg) | measure subs) -> Int .
 period subs = case subs of
     Nil -> 0
-  | Tick ms msg :: more -> shorter ms (period more)
+  | M.Every ms msg :: more -> shorter ms (period more)
   | s :: more -> period more.
 shorter : Int -> Int -> Int .
 shorter a 0 = a.
 shorter a b = if a < b then a else b.
 # every tick period the model asks for, in subscription order
-periods : (subs : List Sub | measure subs) -> List Int .
+periods : (subs : List (M.Sub Sub msg) | measure subs) -> List Int .
 periods subs = case subs of
     Nil -> Nil
-  | Tick ms msg :: more -> ms :: periods more
+  | M.Every ms msg :: more -> ms :: periods more
   | s :: more -> periods more.
 # whether the model hears any key event at all: a runner turns its input
 # drain on for this, and both presses and releases then reach the decoders
-wantsKeys : (subs : List Sub | measure subs) -> Bool .
+wantsKeys : (subs : List (M.Sub Sub msg) | measure subs) -> Bool .
 wantsKeys subs = case subs of
     Nil -> False
-  | Keys f :: more -> True
-  | KeysUp f :: more -> True
+  | M.Listen (Keys f) :: more -> True
+  | M.Listen (KeysUp f) :: more -> True
   | s :: more -> wantsKeys more.
 
 # start: the first model and what init asked for
-start : App -> flags -> (model, List Effect) .
-start (App ini upd sbs vw) flags = case ini flags of (m, c) -> (m, effects c).
+start : M.App flags model msg Element Effect Sub -> flags -> (model, List Effect) .
+start (M.App ini upd sbs vw) flags = case ini flags of (m, c) -> (m, effects c).
 
 # one input: the model after it and the effects of that transition; an input
 # no subscription takes changes nothing
-step : App -> Input -> model -> (model, List Effect) .
-step (App ini upd sbs vw) input m = case decode (sbs m) input of
+step : M.App flags model msg Element Effect Sub -> Input -> model -> (model, List Effect) .
+step (M.App ini upd sbs vw) input m = case decode (M.flattenSub (sbs m)) input of
     O.None -> (m, Nil)
   | O.Some msg -> (case upd msg m of (m2, c) -> (m2, effects c)).
 
 # a message handed straight to update: how a runner delivers a task's result
-apply : App -> msg -> model -> (model, List Effect) .
-apply (App ini upd sbs vw) msg m = case upd msg m of (m2, c) -> (m2, effects c).
+apply : M.App flags model msg Element Effect Sub -> msg -> model -> (model, List Effect) .
+apply (M.App ini upd sbs vw) msg m = case upd msg m of (m2, c) -> (m2, effects c).
 
-subscriptions : App -> model -> List Sub .
-subscriptions (App ini upd sbs vw) m = sbs m.
+subscriptions : M.App flags model msg Element Effect Sub -> model -> List (M.Sub Sub msg) .
+subscriptions (M.App ini upd sbs vw) m = M.flattenSub (sbs m).
 
-view : App -> model -> Element .
-view (App ini upd sbs vw) m = vw m.
+view : M.App flags model msg Element Effect Sub -> model -> Element .
+view (M.App ini upd sbs vw) m = vw m.
 
 # ---- a runner with no platform: for tests ----------------------------------------------------
 # Feed inputs in order; answer the last model and every effect, in order. It
@@ -233,16 +223,16 @@ view (App ini upd sbs vw) m = vw m.
 # reordered completion does not use these: it calls `step`, keeps the ETask
 # effects, and hands `apply` the message for whichever result it wants, when
 # it wants.
-play : App -> flags -> List Input -> (model, List Effect) .
+play : M.App flags model msg Element Effect Sub -> flags -> List Input -> (model, List Effect) .
 play a flags inputs = playWith refuse a flags inputs.
 refuse task = Err noStorage.
 
-playWith : (task -> Result String String) -> App -> flags -> List Input -> (model, List Effect) .
+playWith : (task -> Result String String) -> M.App flags model msg Element Effect Sub -> flags -> List Input -> (model, List Effect) .
 playWith answer a flags inputs = case start a flags of (m, es) ->
   (case settle chain answer a es m Nil of (m2, done) ->
     (if asksQuit done then (m2, rev done Nil) else playOn answer a inputs m2 done)).
 # `done` is the effects so far, newest first
-playOn : (task -> Result String String) -> App -> (inputs : List Input | measure inputs) -> model -> List Effect -> (model, List Effect) .
+playOn : (task -> Result String String) -> M.App flags model msg Element Effect Sub -> (inputs : List Input | measure inputs) -> model -> List Effect -> (model, List Effect) .
 playOn answer a inputs m done = case inputs of
     Nil -> (m, rev done Nil)
   | input :: more -> (case step a input m of (m2, es) ->
@@ -254,7 +244,7 @@ playOn answer a inputs m done = case inputs of
 chain = 256.
 # record the effects, newest first, delivering each task's result where it
 # stands in the order
-settle : (fuel : Int | measure fuel) -> (task -> Result String String) -> App -> List Effect -> model -> List Effect -> (model, List Effect) .
+settle : (fuel : Int | measure fuel) -> (task -> Result String String) -> M.App flags model msg Element Effect Sub -> List Effect -> model -> List Effect -> (model, List Effect) .
 settle fuel answer a es m done = case es of
     Nil -> (m, done)
   | ETask task toMsg :: more ->
@@ -316,7 +306,7 @@ queueJobs es slots = case es of
   | ECancel key :: more -> queueJobs more (cancelJob key slots)
   | e :: more -> queueJobs more slots.
 
-stepJobs : App -> List JobSlot -> model -> (List JobSlot, model, List Effect) .
+stepJobs : M.App flags model msg Element Effect Sub -> List JobSlot -> model -> (List JobSlot, model, List Effect) .
 stepJobs a slots m =
   (slots2, msgs) = stepSlots slots Nil Nil;
   (m2, es) = deliverMsgs a (rev msgs Nil) m Nil;
@@ -342,15 +332,22 @@ stepOne k revN stepFn st onResult = case stepFn st of
     More st2 -> (O.Some (JobSlot k (O.Some (revN, stepFn, st2, onResult)) O.None), Nil)
   | Done res -> (O.None, [onResult revN res]).
 
-deliverMsgs : App -> (msgs : List msg | measure msgs) -> model -> List Effect -> (model, List Effect) .
+deliverMsgs : M.App flags model msg Element Effect Sub -> (msgs : List msg | measure msgs) -> model -> List Effect -> (model, List Effect) .
 deliverMsgs a msgs m done = case msgs of
     Nil -> (m, done)
   | msg :: more -> (case apply a msg m of (m2, es) ->
       deliverMsgs a more m2 (joined done es)).
 
-drainJobs : (fuel : Int | measure fuel) -> App -> List JobSlot -> model -> List Effect -> (List JobSlot, model, List Effect) .
+drainJobs : (fuel : Int | measure fuel) -> M.App flags model msg Element Effect Sub -> List JobSlot -> model -> List Effect -> (List JobSlot, model, List Effect) .
 drainJobs fuel a slots m done = case slots of
     Nil -> (Nil, m, done)
   | s :: more -> if fuel <= 0 then (slots, m, done) else
       (case stepJobs a slots m of (slots2, m2, es) ->
         drainJobs (fuel - 1) a slots2 m2 (joined done es)).
+
+# Drivers enqueue newest first. Snapshot the ready items before delivery so
+# a reply scheduling After 0 cannot monopolize the current frame.
+schedule now delay work pending = (now + delay,work) :: pending.
+ready now pending =
+  (due,waiting) = L.partition (fn entry -> case entry of (at,work) -> at <= now) pending;
+  (L.reverse due,waiting).

@@ -55,6 +55,8 @@ effect (Game.ETask (Game.ReadLatest name) f) = "task readLatest {name}".
 effect (Game.ETask (Game.Replay name) f) = "task replay {name}".
 effect (Game.ELatest key rev j f) = "latest {key} r{rev}".
 effect (Game.ECancel key) = "cancel {key}".
+effect (Game.EAfter ms msg) = "after {ms}".
+effect (Game.ERun work) = "run".
 show label inputs = case Game.play a 5 inputs of (m, es) ->
   _ = print "{label}: n={m.n} beats={m.beats} held={m.held}";
   showAll es.
