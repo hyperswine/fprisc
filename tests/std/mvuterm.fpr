@@ -1,0 +1,18 @@
+profile extbase.
+M = use "std/mvucore".
+T = use "std/term".
+Todo = use "../../examples/todo".
+Ideal = use "../../examples/ideal/todo".
+L = use "std/list".
+
+# The save path only constructs a Run thunk. Headless testing never opens a TTY.
+keys ss = L.filterMap (fn k -> T.decodeInput (T.Pressed k) ss)
+  [T.Char "a",T.Char "b",T.Backspace,T.Escape,T.Char "z"].
+main =
+  first = M.App (fn _ -> (Todo.init,M.none)) (Todo.updateWith (fn _ -> M.none)) Todo.subs Todo.view;
+  second = M.App (fn _ -> (Ideal.init,M.none)) (Ideal.updateWith (fn _ -> M.none)) Ideal.subs Ideal.view;
+  (a,cs) = M.play first Unit (keys (M.flattenSub (Todo.subs Todo.init)));
+  (b,ds) = M.play second Unit (keys (M.flattenSub (Ideal.subs Ideal.init)));
+  _ = print (a.draft,cs,b.draft,ds);
+  _ = print (T.reconcile 80 [((30,2),90),((20,1),100)] [M.Every 30 2,M.Every 5 3,M.Every 5 3]);
+  print (T.decodeInput (T.Size 60 18) [M.Listen (T.Resized (fn w h -> w * h))]).

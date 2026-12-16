@@ -42,7 +42,7 @@
 # same `tick` by hand, with no actor in the way of the timings.
 profile extbase.
 Term = use "std/term".
-App = use "std/termapp".
+Mvu = use "std/mvucore".
 T = use "std/typedactor".
 List = use "std/list".
 S = use "std/string".
@@ -68,7 +68,7 @@ Request = Type (Step Int Int Int Int Int (Reply Answer) | Stop (Reply Unit)).
 Model = Record { keeper : Actor Request, mode : Int, n : Int, w : Int, h : Int, px : Int, py : Int,
           health : Int, energy : Int, ticks : Int, pulse : Int, frame : List String,
           stepUs : Int, biteUs : Int, picUs : Int, over : Bool }.
-Msg = Type (Tick).
+Msg = Type (Tick | Sized Int Int | Pressed Term.Key).
 
 # ---- the swarm -----------------------------------------------------------------
 # a pseudo-random spread: a quadratic residue of the index, no product past
@@ -252,22 +252,22 @@ status m =
 
 moveBy dx dy m = { m | px = clamp 0 (m.w * sc - 1) (m.px + dx), py = clamp 0 ((m.h - 1) * sc - 1) (m.py + dy) }.
 # the keeper frees the swarm and ends before the screen goes
-quit m = _ = T.call (T.current Unit) m.keeper Stop; (m, App.Quit :: Nil).
+quit m = _ = T.call (T.current Unit) m.keeper Stop; (m, Mvu.Quit).
 update ev m = case ev of
-    App.Resized w h -> ({ m | w = w, h = h }, Nil)
-  | App.Msg Tick -> (if m.over then (m, Nil) else (advance m, Nil))
-  | App.Key k -> (case k of
-        Term.Left -> (moveBy (0 - sc) 0 m, Nil)
-      | Term.Right -> (moveBy sc 0 m, Nil)
-      | Term.Up -> (moveBy 0 (0 - sc) m, Nil)
-      | Term.Down -> (moveBy 0 sc m, Nil)
-      | Term.Char " " -> ((if m.energy >= 30 then { m | energy = m.energy - 30, pulse = pulseR2 } else m), Nil)
+    Sized w h -> ({ m | w = w, h = h }, Mvu.none)
+  | Tick -> (if m.over then (m, Mvu.none) else (advance m, Mvu.none))
+  | Pressed k -> (case k of
+        Term.Left -> (moveBy (0 - sc) 0 m, Mvu.none)
+      | Term.Right -> (moveBy sc 0 m, Mvu.none)
+      | Term.Up -> (moveBy 0 (0 - sc) m, Mvu.none)
+      | Term.Down -> (moveBy 0 sc m, Mvu.none)
+      | Term.Char " " -> ((if m.energy >= 30 then { m | energy = m.energy - 30, pulse = pulseR2 } else m), Mvu.none)
       | Term.Char "q" -> quit m
       | Term.Escape -> quit m
       | Term.Ctrl "c" -> quit m
-      | _ -> (m, Nil)).
-view size m = m.frame.
-subs m = App.Every 33 Tick :: Nil.
+      | _ -> (m, Mvu.none)).
+view m = m.frame.
+subs m = Mvu.SubBatch [Mvu.Every 33 Tick, Mvu.Listen (Term.Resized Sized), Mvu.Listen (Term.OnKey (fn k -> Some (Pressed k)))].
 
 fresh : unsafe Int -> Int -> Int -> Int -> Model .
 fresh mode n w h =
@@ -306,4 +306,4 @@ main = case Config.load { defaults = Json.object (("motes", Json.Integer 4000) :
     | Option.Some mode ->
         if motes < 1 then Program.fail 2 "swarm: motes must be at least 1"
         else if bench > 0 then benchRun mode motes bench
-        else App.run { init = fresh mode motes 80 24, update = update, view = view, subs = subs }).
+        else Mvu.run Term.driver (Mvu.App (fn _ -> (fresh mode motes 80 24, Mvu.none)) update subs view)).

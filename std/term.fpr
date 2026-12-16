@@ -16,9 +16,11 @@
 # The machine gives two things, through std/os: raw mode and the window's size
 # (machine/unix/os_term.c).
 #
-# The application loop that drives these, `run { init, update, view, subs }`,
-# is std/termapp (ExtBase): a framework, like std/live. It lived here until
-# 9 Dec 2026.
+# Mvu.run Term.driver app runs a Unit-flags application.
+# Subscribe with Mvu.Listen (OnKey decode) or Mvu.Listen (Resized makeMsg).
+M = use "mvucore".
+T = use "typedactor".
+L = use "list".
 
 ListCore = use "listcore".
 OS = use "os".
@@ -138,3 +140,119 @@ paint old new row rows acc = if row >= rows then flush acc else
                          else paint orest nrest (row + 1) rows (strJoin "" (moveTo row 0 :: esc :: "[2K" :: n :: Nil) :: acc)))).
 flush : List String -> Unit .
 flush acc = case acc of Nil -> Unit | _ -> _ = OS.write 1 (strJoin "" (rev acc Nil)); Unit.
+
+# ---- Terminal driver --------------------------------------------------------
+Eff = Type (Bell | SetTitle String).
+Sub msg = Type (OnKey (Key -> Option msg) | Resized (Int -> Int -> msg)).
+Input = Type (Pressed Key | Size Int Int).
+Delivery msg = Type (Answer msg | Completed String Int msg).
+
+decodeInput : Input -> (ss : List (M.Sub (Sub msg) msg) | measure ss) -> Option msg .
+decodeInput input ss = case ss of
+    Nil -> None
+  | sub :: rest -> case (input,sub) of
+      (Pressed key,M.Listen (OnKey f)) -> (case f key of Some msg -> Some msg | None -> decodeInput input rest)
+    | (Size cols rows,M.Listen (Resized f)) -> Some (f cols rows)
+    | _ -> decodeInput input rest.
+
+# Timer deadlines live in the loop. Removing a subscription removes its
+# deadline without leaving an actor behind. Preserve unchanged deadlines.
+reconcile now timers ss =
+  wanted = M.timers (fn x -> x) ss;
+  kept = L.filter (fn pair -> case pair of (key,at) -> L.member key wanted) timers;
+  existing = L.map (fn pair -> case pair of (key,at) -> key) kept;
+  fresh = L.filter (fn key -> not (L.member key existing)) wanted;
+  L.append kept (L.map (fn key -> case key of (ms,msg) -> (key,now + ms)) fresh).
+
+# A fresh local ticket distinguishes duplicates even if the app reuses a revision.
+without key jobs = L.filter (fn item -> case item of (k,ticket) -> k != key) jobs.
+issue me state cmd =
+  target = T.address me;
+  case cmd of
+    M.Quit -> {state | quit = True}
+  | M.After ms msg ->
+      _ = T.start (fn self -> _ = Sys.sleepUs (ms * 1000); T.tellSure (T.me self) target (Answer msg));
+      state
+  | M.Run work ->
+      _ = T.start (fn self -> T.tellSure (T.me self) target (Answer (work Unit)));
+      state
+  | M.Latest key revision work ->
+      ticket = state.ticket + 1;
+      _ = T.start (fn self -> T.tellSure (T.me self) target (Completed key ticket (work Unit)));
+      {state | ticket = ticket, jobs = (key,ticket) :: without key state.jobs}
+  | M.Cancel key -> {state | jobs = without key state.jobs}
+  | M.Perform Bell -> _ = OS.write 1 (chr 7); state
+  | M.Perform (SetTitle title) ->
+      _ = if L.all (fn byte -> byte >= 32 and byte != 127) (S.codes title)
+          then OS.write 1 "{esc}]0;{title}{chr 7}" else OS.write 1 "";
+      state
+  | _ -> state.
+
+paintTurn me application state pair =
+  (model,cmds) = pair;
+  M.App ini update subs view = application;
+  next = L.fold (fn acc c -> issue me acc c) state cmds;
+  ss = M.flattenSub (subs model);
+  timers = reconcile (Sys.uptimeMs Unit) next.timers ss;
+  lines = view model;
+  _ = paint next.shown lines 0 next.rows Nil;
+  {next | model = model, shown = lines, timers = timers, subs = ss}.
+
+deliver me application st msg = paintTurn me application st (M.step application msg st.model).
+input me application st event =
+  if st.quit then st else case decodeInput event st.subs of
+      None -> st
+    | Some msg -> deliver me application st msg.
+
+readKeys me application st final bytes =
+  (ks,pending) = decode final (strcat st.pending bytes);
+  L.foldWhile (fn acc k ->
+    next = input me application acc (Pressed k);
+    if next.quit then L.Stop next else L.Continue next) {st | pending = pending} ks.
+
+idle me application st =
+  (cols,rows) = OS.ttySize Unit;
+  if cols != st.cols or rows != st.rows then
+    resized = {st | cols = cols, rows = rows, shown = Nil};
+    case decodeInput (Size cols rows) resized.subs of
+        Some msg -> deliver me application resized msg
+      | None -> paintTurn me application resized (st.model,Nil)
+  else if strlen st.pending > 0 then readKeys me application st True ""
+  else
+    now = Sys.uptimeMs Unit;
+    (due,later) = L.partition (fn item -> case item of (key,at) -> at <= now) st.timers;
+    case due of
+      ((ms,msg),at) :: rest -> deliver me application {st | timers = L.append rest later} msg
+    | Nil -> _ = Sys.sleepUs st.wait; {st | wait = if st.wait >= 10000 then 20000 else st.wait * 2}.
+
+pump me application st =
+  active = {st | wait = 200};
+  if OS.ready 0 then case OS.read 0 4096 of
+      Err why -> {st | quit = True}
+    | Ok bytes -> if strlen bytes == 0 then {st | quit = True} else readKeys me application active False bytes
+  else case T.takeNow me of
+      Some (Answer msg) -> deliver me application active msg
+    | Some (Completed key ticket msg) -> if L.member (key,ticket) st.jobs
+        then deliver me application {active | jobs = without key st.jobs} msg else active
+    | None -> idle me application st.
+
+terminal me flags application =
+  (cols,rows) = OS.ttySize Unit;
+  (model,cmds) = M.init application flags;
+  state = {model = model, shown = Nil, cols = cols, rows = rows, pending = "",
+           quit = False, timers = Nil, subs = Nil, ticket = 0, jobs = Nil, wait = 200};
+  first = paintTurn me application state (model,cmds);
+  sized = input me application first (Size cols rows);
+  _ = Sys.loop sized (fn st -> if st.quit then (False,st) else (True,pump me application st));
+  Unit.
+
+startTerminal options application = case OS.ttyRaw True of
+    Err why -> _ = Sys.stderr "term: {why}\n"; 1
+  | Ok _ ->
+      _ = OS.write 1 ((if options.alt then altScreen else "") + hideCursor + clear);
+      _ = T.withMailbox (fn me -> terminal me options.flags application);
+      _ = OS.write 1 (showCursor + (if options.alt then mainScreen else ""));
+      _ = OS.ttyRaw False;
+      0.
+driverWith options = M.driver (fn application -> startTerminal options application).
+driver = driverWith {flags = Unit, alt = True}.

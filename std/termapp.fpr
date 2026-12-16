@@ -26,95 +26,25 @@
 # is ExtBase, and the terminal's mechanisms stayed Base in std/term.
 
 Term = use "term".
-OS = use "os".
-O = use "option".
-T = use "typedactor".
 
 Ev msg = Type (Key Term.Key | Resized Int Int | Msg msg).
 Cmd msg = Type (After Int msg | Run (Unit -> msg) | Quit).
 Sub msg = Type (Every Int msg).
 
-# ---- the loop ----------------------------------------------------------------------------------
-# state: the model, the screen as last painted, the window, undecoded input
-St = Type (St model screen cols rows pending).
-
-run app = case OS.ttyRaw True of
-    Err why -> _ = Sys.stderr "term: {why}\n"; 1
-  | Ok _ -> T.withMailbox (running app).
-# the app's messages are the only ones this actor is sent
-running app me =
-  _ = OS.write 1 (strJoin "" (Term.altScreen :: Term.hideCursor :: Term.clear :: Nil));
-  size = OS.ttySize Unit;
-  _ = startSubs me (app.subs app.init) Nil;
-  code = (case size of (cols, rows) -> loop me app (step me app (Resized cols rows) (St app.init Nil cols rows "")) 100);
-  _ = OS.write 1 (strJoin "" (Term.showCursor :: Term.mainScreen :: Nil));
-  _ = OS.ttyRaw False;
-  code.
-
-# one turn: keys, then messages, then a look at the window's size; sleep when
-# nothing happened (0.2 ms backing off to 20 ms; a quiet turn allocates nothing)
-#
-# `app` is spelled out rather than left as a bare variable: these two
-# recursive helpers reach into it (through `step`) for update, subs and
-# view, so a signature that said `a` would promise to accept anything and
-# then project three fields out of it.  The open tail `| r` is what lets a
-# caller's record carry `init` as well.
-loop : Self msg -> { update : Ev msg -> model -> (model, List (Cmd msg)), subs : model -> List (Sub msg), view : (Int, Int) -> model -> List String | r } -> O.Option St -> Int -> Int .
-loop me app st0 wait0 =
-  _ = Sys.loop (st0, wait0) (fn cur ->
-    (stOpt, wait) = cur;
-    case stOpt of
-        O.None -> (False, cur)
-      | O.Some st -> (if OS.ready 0 then (True, (keys me app st, 200))
-          else (case T.takeNow me of
-              O.Some msg -> (True, (step me app (Msg msg) st, 200))
-            | O.None -> (case st of St model screen cols rows pending ->
-                (case OS.ttySize Unit of (c2, r2) ->
-                    (if c2 != cols or r2 != rows then (True, (step me app (Resized c2 r2) (St model Nil c2 r2 pending), 200))
-                     else if strlen pending > 0 then (True, (flushPending me app st, 200))
-                     else _ = Sys.sleepUs wait; (True, (stOpt, if wait >= 20000 then 20000 else wait * 2))))))));
-  0.
-
-# what was read, decoded; a lone ESC waits one quiet turn (flushPending) to be sure
-keys me app st = case st of St model screen cols rows pending ->
-  (case OS.read 0 4096 of
-      Err _ -> O.Some st
-    | Ok bytes -> (if strlen bytes == 0 then O.None
-        else (case Term.decode False (strcat pending bytes) of (ks, rest) -> feed me app ks (St model screen cols rows rest)))).
-
-flushPending me app st = case st of St model screen cols rows pending ->
-  (case Term.decode True pending of (ks, rest) -> feed me app ks (St model screen cols rows "")).
-
-feed : Self msg -> { update : Ev msg -> model -> (model, List (Cmd msg)), subs : model -> List (Sub msg), view : (Int, Int) -> model -> List String | r } -> (ks : List Term.Key | measure ks) -> St -> O.Option St .
-feed me app ks st = case ks of
-    Nil -> O.Some st
-  | k :: r -> (case step me app (Key k) st of O.None -> O.None | O.Some st2 -> feed me app r st2).
-
-# one update, its effects, and the repaint.  None = Quit.
-step me app ev st = case st of St model screen cols rows pending ->
-  (case app.update ev model of (model2, cmds) ->
-      quit = perform me cmds;
-      _ = startSubs me (app.subs model2) (app.subs model);
-      lines = app.view (cols, rows) model2;
-      _ = Term.paint screen lines 0 rows Nil;
-      (if quit then O.None else O.Some (St model2 lines cols rows pending))).
-
-perform : Self msg -> (cmds : List (Cmd msg) | measure cmds) -> Bool .
-perform me cmds = case cmds of
-    Nil -> False
-  | c :: r -> app = T.address me; (case c of
-        Quit -> _ = perform me r; True
-      | After ms msg -> _ = T.start (fn self -> _ = Sys.sleepUs (ms * 1000); T.tellSure (T.me self) app msg); perform me r
-      | Run work -> _ = T.start (fn self -> T.tellSure (T.me self) app (work Unit)); perform me r).
-
-# a ticker per NEW subscription: it sends its message every ms (the loop has no
-# way to stop one yet, so an app's `subs` should be steady, or ignore stale ticks)
-startSubs : Self msg -> (subs : List (Sub msg) | measure subs) -> List (Sub msg) -> Unit .
-startSubs me subs old = case subs of
-    Nil -> Unit
-  | Every ms msg :: r -> (if member ms msg old then startSubs me r old
-      else target = T.address me; _ = spawn (fn self -> ticking target ms msg); startSubs me r old).
-member : Int -> msg -> (subs : List (Sub msg) | measure subs) -> Bool .
-member ms msg subs = case subs of Nil -> False | Every m x :: r -> (if m == ms and x == msg then True else member ms msg r).
-ticking : Actor msg -> Int -> msg -> Unit .
-ticking app ms msg = _ = Sys.loop Unit (fn _ -> _ = Sys.sleepUs (ms * 1000); _ = T.tell app msg; (True, Unit)); Unit.
+# Transitional adapter. All scheduling, input decoding and painting live in Term.
+M = use "mvucore".
+L = use "list".
+command (After ms msg) = M.After ms (Msg msg).
+command (Run f) = M.Run (fn u -> Msg (f u)).
+command Quit = M.Quit.
+listen (Every ms msg) = M.Every ms (Msg msg).
+adapt spec =
+  M.App (fn size -> ((size,spec.init),M.none))
+    (fn ev pair -> case pair of (size,model) ->
+      size2 = case ev of Resized w h -> (w,h) | _ -> size;
+      (next,cmds) = spec.update ev model;
+      ((size2,next),M.Batch (L.map command cmds)))
+    (fn pair -> case pair of (size,model) ->
+      M.SubBatch (M.Listen (Term.OnKey (fn k -> Some (Key k))) :: M.Listen (Term.Resized Resized) :: L.map listen (spec.subs model)))
+    (fn pair -> case pair of (size,model) -> spec.view size model).
+run spec = M.run (Term.driverWith {flags = (80,24), alt = True}) (adapt spec).
