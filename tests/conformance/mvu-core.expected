@@ -4,5 +4,7 @@ Ok (1234, [After 1 2, Cancel tail])
 Ok 12345
 Err LimitReached
 Ok (3, [])
+Ok 123
+Err 2
 ([(1, 4)], [(1, 2)])
 Ok 1234

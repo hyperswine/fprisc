@@ -71,24 +71,48 @@ play appValue flags inputs =
 
 # Process replies before the next sibling command, preserving reply order.
 # Each command and reply costs one unit. Never execute job thunks headlessly.
-Work e a = Type (Dispatch (Cmd e a) | ReplyMsg a).
+# Drivers may attach turn-local metadata to input commands. Deferred output
+# has its own type so metadata never leaks into the next frame.
+Work c a = Type (Dispatch c | ReplyMsg a).
+Decision d a = Type (Defer d | Respond (List a) Bool).
 TurnError = Type (LimitReached).
-settle : (fuel : Int | measure fuel) -> App f m a v e s -> (e -> List a) -> m -> List (Work e a) -> List (Cmd e a) -> Result (m, List (Cmd e a)) TurnError .
-settle fuel application interpret model queue later = case queue of
-    Nil -> Ok (model, L.reverse later)
+drain : (fuel : Int | measure fuel) -> (a -> m -> (m,List c)) -> (c -> Decision d a) -> m -> List (Work c a) -> List d -> Bool -> Result (m,List d,Bool) TurnError .
+drain fuel update interpret model queue later held = case queue of
+    Nil -> Ok (model,L.reverse later,held)
   | item :: rest -> if fuel <= 0 then Err LimitReached else case item of
       ReplyMsg msg ->
-        (next,cs) = step application msg model;
-        settle (fuel - 1) application interpret next (L.append (L.map Dispatch cs) rest) later
-    | Dispatch cmd -> case cmd of
-        Perform effect -> settle (fuel - 1) application interpret model (L.append (L.map ReplyMsg (interpret effect)) rest) later
-      | _ -> settle (fuel - 1) application interpret model rest (cmd :: later).
+        (next,cs) = update msg model;
+        drain (fuel - 1) update interpret next (L.append (L.map Dispatch cs) rest) later held
+    | Dispatch cmd -> case interpret cmd of
+        Respond replies hold ->
+          drain (fuel - 1) update interpret model (L.append (L.map ReplyMsg replies) rest) later (held or hold)
+      | Defer output -> drain (fuel - 1) update interpret model rest (output :: later) held.
 
-resolve limit application interpret pair = case pair of (model,cs) ->
-  settle limit application interpret model (L.map Dispatch cs) Nil.
+process limit update interpret pair = case pair of (model,cs) ->
+  drain limit update interpret model (L.map Dispatch cs) Nil False.
+resolve limit application interpret pair =
+  decide = fn cmd -> case cmd of
+      Perform effect -> Respond (interpret effect) False
+    | _ -> Defer cmd;
+  case process limit (fn msg model -> step application msg model) decide pair of
+      Err why -> Err why
+    | Ok (model,cs,held) -> Ok (model,cs).
 turnWith limit application interpret msg model =
   resolve limit application interpret (step application msg model).
 turn application interpret msg model = turnWith 4096 application interpret msg model.
+
+# A journal already contains replies. Decode each record once, stop at
+# the first error and discard commands so replay never repeats a write.
+replayRecords decode update initial records =
+  (_,result) = L.foldWhile (fn state record ->
+    (index,previous) = state;
+    case previous of
+        Err why -> L.Stop state
+      | Ok model -> (case decode index record of
+          Err why -> L.Stop (index,Err why)
+        | Ok msg -> (next,_) = update msg model;
+                    L.Continue (index + 1,Ok next))) (1,Ok initial) records;
+  result.
 
 # Initialization has its own turn. Stop at the first exhausted turn.
 replayWith limit application flags interpret inputs =

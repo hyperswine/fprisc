@@ -40,7 +40,8 @@ snapshotFirstFrameMs = 22000.
 # Include the bounded error response and loopback relay scheduling margin.
 headerBudgetMs = snapshotFirstFrameMs + 2000.
 budget ms = case T.forMs ms of Ok b -> b | Err _ -> error "camera: invalid duration".
-ask self manager command = me = TA.me self; TA.callWithin 500 me manager (Asked me command).
+ask self manager command = askAs (TA.me self) manager command.
+askAs me manager command = TA.callWithin 500 me manager (Asked me command).
 initial = {tickets = Nil, viewers = Nil, source = O.None, epoch = 0, seq = 0, frame = "", error = False, last = 0, wall = 0, buckets = Nil, starts = 0,
   gop = Nil, gopBytes = 0, codec = "", reason = "", reasonAt = 0, pendingFailure = False, faults = 0, began = 0, trouble = ""}.
 # the running source, if any, and whether `who` is it
@@ -81,7 +82,7 @@ dispatch cfg pool watcher manager from command state = case command of
       fresh = if idle state or state.viewers == Nil then stopSource state else state;
       epoch = fresh.epoch;
       starting = idle fresh;
-      source = if not starting then fresh.source else O.Some (TA.any (TA.startWith (A.Static 16) (cfg.worker pool watcher manager epoch)));
+      source = if not starting then fresh.source else O.Some (TA.any (TA.startWith (A.Static 16) (fn self -> cfg.worker pool watcher manager epoch (TA.me self))));
       _ = log cfg.name (if starting then "viewer joined ({L.length fresh.viewers + 1} watching); starting source, connection {fresh.starts + 1}" else "viewer joined ({L.length fresh.viewers + 1} watching)");
       (Accepted, renew ticket {fresh | viewers = ticket :: fresh.viewers, source = source, error = False, starts = fresh.starts + (if starting then 1 else 0),
         began = (if starting then now Unit else fresh.began), trouble = (if starting then "" else fresh.trouble)})
@@ -164,14 +165,14 @@ worker cfg pool watcher manager epoch me =
                 (failure, terminal) = Sys.loop ("", next) (sourceStep manager epoch me cfg.maxFrame);
                 _ = OT.close terminal;
                 failure));
-  _ = ask me manager (Fault epoch reason);
+  _ = askAs me manager (Fault epoch reason);
   Unit.
 sourceStep manager epoch me maximum state =
   (_, conn) = state;
   (result, next) = F.readOwned (budget 10000) maximum conn;
   case result of
     Err why -> (False, (frameProblem why, next))
-  | Ok bytes -> (case ask me manager (Observe epoch bytes) of
+  | Ok bytes -> (case askAs me manager (Observe epoch bytes) of
       Ok Accepted -> (True, ("", next))
     | _ -> (False, ("The camera service could not publish the frame.", next))).
 
@@ -189,10 +190,10 @@ snapshotWorker cfg pool watcher manager epoch me =
         if not (F.jpeg response.body) then "snapshot decoder returned no JPEG" else
         wall = case H.header "x-camera-captured-at" response of O.Some value -> (case S.toInt value of Ok n -> n | _ -> 0) | _ -> 0;
         if wall <= 0 or wall > Clock.now Unit + 5 or Clock.now Unit - wall > 10 then "snapshot is stale or has no capture time" else
-          _ = ask me manager (Captured epoch wall response.body); ""
+          _ = askAs me manager (Captured epoch wall response.body); ""
     | Err T.TimedOut -> "snapshot decoder did not answer within {snapshotRequestMs / 1000} s"
     | Err _ -> "Cannot get a response from the local snapshot service. Check the camera adapter.";
-    _ = ask me manager (Note epoch trouble);
+    _ = askAs me manager (Note epoch trouble);
     remaining = cfg.intervalMs - (now Unit - began);
     # The adapter coalesces frames for two seconds. A slow capture must not
     # immediately poll that cache and publish the same capture as a new frame.
@@ -259,7 +260,7 @@ videoStep manager epoch me cfg setup state =
   (st2, frames) = L.fold (fn acc item -> case acc of (d, fs) -> (case item of
       V.Packet 0 packet -> (case V.rtp d packet of (d2, more) -> (d2, L.append fs more))
     | _ -> (d, fs))) (st, Nil) items;
-  delivered = L.all (fn f -> case f of V.Frame key _ _ -> (case ask me manager (Video epoch key (V.frameRecord f) setup.codec) of Ok Accepted -> True | _ -> False)) frames;
+  delivered = L.all (fn f -> case f of V.Frame key _ _ -> (case askAs me manager (Video epoch key (V.frameRecord f) setup.codec) of Ok Accepted -> True | _ -> False)) frames;
   if junk or not delivered then (False, (conn, rest, st2, cseq, kept, waiting,
     if junk then "unreadable bytes in the RTSP stream" else "the camera manager did not accept a frame within 500 ms (host overloaded?)")) else
   overdue = now Unit - kept;
@@ -292,7 +293,7 @@ h264Worker cfg pool watcher manager epoch me =
                 (last, _, _, _, _, _, cause) -> (last, "video stream ended: {cause}"));
           _ = OT.close final;
           text);
-  _ = ask me manager (Fault epoch why);
+  _ = askAs me manager (Fault epoch why);
   Unit.
 videoHead = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n".
 videoViewerStep waitMs me manager ticket state =
