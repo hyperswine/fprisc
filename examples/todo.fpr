@@ -16,7 +16,7 @@
 profile extbase.
 
 Term = use "std/term".
-Mvu = use "std/mvucore".
+Mvu = use "std/mvu".
 Live = use "std/live".
 List = use "std/list".
 String = use "std/string".

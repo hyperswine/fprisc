@@ -20,6 +20,7 @@
 
 profile extbase.
 
+Mvu = use "std/mvu".
 Live = use "std/live".
 Config = use "std/config".
 Decode = use "std/decode".
@@ -149,7 +150,7 @@ subs m = Nil.
 # a search matches the text or a tag, case-insensitively (`q` is lower-cased)
 matches q e = String.contains q (String.toLower e.text) or List.any (fn t -> String.contains q (String.toLower t)) e.tags.
 
-# WHAT A SESSION SEES (Live.serveProjected): its search, its page, its edit, its
+# WHAT A SESSION SEES (Live.projected): its search, its page, its edit, its
 # toast, how many are online -- and `rev`, so a change to the log is a change to
 # every View.  Small and the same size however long the log is.
 View = Record {q : String, page : Int, editing : Int, toast : String, online : Int, rev : Int}.
@@ -261,7 +262,7 @@ cssSample = {rows = {id = 2, at = 0, text = "", tags = "t" :: Nil} :: {id = 1, a
              count = 41, total = 41, pages = 3, page = 1}.
 css v = UI.css (view 0 {v | editing = 1, q = "x"} cssSample).
 
-# the whole model to `Live.serve` (no projection, no cache): kept as the baseline
+# the whole model as the session projection (no projection, no cache): kept as the baseline
 appOf store = { init = init, update = updateWith store, subs = subs, fields = fields, codec = codec,
                 view = (fn sid m -> v = project sid m; G.renderStyled (view sid v (load store v))), css = (fn m -> css (project 0 m)) }.
 
@@ -348,5 +349,7 @@ main = case Config.load { defaults = Json.object (("port", Json.Integer 6700) ::
         _ = if moved > 0 then Sys.stderr "logbook: moved {moved} entries into {store}.store\n" else Unit;
         cachedApp = cachedAppOf shards;
         app = appOf shards;
-        _ = Live.serveProjectedBody UI.body cfg (cachedApp (Program.envOr "0" "FPR_VIEW_VERIFY" == "1"));
+        liveConfig = cfg;
+        liveSpec = (cachedApp (Program.envOr "0" "FPR_VIEW_VERIFY" == "1"));
+        _ = Mvu.run (Live.driver (Live.projected liveConfig UI.body (fn port -> Unit) liveSpec)) (Live.application liveSpec);
         0.

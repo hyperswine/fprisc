@@ -47,7 +47,7 @@ judgeRefused label code text needles =
   else if missing != [] then _ = print "FAIL {label}: the error lacks {missing}\n{text}"; [label]
   else _ = print "PASS {label}"; [].
 builtinCore root work =
-  (code, text) = compileCase root work "bare-metal" [] "builtin-mvucore";
+  (code, text) = compileCase root work "bare-metal" [] "builtin-mvu";
   if code == 0 then _ = print "PASS builtin MVU core"; []
   else _ = print "FAIL builtin MVU core\n{text}"; ["builtin MVU core"].
 >! root = H.root Unit; work = tempDir "fpr-layer-gate";
@@ -56,15 +56,15 @@ builtinCore root work =
     admitted root work "bare-metal" [] "builtin reaches core" "builtin-order",
     refused root work "bare-metal" [] "builtin reaches base" "builtin-file" ["builtin-file.fpr:3: profile builtin cannot import Base module std/file", "This profile allows Core and Builtin.", "`profile base.`"],
     admitted root work "posix" [] "base reaches base" "base-file",
-    refused root work "posix" [] "base reaches extbase" "base-mvu" ["base-mvu.fpr:3: profile base cannot import ExtBase module std/mvu", "This profile allows Core, Builtin and Base."],
+    refused root work "posix" [] "base reaches extbase" "base-mvu" ["base-mvu.fpr:3: profile base cannot import ExtBase module std/gameframe", "This profile allows Core, Builtin and Base."],
     # an unused import, reached through a helper: the chain is in the message
     refused root work "bare-metal" [] "unused transitive import" "transitive" ["helper/reads.fpr:1: profile builtin cannot import Base module std/file", "transitive.fpr:3 -> ", "helper/reads.fpr:1 -> std/file"],
     # one graph under three root profiles, on one cache; no profile line = base
-    refused root work "posix" [] "no profile line is base" "undeclared-mvu" ["undeclared-mvu.fpr:2: a program with no profile line is base, and cannot import ExtBase module std/mvu", "`profile extbase.`"],
-    refused root work "posix" ["--profile=base"] "the flag declares base" "undeclared-mvu" ["profile base cannot import ExtBase module std/mvu"],
+    refused root work "posix" [] "no profile line is base" "undeclared-mvu" ["undeclared-mvu.fpr:2: a program with no profile line is base, and cannot import ExtBase module std/gameframe", "`profile extbase.`"],
+    refused root work "posix" ["--profile=base"] "the flag declares base" "undeclared-mvu" ["profile base cannot import ExtBase module std/gameframe"],
     admitted root work "posix" ["--profile=extbase"] "the flag declares extbase" "undeclared-mvu",
     refused root work "posix" [] "no profile line, again" "undeclared-mvu" ["a program with no profile line is base"],
-    refused root work "posix" [] "an unsafe program is told unsafe extbase" "unsafe-undeclared" ["unsafe-undeclared.fpr:4: a program with no profile line is base, and cannot import ExtBase module std/mvu", "`unsafe extbase.`"],
+    refused root work "posix" [] "an unsafe program is told unsafe extbase" "unsafe-undeclared" ["unsafe-undeclared.fpr:4: a program with no profile line is base, and cannot import ExtBase module std/gameframe", "`unsafe extbase.`"],
     # a module is layered by the catalogue beside it, not by what its path is called
     admitted root work "bare-metal" [] "a local file named std/file" "lookalike/main",
     # a layered module importing above itself fails whatever the profile

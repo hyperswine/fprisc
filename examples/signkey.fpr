@@ -17,6 +17,7 @@
 
 profile extbase.
 
+Mvu = use "std/mvu".
 Live = use "std/live".
 G = use "std/view".
 UI = use "std/ui".
@@ -112,12 +113,12 @@ setting name fallback = case L.find (fn a -> S.startsWith "--{name}=" a) (Progra
 
 servePage : Int -> Int .
 servePage port =
-  _ = Live.serveRouted
-    { Live.routedDefaults | port = port, store = setting "store" "signkey.kvlog", title = "Sign in with a key", journal = False,
-      script = strcat (LJ.src Unit) (Keys.script keys), body = UI.body }
-    { init = { seen = Nil }, update = update, fields = Nil, codec = codec, subs = (fn m -> Nil),
+  liveConfig = { Live.routedDefaults | port = port, store = setting "store" "signkey.kvlog", title = "Sign in with a key", journal = False,
+      script = strcat (LJ.src Unit) (Keys.script keys), body = UI.body };
+  liveSpec = { init = { seen = Nil }, update = update, fields = Nil, codec = codec, subs = (fn m -> Nil),
       css = (fn p -> ""), cache = Unit, view = (fn sid seen cache -> (G.renderStyled (tree seen), Unit)),
       project = seenOf, same = (fn a b -> a == b), route = Arrive, title = (fn v -> "Sign in with a key") };
+  _ = Mvu.run (Live.driver (Live.routed liveConfig liveSpec)) (Live.application liveSpec);
   0.
 
 main = case S.toInt (setting "port" "6771") of

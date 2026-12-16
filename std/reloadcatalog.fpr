@@ -1,7 +1,7 @@
 # Pure publication catalog shared by host and QOS transports.
 S = use "std/string".
 L = use "std/list".
-MV = use "std/mvu".
+MV = use "std/gameframe".
 Candidate = Type (Candidate info path).
 parse text name cursor =
   ls = S.lines text;

@@ -1,5 +1,5 @@
 profile base.
-M = use "std/mvucore".
+M = use "std/mvu".
 Sound = Type (Bell).
 Browser = Type (Navigate).
 browser : M.App Int Int Int Int Browser Int -> Int .

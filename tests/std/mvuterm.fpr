@@ -1,5 +1,5 @@
 profile extbase.
-M = use "std/mvucore".
+M = use "std/mvu".
 T = use "std/term".
 Todo = use "../../examples/todo".
 Ideal = use "../../examples/ideal/todo".

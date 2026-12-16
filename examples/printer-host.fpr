@@ -19,6 +19,7 @@ CareProgram = use "printer-dashboard/careprogram".
 Login = use "printer-dashboard/loginview".
 LoginProgram = use "printer-dashboard/loginprogram".
 SessionProgram = use "printer-dashboard/sessionprogram".
+Mvu = use "std/mvu".
 Live = use "std/live".
 LJ = use "std/livejs".
 UI = use "printer-dashboard/presentation".
@@ -207,9 +208,10 @@ run v =
    view = TA.startWith (A.Static 16) (fn me ->
     cfg = {Live.defaults | port = 0, title = "Print room", store = text "store" v, journal = False,
       script = LJ.src Unit + View.cameraScript + Player.script + CareProgram.src Unit + SessionProgram.src Unit};
-    _ = Live.serveProjectedNotify (fn port -> _ = send parent port; Unit) UI.document cfg
-      {init = model registry care, update = update registry care outcomes, subs = View.subs 1000, fields = Nil, codec = View.codec, project = View.project,
+    liveConfig = cfg;
+    liveSpec = {init = model registry care, update = update registry care outcomes, subs = View.subs 1000, fields = Nil, codec = View.codec, project = View.project,
        same = (fn a b -> a == b), cache = Unit, view = (fn sid m cache -> (View.view 1000 sid m, Unit)), css = View.css};
+    _ = Mvu.run (Live.driver (Live.projected liveConfig UI.document (fn port -> _ = send parent port; Unit) liveSpec)) (Live.application liveSpec);
     Unit);
    case receiveFromRes self view of Ok port -> port | Err _ -> P.fail 2 "printer host: view unavailable");
   Gateway.run {address = text "address" v, port = integer 6730 "port" v, origin = text "origin" v, auth = auth, authLimits = authLimits,

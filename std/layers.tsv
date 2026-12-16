@@ -25,7 +25,7 @@ json	builtin
 jsondoc	builtin	not in the 19 Nov map; placed by its imports
 keys	builtin	not in the 19 Nov map; placed by its imports
 lens	builtin
-mvucore	builtin	pure MVU application and deterministic runners
+mvu	builtin	pure MVU application and deterministic runners
 list	builtin
 math	builtin
 parse	builtin	not in the 19 Nov map; placed by its imports
@@ -89,10 +89,9 @@ livejs	extbase
 livereload	extbase
 media	extbase	video playback for std/live pages: nodes, the state machine, the engine's configuration
 mediajs	extbase	std/media's playback engine, as structured JavaScript
-mvu	extbase
+gameframe	extbase
 reload	extbase
 reloadcatalog	extbase
-termapp	extbase	the terminal app loop, split from std/term 9 Dec; a framework, like std/live
 ui	extbase
 view	extbase
 watch	extbase

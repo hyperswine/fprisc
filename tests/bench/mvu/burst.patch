@@ -4,7 +4,7 @@
 -# Headless QOS Portable. One key followed by an empty poll each frame.
 +# Headless QOS Portable. Four keys followed by an empty poll each frame.
  profile extbase.
- MV = use "std/mvu".
+ MV = use "std/gameframe".
  T = use "std/typedactor".
 -limit = 100000.
 +limit = 1000000.

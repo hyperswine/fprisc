@@ -6,7 +6,7 @@
 # their registry entry; mapped images remain alive for old function values.
 W = use "std/watch".
 N = use "std/reload".
-MV = use "std/mvu".
+MV = use "std/gameframe".
 
 # Missing export names are ordinary binding refusals rather than panics.
 # The binder still declares how exports form env; generated typed descriptors

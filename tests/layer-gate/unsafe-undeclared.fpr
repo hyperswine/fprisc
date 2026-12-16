@@ -1,5 +1,5 @@
-# unsafe program. declares no profile: base, so std/mvu is refused, and the
+# unsafe program. declares no profile: base, so std/gameframe is refused, and the
 # hint keeps the blanket marker (`unsafe extbase.`, not `profile extbase.`).
 unsafe program.
-M = use "std/mvu".
+M = use "std/gameframe".
 main = print 1.

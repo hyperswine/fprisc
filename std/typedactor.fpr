@@ -336,7 +336,7 @@ forget self helper = Sys.loop Unit (fn _ -> case receiveFromRes (A.answers self)
   | Ok m -> _ = drop m; (True, Unit)).
 
 # One helper for many calls, for a loop that makes them all the time (a frame
-# loop: std/mvu): `callWithin` starts an actor for each. The helper ends with the
+# loop: std/gameframe): `callWithin` starts an actor for each. The helper ends with the
 # actor that opened it, or at `closeSession`.
 Session = Type (Session (Actor (Int, Int, Int))).
 openSession : Me -> Session .

@@ -18,7 +18,7 @@
 #
 # Mvu.run Term.driver app runs a Unit-flags application.
 # Subscribe with Mvu.Listen (OnKey decode) or Mvu.Listen (Resized makeMsg).
-M = use "mvucore".
+M = use "mvu".
 T = use "typedactor".
 L = use "list".
 

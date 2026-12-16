@@ -1,5 +1,11 @@
 # The std layer gate
 
+> Update, 17 December. The [unified MVU candidate](2026-12-17-MVU-MIGRATION.md)
+> moves the ExtBase frame protocol to `std/gameframe`. The examples below
+> describe the December 9 layout. The new `std/mvu` is builtin and
+> `std/term` supplies the terminal driver.
+
+
 9 December 2026. Kind: implemented. This is the first step of the std split by layer (Q7). The compiler and Sol now enforce the layers that [`std/layers.tsv`](../std/layers.tsv) declares, and the gate is on by default. It follows the [layer-enforcement review](2026-12-09-STD-API-AND-LAYER-ENFORCEMENT.md) of the same day, which asked for the gate before any file moves.
 
 The first version of this page, earlier the same day, left four problems open. All four are closed below:

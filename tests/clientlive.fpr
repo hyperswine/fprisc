@@ -4,6 +4,7 @@ profile extbase.
 # family of quantities, a two-field send and the server's own assignment.  The
 # server shows what it decoded, so the driver can read it back.
 G = use "std/view".
+Mvu = use "std/mvu".
 Live = use "std/live".
 LJ = use "std/livejs".
 
@@ -41,8 +42,9 @@ view sid m old = (G.renderStyled (G.El "main" (G.locals @Client client)
   , G.El "div" [G.Att "id" "refused"] [G.Dyn m.refused] ]), old).
 
 main =
-  _ = Live.serveProjected {Live.defaults | port = 0, script = LJ.src Unit, journal = False}
-    {init = {seen = "", got = "", refused = ""}, update = update, subs = subs, fields = Nil,
+  liveConfig = {Live.defaults | port = 0, script = LJ.src Unit, journal = False};
+  liveSpec = {init = {seen = "", got = "", refused = ""}, update = update, subs = subs, fields = Nil,
      codec = codec, project = (fn sid m -> m), same = (fn a b -> a == b),
      cache = Unit, view = view, css = (fn m -> "")};
+  _ = Mvu.run (Live.driver (Live.projected liveConfig Nil (fn port -> Unit) liveSpec)) (Live.application liveSpec);
   0.

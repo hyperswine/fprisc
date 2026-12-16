@@ -54,6 +54,7 @@ B = use "std/browser".
 
 profile extbase.
 
+Mvu = use "std/mvu".
 Live = use "std/live".
 G = use "std/view".
 UI = use "std/ui".
@@ -630,7 +631,7 @@ forgetDevices m sid s =
 # every page mirrors its locals, a third of a second after they change
 subs m = Live.SyncClientState 300 (ClientState client) :: Nil.
 
-# ---- what a session sees (Live.serveProjected) -------------------------------------------------
+# ---- what a session sees (Live.projected) -------------------------------------------------
 # Its own search, sorted and filtered here; the counts; the chips.  A session
 # whose projection did not change renders nothing.
 
@@ -1050,7 +1051,9 @@ main = case Config.load { defaults = Json.object [("port", Json.Integer 6720), (
             cfg = { address = address, port = port, title = "Home inventory", store = "{store}.kvlog", journal = False,
                     script = script, watch = Nil, rebuild = Nil, restart = Nil };
             o = openLog store;
-            _ = Live.serveProjectedBody UI.body cfg { init = boot o store, update = update o.journal, subs = subs, fields = Nil, codec = codec,
+            liveConfig = cfg;
+            liveSpec = { init = boot o store, update = update o.journal, subs = subs, fields = Nil, codec = codec,
                                           project = project size keep, same = (fn a b -> a == b),
                                           view = view keep, cache = (G.cacheEmpty Unit, noRender), css = cssAll };
+            _ = Mvu.run (Live.driver (Live.projected liveConfig UI.body (fn port -> Unit) liveSpec)) (Live.application liveSpec);
             0)).

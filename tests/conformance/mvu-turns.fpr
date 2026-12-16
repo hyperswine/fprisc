@@ -1,7 +1,7 @@
 # Replay observable pre-codata behavior on native and Sol. The late reload
 # and update tripwires also catch a successor forced after a quit.
 profile extbase.
-MV = use "std/mvu".
+MV = use "std/gameframe".
 T = use "std/typedactor".
 reload me info env = case info.name of
     "bad" -> Err "refused"

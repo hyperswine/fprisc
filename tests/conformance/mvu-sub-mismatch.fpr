@@ -1,5 +1,5 @@
 profile base.
-M = use "std/mvucore".
+M = use "std/mvu".
 Keys = Type (Key).
 Clicks = Type (Click).
 browser : M.App Int Int Int Int Int Clicks -> Int .

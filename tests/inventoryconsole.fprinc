@@ -8,10 +8,11 @@ consoleSampleUpdate ev v = case ev of
   | Live.Msg _ Theme -> ({v | theme = 1 - v.theme}, Nil)
   | _ -> (v, Nil).
 main = if Program.args Unit == ["serve"] then
-    _ = Live.serveProjected {Live.defaults | port = 0, script = script, journal = False}
-      {init = {sampleView | page = 0}, update = consoleSampleUpdate, subs = (fn v -> Nil), fields = Nil,
+    liveConfig = {Live.defaults | port = 0, script = script, journal = False};
+    liveSpec = {init = {sampleView | page = 0}, update = consoleSampleUpdate, subs = (fn v -> Nil), fields = Nil,
        codec = codec, project = (fn sid v -> v), same = (fn a b -> a == b),
        cache = (VC.empty Unit, noRender), view = view 12, css = cssAll};
+    _ = Mvu.run (Live.driver (Live.projected liveConfig Nil (fn port -> Unit) liveSpec)) (Live.application liveSpec);
     0
   else
     _ = print (Json.render (Json.object [("console", Json.Text consoleScript), ("pager", Json.Text pagerScript)]));

@@ -1,7 +1,7 @@
 # One event per turn. The retained driver must still poll and update when the
 # complete visible key stays unchanged. First frame and key changes must draw.
 profile extbase.
-MV = use "std/mvu".
+MV = use "std/gameframe".
 T = use "std/typedactor".
 service : Self (MV.Rv Int Int) -> Unit .
 service self =

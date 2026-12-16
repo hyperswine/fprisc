@@ -3,7 +3,7 @@
 # same shape of app, the same wire, the same client script, over std/tcp
 # instead of the QOS socket tier.
 #
-#   Live.serve config { init, update, view, css, subs, fields, codec }
+#   Mvu.run (Live.driver (Live.routed config spec)) (Live.application spec)
 #   Optional FP-RISC reload toast: use std/livenotice in the model/view and
 #   update it after successful adoption. See docs/2026-10-04-RELOAD-NOTICE.md
 #   and examples/pos1.fpr (--reload-notice / POS1_RELOAD_NOTICE=true).
@@ -72,7 +72,7 @@
 # through its plugin loader; a posix process has no loader, so it restarts --
 # which durable state makes invisible.)
 #
-# ROUTES (`serveRouted`).  A page is an address: `/watch/abc` opened from a
+# ROUTES (`routed`).  A page is an address: `/watch/abc` opened from a
 # link, a bookmark, the back button.  The app gives `route : String -> msg`,
 # the message a session's page gets when its address changes (the path and
 # the query, "/watch/abc?t=30"), and `title : p -> String`, the document's
@@ -115,7 +115,7 @@ OS = use "os".
 P = use "proc".
 Ord = use "order".
 L = use "list".
-Core = use "mvucore".
+Core = use "mvu".
 G = use "view".
 JN = use "journal".
 CL = use "clock".
@@ -131,7 +131,7 @@ Ev msg = Type (Msg Int msg | Joined Int | Left Int | Refused Int String).
 # Navigate sid url      send that session's browser somewhere (sid 0: every session):
 #                       a new document is loaded
 # Visit sid url         move that session's page to an address of this app
-#                       (serveRouted): the address is pushed onto the page's
+#                       (routed): the address is pushed onto the page's
 #                       history and `route url` comes back as the session's
 #                       message, after this turn; the document stays
 # Emit sid name detail  hand the page's own script an event: document's 'live:<name>'
@@ -343,89 +343,22 @@ Ans view = Type (Welcome Int view | Model Int view | Changed Int | Pong String |
 # an Int, and ordering it (Ord.int, <) traps under exact Int.
 Rs = Type (Rs cfg app model sessions nextSid db saved tickers version told).
 
-# ---- serve -----------------------------------------------------------------------------
-# The original API remains stateless; all session writers use the same
-# cache-threading path, with Unit as the stateless cache.
-serve : unsafe { store : String | a } -> { init : b | c } -> String .
-serve cfg app = serveCached cfg
-  { init = app.init, update = app.update, fields = app.fields, codec = app.codec,
-    subs = app.subs, css = app.css, cache = Unit,
-    view = (fn sid model cache -> (app.view sid model, Unit)) }.
-
-# app.cache is an immutable empty seed; each writer owns its evolving copy.
-serveCached : unsafe { store : String | a } -> { init : b | c } -> String .
-serveCached cfg app = serveProjected cfg
-  { init = app.init, update = app.update, fields = app.fields, codec = app.codec,
-    subs = app.subs, css = app.css, cache = app.cache, view = app.view,
-    project = (fn sid model -> model), same = (fn a b -> False) }.
-
-# WHAT A SESSION SEES, not the whole model: `project sid model` is the part of
-# the model this session's page is made from (its page of a list, its own
-# search, the counts in its header), and `view` renders THAT.  The register
-# answers each session's pull with its projection -- small, whatever the size
-# of the model -- and a writer whose projection is `same` as the one on screen
-# renders nothing and sends nothing.  (`serve` and `serveCached` project the
-# whole model and never skip, which is what they always did.)
-#
-#   project : Int -> model -> p      run by the register, once per session per change
-#   view    : Int -> p -> cache -> ((List String, List String), cache)
-#   css     : p -> String            (given the projection for sid 0)
-#   same    : p -> p -> Bool         usually (fn a b -> a == b)
-serveProjected : unsafe { store : String | a } -> { init : b | c } -> String .
-serveProjected cfg app =
-  serveProjectedBody Nil cfg app.
-
-# Own document appearance through typed attributes on the actual body. These
-# rules are local to that element; no reset or descendant selectors are added.
-# The original configuration shape remains accepted by serveProjected.
-serveProjectedBody : unsafe a -> { store : String | b } -> { init : c | d } -> String .
-serveProjectedBody body cfg app = serveProjectedNotify (fn port -> Unit) body cfg app.
-serveProjectedNotify : unsafe a -> b -> { store : String | c } -> { init : d | e } -> String .
-serveProjectedNotify ready body cfg app = serveConfigured
-  { address = cfg.address, port = cfg.port, title = cfg.title, store = cfg.store,
-    journal = cfg.journal, script = cfg.script, watch = cfg.watch,
-    rebuild = cfg.rebuild, restart = cfg.restart, body = body, ready = ready, handlers = Nil }
-  { init = app.init, update = app.update, fields = app.fields, codec = app.codec,
-    subs = app.subs, css = app.css, cache = app.cache, view = app.view,
-    project = app.project, same = app.same, route = O.None, title = O.None, status = O.None }.
-
-# EVERY OPTION, ROUTES INCLUDED (see ROUTES above).
-#   cfg: `defaults`' fields, and
-#     body     : List G.Attr        the document body's own attributes (UI.body)
-#     ready    : Int -> Unit        told the port once the server listens
-#     handlers : List (String, ST.Reader -> ST.Stream -> String -> O.Option ST.Reader)
-#                                   path prefixes another server answers
-#   app: serveProjected's fields, and
-#     route : String -> msg         the message for a session's new address
-#     title : p -> String           the document's title for a projection
-# `serveRoutedStatus` takes one more field,
-#     status : p -> Int             the HTTP status of a page's first paint
-# so an address with nothing at it is a 404 (or a 410, ...), as well as a page
-# that says so; with `serveRouted` every page is 200.  Only the first request
-# for an address sees the status: a move inside the page has none.
-serveRouted : unsafe { store : String | a } -> { init : b | c } -> String .
-serveRouted cfg app = routedWith cfg app O.None.
-serveRoutedStatus : unsafe { store : String | a } -> { init : b | c } -> String .
-serveRoutedStatus cfg app = routedWith cfg app (O.Some app.status).
+# Session-specific projection, rendering and routing belong to the driver.
+# Writers own their evolving caches. The register sends only the projection
+# and same lets an unchanged session skip rendering.
 Reads v h = Type (NoReads | WithReads ((Unit -> Result v String) -> List h)).
-routedWith : unsafe { store : String | a } -> { init : b | c } -> d -> String .
-routedWith cfg app status = routedReads NoReads cfg app status.
-# Additional routes receive a thunk for the current anonymous projection.
-# Resolve it once per request, on the connection actor, never at startup.
-serveRoutedReads : unsafe ((Unit -> Result v String) -> List (String, ST.Reader -> ST.Stream -> String -> Option ST.Reader)) ->
-  { store : String | b } -> { init : c, project : Int -> c -> v | d } -> String .
-serveRoutedReads routes cfg app = routedReads (WithReads routes) cfg app (O.Some app.status).
-routedReads : unsafe Reads v h -> { store : String | b } -> { init : c | d } -> e -> String .
-routedReads routes cfg app status = configuredReads routes
-  { address = cfg.address, port = cfg.port, title = cfg.title, store = cfg.store,
+projected cfg body ready spec =
+  server = { address = cfg.address, port = cfg.port, title = cfg.title, store = cfg.store,
     journal = cfg.journal, script = cfg.script, watch = cfg.watch,
-    rebuild = cfg.rebuild, restart = cfg.restart, body = cfg.body, ready = cfg.ready, handlers = cfg.handlers }
-  { init = app.init, update = app.update, fields = app.fields, codec = app.codec,
-    subs = app.subs, css = app.css, cache = app.cache, view = app.view,
-    project = app.project, same = app.same, route = O.Some app.route, title = O.Some app.title, status = status }.
-serveConfigured : unsafe { store : String | a } -> { init : b | c } -> String .
-serveConfigured cfg app = configuredReads NoReads cfg app.
-configuredReads : unsafe Reads v h -> { store : String | b } -> { init : c | d } -> String .
+    rebuild = cfg.rebuild, restart = cfg.restart, body = body, ready = ready, handlers = Nil };
+  options NoReads server spec O.None O.None O.None.
+routed cfg spec = options NoReads cfg spec (O.Some spec.route) (O.Some spec.title) O.None.
+withStatus cfg spec = options NoReads cfg spec (O.Some spec.route) (O.Some spec.title) (O.Some spec.status).
+options routes server spec route title status =
+  {routes = routes, server = server, flags = Unit, presentation =
+    {fields = spec.fields, codec = spec.codec, css = spec.css, cache = spec.cache,
+     view = spec.view, same = spec.same, route = route, title = title, status = status}}.
+
 # The core view projects the model for a session. Only that projection
 # travels to the writer, whose private cache and renderer stay in the driver.
 application spec = Core.App (fn _ -> (spec.init,Core.none))
@@ -450,9 +383,6 @@ liveSub sub = case sub of
     Core.Listen source -> source
   | Core.Every ms event -> Every ms (reply event)
   | _ -> error "Live: unflattened subscription".
-
-configuredReads routes cfg app =
-  Core.run (driver {routes = routes, server = cfg, flags = Unit, presentation = app}) (application app).
 
 driver : unsafe _ -> _ .
 driver options = Core.driver (fn application -> runDriver options application).
@@ -525,7 +455,7 @@ start fields db model saved = case fields of
   | Field key _ first _ :: r -> start r db model (M.insert key (0, first db model, False) saved).
 
 # ---- the register: the model's single writer ---------------------------------------------
-register : unsafe Self (Reg msg view) -> TCP.Listener -> Rs -> A.Tidy -> String .
+register : Self (Reg msg view) -> TCP.Listener -> Rs -> A.Tidy -> String .
 register me listener stInit tInit =
   _ = Sys.loop (stInit, tInit) (fn pair -> case pair of (st0, t0) ->
     case T.tidy me (st0, t0) of (st, t) ->
@@ -536,7 +466,7 @@ register me listener stInit tInit =
   "stopped".
 
 # None = stop serving
-handle : unsafe Self (Reg msg view) -> Reg msg view -> Rs -> O.Option Rs .
+handle : Self (Reg msg view) -> Reg msg view -> Rs -> O.Option Rs .
 handle me q st = case st of Rs cfg app model sessions nextSid db saved tickers version told ->
   (case q of
       Finished key serial msg -> (case M.get key app.tickets of
@@ -600,7 +530,7 @@ handle me q st = case st of Rs cfg app model sessions nextSid db saved tickers v
         O.Some st).
 
 # one update: the event (journaled first), then its effects, then everyone sees the model
-advance : unsafe Self (Reg m view) -> Ev m -> Rs -> O.Option Rs .
+advance : Self (Reg m view) -> Ev m -> Rs -> O.Option Rs .
 advance me ev st = case st of Rs cfg app model sessions nextSid db saved tickers version told ->
   seen = (fn e -> if cfg.journal then journal app.codec db e else Unit);
   finishTurn me st (turn seen app.update ev model).
@@ -1236,7 +1166,7 @@ watcher reg cfg seenInit self =
 # a config to start from: Live.defaults |> change what you need
 defaults = { address = "127.0.0.1", port = 8080, title = "Live", store = "live.kvlog", journal = True,
              script = "", watch = Nil, rebuild = Nil, restart = Nil }.
-# the same with serveRouted's own fields: the body's attributes, who is told
+# the same with routed's own fields: the body's attributes, who is told
 # the port, and the route handlers
 routedDefaults = { address = "127.0.0.1", port = 8080, title = "Live", store = "live.kvlog", journal = True,
                    script = "", watch = Nil, rebuild = Nil, restart = Nil,

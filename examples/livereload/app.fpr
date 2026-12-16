@@ -4,7 +4,7 @@
 # Commit compatible edits to math.fpr in another terminal. The model survives.
 profile extbase.
 T = use "std/typedactor".
-MV = use "std/mvu".
+MV = use "std/gameframe".
 Live = use "std/livereload".
 O = use "std/os".
 ok result = case result of Ok value -> value | Err why -> error why.

@@ -3,6 +3,7 @@
 # This entry point retains the public-snapshot viewer for compatibility tests.
 B = use "std/browser".
 unsafe extbase.
+Mvu = use "std/mvu".
 Live = use "std/live".
 G = use "std/view".
 LJ = use "std/livejs".
@@ -318,7 +319,9 @@ main = case Config.load { defaults = Json.object [("port", Json.Integer 6732), (
       (if ms < 250 or ms > 10000 then Program.fail 2 "printers: poll-ms must be 250..10000" else
         path = setting Decode.string "status" v;
         cfg = { Live.defaults | port = setting Decode.int "port" v, address = setting Decode.string "address" v, store = setting Decode.string "store" v, journal = False, title = "Print room", script = strcat (LJ.src Unit) cameraScript };
-        _ = Live.serveProjectedBody UI.document cfg { init = initial path, update = update path, subs = subs ms, fields = Nil, codec = codec, project = project, same = (fn a b -> a == b), cache = Unit, view = (fn sid v cache -> (view ms sid v, Unit)), css = css };
+        liveConfig = cfg;
+        liveSpec = { init = initial path, update = update path, subs = subs ms, fields = Nil, codec = codec, project = project, same = (fn a b -> a == b), cache = Unit, view = (fn sid v cache -> (view ms sid v, Unit)), css = css };
+        _ = Mvu.run (Live.driver (Live.projected liveConfig UI.document (fn port -> Unit) liveSpec)) (Live.application liveSpec);
         0).
 
 # Local rules travel with the view; no global or component stylesheet.

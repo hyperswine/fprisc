@@ -12,10 +12,8 @@
 # The game defines its own Model and Msg. `update` is the only place state
 # changes and the only place effects are asked for, and it asks by VALUE: a
 # Cmd describes one-shot work (a log line, a sound, a frame capture, quit), a
-# Sub describes continuing interest (a key decoder, a periodic tick). Nothing
-# here opens a window, creates an actor or touches a device: a runner does
-# (QOS: programs/mods/gamerun.fpr), and `Game.play` below is a runner that does
-# none of it, for tests.
+# Sub describes continuing interest (a key decoder, a periodic tick).
+# Headless runners build no actors. Game.driver uses the host frame services.
 #
 # THE CONTRACT A RUNNER KEEPS
 #   - every input reaches update as a Msg, through the decoders `subs model`
@@ -28,8 +26,8 @@
 #
 # Data comes last, as everywhere in std.
 
-M = use "mvucore".
-MV = use "mvu".
+M = use "mvu".
+MV = use "gameframe".
 AC = use "actor".
 L = use "list".
 ListCore = use "listcore".
@@ -209,13 +207,15 @@ start (M.App ini upd sbs vw) flags = case ini flags of (m, c) -> (m, effects c).
 # one input: the model after it and the effects of that transition; an input
 # no subscription takes changes nothing
 step : M.App flags model msg Element Effect Sub -> Input -> model -> (model, List Effect) .
-step (M.App ini upd sbs vw) input m = case decode (M.flattenSub (sbs m)) input of
+step (M.App ini upd sbs vw) input m = stepInput upd (M.flattenSub (sbs m)) input m.
+stepInput upd ss input m = case decode ss input of
     O.None -> (m, Nil)
-  | O.Some msg -> (case upd msg m of (m2, c) -> (m2, effects c)).
+  | O.Some msg -> applyMsg upd msg m.
 
 # a message handed straight to update: how a runner delivers a task's result
 apply : M.App flags model msg Element Effect Sub -> msg -> model -> (model, List Effect) .
-apply (M.App ini upd sbs vw) msg m = case upd msg m of (m2, c) -> (m2, effects c).
+apply (M.App ini upd sbs vw) msg m = applyMsg upd msg m.
+applyMsg upd msg m = case upd msg m of (m2, c) -> (m2, effects c).
 
 subscriptions : M.App flags model msg Element Effect Sub -> model -> List (M.Sub Sub msg) .
 subscriptions (M.App ini upd sbs vw) m = M.flattenSub (sbs m).
@@ -320,9 +320,10 @@ queueJobs es slots = case es of
   | e :: more -> queueJobs more slots.
 
 stepJobs : M.App flags model msg Element Effect Sub -> List JobSlot -> model -> (List JobSlot, model, List Effect) .
-stepJobs a slots m =
+stepJobs (M.App ini updateFn subFn viewFn) slots m = advanceJobs updateFn slots m.
+advanceJobs updateFn slots m =
   (slots2, msgs) = stepSlots slots Nil Nil;
-  (m2, es) = deliverMsgs a (rev msgs Nil) m Nil;
+  (m2, es) = deliverMsgs updateFn (rev msgs Nil) m Nil;
   (queueJobs es slots2, m2, es).
 
 stepSlots : (slots : List JobSlot | measure slots) -> List JobSlot -> List msg -> (List JobSlot, List msg) .
@@ -345,11 +346,11 @@ stepOne k revN stepFn st onResult = case stepFn st of
     More st2 -> (O.Some (JobSlot k (O.Some (revN, stepFn, st2, onResult)) O.None), Nil)
   | Done res -> (O.None, [onResult revN res]).
 
-deliverMsgs : M.App flags model msg Element Effect Sub -> (msgs : List msg | measure msgs) -> model -> List Effect -> (model, List Effect) .
-deliverMsgs a msgs m done = case msgs of
+deliverMsgs : (msg -> model -> (model,M.Cmd Effect msg)) -> (msgs : List msg | measure msgs) -> model -> List Effect -> (model, List Effect) .
+deliverMsgs updateFn msgs m done = case msgs of
     Nil -> (m, done)
-  | msg :: more -> (case apply a msg m of (m2, es) ->
-      deliverMsgs a more m2 (joined done es)).
+  | msg :: more -> (case applyMsg updateFn msg m of (m2, es) ->
+      deliverMsgs updateFn more m2 (joined done es)).
 
 drainJobs : (fuel : Int | measure fuel) -> M.App flags model msg Element Effect Sub -> List JobSlot -> model -> List Effect -> (List JobSlot, model, List Effect) .
 drainJobs fuel a slots m done = case slots of
@@ -371,55 +372,60 @@ readyGo now xs due waiting = case xs of
 # The host supplies render/input services, audio handlers and an optional
 # storage worker. The frame engine owns render lifetime and region resets.
 driver config = M.driver (fn application -> launch config application).
-launch config (M.App initFn updateFn subsFn viewFn) =
-  application = M.App initFn updateFn subsFn viewFn;
+launch config application =
   (me,worker,port) = config.frame.env;
-  MV.game me config.frame (MV.App (ini config application) (upd config application)
-    (sbs application) (vw application)).
+  MV.game me config.frame (frameApp config application).
+
+# Instrument the frame boundary without putting I/O in a game's pure view.
+frameApp config (M.App initFn updateFn subsFn viewFn) =
+  MV.App (ini config initFn updateFn) (upd config updateFn subsFn)
+    (sbs subsFn) (vw viewFn).
 
 portOf (me, worker, port) = port.
 
-ini config app env = case start app config.flags of (m, es) ->
-  (case perform config app env es { game = m, snap = 0, over = False, pending = Nil, jobs = Nil, tasks = Nil, nextId = 1, port = portOf env } Nil of (w, cs) -> w).
+ini config initFn updateFn env = case initFn config.flags of (m, commands) ->
+  es = effects commands;
+  (case perform config updateFn env es { game = m, snap = 0, over = False, pending = Nil, jobs = Nil, tasks = Nil, nextId = 1, port = portOf env } Nil of (w, cs) -> w).
 
-upd config app env ev w | w.over = (w, MV.MQuit :: Nil).
-upd config app env (MV.EMsg tag arg) w = case w.port of
-    Some worker -> deliverTask config app env tag arg w
-  | None -> dispatch config app env (MV.EMsg tag arg) w.
-upd config app env MV.ETick w = case w.pending of
-    Nil -> dispatch config app env MV.ETick w
-  | _ -> wake config app env w.
-upd config app env ev w = dispatch config app env ev w.
+upd config updateFn subsFn env ev w | w.over = (w, MV.MQuit :: Nil).
+upd config updateFn subsFn env (MV.EMsg tag arg) w = case w.port of
+    Some worker -> deliverTask config updateFn env tag arg w
+  | None -> dispatch config updateFn subsFn env (MV.EMsg tag arg) w.
+upd config updateFn subsFn env MV.ETick w = case w.pending of
+    Nil -> dispatch config updateFn subsFn env MV.ETick w
+  | _ -> wake config updateFn subsFn env w.
+upd config updateFn subsFn env ev w = dispatch config updateFn subsFn env ev w.
 
-wake config app env w =
+wake config updateFn subsFn env w =
   (due,waiting) = ready (Sys.uptimeMs Unit) w.pending;
-  (awake,cs) = deliver config app env { w | pending = waiting } due;
-  if awake.over then (awake,cs) else dispatch config app env MV.ETick awake.
+  (awake,cs) = deliver config updateFn env { w | pending = waiting } due;
+  if awake.over then (awake,cs) else dispatch config updateFn subsFn env MV.ETick awake.
 
 deliver : _ -> _ -> _ -> _ -> (due : List _ | measure due) -> _ .
-deliver config app env w due = case due of
+deliver config updateFn env w due = case due of
     Nil -> (w,Nil)
   | (at,work) :: rest ->
-      (model,es) = apply app (work Unit) w.game;
-      (next,cs) = perform config app env es { w | game = model } Nil;
-      if next.over then (next,cs) else deliver config app env next rest.
+      (model,es) = applyMsg updateFn (work Unit) w.game;
+      (next,cs) = perform config updateFn env es { w | game = model } Nil;
+      if next.over then (next,cs) else deliver config updateFn env next rest.
 
-dispatch config app env ev w =
-  (next,es) = step app (input app w ev) w.game;
-  (after,cs) = perform config app env es { w | game = next } Nil;
-  if after.over then (after,cs) else stepPendingJobs config app env after.
+dispatch config updateFn subsFn env ev w =
+  ss = M.flattenSub (subsFn w.game);
+  (next,es) = stepInput updateFn ss (input ss ev) w.game;
+  (after,cs) = perform config updateFn env es { w | game = next } Nil;
+  if after.over then (after,cs) else stepPendingJobs config updateFn env after.
 
-deliverTask config app env tag arg w =
+deliverTask config updateFn env tag arg w =
   colon = strIndexOf ":" tag;
   id = parseInt (substr tag 0 colon);
   kind = substr tag (colon + 1) (strlen tag - colon - 1);
   res = if kind == "ok" then Ok arg else Err arg;
   case takeTask id w.tasks Nil of
-      (Nil, tasks2) -> stepPendingJobs config app env { w | tasks = tasks2 }
+      (Nil, tasks2) -> stepPendingJobs config updateFn env { w | tasks = tasks2 }
     | (toMsg :: rest, tasks2) ->
-        (case apply app (toMsg res) w.game of (m2, es) ->
-          (case perform config app env es { w | game = m2, tasks = tasks2 } Nil of (w2, cs2) ->
-            if w2.over then (w2, cs2) else stepPendingJobs config app env w2)).
+        (case applyMsg updateFn (toMsg res) w.game of (m2, es) ->
+          (case perform config updateFn env es { w | game = m2, tasks = tasks2 } Nil of (w2, cs2) ->
+            if w2.over then (w2, cs2) else stepPendingJobs config updateFn env w2)).
 
 takeTask : Int -> (ts : List (Int, a) | measure ts) -> List (Int, a) -> (List a, List (Int, a)) .
 takeTask id ts acc = case ts of
@@ -427,12 +433,12 @@ takeTask id ts acc = case ts of
   | (tid, toMsg) :: more ->
       if tid == id then ([toMsg], L.revOnto acc more)
       else takeTask id more ((tid, toMsg) :: acc).
-stepPendingJobs config app env w = case w.jobs of
+stepPendingJobs config updateFn env w = case w.jobs of
     Nil -> (w, Nil)
   | s :: more ->
-      (case stepJobs app w.jobs w.game of (jobs2, m2, es2) ->
-        perform config app env es2 { w | game = m2, jobs = jobs2 } Nil).
-input app w ev = case ev of
+      (case advanceJobs updateFn w.jobs w.game of (jobs2, m2, es2) ->
+        perform config updateFn env es2 { w | game = m2, jobs = jobs2 } Nil).
+input ss ev = case ev of
     MV.EKey k -> (Key k)
   | MV.EKeyUp k -> (KeyUp k)
   | MV.EWheel dy dx -> (Scroll dy dx)
@@ -440,7 +446,7 @@ input app w ev = case ev of
   | MV.EMsg tag arg -> (Message tag arg)
   | MV.EReload info -> (Reloaded info)
   | MV.EReloadRefused info why -> (Refused info why)
-  | MV.ETick -> Elapsed (clock (periods (subscriptions app w.game))).
+  | MV.ETick -> Elapsed (clock (periods ss)).
 
 # the one tick period of a model's subscriptions, 0 for none (mods/gameclock)
 clock ps = case ps of Nil -> 0 | p :: rest -> agree p rest.
@@ -448,8 +454,8 @@ agree : Int -> (ps : List Int | measure ps) -> Int .
 agree p ps = case ps of Nil -> p | q :: rest ->
   if q == p then agree p rest else error "game: incompatible tick periods".
 
-sbs app w =
-  ss = subscriptions app w.game;
+sbs subsFn w =
+  ss = M.flattenSub (subsFn w.game);
   period = clock (periods ss);
   ticks = (if period > 0 then MV.STick period :: Nil else case (w.pending,w.jobs) of (Nil,Nil) -> Nil | _ -> [MV.STick 1]);
   base = (if wantsKeys ss then MV.SKeys :: ticks else ticks);
@@ -464,7 +470,7 @@ addPort prior sub = case sub of
       | Some other -> if source == other then prior else error "game: only one message port per frame")
   | _ -> prior.
 
-vw app w = case view app w.game of Layers world overlay -> (world, overlay, w.snap).
+vw viewFn w = case viewFn w.game of Layers world overlay -> (world, overlay, w.snap).
 
 # perform a transition's effects in order; the commands the frame loop takes
 # (it knows only quit) come back. Storage tasks go to the background worker
@@ -472,7 +478,7 @@ vw app w = case view app w.game of Layers world overlay -> (world, overlay, w.sn
 # One loop over the effects still to do: a task answered at once (no
 # storage) puts its own effects in front of the rest, so the order is the
 # same as performing them first, and a quit drops whatever was left.
-perform config app env es0 w0 cs0 =
+perform config updateFn env es0 w0 cs0 =
   (_, wf, csf) = Sys.loop (es0, w0, cs0) (fn st ->
     (es, w, cs) = st;
     case es of
@@ -485,7 +491,7 @@ perform config app env es0 w0 cs0 =
     | ETask task toMsg :: more ->
         (case env of (me, worker, port) ->
           (case worker of None ->
-            (case apply app (toMsg (Err noStorage)) w.game of (m2, es2) ->
+            (case applyMsg updateFn (toMsg (Err noStorage)) w.game of (m2, es2) ->
               (True, (L.append es2 more, { w | game = m2 }, cs)))
           | Some a ->
             id = w.nextId;

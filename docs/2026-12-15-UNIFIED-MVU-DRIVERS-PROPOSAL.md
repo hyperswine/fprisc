@@ -2,10 +2,12 @@
 
 Kind: phased migration. Written against `9be817eb` (15 Dec 2026).
 
-### M0 implementation, 17 December 2026
+### Implementation candidate, 17 December 2026
 
-The builtin [staging core](../std/mvucore.fpr) coexists with the original
-frame driver. Use `M = use "std/mvucore".` until the final module rename.
+The [migration notes](2026-12-17-MVU-MIGRATION.md) describe the staged
+compatibility point and final module names. Use `M = use "std/mvu".` for
+the [builtin core](../std/mvu.fpr). The earlier inventory and proposed
+interfaces below record the original design.
 [Counter and replay tests](../tests/conformance/mvu-core.fpr) run on native
 and Sol. The bare-metal fixture also compiles under `profile builtin.`
 

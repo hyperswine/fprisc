@@ -1,5 +1,6 @@
 profile extbase.
 G = use "std/view".
+Mvu = use "std/mvu".
 L = use "std/live".
 JS = use "std/livejs".
 Msg = Type (Bump | Reset).
@@ -18,8 +19,9 @@ view sid m old = case G.cacheItem "probe" m.count probe (G.cacheBegin "v1" True 
      G.El "button" [G.send codec Bump] [G.Txt "bump"],
      G.El "button" [G.send codec Reset] [G.Txt "reset"], node]), G.cacheFinish frame).
 main =
-  _ = L.serveProjected {L.defaults | port = 0, script = JS.src Unit, journal = False}
-    {init = {count = 0}, update = update, subs = (fn m -> Nil), fields = Nil,
+  liveConfig = {L.defaults | port = 0, script = JS.src Unit, journal = False};
+  liveSpec = {init = {count = 0}, update = update, subs = (fn m -> Nil), fields = Nil,
      codec = codec, project = (fn sid m -> m), same = (fn a b -> a == b),
      cache = G.cacheEmpty Unit, view = view, css = (fn m -> "")};
+  _ = Mvu.run (L.driver (L.projected liveConfig Nil (fn port -> Unit) liveSpec)) (L.application liveSpec);
   0.

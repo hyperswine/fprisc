@@ -24,7 +24,7 @@ rejectTurn root work src original replacement reason =
   if code != 0 and Str.contains reason (out + err) then Unit else error "expected {reason}: {out}{err}".
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-stdcheck";
-  src = readPath "{root}/std/mvu.fpr";
+  src = readPath "{root}/std/gameframe.fpr";
   _ = rejectTurn root work src "delay (eventTurn step next outcome)" "eventTurn step next outcome" "must be wrapped in";
   _ = rejectTurn root work src "consumeTurn rest (force" "consumeTurn events (force" "measure does not decrease";
   mods = List.append (fprFiles "{root}/std") (fprFiles "{root}/tests/reliability/stdcheck");

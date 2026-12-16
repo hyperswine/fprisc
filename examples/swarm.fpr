@@ -42,7 +42,7 @@
 # same `tick` by hand, with no actor in the way of the timings.
 profile extbase.
 Term = use "std/term".
-Mvu = use "std/mvucore".
+Mvu = use "std/mvu".
 T = use "std/typedactor".
 List = use "std/list".
 S = use "std/string".

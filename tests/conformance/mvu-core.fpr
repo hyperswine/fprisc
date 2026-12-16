@@ -1,5 +1,5 @@
 profile base.
-M = use "std/mvucore".
+M = use "std/mvu".
 # Digit order distinguishes nested replies from breadth-first handling.
 update x m = case x of
     0 -> (m, M.Batch [M.After 1 2, M.Batch [M.CmdNone, M.Perform 1], M.Perform 4, M.Cancel "tail"])

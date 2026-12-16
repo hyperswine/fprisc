@@ -172,12 +172,6 @@
       "note": "Missing hosted primitive/transitive dependency; no Sol support claim. Use Sol Proc and transactional filesystem APIs where applicable."
     },
     {
-      "module": "std/termapp.fpr",
-      "status": "native-only",
-      "gate": "known-hosted-gap",
-      "note": "The terminal app loop split from std/term (9 Dec 2026); needs raw mode, the window size and actors. No Sol support claim."
-    },
-    {
       "module": "std/clock.fpr",
       "status": "native-only",
       "gate": "known-hosted-gap",

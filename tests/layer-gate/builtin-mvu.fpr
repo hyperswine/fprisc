@@ -1,5 +1,5 @@
 profile builtin.
-M = use "std/mvucore".
+M = use "std/mvu".
 update msg n = (n + msg, M.Perform msg).
 counter = M.simple {init = fn n -> (n, M.CmdNone), update = update, view = fn n -> n}.
 main = case M.replay counter 0 (fn x -> Nil) [1,2] of Ok n -> n | Err why -> 0.

@@ -49,6 +49,7 @@ B = use "std/browser".
 
 profile extbase.
 
+Mvu = use "std/mvu".
 Live = use "std/live".
 Reload = use "std/livereload".
 Watch = use "std/watch".
@@ -602,7 +603,7 @@ subs m = Live.SyncClientState 500 (ClientState client) ::
   List.append (case m.pricing.journal == "" of True -> Nil | False -> Live.Every 300 PricingPoll :: Nil)
   (case B.noticePending m.reloadNotice of True -> Live.Every 100 NoticeTick :: Nil | False -> Nil).
 
-# ---- what a session sees (Live.serveProjected) --------------------------------------------------
+# ---- what a session sees (Live.projected) --------------------------------------------------
 # The register hands each session's writer THIS, not the model: its own
 # session, the catalogue and the numbers on the page, and the newest 50
 # receipts.  A writer whose projection did not change renders nothing and
@@ -977,7 +978,9 @@ main = case Config.load { defaults = Json.object (("port", Json.Integer 6710) ::
       o = openLog store;
       cfg = { address = address, port = port, title = "POS v1", store = "{store}.kvlog", journal = False,
               script = script, watch = Nil, rebuild = Nil, restart = Nil };
-      _ = Live.serveProjectedBody UI.screenBody cfg { init = bootPricing o store metrics reloadNotice, update = update o.journal, subs = subs, fields = Nil, codec = codec,
+      liveConfig = cfg;
+      liveSpec = { init = bootPricing o store metrics reloadNotice, update = update o.journal, subs = subs, fields = Nil, codec = codec,
                                     project = project, same = (fn a b -> a == b),
                                     view = view, cache = (G.cacheEmpty Unit, G.cacheEmpty Unit, noRender), css = cssAll };
+      _ = Mvu.run (Live.driver (Live.projected liveConfig UI.screenBody (fn port -> Unit) liveSpec)) (Live.application liveSpec);
       0.

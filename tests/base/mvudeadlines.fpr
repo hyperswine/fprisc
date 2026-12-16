@@ -1,6 +1,6 @@
 # Service refusal/death exits through Result and releases the owned worker.
 unsafe extbase.
-MV = use "std/mvu".
+MV = use "std/gameframe".
 T = use "std/typedactor".
 Sys.alive : Actor q -> Bool .
 check yes why = if yes then Unit else error "mvufailure: {why}".

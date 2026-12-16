@@ -1,4 +1,4 @@
 # Base reaching an ExtBase module: refused.
 profile base.
-M = use "std/mvu".
+M = use "std/gameframe".
 main = print 1.

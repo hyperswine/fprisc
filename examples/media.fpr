@@ -30,6 +30,7 @@
 
 profile extbase.
 
+Mvu = use "std/mvu".
 Live = use "std/live".
 G = use "std/view".
 UI = use "std/ui".
@@ -245,13 +246,13 @@ serveFilm : Int -> String -> J.Value -> Int .
 serveFilm port dir index =
   v = filmOf index;
   sheet = sheetOf index;
-  _ = Live.serveRouted
-    { Live.routedDefaults | port = port, store = setting "store" "media.kvlog", title = "Media", journal = False,
+  liveConfig = { Live.routedDefaults | port = port, store = setting "store" "media.kvlog", title = "Media", journal = False,
       script = strcat (LJ.src Unit) (Media.script engine), body = UI.body,
-      handlers = [("/o/", handler (object dir index)), ("/media/reports", handler (reports (setting "reports" "media-reports.jsonl")))] }
-    { init = { seen = Nil }, update = update, fields = Nil, codec = codec, subs = (fn m -> Nil),
+      handlers = [("/o/", handler (object dir index)), ("/media/reports", handler (reports (setting "reports" "media-reports.jsonl")))] };
+  liveSpec = { init = { seen = Nil }, update = update, fields = Nil, codec = codec, subs = (fn m -> Nil),
       css = (fn p -> ""), cache = Unit, view = (fn sid seen cache -> (G.renderStyled (tree v sheet seen), Unit)),
       project = seenOf, same = (fn a b -> a == b), route = Arrive, title = titleOf };
+  _ = Mvu.run (Live.driver (Live.routed liveConfig liveSpec)) (Live.application liveSpec);
   0.
 
 main =

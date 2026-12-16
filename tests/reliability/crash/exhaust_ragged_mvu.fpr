@@ -1,7 +1,7 @@
 # fuzz repro (mutant of tests/base/mvudeadlines.fpr): ill-typed constructor patterns made Exhaust.useful take head [] -- must report errors, not crash
 profile extbase.
 
-MV = use "std/mvu".
+MV = use "std/gameframe".
 backend mode me =
   case q of
       MV.Dims u -> if mode == 1 then _ = Sys.sleepUs 2000000; Unit else _ = AC.sendSure me from (80, 24); backend mode me

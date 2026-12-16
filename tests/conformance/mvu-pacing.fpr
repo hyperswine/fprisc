@@ -1,5 +1,5 @@
 profile extbase.
-MV = use "std/mvu".
+MV = use "std/gameframe".
 # Exercise early wake, sub-microsecond remainder, exact deadline, overshoot.
 main =
   _ = print (MV.paceDelay 0 100 100 110, MV.paceDelay 0 100 100 199);
