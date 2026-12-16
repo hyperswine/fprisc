@@ -1,6 +1,25 @@
 # Unified MVU with surface drivers
 
-Kind: proposal, not implemented. Written against `9be817eb` (15 Dec 2026).
+Kind: phased migration. Written against `9be817eb` (15 Dec 2026).
+
+### M0 implementation, 17 December 2026
+
+The builtin [staging core](../std/mvucore.fpr) coexists with the original
+frame driver. Use `M = use "std/mvucore".` until the final module rename.
+[Counter and replay tests](../tests/conformance/mvu-core.fpr) run on native
+and Sol. The bare-metal fixture also compiles under `profile builtin.`
+
+Two signatures below changed during implementation. Both `turn` and `replay`
+wrap their proposed results in `Result ... TurnError`. A synchronous interpreter
+can reply forever. Each flattened command and each reply spends one of 4096
+steps per turn, including a separate initialization turn in replay.
+`turnWith` and `replayWith` take a custom limit first. Exhaustion returns
+`Err LimitReached`. A callback itself must terminate. The runner visits
+reply commands before sibling commands and keeps deferred commands in order.
+Quit finishes the current turn and suppresses later external messages.
+`play` records commands without interpreting effects. Timer reconciliation
+uses `diffSubs key old fresh` on flattened subscriptions, returning start
+and stop lists of unique (period, message key) pairs.
 
 Cross-references: [Pure MVU for FP-RISC games](2026-11-12-GAME-MVU.md),
 [MVU alignment: review findings and intent](2026-11-26-MVU-ALIGNMENT-INTENT.md),

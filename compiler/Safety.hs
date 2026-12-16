@@ -194,6 +194,7 @@ approvedLibraries =
     "std/mqtt.fpr",
     "std/ownedtransport.fpr",
     "std/mvu.fpr",
+    "std/mvucore.fpr",
     "std/option.fpr",
     "std/order.fpr",
     "std/os.fpr",

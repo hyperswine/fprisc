@@ -1,0 +1,24 @@
+profile base.
+M = use "std/mvucore".
+# Digit order distinguishes nested replies from breadth-first handling.
+update x m = case x of
+    0 -> (m, M.Batch [M.After 1 2, M.Batch [M.CmdNone, M.Perform 1], M.Perform 4, M.Cancel "tail"])
+  | 1 -> (m * 10 + x, M.Perform 2)
+  | 9 -> (m, M.Batch [M.Quit, M.After 7 8])
+  | 8 -> (m, M.Perform 8)
+  | _ -> (m * 10 + x, M.CmdNone).
+answer x = if x == 1 then [1,3] else [x].
+counter = M.app {init = fn n -> (n, M.After 5 1), update = update,
+  subs = fn m -> M.SubBatch [M.Every 5 1, M.SubNone, M.SubBatch [M.Listen m]], view = fn m -> m}.
+inspect (M.App ini upd subs view) = M.flattenSub (subs (view 6)).
+main =
+  _ = print (M.run (M.driver inspect) counter);
+  _ = print (M.play counter 0 [2,9,3]);
+  _ = print (M.turn counter answer 0 0);
+  _ = print (M.replay counter 0 answer [0,5,9,6]);
+  _ = print (M.turnWith 4 counter answer 8 0);
+  _ = print (M.turnWith 0 counter answer 3 0);
+  delta = M.diffSubs (fn x -> x) [M.Every 1 2,M.Every 5 1] [M.Listen 3,M.Every 5 1,M.Every 1 4,M.Every 1 4];
+  _ = print (delta.start,delta.stop);
+  initEffect = M.simple {init = fn n -> (n, M.Perform 1), update = update, view = fn m -> m};
+  print (M.replay initEffect 0 answer [4]).

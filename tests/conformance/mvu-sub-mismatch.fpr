@@ -1,0 +1,9 @@
+profile base.
+M = use "std/mvucore".
+Keys = Type (Key).
+Clicks = Type (Click).
+browser : M.App Int Int Int Int Int Clicks -> Int .
+browser app = 0.
+game : M.App Int Int Int Int Int Keys .
+game = M.app {init = fn n -> (n,M.CmdNone), update = fn msg n -> (n,M.CmdNone), subs = fn n -> M.Listen Key, view = fn n -> n}.
+main = print (M.run (M.driver browser) game).

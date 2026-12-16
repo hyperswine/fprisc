@@ -46,8 +46,13 @@ judgeRefused label code text needles =
   if code == 0 then _ = print "FAIL {label}: compiled; the gate should refuse it\n{text}"; [label]
   else if missing != [] then _ = print "FAIL {label}: the error lacks {missing}\n{text}"; [label]
   else _ = print "PASS {label}"; [].
+builtinCore root work =
+  (code, text) = compileCase root work "bare-metal" [] "builtin-mvucore";
+  if code == 0 then _ = print "PASS builtin MVU core"; []
+  else _ = print "FAIL builtin MVU core\n{text}"; ["builtin MVU core"].
 >! root = H.root Unit; work = tempDir "fpr-layer-gate";
   failed = List.concat [
+    builtinCore root work,
     admitted root work "bare-metal" [] "builtin reaches core" "builtin-order",
     refused root work "bare-metal" [] "builtin reaches base" "builtin-file" ["builtin-file.fpr:3: profile builtin cannot import Base module std/file", "This profile allows Core and Builtin.", "`profile base.`"],
     admitted root work "posix" [] "base reaches base" "base-file",

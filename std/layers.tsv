@@ -25,6 +25,7 @@ json	builtin
 jsondoc	builtin	not in the 19 Nov map; placed by its imports
 keys	builtin	not in the 19 Nov map; placed by its imports
 lens	builtin
+mvucore	builtin	pure MVU application and deterministic runners
 list	builtin
 math	builtin
 parse	builtin	not in the 19 Nov map; placed by its imports

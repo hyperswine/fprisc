@@ -1,0 +1,111 @@
+# Pure application contract. Drivers own clocks, scheduling and all I/O.
+L = use "list".
+
+Cmd eff msg = Type (
+    CmdNone
+  | Batch (List (Cmd eff msg))
+  | After Int msg
+  | Run (Unit -> msg)
+  | Latest String Int (Unit -> msg)
+  | Cancel String
+  | Quit
+  | Perform eff
+).
+
+Sub sub msg = Type (
+    SubNone
+  | SubBatch (List (Sub sub msg))
+  | Every Int msg
+  | Listen sub
+).
+App flags model msg view eff sub = Type (
+    App (flags -> (model, Cmd eff msg))
+        (msg -> model -> (model, Cmd eff msg))
+        (model -> Sub sub msg)
+        (model -> view)
+).
+
+Driver flags model msg view eff sub out = Type (
+    Driver (App flags model msg view eff sub -> out)
+).
+
+app spec = App spec.init spec.update spec.subs spec.view.
+driver f = Driver f.
+simple spec = App spec.init spec.update (fn _ -> SubNone) spec.view.
+none = CmdNone.
+run : Driver f m a v e s out -> App f m a v e s -> out .
+run (Driver f) a = f a.
+
+# Accumulate in reverse order across nested batches, then reverse once.
+commands : (xs : List (Cmd e a) | measure xs) -> List (Cmd e a) -> List (Cmd e a) .
+commands xs acc = case xs of
+    Nil -> acc
+  | c :: rest -> case c of
+      CmdNone -> commands rest acc
+    | Batch inner -> commands rest (commands inner acc)
+    | _ -> commands rest (c :: acc).
+
+subscriptions : (xs : List (Sub s a) | measure xs) -> List (Sub s a) -> List (Sub s a) .
+subscriptions xs acc = case xs of
+    Nil -> acc
+  | c :: rest -> case c of
+      SubNone -> subscriptions rest acc
+    | SubBatch inner -> subscriptions rest (subscriptions inner acc)
+    | _ -> subscriptions rest (c :: acc).
+
+flattenCmd c = L.reverse (commands [c] Nil).
+flattenSub s = L.reverse (subscriptions [s] Nil).
+init (App ini upd subs view) flags = case ini flags of (m,c) -> (m, flattenCmd c).
+step (App ini upd subs view) msg model = case upd msg model of (m,c) -> (m, flattenCmd c).
+
+# Quit completes its current batch and suppresses subsequent external input.
+quits c = case c of Quit -> True | _ -> False.
+play appValue flags inputs =
+  (m,cs) = init appValue flags;
+  if L.any quits cs then (m,cs) else
+    (last,rev) = L.foldWhile (fn state msg -> case state of (old,acc) ->
+      (next,out) = step appValue msg old;
+      pair = (next,L.revOnto out acc);
+      if L.any quits out then L.Stop pair else L.Continue pair) (m,L.reverse cs) inputs;
+    (last,L.reverse rev).
+
+# Process replies before the next sibling command, preserving reply order.
+# Each command and reply costs one unit. Never execute job thunks headlessly.
+Work e a = Type (Dispatch (Cmd e a) | ReplyMsg a).
+TurnError = Type (LimitReached).
+settle : (fuel : Int | measure fuel) -> App f m a v e s -> (e -> List a) -> m -> List (Work e a) -> List (Cmd e a) -> Result (m, List (Cmd e a)) TurnError .
+settle fuel application interpret model queue later = case queue of
+    Nil -> Ok (model, L.reverse later)
+  | item :: rest -> if fuel <= 0 then Err LimitReached else case item of
+      ReplyMsg msg ->
+        (next,cs) = step application msg model;
+        settle (fuel - 1) application interpret next (L.append (L.map Dispatch cs) rest) later
+    | Dispatch cmd -> case cmd of
+        Perform effect -> settle (fuel - 1) application interpret model (L.append (L.map ReplyMsg (interpret effect)) rest) later
+      | _ -> settle (fuel - 1) application interpret model rest (cmd :: later).
+
+resolve limit application interpret pair = case pair of (model,cs) ->
+  settle limit application interpret model (L.map Dispatch cs) Nil.
+turnWith limit application interpret msg model =
+  resolve limit application interpret (step application msg model).
+turn application interpret msg model = turnWith 4096 application interpret msg model.
+
+# Initialization has its own turn. Stop at the first exhausted turn.
+replayWith limit application flags interpret inputs =
+  first = resolve limit application interpret (init application flags);
+  result = L.foldWhile (fn state msg -> case state of
+      Err why -> L.Stop (Err why)
+    | Ok (model,cs) -> if L.any quits cs then L.Stop state
+        else L.Continue (turnWith limit application interpret msg model)) first inputs;
+  case result of Err why -> Err why | Ok (model,cs) -> Ok model.
+replay application flags interpret inputs = replayWith 4096 application flags interpret inputs.
+
+# Timer identity includes the driver's message key. Ignore surface listeners.
+timers key subs = L.unique (L.concatMap (fn sub -> case sub of
+    Every ms msg -> [(ms,key msg)]
+  | _ -> Nil) subs).
+diffSubs key old fresh =
+  previous = timers key old;
+  wanted = timers key fresh;
+  {start = L.filter (fn t -> not (L.member t previous)) wanted,
+   stop = L.filter (fn t -> not (L.member t wanted)) previous}.

@@ -1,0 +1,9 @@
+profile base.
+M = use "std/mvucore".
+Sound = Type (Bell).
+Browser = Type (Navigate).
+browser : M.App Int Int Int Int Browser Int -> Int .
+browser app = 0.
+game : M.App Int Int Int Int Sound Int .
+game = M.app {init = fn n -> (n,M.Perform Bell), update = fn msg n -> (n,M.CmdNone), subs = fn n -> M.Listen n, view = fn n -> n}.
+main = print (M.run (M.driver browser) game).
