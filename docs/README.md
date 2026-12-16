@@ -1,7 +1,13 @@
 # docs/: a chronological record
 
+- [Loop regions copying a large persistent state](2026-12-16-LOOP-REGIONS-LARGE-STATE.md) — a report from pcb-planner: loop regions cost its router 60% of its time and three quarters of its peak memory (12.2 s and 11.2 GB, 4.9 s and 2.8 GB without them); where they are, the likely cause, and four ways on.
+
 - [WSL 2 x86-64 benchmarks](2026-12-16-WSL-X64-BENCHMARKS.md) records checked timings for three native programs.
 - [Native Linux x86-64 benchmarks](2026-12-15-LINUX-X64-BENCHMARKS.md) records five checked runs each of nbody, spectralnorm and fannkuchredux.
+
+- [Overlapping APIs and duplicated mechanisms across FP-RISC and QOS](2026-12-15-OVERLAPPING-APIS-REVIEW.md) — review of duplicated modules, wire shapes and build paths across `fprisc` and `qos`, distinguishing real overlaps from justified layers.
+
+- [Unified MVU with surface drivers](2026-12-15-UNIFIED-MVU-DRIVERS-PROPOSAL.md) — proposal to consolidate `std/mvu`, `std/game`, `std/termapp` and `std/live` around one pure `std/mvu` core with inverted-dependency surface drivers.
 
 - [Native build cache and garbage collection](2026-12-15-BUILD-CACHE.md) covers deduplication, eviction and migration.
 
