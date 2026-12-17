@@ -58,7 +58,23 @@ bias (Dense ds x) (Dense bs b) =
   (m,n) = matrix ds;
   _ = check (bs == [n]) "expected one bias per output";
   Dense ds (Packed.bias m n x b).
-dense weights offsets x = bias (matmul x weights) offsets.
+# One dense layer or two with a resident hidden tensor. Activation codes
+# are 0 for identity, 1 for ReLU and 2 for tanh. The output layer is linear.
+denseAct op (Dense dw w) (Dense db b) (Dense dx x) =
+  (m,k) = matrix dx;
+  (l,h) = matrix dw;
+  _ = check (l == k and db == [h]) "dense shape mismatch";
+  _ = check (op >= 0 and op <= 2) "invalid activation";
+  if h == 0 then Dense [m,0] (Packed.fill 0 0f)
+  else Dense [m,h] (Packed.dense m k h 0 op x w b (Packed.fill 0 0f) (Packed.fill 0 0f)).
+dense weights offsets x = denseAct 0 weights offsets x.
+mlp op (Dense dw w) (Dense db b) (Dense dv v) (Dense dc c) (Dense dx x) =
+  (m,k) = matrix dx;
+  (l,h) = matrix dw;
+  (r,n) = matrix dv;
+  _ = check (l == k and r == h and db == [h] and dc == [n]) "mlp shape mismatch";
+  _ = check (op >= 0 and op <= 2 and h > 0 and n > 0) "invalid activation or layer width";
+  Dense [m,n] (Packed.dense m k h n op x w b v c).
 mixed a b = matmul (toF32 a) (toF32 b).
 transpose (Dense ds x) =
   (m,n) = matrix ds;

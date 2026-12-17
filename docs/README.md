@@ -1,5 +1,7 @@
 # docs/: a chronological record
 
+- [Sol resident GLES inference](2026-12-18-SOL-RESIDENT-GLES.md) compares automatic, CPU, split and fused execution on the RX 7600.
+- [Sol toy networks](2026-12-18-SOL-TOY-NETS.md) and [initial WSL compute results](2026-12-18-SOL-GLES-RX7600.md) cover training and inference before fusion.
 - [Pre-1.0 ABI and compiler options](2026-12-18-ABI-AND-CACHE.md) covers the [language migration](2026-12-17-PRE-1.0-LANGUAGE-MIGRATION.md), supported ownership modes and shared cache keys.
 - [Sol ML on CPU and Metal](2026-12-17-SOL-ML.md) covers packed FP32 and BF16 tensors, mixed training and M4 dispatch measurements.
 - [Compiler, runtime and std API cleanup: intent](2026-12-17-INTERNALS-AND-API-CLEANUP-INTENT.md) — intent doc covering dead `--arc` and `PairReturns` cleanup, `FPR_NO_*` / `codegenRev` sprawl, monolithic `Effects.hs` and runtime `.inc` files, `std/` panic-vs-`Result` consistency, and repo tooling cruft, with a phased plan and open decisions.

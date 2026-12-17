@@ -15,6 +15,6 @@ invalid root pair =
   if code != 0 and String.contains why (out + err) then Unit else error "ml accepted invalid {name}: {out}{err}".
 >! root = H.root Unit;
   _ = List.map (check root) [("cpu","0"),("cpu","1"),("auto","1"),("metal","1")];
-  _ = List.map (invalid root) [("shape","reshape changes"),("inner","inner dimensions"),("buffer","invalid packed"),("bits","invalid packed")];
+  _ = List.map (invalid root) [("shape","reshape changes"),("inner","inner dimensions"),("buffer","invalid packed"),("dense","invalid packed"),("activation","invalid activation"),("bits","invalid packed")];
   ProcessResult c o e = trial root "auto" "1" "sol/examples/mixed-training.sol" [];
   if c == 0 then print "Sol packed ML and training PASS" else error "training: {o}{e}".

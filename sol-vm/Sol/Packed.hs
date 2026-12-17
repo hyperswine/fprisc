@@ -17,6 +17,9 @@ import Foreign.Marshal.Array (peekArray, pokeArray)
 import GHC.Float (double2Float,float2Double)
 import Sol.Val (Value(..),listT)
 
+foreign import ccall safe "sol_ml_dense" dense ::
+  CInt -> CInt -> CInt -> CInt -> CInt -> Ptr Float -> Ptr Float -> Ptr Float ->
+  Ptr Float -> Ptr Float -> Ptr Float -> IO CInt
 foreign import ccall safe "sol_ml_mm" mm :: CInt -> CInt -> CInt -> Ptr Float -> Ptr Float -> Ptr Float -> IO CInt
 foreign import ccall safe "sol_ml_fill" fill :: CSize -> Float -> Ptr Float -> IO ()
 foreign import ccall safe "sol_ml_bias" bias :: CSize -> CSize -> Ptr Float -> Ptr Float -> Ptr Float -> IO ()
@@ -40,6 +43,7 @@ api =
   , ("Packed.fill",2,"Int -> F32 -> Bytes")
   , ("Packed.bias",4,"Int -> Int -> Bytes -> Bytes -> Bytes")
   , ("Packed.sum",1,"Bytes -> F32")
+  , ("Packed.dense",10,"Int -> Int -> Int -> Int -> Int -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes")
   , ("Packed.mm",5,"Int -> Int -> Int -> Bytes -> Bytes -> Bytes")
   , ("Packed.unary",3,"Int -> F32 -> Bytes -> Bytes")
   , ("Packed.binary",3,"Int -> Bytes -> Bytes -> Bytes")
@@ -100,15 +104,30 @@ run "Packed.bias" [VInt m,VInt n,VBytes x,VBytes b] = do
 run "Packed.sum" [VBytes x] = do
   n <- elements 4 x
   VNum . float2Double <$> borrow x (\p -> total p n)
+run "Packed.dense" [VInt m,VInt k,VInt h,VInt n,VInt op,VBytes x,VBytes w,VBytes b,VBytes v,VBytes c] = do
+  check (all dimension [m,k,h,n] && h > 0 && op >= 0 && op <= 2)
+  let fits a len = toInteger (B.length a) == 4*len
+  check (fits x (m*k) && fits w (k*h) && fits b h && fits v (h*n) && fits c n)
+  check (4*m*h <= toInteger (maxBound :: Int))
+  borrow x $ \px -> borrow w $ \pw -> borrow b $ \pb -> borrow v $ \pv -> borrow c $ \pc ->
+    output (4*m*(if n == 0 then h else n)) $ \out -> do
+      trace <- (== Just "1") <$> lookupEnv "SOL_ML_TRACE"
+      backend <- dense (fromInteger m) (fromInteger k) (fromInteger h) (fromInteger n)
+                       (fromInteger op) px pw pb pv pc out
+      when (backend < 0) $ ioError (userError "Sol ML: dense allocation or GLES dispatch failed")
+      when trace $ do
+        let mode = case backend of { 1 -> "metal"; 2 -> "gles"; _ -> "cpu" }
+        hPutStrLn stderr ("[sol-ml] dense " ++ show (m,k,h,n,op) ++ " " ++ mode)
 run "Packed.mm" [VInt m,VInt k,VInt n,VBytes x,VBytes y] = do
   check (all dimension [m,k,n] && 4*m*k == toInteger (B.length x) && 4*k*n == toInteger (B.length y))
   borrow x $ \p -> borrow y $ \q -> output (4*m*n) $ \r -> do
     trace <- (== Just "1") <$> lookupEnv "SOL_ML_TRACE"
     start <- if trace then getMonotonicTimeNSec else pure 0
     backend <- mm (fromInteger m) (fromInteger k) (fromInteger n) p q r
+    when (backend < 0) $ ioError (userError "Sol ML: GLES 3.1 matrix product failed or unavailable")
     when trace $ do
       end <- getMonotonicTimeNSec
-      let mode = if backend == 1 then "metal" else "cpu"
+      let mode = case backend of { 1 -> "metal"; 2 -> "gles"; _ -> "cpu" }
       hPutStrLn stderr ("[sol-ml] " ++ show m ++ "x" ++ show k ++ "x" ++ show n ++
                         " " ++ mode ++ " ns=" ++ show (end-start))
 run "Packed.unary" [VInt op,VNum alpha,VBytes x] = do

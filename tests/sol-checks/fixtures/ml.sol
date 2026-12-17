@@ -30,6 +30,20 @@ probe x = (x + 1f) - x.
   _ = assert (same (M.toList (M.crossEntropyGrad z y)) [0.5f,-0.5f]) "gradient";
   _ = assert (M.mse y (M.sgd 1f z z) == 0.5f) "sgd";
   (w,opt) = M.adam 0.1f y y (M.adamInit y);
+  # A 2x3 input, 2 hidden units and one output. Exercise same-size
+  # parameter replacement and repeated reuse on the device.
+  bias1 = M.vector [-20f,-30f];
+  bias2 = M.vector [1f];
+  v = M.fromList [2,1] [2f,-1f];
+  infer = fn weights -> M.mlp 1 b bias1 weights bias2 a;
+  _ = assert (same (M.toList (infer v)) [-1f,-22f]) "resident relu";
+  _ = assert (same (M.toList (infer v)) [-1f,-22f]) "resident reuse";
+  _ = assert (same (M.toList (infer (M.fill [2,1] 1f))) [3f,60f]) "changed weights";
+  _ = assert (same (M.toList (M.mlp 1 b bias1 v (M.vector [2f]) a)) [0f,-21f]) "changed bias";
+  hid = M.denseAct 2 b bias1 a;
+  _ = assert (same (M.toList hid) (M.toList (M.tanh (M.bias (M.matmul a b) bias1)))) "fused tanh";
+  _ = assert (same (M.toList (M.mlp 2 b bias1 v bias2 a)) (M.toList (M.dense v bias2 hid))) "resident tanh";
+  _ = assert (same (M.toList (M.denseAct 1 (M.fill [0,2] 0f) (M.vector [-1f,3f]) (M.fill [1,0] 0f))) [0f,3f]) "empty inner";
   _ = assert (near (M.sum w) 0.9f) "adam";
   t = L.transpose 0 1 (L.fromList [2,3] [1f,2f,3f,4f,5f,6f]);
   _ = assert (same (L.toList (L.unpackF32 (L.packF32 t))) (M.toList b)) "strides";

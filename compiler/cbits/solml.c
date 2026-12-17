@@ -10,15 +10,204 @@
 extern int sol_ml_mps(int,int,int,const float*,const float*,float*);
 #endif
 
-#ifdef __APPLE__
 static int setting(const char *name, const char *value) {
     const char *s = getenv(name);
     return s && !strcmp(s,value);
 }
 
+// Opt-in Linux GLES 3.1 backend. GLVND dispatches the existing -lGL entry
+// points to the ES context. Keep the FP64 vector backend independent.
+#if defined(__linux__) && defined(__has_include)
+#if __has_include(<GLES3/gl31.h>)
+#define SOL_ML_ES31
+#include <EGL/egl.h>
+#include <GLES3/gl31.h>
+#include <pthread.h>
+#include <stdio.h>
+
+static pthread_mutex_t es_lock=PTHREAD_MUTEX_INITIALIZER;
+static EGLDisplay es_d;
+static EGLContext es_ctx;
+static GLuint es_prog;
+static GLint es_dims, es_groups;
+static GLint64 es_limit;
+static int es_ready;
+
+// Five read-only slots (input and two weight/bias pairs), one hidden
+// tensor, one readback. Only immutable content matches are reusable.
+// Host shadows are bounded and never borrow pointers from the VM.
+enum { INPUT, W1, B1, W2, B2, HIDDEN, RESULT, SLOTS };
+static GLuint es_buf[SLOTS];
+static size_t sizes[SLOTS];
+static void *shadow[HIDDEN];
+static GLint es_op;
+
+static int es_init(void) {
+    EGLConfig cfg;
+    EGLint count;
+    EGLint attrs[]={EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT,
+                    EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_NONE};
+    EGLint ver[]={EGL_CONTEXT_MAJOR_VERSION,3,EGL_CONTEXT_MINOR_VERSION,1,EGL_NONE};
+    es_d=eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (!eglInitialize(es_d,NULL,NULL) ||
+        !eglChooseConfig(es_d,attrs,&cfg,1,&count) || !count) return 0;
+    es_ctx=eglCreateContext(es_d,cfg,EGL_NO_CONTEXT,ver);
+    if (!es_ctx || !eglMakeCurrent(es_d,EGL_NO_SURFACE,EGL_NO_SURFACE,es_ctx)) return 0;
+    const char *renderer=(const char *)glGetString(GL_RENDERER);
+    if (!renderer) return 0;
+    if (setting("SOL_ML_TRACE","1") || setting("SOL_ML_BACKEND","gles"))
+        fprintf(stderr,"[sol-gles] %s | %s\n",renderer,glGetString(GL_VERSION));
+    if (strstr(renderer,"llvmpipe") || strstr(renderer,"softpipe") ||
+        strstr(renderer,"Software") || strstr(renderer,"Basic Render")) return 0;
+    glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_COUNT,0,&es_groups);
+    glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE,&es_limit);
+    const char *src=
+        "#version 310 es\n"
+        "layout(local_size_x=64) in;\n"
+        "layout(std430,binding=0) readonly buffer A { highp float a[]; };\n"
+        "layout(std430,binding=1) readonly buffer B { highp float b[]; };\n"
+        "layout(std430,binding=2) writeonly buffer C { highp float c[]; };\n"
+        "layout(std430,binding=3) readonly buffer D { highp float bias[]; };\n"
+        "uniform highp int op;\n"
+        "uniform highp uvec3 dims;\n"
+        "void main(){ uint t=gl_GlobalInvocationID.x,k=dims.y,n=dims.z;\n"
+        " if(t>=dims.x*n) return;\n"
+        " uint base=(t/n)*k,col=t%n; highp float v=0.0;\n"
+        " for(uint p=0u;p<k;++p) v+=a[base+p]*b[p*n+col];\n"
+        " if(op>=0) v+=bias[col];\n"
+        " if(op==1 && v<0.0) v=0.0; else if(op==2) v=tanh(v);\n"
+        " c[t]=v; }\n";
+    GLuint sh=glCreateShader(GL_COMPUTE_SHADER);
+    glShaderSource(sh,1,&src,NULL);
+    glCompileShader(sh);
+    GLint ok=0;
+    char log[2048]={0};
+    glGetShaderiv(sh,GL_COMPILE_STATUS,&ok);
+    if (!ok) {
+        glGetShaderInfoLog(sh,sizeof log,NULL,log);
+        fprintf(stderr,"[sol-gles] compile: %s\n",log);
+        return 0;
+    }
+    es_prog=glCreateProgram();
+    glAttachShader(es_prog,sh);
+    glLinkProgram(es_prog);
+    glDeleteShader(sh);
+    glGetProgramiv(es_prog,GL_LINK_STATUS,&ok);
+    if (!ok) {
+        glGetProgramInfoLog(es_prog,sizeof log,NULL,log);
+        fprintf(stderr,"[sol-gles] link: %s\n",log);
+        return 0;
+    }
+    glUseProgram(es_prog);
+    es_dims=glGetUniformLocation(es_prog,"dims");
+    es_op=glGetUniformLocation(es_prog,"op");
+    glGenBuffers(SLOTS,es_buf);
+    return es_op>=0 && es_dims>=0 && glGetError()==GL_NO_ERROR;
+}
+
+static int upload(int slot,const void *data,size_t bytes,int *copies) {
+    if (bytes>(size_t)es_limit || bytes/4>UINT32_MAX) return 0;
+    if (sizes[slot]==bytes && shadow[slot] && !memcmp(shadow[slot],data,bytes))
+        return 1;
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER,es_buf[slot]);
+    glBufferData(GL_SHADER_STORAGE_BUFFER,bytes,data,GL_STATIC_DRAW);
+    free(shadow[slot]);
+    shadow[slot]=NULL;
+    sizes[slot]=0;
+    if (glGetError()!=GL_NO_ERROR) return 0;
+    if (bytes<=8*1024*1024) {
+        shadow[slot]=malloc(bytes);
+        if (shadow[slot]) memcpy(shadow[slot],data,bytes);
+    }
+    sizes[slot]=bytes;
+    ++*copies;
+    return 1;
+}
+
+static int dispatch(int m,int k,int n,int x,int w,int b,int dst,int op) {
+    size_t count=(size_t)m*n, groups=(count+63)/64;
+    if (groups>(size_t)es_groups || count>UINT32_MAX || count>(size_t)es_limit/4)
+        return 0;
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER,es_buf[dst]);
+    if (sizes[dst]!=count*4) {
+        glBufferData(GL_SHADER_STORAGE_BUFFER,count*4,NULL,
+                     dst==HIDDEN ? GL_DYNAMIC_COPY : GL_STREAM_READ);
+        if (glGetError()!=GL_NO_ERROR) return 0;
+        sizes[dst]=count*4;
+    }
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER,0,es_buf[x]);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER,1,es_buf[w]);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER,2,es_buf[dst]);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER,3,es_buf[b]);
+    glUniform3ui(es_dims,m,k,n);
+    glUniform1i(es_op,op);
+    glDispatchCompute(groups,1,1);
+    glMemoryBarrier(dst==HIDDEN ? GL_SHADER_STORAGE_BARRIER_BIT : GL_BUFFER_UPDATE_BARRIER_BIT);
+    return glGetError()==GL_NO_ERROR;
+}
+
+// op -1: product only, 0: bias, 1: bias + ReLU, 2: bias + tanh.
+// A nonzero n requests a second dense layer with linear output.
+static int es_run(int m,int k,int h,int n,int op,const float *x,const float *w,
+                  const float *b,const float *v,const float *c,float *out) {
+    pthread_mutex_lock(&es_lock);
+    EGLenum api=eglQueryAPI();
+    EGLDisplay d=eglGetCurrentDisplay();
+    EGLContext ctx=eglGetCurrentContext();
+    EGLSurface draw=eglGetCurrentSurface(EGL_DRAW),read=eglGetCurrentSurface(EGL_READ);
+    int rc=-1, copies=0;
+    if (!eglBindAPI(EGL_OPENGL_ES_API)) goto done;
+    if (!es_ready) es_ready=es_init()?1:-1;
+    if (es_ready<0 || !eglMakeCurrent(es_d,EGL_NO_SURFACE,EGL_NO_SURFACE,es_ctx)) goto done;
+    if (!upload(INPUT,x,4ull*m*k,&copies) || !upload(W1,w,4ull*k*h,&copies) ||
+        (b && !upload(B1,b,4ull*h,&copies))) goto done;
+    if (n && (!upload(W2,v,4ull*h*n,&copies) || !upload(B2,c,4ull*n,&copies))) goto done;
+    if (!dispatch(m,k,h,INPUT,W1,b?B1:W1,n?HIDDEN:RESULT,op)) goto done;
+    if (n && !dispatch(m,h,n,HIDDEN,W2,B2,RESULT,0)) goto done;
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER,es_buf[RESULT]);
+    void *p=glMapBufferRange(GL_SHADER_STORAGE_BUFFER,0,sizes[RESULT],GL_MAP_READ_BIT);
+    if (!p) goto done;
+    memcpy(out,p,sizes[RESULT]);
+    if (glUnmapBuffer(GL_SHADER_STORAGE_BUFFER) && glGetError()==GL_NO_ERROR) rc=2;
+    if (setting("SOL_ML_TRACE","1"))
+        fprintf(stderr,"[sol-gles] uploads=%d dispatches=%d readbacks=1\n",copies,n?2:1);
+done:
+    if (es_ctx && eglGetCurrentContext()==es_ctx)
+        eglMakeCurrent(es_d,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+    if (!eglBindAPI(api) || (ctx && !eglMakeCurrent(d,draw,read,ctx))) rc=-1;
+    if (rc<0) {
+        for (int i=0;i<SLOTS;i++) sizes[i]=0;
+    }
+    pthread_mutex_unlock(&es_lock);
+    return rc;
+}
+#endif
 #endif
 
-int sol_ml_mm(int m,int k,int n,const float *a,const float *b,float *out) {
+// Conservative WSL policy. Small or skinny products stay on the CPU.
+// An explicit gles request reports failure instead of timing a CPU fallback.
+static int try_es(int m,int k,int h,int n,int op,const float *x,const float *w,
+                  const float *b,const float *v,const float *c,float *out) {
+    int forced=setting("SOL_ML_BACKEND","gles");
+    if (setting("SOL_GPU","0")) return forced ? -1 : 0;
+    const char *mode=getenv("SOL_ML_BACKEND");
+    if (!forced && mode && *mode && strcmp(mode,"auto")) return 0;
+#ifdef SOL_ML_ES31
+    // Two resident layers share one readback. On RX 7600 at batch 256,
+    // width 64 beat CPU in both calibration rounds, width 32 did not.
+    const double min_work=n ? 1048576.0 : 4194304.0;
+    if (!forced && (m<64 || k<64 || h<64 || (n && n<64) ||
+        (double)m*k*h<min_work || (n && (double)m*h*n<min_work))) return 0;
+    int rc=es_run(m,k,h,n,op,x,w,b,v,c,out);
+    return forced || rc>0 ? rc : 0;
+#else
+    (void)m; (void)k; (void)h; (void)n; (void)op; (void)x; (void)w;
+    (void)b; (void)v; (void)c; (void)out;
+    return forced ? -1 : 0;
+#endif
+}
+
+static int host_mm(int m,int k,int n,const float *a,const float *b,float *out) {
     const size_t count=(size_t)m*n;
     if (!count) return 0;
     if (!k) { memset(out,0,count*sizeof(float)); return 0; }
@@ -40,6 +229,41 @@ int sol_ml_mm(int m,int k,int n,const float *a,const float *b,float *out) {
     }
 #endif
     return gpu;
+}
+
+int sol_ml_mm(int m,int k,int n,const float *a,const float *b,float *out) {
+    if (m && k && n) {
+        int rc=try_es(m,k,n,0,-1,a,b,NULL,NULL,NULL,out);
+        if (rc) return rc;
+    }
+    return host_mm(m,k,n,a,b,out);
+}
+
+static void activate(float *x,int m,int n,const float *b,int op) {
+    for(int i=0;i<m;i++) for(int j=0;j<n;j++) {
+        size_t ix=(size_t)i*n+j;
+        float v=x[ix]+b[j];
+        x[ix]=op==2 ? tanhf(v) : op==1 && v<0 ? 0 : v;
+    }
+}
+
+// The caller validates every shape, including the intermediate allocation.
+int sol_ml_dense(int m,int k,int h,int n,int op,const float *x,const float *w,
+                 const float *b,const float *v,const float *c,float *out) {
+    if (m && k && h) {
+        int rc=try_es(m,k,h,n,op,x,w,b,v,c,out);
+        if (rc) return rc;
+    }
+    float *a=n ? malloc(4ull*m*h) : out;
+    if (!a) return -1;
+    int backend=host_mm(m,k,h,x,w,a);
+    activate(a,m,h,b,op);
+    if (n) {
+        backend |= host_mm(m,h,n,a,v,out);
+        free(a);
+        activate(out,m,n,c,0);
+    }
+    return backend;
 }
 
 void sol_ml_fill(size_t n,float value,float *out) {
