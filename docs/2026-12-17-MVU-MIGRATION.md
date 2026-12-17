@@ -1,14 +1,31 @@
 # Unified MVU migration, 17 December 2026
 
 This is a local implementation candidate for the [five milestones](2026-12-15-UNIFIED-MVU-DRIVERS-PROPOSAL.md).
-The compatibility checkpoint is FP-RISC `c076e914` (branch `mvu-compat-17`),
-QOS `514bc59` and Terra II `4f5ea79`. It keeps the old frame import, the
+The compatibility checkpoint is FP-RISC `3262801a` (branch `mvu-compat-17`),
+QOS `1a86bbd` and Terra II `23b1349`. It keeps the old frame import, the
 terminal adapter and Live serving helpers. The M4 candidate on
 `mvu-drivers-17` pairs with QOS `c7b8858`, GUI shell `aae03c7` and Terra II
 `9296517`. Publish the GUI shell commit before distributing the QOS gitlink.
 No release has taken place. Allow a release with the adapters before
 promoting the breaking version. The separate Inventory and Logbook repositories
 still call `Live.serveProjectedBody` and need the same migration as the examples.
+
+## Compatibility verification
+
+The two local branches share the compiler optimizations at code generation
+revision 316. The compatibility branch retains its own trust list, old
+module names and GUI shell `9eabc46`. Rebuild the compiler when switching
+stages. These are parallel candidates. Preserve any subsequent release
+fixes when integrating the final tree.
+
+On the compatibility branch all 70 library goldens passed. The trust-disabled
+check covered 88 modules with zero findings and the proof checks passed 75
+of 86 with 11 known failures. The shared counter ran on all surfaces.
+The legacy terminal adapter displayed 0 through 4 and Live.serveProjectedBody
+recorded exactly three periodic events before shutdown. Both APIs used the
+same scheduling code. The five Live examples passed native compile checks.
+Dungeon passed the direct-call audit, the scripted QOS output matched,
+200 QOS sources passed QA64 checks and Terra II passed both entry checks.
 
 ## M0. Application contract
 
@@ -227,3 +244,7 @@ then 24,731,710 vs 20,153,810. All twenty runs produced 100,000 turns,
 ranges overlapped widely. This establishes matching counts, with no
 reliable conclusion about speed. These timings exercise the frame
 transport, not the cost of a single callback.
+
+The final layer inventory covered 89 modules with no findings. All 142
+resource bounds held. Nine shared FP-RISC and Sol programs matched in
+output and exit status. The standard library deprecation check passed.
