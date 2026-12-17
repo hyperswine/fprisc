@@ -44,6 +44,10 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
       simplifyCases label program
         | caseKnownOn = checkedStage label (Linked.caseKnownLinked program)
         | otherwise = pure program
+      resolveCalls label program
+        | Options.cgSpecialize codegen && Options.cgKnownCalls codegen && not (oArc opts) =
+            checkedStage label (Linked.resolveKnownLinked program)
+        | otherwise = pure program
   original <- checkedStage "callback specialization before inlining" (Linked.specializeLinkedWithDecisions (remarkMode /= Remark.Off) callbackMode listed)
   (inlined, lookups) <-
     if oArc opts || oNoInline opts
@@ -61,7 +65,8 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
           Just _ | Options.cgMapLookups codegen -> checkedStage "checked map lookups" (Linked.mapLookupsLinked inlined1)
           _ -> pure (inlined1, 0)
         -- Reveal inlined constructor-bound callbacks before resolving calls.
-        exposed <- simplifyCases "known constructors before callbacks" looked
+        cells <- simplifyCases "known constructors before callbacks" looked
+        exposed <- resolveCalls "resolve partial applications before callbacks" cells
         specialized2 <- checkedStage "callback specialization after inlining" (Linked.specializeLinkedWithDecisions (remarkMode /= Remark.Off) callbackMode exposed)
         inlined2 <- checkedStage "checked Base inlining after specialization" (Linked.inlineLinkedWithDecisions (remarkMode /= Remark.Off) 1 24 64 specialized2)
         -- A newly direct launch may now have exposed an App pattern.
@@ -91,10 +96,7 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
         (fused, vecNotes) <- checkedStage "checked vector fusion" (Linked.fuseLinked knownAfterNorm)
         pure (fused, listNotes ++ vecNotes)
   -- calls of a closure the optimizer has brought next to its call
-  resolved <-
-    if not (Options.cgSpecialize codegen) || not (Options.cgKnownCalls codegen) || oArc opts
-      then pure fused
-      else checkedStage "checked known closure calls" (Linked.resolveKnownLinked fused)
+  resolved <- resolveCalls "checked known closure calls" fused
   -- A tuple or record built only to be taken apart is kept in locals, one
   -- per field (Core.Typed.LocalProducts); where the target has reuse, as
   -- the erased optimizer's local products were. Cheap trees are copied per

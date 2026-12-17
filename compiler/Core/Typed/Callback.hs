@@ -74,7 +74,8 @@ specializeClosedWithDecisions = runCallbacks
 
 data Known=Known Target [BinderId] [Expr] | KnownRec [(String,Known)] deriving Show
 data KeyVal=KeyFn Target Int | KeyRec [(String,Target,Int)] deriving (Eq,Ord)
-type Key=(Target,[(Slot,KeyVal)])
+data Use = AsCall | AsClosure deriving (Eq,Ord)
+type Key=(Use,Target,[(Slot,KeyVal)])
 data Scope=Scope (M.Map BinderId Binder) (M.Map BinderId Known) (S.Set BinderId)
 data Work=Work
   { code :: M.Map CodeId CodeFunction, keys :: M.Map Key CodeId,
@@ -396,6 +397,24 @@ walkExpr env depth s e = case exprNode e of
         result <- applyChecked env head' args
         pure result {exprOrigin = exprOrigin e, exprOffset = exprOffset e}
     pure (wrapArgs res)
+  ClosureValue label caps | not (null caps) -> do
+    let target = CodeTarget label
+        analysis = catalogAnalysis (cbCatalog env)
+        needed = M.findWithDefault S.empty target (callbackDemands analysis)
+        Scope _ values _ = s
+        picks = [(slot, cb) | (i, uid) <- zip [0..] caps, let slot = CaptureSlot i,
+                 S.member slot needed, Just cb@(Known (RootTarget _) [] []) <- [M.lookup uid values],
+                 stableCallback analysis target slot]
+    case M.lookup target (catalogTemplates (cbCatalog env)) of
+      Just (Template cs ps _ _ ClosureCode)
+        | not (null picks), length cs == length caps, length cs + length ps <= 64,
+          S.notMember target (recursiveCallbacks analysis) -> do
+            result <- getClone env depth AsClosure target picks
+            recordDecision env (targetName target) (either id (const D.Specialized) result)
+            pure $ case result of
+              Right specialized -> e {exprNode = ClosureValue specialized caps}
+              Left _ -> e
+      _ -> pure e
   CodeCall label caps args -> mapM (walkExpr env depth s) args >>= invokeKnown env depth s e (Known (CodeTarget label) caps [])
   JoinCall label caps args -> mapM (walkExpr env depth s) args >>= invokeKnown env depth s e (Known (CodeTarget label) caps [])
   MatchTail style args alternatives fallback -> do
@@ -446,7 +465,7 @@ invokeKnown env depth s old k@(Known target caps leading) args = do
             Just argument <- [M.lookup slot actuals], Just cb <- [knownExpr env s argument],
             safeKnown env s S.empty cb, stable target slot]
       clone <- if null picks && variantClone env target ordinary then do
-          result <- getClone env depth target []
+          result <- getClone env depth AsCall target []
           recordDecision env (targetName target) (either id (const D.Specialized) result)
           pure result
         else if null picks then do
@@ -458,7 +477,7 @@ invokeKnown env depth s old k@(Known target caps leading) args = do
           when (not (null wanted)) (recordDecision env (targetName target) why)
           pure (Left D.NoKnownArgument)
         else do
-          result <- getClone env depth target picks
+          result <- getClone env depth AsCall target picks
           recordDecision env (targetName target) (either id (const D.Specialized) result)
           pure result
       case clone of
@@ -557,9 +576,9 @@ directCall env s old k@(Known target caps leading) args = case target of
         pure result {exprOrigin = exprOrigin old, exprOffset = exprOffset old}
 directCall env _ _ (KnownRec _) _ = cbBad env "direct call on callback record"
 
-getClone :: CbEnv -> Int -> Target -> [(Slot, Known)] -> CbM (Either D.CallbackReason CodeId)
-getClone env depth target picks = do
-  let key = (target, [(slot, knownKeyVal cb) | (slot, cb) <- picks])
+getClone :: CbEnv -> Int -> Use -> Target -> [(Slot, Known)] -> CbM (Either D.CallbackReason CodeId)
+getClone env depth use target picks = do
+  let key = (use,target, [(slot, knownKeyVal cb) | (slot, cb) <- picks])
   existing <- gets (M.lookup key . keys)
   case existing of
     Just label -> pure (Right label)
@@ -580,7 +599,12 @@ getClone env depth target picks = do
           built <- prepareClone env target picks
           case built of
             Left why -> put st >> pure (Left why)
-            Right (label, clone, scope', candidates, origin) -> do
+            Right (label, entry, scope', trimmed, origin) -> do
+              -- Escaping closures keep their original capture positions,
+              -- identity-bearing values and calling convention.
+              let (clone,candidates) = case use of
+                    AsCall -> (entry,trimmed)
+                    AsClosure -> (entry {codeKind = ClosureCode}, S.empty)
               modify (\w -> w {keys = M.insert key label (keys w), code = M.insert label clone (code w),
                 plans = M.insert label (ClonePlan target candidates) (plans w), origins = M.insert label origin (origins w), weight = spent})
               body' <- walkExpr env (depth + 1) scope' (codeBody clone)
