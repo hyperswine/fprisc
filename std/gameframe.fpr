@@ -257,7 +257,7 @@ commands cs status = case cs of
 
 # Keep callback arguments separate from opaque actor state. The shared
 # event protocol adapts both frame apps and game messages.
-frameUpdate context upd sbs me env ev m = upd me env ev m.
+frameUpdate context updateFrame sbs me env ev m = updateFrame me env ev m.
 frameSubs sbs m = sbs m.
 updateOne context change upd sbs me env ev m status =
   (next, cs) = change context upd sbs me env ev m;

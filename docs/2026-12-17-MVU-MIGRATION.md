@@ -4,8 +4,8 @@ This is a local implementation candidate for the [five milestones](2026-12-15-UN
 The compatibility checkpoint is FP-RISC `c076e914` (branch `mvu-compat-17`),
 QOS `514bc59` and Terra II `4f5ea79`. It keeps the old frame import, the
 terminal adapter and Live serving helpers. The M4 candidate on
-`mvu-drivers-17` pairs with QOS `7530fa9`, GUI shell `aae03c7` and Terra II
-`ff5d6fd`. Publish the GUI shell commit before distributing the QOS gitlink.
+`mvu-drivers-17` pairs with QOS `c7b8858`, GUI shell `aae03c7` and Terra II
+`9296517`. Publish the GUI shell commit before distributing the QOS gitlink.
 No release has taken place. Allow a release with the adapters before
 promoting the breaking version. The separate Inventory and Logbook repositories
 still call `Live.serveProjectedBody` and need the same migration as the examples.
@@ -119,7 +119,7 @@ rejected injected dynamic update and view calls. Thirteen driver helper
 remarks remain, including key decoding, deferred work, job delivery, event
 continuations and port handling. Dungeon adds two in goalRows and indent.
 
-**The direct dispatch gate remains open.** On QA64 the emitted game and
+Before revision 316, on QA64 the emitted game and
 frame units contained 21 static `bl fpr_applyN` fallback sites across
 19 inspected functions. Each site includes fast indirect branches.
 The count includes startup and cold paths. It does not count executions.
@@ -149,12 +149,9 @@ order of configuration, capture, field and argument evaluation.
 
 Dungeon main now branches directly to the QOS launcher. The three-file
 audit rejects the previous build and reports zero root fallback sites on
-the new one. The 21 sites in the table above remain. A separate experiment
+the new one. The 21 sites in the table above remained in revision 315. A separate experiment
 passing update and subs into driverStep and capturing the view outside
-renderStep's changing state did not improve the previous build. Unpacking
-needs to happen before the large session setup in mods/gamerun. Trace the
-specialized caller through the game and render workers to establish which
-generic routines still execute.
+renderStep's changing state did not improve the previous build. Revision 316 moved unpacking before the larger session setup in mods/gamerun.
 
 The revision change requires rebuilding QOS Portable as well as its apps.
 The 25.314 host refused a 25.315 app as expected. With a matching host,
@@ -169,8 +166,64 @@ passed. Five more alternating pairs on the matching hosts gave median
 for revision 315 (15,777,150 to 27,475,350). These runs measure the whole
 host and app combination. They cannot attribute a change to launch dispatch.
 
+### Revision 316. Direct calls through the frame and render workers
+
+FP-RISC `1f4f472d` and `43e903ab` resolve partial applications before
+specialization and preserve known global callbacks inside captured closures.
+A specialized closure keeps its capture positions and ordinary parameters.
+Return workers can acquire different quantified variables when forwarding a
+result to a private entry. The compiler rechecks the affected callers against
+the final provider declarations. The native driver fixture exercises this
+case as well as the three-frame loop. The two-instance closure fixture
+checks independent captured models.
+
+The QOS adapter unpacks the app before session setup. Both games provide
+a named subscription function returning `Mvu.SubBatch`. The driver shares
+viewport acquisition, rendering, event ordering and cleanup with the frame
+transport. It passes the game callbacks separately from the frame layout.
+The continuation for later events in a batch captures the same callbacks
+as the first event.
+
+The three-file Dungeon check follows direct branches and worker closure
+addresses from main through 41 reachable specialized workers. It found
+direct calls to initModel (init inlined), update, subscriptions and view.
+It rejected both the earlier unspecialized build and an intermediate build
+where later events still took the generic liveStep path. The root assembly
+matched the assembly used in the packaged app byte for byte. There were
+zero dynamic remarks at the named hot boundaries. Sixteen other remarks
+included one attributed to main during optimization. The final main has
+no apply fallback. Generic exported routines, arbitrary key decoders,
+deferred work and actor operations can still dispatch indirectly.
+
+The normal Dungeon entry point completed 103 frames and one statics build
+on M4 OpenGL. Three scripted captures differed and quit closed the app.
+The two-session graphics fixture separately passed focus, restart and
+shutdown. Its initial and restarted captures matched. The scripted game
+and all 246 lines of the Terra II headless run matched their baselines.
+Both QA64 and a64mac type checks passed for Terra II's desktop entry.
+Only Dungeon was audited for direct QA64 game callbacks.
+
+All 200 QOS test sources compiled in check-only mode. All 70 standard
+library goldens passed. Conformance passed 263 cases with the same 13
+known failures. The shared counter passed on all four runners. The eight
+compiler suites covered callbacks, pipeline, traps, units, map lookups,
+optimization regressions, product returns and variant returns.
+
 The dispatch guard requires compiler output for the frame loop, worker
 and Game callbacks. A cache hit can omit these backend records, so the
 guard rejects a partial log. The checks above ran locally. Compilation
 of 200 sources does not establish runtime coverage of every QOS fixture.
 There has been no remote CI run, release or external application upgrade.
+
+For the public Game.driver path, Mvu.configured binds the environment
+without an extra forwarding lambda. The driverhot QA64 fixture calls
+update, listen and view directly. Its native executable also terminates.
+The proof sweep reports 74/85 passing with the 11 known failures.
+
+Two alternating five-pair frame runs reversed starting order. In guest
+ticks the baseline and revision 316 medians were 18,307,530 vs 28,056,790,
+then 24,731,710 vs 20,153,810. All twenty runs produced 100,000 turns,
+99,999 frames and 1,000 statics builds. The direction reversed and the
+ranges overlapped widely. This establishes matching counts, with no
+reliable conclusion about speed. These timings exercise the frame
+transport, not the cost of a single callback.

@@ -375,7 +375,7 @@ readyGo now xs due waiting = case xs of
 textRender : Self (MV.Rv Int (List String,List String,Int)) -> Unit .
 textRender self = MV.textRenderWith (fn _ layers -> (world,overlay,snap) = layers; (Nil,L.append world overlay)) self.
 
-driver config = M.driver (launch config).
+driver config = M.configured launch config.
 launch config (M.App initFn updateFn subsFn viewFn) =
   launchWith config initFn updateFn subsFn viewFn.
 launchWith config initFn updateFn subsFn viewFn =
