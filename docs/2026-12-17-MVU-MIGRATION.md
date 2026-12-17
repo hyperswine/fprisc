@@ -4,7 +4,7 @@ This is a local implementation candidate for the [five milestones](2026-12-15-UN
 The compatibility checkpoint is FP-RISC `c076e914` (branch `mvu-compat-17`),
 QOS `514bc59` and Terra II `4f5ea79`. It keeps the old frame import, the
 terminal adapter and Live serving helpers. The M4 candidate on
-`mvu-drivers-17` pairs with QOS `384a756`, GUI shell `aae03c7` and Terra II
+`mvu-drivers-17` pairs with QOS `7530fa9`, GUI shell `aae03c7` and Terra II
 `ff5d6fd`. Publish the GUI shell commit before distributing the QOS gitlink.
 No release has taken place. Allow a release with the adapters before
 promoting the breaking version. The separate Inventory and Logbook repositories
@@ -131,20 +131,43 @@ The count includes startup and cold paths. It does not count executions.
 | dispatch, planFrame, drawFrame, ini | 2 each |
 | frameApp | 4 |
 
-Dungeon main has two additional fallback sites. The first constructs a
-partial application of launch. The second applies the driver to the app.
-The root loads init, update, subs and view as function objects. Neither
-the root nor the imported units have a direct branch to these four
-named callbacks. A fully inlined callback would also have no branch,
-so inspect the body as well as the count when comparing builds.
+### Constructor-bound callbacks in code generation revision 315
 
-An experiment passed update and subs separately into driverStep and
-captured the view outside renderStep's changing state. The scripted
-Portable output was byte-identical, but all 21 sites and both root
-sites remained on a cold Dungeon build. Those changes were discarded.
-Start the next specialization test at the partial launch and the
-Driver pattern match. Verify the resulting application reaches the frame
-worker with known callbacks before repeating the paired benchmark.
+The earlier build had two further indirect sites in Dungeon main. The
+first built a partial application of launch and the second applied the
+driver. The compiler now simplifies known constructor arguments between
+inlining rounds. A matching function parameter can bind the fields
+directly. Strict prefix lets and entry ticks stay before the next argument.
+The optimizer still declines unknown constructors, mismatches, guards
+and nested field patterns.
+
+Run `./fpr sol tests/sol-checks/mvu-dispatch.sol` in FP-RISC. The first
+fixture emits direct calls to init, update and view. The second unpacks
+the callbacks into a separate worker. Main branches to a specialized
+worker with no indirect calls. Both return 42. A third checks the exact
+order of configuration, capture, field and argument evaluation.
+
+Dungeon main now branches directly to the QOS launcher. The three-file
+audit rejects the previous build and reports zero root fallback sites on
+the new one. The 21 sites in the table above remain. A separate experiment
+passing update and subs into driverStep and capturing the view outside
+renderStep's changing state did not improve the previous build. Unpacking
+needs to happen before the large session setup in mods/gamerun. Trace the
+specialized caller through the game and render workers to establish which
+generic routines still execute.
+
+The revision change requires rebuilding QOS Portable as well as its apps.
+The 25.314 host refused a 25.315 app as expected. With a matching host,
+the scripted three-frame output was byte-identical to the baseline.
+The broader graphics, QEMU and Terra II results above predate revision 315.
+
+On `ab14a432`, all 70 standard library goldens passed with local listeners
+enabled. Conformance passed 263 cases with 13 known failures. OptRegression,
+TypedCallbacks, CorePipeline, TypedTraps, TypedMapLookups and TypedUnits
+passed. Five more alternating pairs on the matching hosts gave median
+23,327,810 ticks for the baseline (18,491,970 to 31,848,290) and 17,622,840
+for revision 315 (15,777,150 to 27,475,350). These runs measure the whole
+host and app combination. They cannot attribute a change to launch dispatch.
 
 The dispatch guard requires compiler output for the frame loop, worker
 and Game callbacks. A cache hit can omit these backend records, so the
