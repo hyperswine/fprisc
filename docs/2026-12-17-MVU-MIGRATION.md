@@ -4,7 +4,7 @@ This is a local implementation candidate for the [five milestones](2026-12-15-UN
 The compatibility checkpoint is FP-RISC `c076e914` (branch `mvu-compat-17`),
 QOS `514bc59` and Terra II `4f5ea79`. It keeps the old frame import, the
 terminal adapter and Live serving helpers. The M4 candidate on
-`mvu-drivers-17` pairs with QOS `dfe8b37`, GUI shell `aae03c7` and Terra II
+`mvu-drivers-17` pairs with QOS `384a756`, GUI shell `aae03c7` and Terra II
 `ff5d6fd`. Publish the GUI shell commit before distributing the QOS gitlink.
 No release has taken place. Allow a release with the adapters before
 promoting the breaking version. The separate Inventory and Logbook repositories
@@ -111,7 +111,7 @@ after the linear vector kernels moved to Experimental. The v6 blob is intact.
 
 Compile QOS `programs/dungeon.fpr` in a fresh output directory with
 `--target=qa64 --remarks`. From QOS, run
-`sol tests/mvu-dispatch.sol LOG OUTPUT.s.units` with the combined compiler
+`sol tests/mvu-dispatch.sol LOG OUTPUT.s.units OUTPUT.s` with the combined compiler
 log and the emitted manifest. Keep the assembly files beside the manifest.
 
 The named driver boundaries had zero `<dynamic>` remarks. The guard
@@ -131,11 +131,20 @@ The count includes startup and cold paths. It does not count executions.
 | dispatch, planFrame, drawFrame, ini | 2 each |
 | frameApp | 4 |
 
-In particular, the view wrapper and message application still invoke
-function arguments indirectly. Trace propagation of the application
-callbacks through the driver constructors and the frame worker before
-claiming direct calls on those paths. Recheck the linked assembly after
-specialization and repeat the paired benchmark.
+Dungeon main has two additional fallback sites. The first constructs a
+partial application of launch. The second applies the driver to the app.
+The root loads init, update, subs and view as function objects. Neither
+the root nor the imported units have a direct branch to these four
+named callbacks. A fully inlined callback would also have no branch,
+so inspect the body as well as the count when comparing builds.
+
+An experiment passed update and subs separately into driverStep and
+captured the view outside renderStep's changing state. The scripted
+Portable output was byte-identical, but all 21 sites and both root
+sites remained on a cold Dungeon build. Those changes were discarded.
+Start the next specialization test at the partial launch and the
+Driver pattern match. Verify the resulting application reaches the frame
+worker with known callbacks before repeating the paired benchmark.
 
 The dispatch guard requires compiler output for the frame loop, worker
 and Game callbacks. A cache hit can omit these backend records, so the
