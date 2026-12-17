@@ -3,17 +3,17 @@ J = use "std/jsondoc".
 F = use "toolchain-files".
 empty = J.JObj [].
 get obj key fallback = case J.get key obj of Ok v -> v | Err _ -> fallback.
-dropPrefix n word = substr word n (Str.len word - n).
-signed word = Str.startsWith "+" word or Str.startsWith "-" word.
-flag flags word = J.set (dropPrefix 1 word) (J.JBool (Str.startsWith "+" word)) flags.
+dropPrefix n word = String.sub word n (String.len word - n).
+signed word = String.startsWith "+" word or String.startsWith "-" word.
+flag flags word = J.set (dropPrefix 1 word) (J.JBool (String.startsWith "+" word)) flags.
 constraint frozen text =
-  words = Str.words (Str.trim text);
+  words = String.words (String.trim text);
   case words of
     [] -> frozen
   | pkg :: rest ->
-    if Str.startsWith "any." pkg and List.len rest == 1 and Str.startsWith "==" (Str.join "" rest) then
+    if String.startsWith "any." pkg and List.len rest == 1 and String.startsWith "==" (String.join "" rest) then
       name = dropPrefix 4 pkg;
-      J.set name (J.set "version" (J.JStr (dropPrefix 2 (Str.join "" rest))) (get frozen name empty)) frozen
+      J.set name (J.set "version" (J.JStr (dropPrefix 2 (String.join "" rest))) (get frozen name empty)) frozen
     else if rest != [] and List.all signed rest then
       row = get frozen pkg empty;
       flags = List.fold flag (get row "flags" empty) rest;
@@ -23,9 +23,9 @@ parseItems : unsafe J.Json -> List String -> J.Json .
 parseItems frozen items = case items of [] -> frozen | text :: rest -> parseItems (constraint frozen text) rest.
 parseFreeze : unsafe String -> J.Json .
 parseFreeze path =
-  rows = List.filter (fn line -> not (Str.startsWith "active-repositories:" line or Str.startsWith "index-state:" line)) (Str.lines (F.readText path));
-  constraints = Str.replace "constraints:" " " (Str.join " " rows);
-  parseItems empty (Str.split 44 constraints).
+  rows = List.filter (fn line -> not (String.startsWith "active-repositories:" line or String.startsWith "index-state:" line)) (String.lines (F.readText path));
+  constraints = String.replace "constraints:" " " (String.join " " rows);
+  parseItems empty (String.split 44 constraints).
 checkFlags name have item =
   (key,want) = item;
   if get have key want == want then [] else ["{name}: flag {key} disagrees with freeze"].
@@ -46,6 +46,6 @@ verify manifest path =
   extra = List.concat (List.map (fn item -> (name,_) = item;
     if get plan name J.JNull == J.JNull then ["{name} is frozen but missing from plan"] else []) (unwrap (J.fields frozen)));
   drift = List.append (List.concat (List.map (compareRow frozen) (unwrap (J.fields plan)))) extra;
-  if drift == [] then Unit else error "the compiler was not built from cabal.project.freeze: {Str.join "; " drift}".
+  if drift == [] then Unit else error "the compiler was not built from cabal.project.freeze: {String.join "; " drift}".
 main : Unit -> Unit .
 >! case args Unit of [manifest,path] -> verify manifest path | _ -> error "expected TOOLCHAIN_JSON FREEZE".

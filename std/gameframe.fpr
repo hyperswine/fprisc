@@ -205,7 +205,7 @@ portConv ms acc = case ms of
       (tag, arg) = tv;
       portConv r (EMsg (strCopy tag) (strCopy arg) :: acc).
 # fresh allocation: the EMsg outlives the drained list root
-strCopy s = substr s 0 (strlen s).
+strCopy s = String.sub s 0 (String.len s).
 
 catEvs : List Ev -> List Ev -> List Ev .
 catEvs a b = L.append a b.
@@ -669,4 +669,4 @@ trPV vs fr acc = case vs of
 trBytes : (vs : List String | measure vs) -> Int -> Int .
 trBytes vs n = case vs of
     Nil -> n
-  | v :: r -> trBytes r (n + strlen v).
+  | v :: r -> trBytes r (n + String.len v).

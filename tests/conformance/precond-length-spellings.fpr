@@ -1,4 +1,4 @@
-# v1.0 semantics §7 with core spec Q11: any function that computes a length (List.len, std/list length, Str.len, std/string length) states the same fact as len
+# v1.0 semantics §7 with core spec Q11: any function that computes a length (List.len, std/list length, String.len, std/string length) states the same fact as len
 L = use "std/list".
 St = use "std/string".
 
@@ -8,7 +8,7 @@ at xs i = case xs of
   | Nil -> 0.
 
 byteAt : (s : String) -> (i : Int | i >= 0 and i < len s) -> Int.
-byteAt s i = charAt s i.
+byteAt s i = String.at s i.
 
 main : Unit.
 main =
@@ -17,5 +17,5 @@ main =
   n = L.length xs;
   _ = print (if n > 0 then at xs (n - 1) else 0);
   s = "hello";
-  _ = print (if Str.len s > 1 then byteAt s 1 else 0);
+  _ = print (if String.len s > 1 then byteAt s 1 else 0);
   print (if St.length s > 4 then byteAt s 4 else 0).

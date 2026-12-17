@@ -288,10 +288,10 @@ encodeAll cfg fmt enc recs acc = case recs of
 # a frame holds the key and, for a put, the element's Wire
 encodeRec cfg fmt enc k mx = case fmt of
     Lines -> (case mx of
-        O.Some x -> (strcat (J.render (J.object (("k", J.Integer k) :: ("v", one cfg x) :: Nil))) "\n", enc)
-      | O.None -> (strcat (J.render (J.object (("k", J.Integer k) :: ("d", J.Boolean True) :: Nil))) "\n", enc))
+        O.Some x -> (String.cat (J.render (J.object (("k", J.Integer k) :: ("v", one cfg x) :: Nil))) "\n", enc)
+      | O.None -> (String.cat (J.render (J.object (("k", J.Integer k) :: ("d", J.Boolean True) :: Nil))) "\n", enc))
   | _ -> (case mx of
-        O.Some x -> (case W.putWire enc (wireOf cfg x) of (vb, enc2) -> (W.frame (strcat (W.putInt k) vb), enc2))
+        O.Some x -> (case W.putWire enc (wireOf cfg x) of (vb, enc2) -> (W.frame (String.cat (W.putInt k) vb), enc2))
       | O.None -> (W.frame (W.putInt k), enc)).
 wireOf cfg x = case cfg.codec.enc (x :: Nil) of WList (w :: Nil) -> w | w -> w.
 unwire cfg w = case cfg.codec.dec (WList (w :: Nil)) of
@@ -306,7 +306,7 @@ compactIf cfg st = case st of Sh entries lines fmt want enc sink ver ->
    else (case serialise cfg want entries of
      (bytes, enc2) -> (case LF.replace (LF.path sink) bytes of
          Err why -> st
-       | Ok _ -> Sh entries (M.size entries) want want enc2 (LF.replaced sink (strlen bytes)) ver))).
+       | Ok _ -> Sh entries (M.size entries) want want enc2 (LF.replaced sink (String.len bytes)) ver))).
 serialise cfg fmt entries = case fmt of
     Lines -> (strJoin "" (L.map (fn kv -> (case kv of (k, v) -> (case encodeRec cfg Lines (W.encoder W.Fast) k (O.Some v) of (b, _) -> b))) (M.entries entries)), W.encoder W.Fast)
   | _ -> serialiseFrames cfg fmt (W.encoder (levelOf fmt)) (M.entries entries) (W.header (levelOf fmt) :: Nil).
@@ -334,13 +334,13 @@ loadLine cfg m l = case J.parse l of
 loadFrames cfg bytes = case W.frames bytes of
     Err _ -> (M.empty Ord.int, 0, Lines, W.decoder Unit, 0)
   | Ok (W.Stream level fs bad) -> (case framesGo cfg fs (W.decoder Unit) (M.empty Ord.int) of
-      (m, d) -> (m, L.length fs, formatOf level, d, strlen bytes - bad)).
+      (m, d) -> (m, L.length fs, formatOf level, d, String.len bytes - bad)).
 framesGo : { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> (fs : List String | measure fs) -> W.Dec -> M.SortedMap Int a -> (M.SortedMap Int a, W.Dec) .
 framesGo cfg fs d m = case fs of
     Nil -> (m, d)
   | p :: r -> (case W.getInt p 0 of
       W.Bad _ -> (m, d)
-    | W.Got k at _ -> (if at >= strlen p then framesGo cfg r d (M.remove k m)
+    | W.Got k at _ -> (if at >= String.len p then framesGo cfg r d (M.remove k m)
         else (case W.getWire d p at of
           W.Bad _ -> (m, d)
         | W.Got w _ d2 -> framesGo cfg r d2 (case unwire cfg w of O.Some x -> M.insert k x m | O.None -> m)))).

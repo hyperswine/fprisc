@@ -28,10 +28,10 @@ doRegchk stored model = ({model | note = "user already exists"}, Cmd.None).
 
 # ---- todos: serialized one per line as "<done> <text>" in KV -------------
 parseItem line = (d, x) = base.splitFirst line; (base.pI d, x).
-parseTodos s = Str.lines s |> List.map parseItem.
+parseTodos s = String.lines s |> List.map parseItem.
 
 serItem (d, x) = "{d} {x}".
-serTodos ts = ts |> List.map serItem |> Str.join base.nl.
+serTodos ts = ts |> List.map serItem |> String.join base.nl.
 
 flipItem (d, x) = (1 - d, x).
 toggleAt i ts = base.indexed ts |> List.map (flipIfAt i).

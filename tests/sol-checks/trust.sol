@@ -6,11 +6,11 @@
 # Known gaps are rows "trust:std/<module>.fpr" in tests/sol-checks-known-failures.tsv.
 H = use "helpers".
 moduleChar c = (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 95.
-quotedModule s = Str.startsWith "std/" s and Str.endsWith ".fpr" s and Str.len s > 8
-  and List.all moduleChar (Str.codes (Str.slice s 4 (Str.len s - 4))).
+quotedModule s = String.startsWith "std/" s and String.endsWith ".fpr" s and String.len s > 8
+  and List.all moduleChar (String.codes (String.slice s 4 (String.len s - 4))).
 >! root = H.root Unit;
-  listed = List.filter quotedModule (Str.split 34 (readPath "{root}/compiler/Safety.hs"));
-  modules = List.map (fn n -> "std/{n}") (List.filter (fn n -> Str.endsWith ".fpr" n) (ls "{root}/std"));
+  listed = List.filter quotedModule (String.split 34 (readPath "{root}/compiler/Safety.hs"));
+  modules = List.map (fn n -> "std/{n}") (List.filter (fn n -> String.endsWith ".fpr" n) (ls "{root}/std"));
   missing = List.filter (fn m -> not (List.has m listed)) modules;
   stale = List.filter (fn m -> not (H.isFile "{root}/{m}")) listed;
   _ = List.map (fn m -> print "{m}: not on the safety allow-list (compiler/Safety.hs approvedLibraries)") missing;

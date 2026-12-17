@@ -21,6 +21,6 @@ build bin opt (name,class) =
 >! bin = "{B.query ["pwd","-P"]}/bin";
   _ = B.command ["mkdir","-p","{bin}/ocaml-build","{bin}/java-classes"];
   config = B.query ["ocamlopt","-config"];
-  opt = (if List.any (fn line -> line == "flambda: true") (Str.lines config) then ["-O3"] else []);
+  opt = (if List.any (fn line -> line == "flambda: true") (String.lines config) then ["-O3"] else []);
   _ = List.map (build bin opt) workloads;
   print "built into {bin}".

@@ -5,39 +5,39 @@
 # examples/todo.fpr report within 60 s.
 H = use "helpers".
 must what ok detail = if ok then Unit else error "{what}\n{detail}".
-after i s = Str.slice s i (Str.len s).
+after i s = String.slice s i (String.len s).
 # the report section after "cost (work" to the next "\nunit ", plus "declared bounds:"
-section out start = i = Str.indexOf start out; if i < 0 then "" else
-  rest = after i out; j = Str.indexOf "\nunit " rest; if j < 0 then rest else Str.slice rest 0 j.
+section out start = i = String.indexOf start out; if i < 0 then "" else
+  rest = after i out; j = String.indexOf "\nunit " rest; if j < 0 then rest else String.slice rest 0 j.
 cost root work src = ProcessResult code out err = H.call ["{root}/fpr","build","--cost",src,"-o","{work}/probe"] [("FPR_HOME",root),("XDG_CACHE_HOME","{work}/cache")] 120000;
   _ = must "{src}: exit {code}" (code == 0) (out + err);
-  _ = must "{src}: no cost report" (Str.contains "cost (work" out) out;
-  section out "cost (work" + (if Str.contains "\ndeclared bounds:" out then section out "\ndeclared bounds:" else "").
+  _ = must "{src}: no cost report" (String.contains "cost (work" out) out;
+  section out "cost (work" + (if String.contains "\ndeclared bounds:" out then section out "\ndeclared bounds:" else "").
 # "  fn<space...>work  <= X" -> X
-workAfter fname l = rest = after (Str.len fname + 2) l; t = Str.trim rest;
-  if Str.startsWith "  {fname}" l and Str.len rest > 0 and Str.isSpace (Str.at rest 0) and Str.startsWith "work  <= " t then [Str.trim (after 9 t)] else [].
-workOf report fname = case List.concat (List.map (workAfter fname) (Str.lines report)) of w :: _ -> w | [] -> error "no work line for {fname} in\n{report}".
+workAfter fname l = rest = after (String.len fname + 2) l; t = String.trim rest;
+  if String.startsWith "  {fname}" l and String.len rest > 0 and String.isSpace (String.at rest 0) and String.startsWith "work  <= " t then [String.trim (after 9 t)] else [].
+workOf report fname = case List.concat (List.map (workAfter fname) (String.lines report)) of w :: _ -> w | [] -> error "no work line for {fname} in\n{report}".
 allocLines : unsafe String -> List String -> List String.
 allocLines fname ls = case ls of
-  a :: b :: rest -> t = Str.trim b;
-    if Str.startsWith "  {fname}" a and Str.startsWith "alloc <= " t and Str.endsWith " bytes" t then [Str.trim (Str.slice t 9 (Str.len t - 6))] else allocLines fname (b :: rest)
+  a :: b :: rest -> t = String.trim b;
+    if String.startsWith "  {fname}" a and String.startsWith "alloc <= " t and String.endsWith " bytes" t then [String.trim (String.slice t 9 (String.len t - 6))] else allocLines fname (b :: rest)
 | _ -> [].
 allocOf : unsafe String -> String -> String.
-allocOf report fname = case allocLines fname (Str.lines report) of w :: _ -> w | [] -> error "no alloc line for {fname} in\n{report}".
+allocOf report fname = case allocLines fname (String.lines report) of w :: _ -> w | [] -> error "no alloc line for {fname} in\n{report}".
 expect what got want = must "{what}: got {got}, want {want}" (got == want) "".
-has report needle = must "expected {needle} in the report" (Str.contains needle report) report.
+has report needle = must "expected {needle} in the report" (String.contains needle report) report.
 outcome root work argv ok needles = ProcessResult code out err = H.call argv [("FPR_HOME",root),("XDG_CACHE_HOME","{work}/cache")] 300000;
   text = out + err;
   _ = must "{argv}: expected {if ok then "accepted" else "refused"}, exit {code}" ((code == 0) == ok) text;
-  List.map (fn n -> must "{argv}: expected {n}" (Str.contains n text) text) needles.
+  List.map (fn n -> must "{argv}: expected {n}" (String.contains n text) text) needles.
 build root work name ok needles = outcome root work ["{root}/fpr","build","{root}/tests/cases/{name}","-o","{work}/probe"] ok needles.
 judged root work name manifest ok needles = outcome root work ["{root}/fpr","build","{root}/tests/cases/{name}","--manifest={root}/tests/manifests/{manifest}","-o","{work}/probe"] ok needles.
 scratchLines : unsafe List String -> Bool.
 scratchLines ls = case ls of
-  a :: b :: c :: rest -> if Str.startsWith "  scratch" a and Str.contains "work  <= " a and Str.trim b == "alloc <= ω(?len) + 72 bytes"
-      and Str.trim c == "live  <= ω(?len) + 24·(max(0, ω(?)) + 1) + 88 bytes" then True else scratchLines (b :: c :: rest)
+  a :: b :: c :: rest -> if String.startsWith "  scratch" a and String.contains "work  <= " a and String.trim b == "alloc <= ω(?len) + 72 bytes"
+      and String.trim c == "live  <= ω(?len) + 24·(max(0, ω(?)) + 1) + 88 bytes" then True else scratchLines (b :: c :: rest)
 | _ -> False.
-stampMs u = ProcessResult code out err = H.call ["date","+%s%N"] [] 5000; parseInt (Str.trim out) / 1000000.
+stampMs u = ProcessResult code out err = H.call ["date","+%s%N"] [] 5000; parseInt (String.trim out) / 1000000.
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-cost"; dir = "{root}/tests/cases";
   r1 = cost root work "{root}/tests/measure.fpr";
@@ -67,7 +67,7 @@ main u = root = H.root Unit; work = tempDir "fpr-cost"; dir = "{root}/tests/case
   _ = has (cost root work "{dir}/bound_ok.fpr") "count: declared work <= 5·max(0, n) + 5   derived 5·(max(0, n) + 1)   PROVEN";
   _ = has (cost root work "{dir}/bound_pipeline.fpr") "total: declared work <= 23·len xs + 27   derived 9·len xs + 14·(len xs + 1) + 13   PROVEN";
   old = "{work}/bound-pipeline-19.fpr";
-  _ = H.writeFile old (unwrap (Utf8.encode (Str.replace "23 * len xs + 27" "19 * len xs + 27" (readPath "{dir}/bound_pipeline.fpr"))));
+  _ = H.writeFile old (unwrap (Utf8.encode (String.replace "23 * len xs + 27" "19 * len xs + 27" (readPath "{dir}/bound_pipeline.fpr"))));
   _ = outcome root work ["{root}/fpr","build",old,"-o","{work}/probe"] False ["OVER (len xs: derived 23, declared 19)"];
   r5 = cost root work "{dir}/bound_pipeline_direct.fpr";
   _ = expect "total work" (workOf r5 "total") "16·(len xs + 1) + 6";
@@ -83,22 +83,22 @@ main u = root = H.root Unit; work = tempDir "fpr-cost"; dir = "{root}/tests/case
   _ = outcome root work ["{root}/fpr","build","{dir}/bound_ok.fpr","--manifest={bad}","-o","{work}/probe"] False ["not a number: fast"];
   r6 = cost root work "{dir}/live_bounds.fpr";
   _ = has r6 "build: declared live <= 24·max(0, n) + 24   derived 24·(max(0, n) + 1)   PROVEN";
-  _ = must "scratch work/alloc/live lines (two-argument closure reserves 48 bytes)" (scratchLines (Str.lines r6)) r6;
+  _ = must "scratch work/alloc/live lines (two-argument closure reserves 48 bytes)" (scratchLines (String.lines r6)) r6;
   r7 = cost root work "{root}/tests/base/loopwith.fpr";
-  _ = must "run work charges ω(loop:Sys.loopWith)" (Str.contains "ω(loop:Sys.loopWith)" (workOf r7 "run")) r7;
+  _ = must "run work charges ω(loop:Sys.loopWith)" (String.contains "ω(loop:Sys.loopWith)" (workOf r7 "run")) r7;
   _ = has r7 "per scoped step: work <= ω(diffc) + ω(draw) + ω(junk) + ω(lenL) + 23, alloc <= ω(diffc) + ω(draw) + ω(junk) + 96 bytes";
   r8 = cost root work "{root}/tests/base/loopstate.fpr";
-  _ = must "run work charges ω(loop:Sys.loop)" (Str.contains "ω(loop:Sys.loop)" (workOf r8 "run")) r8;
+  _ = must "run work charges ω(loop:Sys.loop)" (String.contains "ω(loop:Sys.loop)" (workOf r8 "run")) r8;
   _ = has r8 "per scoped step: work <=";
   t0 = stampMs Unit;
   r9 = cost root work "{root}/examples/todo.fpr";
   ms = stampMs Unit - t0;
   _ = must "todo cost report took {ms} ms (limit 60 s)" (ms < 60000) "";
-  _ = must "updateWith work starts with max(" (Str.startsWith "max(" (workOf r9 "updateWith")) r9;
-  _ = must "view work keeps ω(?len)·(" (Str.contains "ω(?len)·(" (workOf r9 "view")) r9;
-  _ = must "view work has no varying-recursive-parameter term" (not (Str.contains "varying-recursive-parameter:" (workOf r9 "view"))) r9;
+  _ = must "updateWith work starts with max(" (String.startsWith "max(" (workOf r9 "updateWith")) r9;
+  _ = must "view work keeps ω(?len)·(" (String.contains "ω(?len)·(" (workOf r9 "view")) r9;
+  _ = must "view work has no varying-recursive-parameter term" (not (String.contains "varying-recursive-parameter:" (workOf r9 "view"))) r9;
   _ = expect "dropGo work" (workOf r9 "dropGo") "(max(0, k) + 1)·(len s + 15)";
   _ = expect "dropLastChar work" (workOf r9 "dropLastChar") "(max(0, ω(?)) + 1)·(len s + 15) + 2";
-  _ = must "todo report keeps ω(?len) and ω(str)" (Str.contains "ω(?len)" r9 and Str.contains "ω(str)" r9) r9;
+  _ = must "todo report keeps ω(?len) and ω(str)" (String.contains "ω(?len)" r9 and String.contains "ω(str)" r9) r9;
   print "Cost: measured, mutual and higher-order recursion compose; declared bounds and manifest judgements (2.93 µs within 5 µs, over 1 µs), scoped live/loop costs and the Todo report ({ms / 1000} s) PASS".
 >! main Unit.

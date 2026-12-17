@@ -17,10 +17,10 @@ Keep = Type (Keep (Actor Heard) String | KeepBytes (Actor Heard) String String |
 
 keeper self = case receive self of
     Keep who s -> (case receive self of
-      go -> send who (Kept (strcat "kept: " s)))
+      go -> send who (Kept (String.cat "kept: " s)))
   | KeepBytes who zero last -> (case receive self of
       go -> send who (Whole
-        (strlen zero == 1 and charAt zero 0 == 0 and strlen last == 1 and charAt last 0 == 255)))
+        (String.len zero == 1 and String.at zero 0 == 0 and String.len last == 1 and String.at last 0 == 255)))
   | Go -> error "nothing to keep".
 
 leaker self = case receive self of

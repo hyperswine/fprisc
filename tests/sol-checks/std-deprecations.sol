@@ -12,7 +12,7 @@ compile root work env name =
 expectRefused root work env name needle =
   (code, text, _) = compile root work env name;
   if code == 0 then _ = print "FAIL {name}: compiled; D11 wants an error\n{text}"; ["{name}:compiled"]
-  else if not (Str.contains needle text) then _ = print "FAIL {name}: the error does not name the replacement\n{text}"; ["{name}:message"]
+  else if not (String.contains needle text) then _ = print "FAIL {name}: the error does not name the replacement\n{text}"; ["{name}:message"]
   else _ = print "PASS {name}"; [].
 moved = ["appearance","checkdemo","gitrevision","mjpeg","money","pagination","printeralertcodes","printeralerts","printertelemetry","sessionauth"].
 >! root = H.root Unit; work = tempDir "fpr-std-deprecations"; e = env root work;

@@ -225,7 +225,7 @@ planRewrites tgt = Rewrites {rewriteLets = normalizesLiterals tgt, rewriteString
 foreignEntries :: Target -> M.Map String Prim
 foreignEntries tgt =
   M.union
-    (M.fromList [(n, Prim a (Just ("fpr_prim_fn_" ++ mangleName n)) (if n `elem` corePrims then Just ("fpr_prim_obj_" ++ mangleName n) else Nothing)) | (n, a) <- primArities])
+    (M.fromList [(n, Prim a (Just ("fpr_prim_fn_" ++ symbol n)) (if n `elem` corePrims then Just ("fpr_prim_obj_" ++ symbol n) else Nothing)) | (n, a) <- primArities])
     -- Inference introduces layout-aware vector entries and boxed I64
     -- operators after source
     -- declarations have been collected (Infer.applySites). They are not
@@ -236,6 +236,11 @@ foreignEntries tgt =
                      ++ [("I64." ++ op, 2) | op <- ["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!="]]
                      -- C6 stage 3c: an I64 constructor field's store and load
                      ++ [("I64.toField", 1), ("I64.ofField", 1)])))])
+
+  where
+    -- Interpolation and String.cat use the existing core closure and entry.
+    symbol "String.cat" = "strcat"
+    symbol n = mangleName n
 
 -- The native backend's selection over a unit's emitted functions: the
 -- typed-IR lowering, the verifier (a failure is a compiler error), then

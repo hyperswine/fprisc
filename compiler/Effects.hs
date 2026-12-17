@@ -2911,14 +2911,14 @@ lowerPureE ctx cEnv eEnv bs = \case
         pure $
           SBlock
             ( [ SBind lVar [] lbl',
-                SBind sVar [] (SApp (SVar "strlen") (SVar lVar))
+                SBind sVar [] (SApp (SVar "String.len") (SVar lVar))
               ]
                 ++ traceStmtExpr ctx (SStrI [SegStr "[trace] stage.enter ", SegExpr (SVar lVar)])
                 ++ [SBind rVar [] body']
                 ++ traceStmtExpr ctx (SStrI [SegStr "[trace] stage.exit ", SegExpr (SVar lVar)])
             )
             (SVar rVar)
-      else pure (SBlock [SBind sVar [] (SApp (SVar "strlen") lbl')] body')
+      else pure (SBlock [SBind sVar [] (SApp (SVar "String.len") lbl')] body')
   SVar fn
     | S.notMember fn bs,
       not (null (coeffectsOf ctx fn)) || not (null (effectsOf ctx fn)) ->
@@ -3107,14 +3107,14 @@ lowerExitE ctx exitCbs tagIn cEnv eEnv bs e0 = case e0 of
           pure $
             SBlock
               ( [ SBind lVar [] lbl',
-                  SBind sVar [] (SApp (SVar "strlen") (SVar lVar))
+                  SBind sVar [] (SApp (SVar "String.len") (SVar lVar))
                 ]
                   ++ traceStmtExpr ctx (SStrI [SegStr "[trace] stage.enter ", SegExpr (SVar lVar)])
                   ++ [SBind rVar [] body']
                   ++ traceStmtExpr ctx (SStrI [SegStr "[trace] stage.exit ", SegExpr (SVar lVar)])
               )
               (SVar rVar)
-        else pure (SBlock [SBind sVar [] (SApp (SVar "strlen") lbl')] body')
+        else pure (SBlock [SBind sVar [] (SApp (SVar "String.len") lbl')] body')
   SPerform isFwd eff op args ->
     evalListExit ctx exitCbs tagIn cEnv eEnv bs args $ \args' ->
       let hVar = M.findWithDefault ("$ef_missing." ++ eff) eff eEnv

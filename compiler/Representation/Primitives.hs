@@ -60,6 +60,7 @@ catalogue = M.fromList entries
       "==" -> "eq"
       "!=" -> "ne"
       _ -> name
+    global "String.cat" = "strcat"
     global "String.len" = "strlen"
     global "$trmc.setTail" = "trmcSetTail"
     global name = operation name
@@ -92,7 +93,7 @@ catalogue = M.fromList entries
                ("!=", sh [AnyValue, AnyValue] b),
                ("str", sh [AnyValue] s),
                ("print", sh [AnyValue] u),
-               ("strcat", sh [s, s] s),
+               ("String.cat", sh [s, s] s),
                ("String.len", sh [s] t),
                ("error", sh [s] AnyValue)
              ]
@@ -188,7 +189,7 @@ catalogue = M.fromList entries
           ++ [("I32.truncNI64", sh [w] t), ("I32.toI64", sh [t] w), ("I32.toI64U", sh [t] w)]
           ++ [("I32.ofInt", sh [t] o), ("I32.ofIntU", sh [t] o)]
           ++ [("I32." ++ x, sh [t] s) | x <- ["str", "strU", "hex"]]
-          ++ [("I32.toInt", sh [t] r), ("I32.toIntU", sh [t] r), ("I32.parse", sh [s] r)]
+          ++ [("I32.toInt", sh [t] t), ("I32.toIntU", sh [t] t), ("I32.parse", sh [s] r)]
           ++ [("I64." ++ x, sh [w, w] w) | x <- ["+", "-", "*", "/", "mod", "quot", "rem", "divU", "remU", "and", "or", "xor"]]
           ++ [("I64." ++ x, sh [w, t] w) | x <- ["shl", "shrU", "shr", "rotl", "rotr", "setBit", "clearBit"]]
           ++ [("I64." ++ x, sh [w, w] b) | x <- ["<", ">", "<=", ">=", "==", "!=", "ltU", "gtU", "leU", "geU"]]

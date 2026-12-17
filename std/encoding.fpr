@@ -16,7 +16,7 @@ rev xs acc = ListCore.revOnto xs acc.
 
 # ---- hexadecimal (lower-case) --------------------------------------------------------
 hexDigit : Int -> String .
-hexDigit d = chr (if d < 10 then 48 + d else 87 + d).
+hexDigit d = String.fromCode (if d < 10 then 48 + d else 87 + d).
 
 # The digits go into a byte buffer in place and come out as one String: a list
 # of one-character strings joined afterwards was two strings and two cells a
@@ -25,12 +25,12 @@ hexDigit d = chr (if d < 10 then 48 + d else 87 + d).
 hexCode : Int -> Int .
 hexCode d = if d < 10 then 48 + d else 87 + d.
 hex : String -> String .
-hex s = n = strlen s;
+hex s = n = String.len s;
   if n == 0 then "" else
     (case Bytes.pack 0 (2 * n) (hexInto s 0 n (Bytes.new (2 * n))) of (out, b) -> _ = Bytes.free b; out).
 hexInto : String -> (i : Int | measure (n - i)) -> (n : Int) -> Vector 1 Int -> Vector 1 Int .
 hexInto s i n b | i >= n = b.
-hexInto s i n b = c = charAt s i;
+hexInto s i n b = c = String.at s i;
   hexInto s (i + 1) n (Bytes.put (2 * i + 1) (hexCode (band c 15)) (Bytes.put (2 * i) (hexCode (c / 16)) b)).
 
 # 0..15, or -1
@@ -42,15 +42,15 @@ hexVal c | c >= 65 and c <= 70 = c - 55.
 hexVal _ = 0 - 1.
 
 fromHex : String -> Result String String .
-fromHex t | band (strlen t) 1 == 1 = Err "hex: an odd number of digits".
-fromHex t = fromHexGo t 0 (strlen t) Nil.
+fromHex t | band (String.len t) 1 == 1 = Err "hex: an odd number of digits".
+fromHex t = fromHexGo t 0 (String.len t) Nil.
 fromHexGo : String -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> Result String String .
 fromHexGo t i n acc | i >= n = Ok (strJoin "" (rev acc Nil)).
 fromHexGo t i n acc =
-  hi = hexVal (charAt t i);
-  lo = hexVal (charAt t (i + 1));
+  hi = hexVal (String.at t i);
+  lo = hexVal (String.at t (i + 1));
   if hi < 0 or lo < 0 then Err "hex: not a digit at position {i}"
-  else fromHexGo t (i + 2) n (chr (hi * 16 + lo) :: acc).
+  else fromHexGo t (i + 2) n (String.fromCode (hi * 16 + lo) :: acc).
 
 # an Int as at least `width` hex digits
 hexInt : Int -> Int -> String .
@@ -62,20 +62,20 @@ hexIntGo fuel n acc = hexIntGo (fuel - 1) (n / 16) (hexDigit (band n 15) :: acc)
 
 # ---- Base64 (RFC 4648, padded) --------------------------------------------------------
 b64Char : Int -> String .
-b64Char v = chr (if v < 26 then 65 + v
+b64Char v = String.fromCode (if v < 26 then 65 + v
   else if v < 52 then 71 + v
   else if v < 62 then v - 4
   else if v == 62 then 43 else 47).
 
 base64 : String -> String .
-base64 s = strJoin "" (rev (b64Go s 0 (strlen s) Nil) Nil).
+base64 s = strJoin "" (rev (b64Go s 0 (String.len s) Nil) Nil).
 # pieces, newest first
 b64Go : String -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> List String .
 b64Go s i n acc | i >= n = acc.
 b64Go s i n acc =
-  a = charAt s i;
-  b = if i + 1 < n then charAt s (i + 1) else 0;
-  c = if i + 2 < n then charAt s (i + 2) else 0;
+  a = String.at s i;
+  b = if i + 1 < n then String.at s (i + 1) else 0;
+  c = if i + 2 < n then String.at s (i + 2) else 0;
   q3 = if i + 1 < n then b64Char (band (bor (BITSHIFTL b 2) (BITSHIFTR c 6)) 63) else "=";
   q4 = if i + 2 < n then b64Char (band c 63) else "=";
   b64Go s (i + 3) n (q4 :: q3 :: b64Char (band (bor (BITSHIFTL a 4) (BITSHIFTR b 4)) 63) :: b64Char (BITSHIFTR a 2) :: acc).
@@ -93,22 +93,22 @@ b64Val _ = 0 - 2.
 
 # accepts the URL-safe alphabet too ("-" and "_"); whitespace is not skipped
 fromBase64 : String -> Result String String .
-fromBase64 t | band (strlen t) 3 != 0 = Err "base64: the length is not a multiple of four".
-fromBase64 t = unB64Go t 0 (strlen t) Nil.
+fromBase64 t | band (String.len t) 3 != 0 = Err "base64: the length is not a multiple of four".
+fromBase64 t = unB64Go t 0 (String.len t) Nil.
 unB64Go : String -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> Result String String .
 unB64Go t i n acc | i >= n = Ok (strJoin "" (rev acc Nil)).
 unB64Go t i n acc =
-  a = b64Val (charAt t i);
-  b = b64Val (charAt t (i + 1));
-  c = b64Val (charAt t (i + 2));
-  d = b64Val (charAt t (i + 3));
+  a = b64Val (String.at t i);
+  b = b64Val (String.at t (i + 1));
+  c = b64Val (String.at t (i + 2));
+  d = b64Val (String.at t (i + 3));
   last = i + 4 == n;
   if a < 0 or b < 0 or c < (0 - 1) or d < (0 - 1) or ((c < 0 or d < 0) and not last) or (c < 0 and d >= 0) then
     Err "base64: not valid at position {i}"
   else
-    b1 = chr (band (bor (BITSHIFTL a 2) (BITSHIFTR b 4)) 255);
-    b2 = if c < 0 then "" else chr (band (bor (BITSHIFTL b 4) (BITSHIFTR c 2)) 255);
-    b3 = if d < 0 then "" else chr (band (bor (BITSHIFTL c 6) d) 255);
+    b1 = String.fromCode (band (bor (BITSHIFTL a 2) (BITSHIFTR b 4)) 255);
+    b2 = if c < 0 then "" else String.fromCode (band (bor (BITSHIFTL b 4) (BITSHIFTR c 2)) 255);
+    b3 = if d < 0 then "" else String.fromCode (band (bor (BITSHIFTL c 6) d) 255);
     unB64Go t (i + 4) n (b3 :: b2 :: b1 :: acc).
 
 # ---- URL (percent) encoding, RFC 3986 ---------------------------------------------------
@@ -117,27 +117,27 @@ unreserved : Int -> Bool .
 unreserved c = S.isAlpha c or S.isDigit c or c == 45 or c == 46 or c == 95 or c == 126.
 
 url : String -> String .
-url s = strJoin "" (urlGo s (strlen s - 1) Nil).
+url s = strJoin "" (urlGo s (String.len s - 1) Nil).
 urlGo : String -> (i : Int | measure i) -> List String -> List String .
 urlGo s i acc | i < 0 = acc.
 urlGo s i acc =
-  c = charAt s i;
-  if unreserved c then urlGo s (i - 1) (chr c :: acc)
+  c = String.at s i;
+  if unreserved c then urlGo s (i - 1) (String.fromCode c :: acc)
   else urlGo s (i - 1) ("%" :: S.toUpper (hexDigit (c / 16)) :: S.toUpper (hexDigit (band c 15)) :: acc).
 
 # "+" is a space here too, as forms send it
 fromUrl : String -> Result String String .
-fromUrl t = fromUrlGo t 0 (strlen t) Nil.
+fromUrl t = fromUrlGo t 0 (String.len t) Nil.
 fromUrlGo : String -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> Result String String .
 fromUrlGo t i n acc | i >= n = Ok (strJoin "" (rev acc Nil)).
 fromUrlGo t i n acc =
-  c = charAt t i;
+  c = String.at t i;
   if c != 37 then
-    fromUrlGo t (i + 1) n ((if c == 43 then " " else chr c) :: acc)
-  else if i + 2 >= n or hexVal (charAt t (i + 1)) < 0 or hexVal (charAt t (i + 2)) < 0 then
+    fromUrlGo t (i + 1) n ((if c == 43 then " " else String.fromCode c) :: acc)
+  else if i + 2 >= n or hexVal (String.at t (i + 1)) < 0 or hexVal (String.at t (i + 2)) < 0 then
     Err "url: a bad % escape at position {i}"
   else
-    fromUrlGo t (i + 3) n (chr (hexVal (charAt t (i + 1)) * 16 + hexVal (charAt t (i + 2))) :: acc).
+    fromUrlGo t (i + 3) n (String.fromCode (hexVal (String.at t (i + 1)) * 16 + hexVal (String.at t (i + 2))) :: acc).
 
 # "a=1&b=two%20words" -> pairs, decoded; a part that will not decode is kept as written
 query : String -> List (String, String) .
@@ -146,7 +146,7 @@ queryGo : (parts : List String | measure parts) -> List (String, String) -> List
 queryGo parts acc = case parts of
     Nil -> rev acc Nil
   | p :: r ->
-      if strlen p == 0 then queryGo r acc
+      if String.len p == 0 then queryGo r acc
       else
         at = strIndexOf "=" p;
         k = if at < 0 then p else S.left at p;

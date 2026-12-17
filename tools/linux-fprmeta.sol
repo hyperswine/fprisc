@@ -20,7 +20,7 @@
 B = use "../sol/lib/build".
 LinuxCache = use "linux-cache".
 CLI = use "../sol/lib/cli".
-buildSteps = Str.join " && " [
+buildSteps = String.join " && " [
   "git config --global --add safe.directory /src", "git config --global --add safe.directory /src/.git",
   "git config --global --add safe.directory /build/fprisc",
   "if [ -d /build/fprisc/.git ]; then cd /build/fprisc && git fetch -q /src '+refs/heads/*:refs/remotes/src/*' && git checkout -q -f \"$REV\"; else git clone -q /src /build/fprisc && cd /build/fprisc && git fetch -q /src '+refs/heads/*:refs/remotes/src/*' && git checkout -q \"$REV\"; fi",
@@ -29,7 +29,7 @@ buildSteps = Str.join " && " [
   "./fpr sol tools/package-fprmeta.sol --output /tmp/fprmeta-release",
   "rm -rf /out/fprmeta", "mkdir -p /out/fprmeta", "cp /tmp/fprmeta-release/*.tar.gz /tmp/fprmeta-release/*.json /tmp/fprmeta-release/SHA256SUMS /out/fprmeta/",
   "ls -l /out/fprmeta"].
-smokeSteps = Str.join " && " [
+smokeSteps = String.join " && " [
   "apt-get update >/dev/null",
   "apt-get install -y --no-install-recommends libarchive13 curl ca-certificates openssh-client >/dev/null",
   "mkdir -p '/x/with space'", "tar -xzf /out/fprmeta/fprmeta-*.tar.gz -C '/x/with space'",
@@ -39,7 +39,7 @@ smokeSteps = Str.join " && " [
   "fprmeta --version", "fprmeta available", "echo CLEAN-SMOKE-PASSED"].
 >! parsed = unwrap (CLI.parse (List.map (fn n -> CLI.Option n "" CLI.One) ["platform","rev","out","cache"]) (args Unit));
   platform = CLI.valueOr "linux/amd64" "platform" parsed;
-  arch = List.last (Str.split 47 platform);
+  arch = List.last (String.split 47 platform);
   root = B.query ["git","rev-parse","--show-toplevel"];
   rev = B.query ["git","rev-parse",CLI.valueOr "HEAD" "rev" parsed];
   given = CLI.valueOr "" "out" parsed;
@@ -50,7 +50,7 @@ smokeSteps = Str.join " && " [
   _ = B.command ["mkdir","-p",given];
   out = B.query ["realpath",given];
   common = B.query ["git","-C",root,"rev-parse","--path-format=absolute","--git-common-dir"];
-  source = Str.slice common 0 (Str.len common - 5);
+  source = String.slice common 0 (String.len common - 5);
   _ = B.command ["mkdir","-p","{cache}/build","{cache}/cabal",packages];
   _ = print "linux-fprmeta: image for {platform}";
   _ = B.command ["docker","build","-q","--platform",platform,"-t","fprisc-linux-build","{root}/packaging/linux"];

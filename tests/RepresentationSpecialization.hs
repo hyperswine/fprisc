@@ -154,10 +154,10 @@ immortalOwnership = do
         [("choose", (["b"], CIf (CVar "b") unit unit)),
          ("main", ([], call "choose" [boolean]))]
   check "immortal branch conditions need no cleanup" (noOwnership (lower branch))
-  let heap = lower (identities (call "strcat" [CStr "a", CStr "b"]))
+  let heap = lower (identities (call "String.cat" [CStr "a", CStr "b"]))
   check "managed strings still retain and release despite the shared tagged ABI"
     (all (`isInfixOf` show heap) ["$arc.retain", "$arc.release"])
-  let projected = lower (M.singleton "main" ([], CLet "p" (CMk 9 0 [boolean, call "strcat" [CStr "a", CStr "b"]])
+  let projected = lower (M.singleton "main" ([], CLet "p" (CMk 9 0 [boolean, call "String.cat" [CStr "a", CStr "b"]])
         (CIf (CProj 0 (CVar "p")) (CProj 1 (CVar "p")) (CStr "fallback"))))
   check "a container with immortal and owned fields keeps heap ownership"
     (all (`isInfixOf` show projected) ["$arc.retain", "$arc.release", "$arc.setLayout"])

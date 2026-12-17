@@ -18,15 +18,15 @@ floatWidthName Float32 = "32"
 floatWidthName Float64 = "64"
 
 corePrims :: [String]
-corePrims = ["+", "-", "*", "/", "==", "!=", "<", ">", "<=", ">=", "strcat", "str", "error", "print", "String.len", "!"]
+corePrims = ["+", "-", "*", "/", "==", "!=", "<", ">", "<=", ">=", "String.cat", "str", "error", "print", "!"]
 
 
 primArities :: [(String, Int)]
 primArities =
   [ ("+", 2), ("-", 2), ("*", 2), ("/", 2),
     ("==", 2), ("!=", 2), ("<", 2), (">", 2), ("<=", 2), (">=", 2),
-    ("strcat", 2), ("str", 1), ("error", 1),
-    ("print", 1), ("String.len", 1), ("!", 2),
+    ("String.cat", 2), ("str", 1), ("error", 1),
+    ("print", 1), ("!", 2),
     -- floats: raw-bits payloads; every op is a C prim the type-directed
     -- site resolution routes to (Infer.hs).  f64frombits is the
     -- literal encoding (a tagged V cannot carry 64 raw bits).

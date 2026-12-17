@@ -8,8 +8,8 @@ text s = unwrap (Utf8.encode s).
 replace path s = ProcessResult c _ e = unwrap (Proc.runNow (ProcessSpec ["rm","-f",path] "" [] "" 5000));
   if c == 0 then H.writeFile path (text s) else error "rm {path}: {e}".
 # the hash after the first `marker` in an output: b3: and 32 hex digits
-after marker out = case List.filter (fn l -> Str.contains marker l) (Str.lines out) of
-    l :: _ -> (case List.rev (Str.split 35 l) of h :: _ -> Str.slice h 0 35 | [] -> error "no hash in {l}")
+after marker out = case List.filter (fn l -> String.contains marker l) (String.lines out) of
+    l :: _ -> (case List.rev (String.split 35 l) of h :: _ -> String.slice h 0 35 | [] -> error "no hash in {l}")
   | [] -> error "module-hash-positions: no `{marker}` in:\n{out}".
 fpr root work argv =
   env = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")];
@@ -21,7 +21,7 @@ compilerHash root work src =
   _ = replace "{work}/m.fpr" src;
   _ = replace "{work}/user.fpr" "M = use \"m\".\nmain = 0.\n";
   out = fpr root work ["pin","user.fpr"];
-  case Str.split 35 (cat "{work}/user.fpr") of _ :: h :: _ -> Str.slice h 0 35 | _ -> error "module-hash-positions: not pinned:\n{out}".
+  case String.split 35 (cat "{work}/user.fpr") of _ :: h :: _ -> String.slice h 0 35 | _ -> error "module-hash-positions: not pinned:\n{out}".
 # Sol's: what a mismatched pin reports
 solHash root work src =
   _ = replace "{work}/s.sol" src;
@@ -40,8 +40,8 @@ cases = [
   ("lambda in a contract", ["f : (n : Int | (fn _ -> n > 0) 1) -> Int .\n", "f n = n.\n"]),
   ("if in a Refine", ["P = Refine (n : Int | if n > 0 then True else False).\n", "f : P -> Int .\n", "f n = n.\n"]),
   ("several definitions", ["f xs = List.map (fn _ -> 1) xs.\n", "g xs = List.map (fn (a, _) -> a) xs.\n"])].
-plain pieces = Str.join "" pieces.
-commented pieces = "# a comment\n\n" + Str.join "  # another, of some length\n" pieces + "# the end\n".
+plain pieces = String.join "" pieces.
+commented pieces = "# a comment\n\n" + String.join "  # another, of some length\n" pieces + "# the end\n".
 problems hash kind (name, pieces) = a = hash (plain pieces); b = hash (commented pieces);
   if a == b then [] else ["{kind}, {name}: {a} became {b}"].
 >! root = H.root Unit; work = tempDir "fpr-hash-positions";

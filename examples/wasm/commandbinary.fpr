@@ -9,15 +9,15 @@ R = use "std/result".
 
 bytes = S.fromCodes.
 # Sections 1,2,3,5,7. The signatures are (i32,i32,i32,i32)->i32 and ()->().
-section id payload = strcat (bytes [id,strlen payload]) payload.
-importField name = strJoin "" [bytes [22],"wasi_snapshot_preview1",bytes [strlen name],name,bytes [0,0]].
+section id payload = String.cat (bytes [id,String.len payload]) payload.
+importField name = strJoin "" [bytes [22],"wasi_snapshot_preview1",bytes [String.len name],name,bytes [0,0]].
 declarations = strJoin "" [
   bytes [0,97,115,109,1,0,0,0],
   section 1 (bytes [2,96,4,127,127,127,127,1,127,96,0,0]),
   section 2 (strJoin "" [bytes [2],importField "fd_write",importField "fd_read"]),
   section 3 (bytes [1,1]), section 5 (bytes [1,1,1,1]),
   section 7 (strJoin "" [bytes [2,6],"memory",bytes [2,0,6],"_start",bytes [0,2]])].
-at s p = if p >= 0 and p < strlen s then charAt s p else 0 - 1.
+at s p = if p >= 0 and p < String.len s then String.at s p else 0 - 1.
 # Only nonnegative constants and lengths fitting the one-page profile.
 leb signed s p = lebAt signed s p 0 1.
 lebAt signed s p total scale =
@@ -30,7 +30,7 @@ lebAt signed s p total scale =
 # Consume a length-delimited region before decoding its contents.
 chunk s p = leb False s p |> R.andThen (fn pair ->
   (n,start) = pair;
-  if n > strlen s - start then Err "truncated region" else Ok (substr s start n,start + n)).
+  if n > String.len s - start then Err "truncated region" else Ok (String.sub s start n,start + n)).
 readSection id s p = if at s p != id then Err "expected section {id}" else chunk s (p + 1).
 
 instructions body p depth acc =
@@ -93,15 +93,15 @@ terminal _ = Err "unsupported unreachable instruction suffix".
 function code = if at code 0 != 1 then Err "expected one function" else
   chunk code 1 |> R.andThen (fn pair ->
     (body,end) = pair;
-    if end != strlen code or strlen body < 3 or substr body 0 3 != bytes [1,4,127] then Err "unexpected locals or trailing code" else
+    if end != String.len code or String.len body < 3 or String.sub body 0 3 != bytes [1,4,127] then Err "unexpected locals or trailing code" else
     instructions body 3 0 Nil |> R.andThen (fn parsed ->
-      (ops,next) = parsed; if next == strlen body then checkStack ops 0 |> R.map (fn u -> ops) else Err "trailing function instructions")).
+      (ops,next) = parsed; if next == String.len body then checkStack ops 0 |> R.map (fn u -> ops) else Err "trailing function instructions")).
 
 segment data = if at data 0 != 1 or at data 1 != 0 or at data 2 != 65 then Err "expected one active data segment" else
   leb True data 3 |> R.andThen (fn pair ->
     (offset,p) = pair; if at data p != 11 then Err "invalid data offset" else
     chunk data (p + 1) |> R.andThen (fn item ->
-      (payload,end) = item; if end != strlen data or offset + strlen payload > 65536 then Err "invalid data segment" else Ok (offset,payload))).
+      (payload,end) = item; if end != String.len data or offset + String.len payload > 65536 then Err "invalid data segment" else Ok (offset,payload))).
 
 program ops seg =
   io = V.FuncType [V.TI32,V.TI32,V.TI32,V.TI32] [V.TI32]; start = V.FuncType Nil Nil;
@@ -109,8 +109,8 @@ program ops seg =
     funcs = M.insert 0 (V.Func start [V.TI32,V.TI32,V.TI32,V.TI32] ops) M.ints, tableSize = 0, table = M.ints, memMin = 1, memMax = 1,
     globals = Nil, datas = [seg], exports = M.insert "_start" 2 M.strings, start = 0 - 1}.
 
-decode src = if strlen src > 16384 or not (S.startsWith declarations src) then Err "unsupported wasm32 command declarations or size" else
-  readSection 10 src (strlen declarations) |> R.andThen (fn item ->
+decode src = if String.len src > 16384 or not (S.startsWith declarations src) then Err "unsupported wasm32 command declarations or size" else
+  readSection 10 src (String.len declarations) |> R.andThen (fn item ->
     (code,p) = item; function code |> R.andThen (fn ops ->
       readSection 11 src p |> R.andThen (fn last ->
-        (data,end) = last; if end != strlen src then Err "trailing sections" else segment data |> R.map (program ops)))).
+        (data,end) = last; if end != String.len src then Err "trailing sections" else segment data |> R.map (program ops)))).

@@ -1,7 +1,7 @@
 # Exercise the release workflows with no host files or child processes.
 profile sol, effects.
 H = use "../../tools/sol-bundle-hashes".
-fixture path = H.Ops.fixtureRead [("paths","a" + Str.fromCode 0),("hashes","runner\nsource\n")] path.
+fixture path = H.Ops.fixtureRead [("paths","a" + String.fromCode 0),("hashes","runner\nsource\n")] path.
 digestFixture path = case path of
     "/virtual/fpr" -> Ok "runner"
   | "/virtual/target" -> Ok "source"

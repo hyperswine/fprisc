@@ -3,13 +3,13 @@
 M = use "toolchain-macho".
 F = use "toolchain-files".
 B = use "../sol/lib/build".
-marker prefix entry = entry == prefix or Str.startsWith (prefix + "/") entry.
+marker prefix entry = entry == prefix or String.startsWith (prefix + "/") entry.
 localPath entry = marker "@loader_path" entry or marker "@executable_path" entry.
 expand image exe entry =
-  if marker "@loader_path" entry then M.parent image + Str.slice entry 12 (Str.len entry)
-  else if marker "@executable_path" entry then M.parent exe + Str.slice entry 16 (Str.len entry)
+  if marker "@loader_path" entry then M.parent image + String.slice entry 12 (String.len entry)
+  else if marker "@executable_path" entry then M.parent exe + String.slice entry 16 (String.len entry)
   else entry.
-inside root target = target == root or Str.startsWith (if root == "/" then "/" else "{root}/") target.
+inside root target = target == root or String.startsWith (if root == "/" then "/" else "{root}/") target.
 fileInside root path = B.testPath "-f" path and inside root (F.canonical path).
 # A search directory may be absent. Check its canonical location, including
 # symlinks in the existing prefix, before admitting the directory.
@@ -21,7 +21,7 @@ resolved path links =
         ProcessResult status out err = unwrap (Proc.runNow (ProcessSpec ["readlink",path] "" [] "" 0));
         if status != 0 then error "cannot read {path}: {err}" else
           link = M.trimNewline out;
-          resolved (if Str.startsWith "/" link then link else M.parent path + "/" + link) (links - 1)
+          resolved (if String.startsWith "/" link then link else M.parent path + "/" + link) (links - 1)
     else
       dir = resolved (M.parent path) links;
       name = M.base path;
@@ -37,8 +37,8 @@ problems root exe mainPaths relative arch =
   search = List.append directories (List.concat (List.map (fn pair -> (a,dirs) = pair; if a == arch then dirs else []) mainPaths));
   dependency entry =
     if M.systemLibrary entry then [] else
-      if Str.startsWith "@rpath/" entry then
-        if List.any (fn dir -> fileInside root (dir + "/" + Str.slice entry 7 (Str.len entry))) search then []
+      if String.startsWith "@rpath/" entry then
+        if List.any (fn dir -> fileInside root (dir + "/" + String.slice entry 7 (String.len entry))) search then []
         else [report relative entry "no file inside the toolchain"]
       else if localPath entry then
         if fileInside root (expand image exe entry) then [] else [report relative entry "no file inside the toolchain"]
@@ -53,6 +53,6 @@ verify prefix binary =
   images = List.filter (fn name -> M.isImage "{root}/{name}") (F.files root);
   issues = List.concat (List.map (fn name ->
     List.concat (List.map (problems root exe mainPaths name) (M.architectures "{root}/{name}"))) images);
-  if issues == [] then Unit else error (Str.join "; " issues).
+  if issues == [] then Unit else error (String.join "; " issues).
 main : Unit -> Unit .
 >! case args Unit of [root,exe] -> verify root exe | _ -> error "expected TOOLCHAIN_PREFIX EXECUTABLE".

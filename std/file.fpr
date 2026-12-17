@@ -63,7 +63,7 @@ appendText : String -> String -> Result Unit String .
 appendText path text = case fileAppend path text of Ok _ -> Ok Unit | Err e -> Err e.
 
 writeLines : String -> List String -> Result Unit String .
-writeLines path ls = writeText path (strcat (strJoin "\n" ls) "\n").
+writeLines path ls = writeText path (String.cat (strJoin "\n" ls) "\n").
 
 exists : String -> Bool .
 exists path = fileExists path.

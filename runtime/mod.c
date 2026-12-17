@@ -464,6 +464,17 @@ FPR_FN(fpr_g_Mod_x2erowFn, h_modrowfn, 2);
 FPR_FN(fpr_g_Mod_x2erowArity, h_modrowarity, 2);
 FPR_FN(fpr_g_Mod_x2edetachLast, h_moddetachlast, 1);
 
+/* Shared Base policy uses the same implementation without the QOS interface. */
+FPR_FN(fpr_g_BaseHost_x2eplugs, h_modplugs, 1);
+FPR_FN(fpr_g_BaseHost_x2ehashAt, h_modhashat, 1);
+FPR_FN(fpr_g_BaseHost_x2erows, h_modrows, 1);
+FPR_FN(fpr_g_BaseHost_x2erowHash, h_modrowhash, 2);
+FPR_FN(fpr_g_BaseHost_x2erowName, h_modrowname, 2);
+FPR_FN(fpr_g_BaseHost_x2erowIface, h_modrowiface, 2);
+FPR_FN(fpr_g_BaseHost_x2erowFn, h_modrowfn, 2);
+FPR_FN(fpr_g_BaseHost_x2erowArity, h_modrowarity, 2);
+FPR_FN(fpr_g_BaseHost_x2edetachLast, h_moddetachlast, 1);
+
 #ifdef FPR_POSIX_EMBED
 void fpr_embed_reset_modules(void) {
   layouts = 0;

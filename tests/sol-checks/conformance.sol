@@ -15,9 +15,9 @@
 # as `conformance:native:NAME` or `conformance:sol:NAME`; the check fails on any
 # new difference or stale exception.
 H = use "helpers".
-stemOf suffix p = if Str.endsWith suffix p then [Str.slice p 0 (Str.len p - Str.len suffix)] else [].
+stemOf suffix p = if String.endsWith suffix p then [String.slice p 0 (String.len p - String.len suffix)] else [].
 conformanceCases dir = List.concat (List.map (stemOf ".fpr") (ls dir)).
-tail n s = if Str.len s > n then Str.slice s (Str.len s - n) (Str.len s) else s.
+tail n s = if String.len s > n then String.slice s (String.len s - n) (String.len s) else s.
 fail key why = _ = print "FAIL {key}: {why}"; [key].
 pass key = _ = print "PASS {key}"; [].
 lookupResult name rows = case List.filter (fn r -> (n, _, _, _) = r; n == name) rows of
@@ -29,21 +29,21 @@ lookupBytes name rows = case List.filter (fn r -> (n, _, _, _) = r; n == name) r
 
 refusedCase key want code out err = all = "{out}{err}";
   if code == 0 then fail key "compiled, but the clause says it must be refused"
-  else if Str.contains want all then pass key
+  else if String.contains want all then pass key
   else fail key "refused, but the diagnostic lacks \"{want}\":\n{tail 1500 all}".
 
 checkWarnings key dir name bout berr =
   all = "{bout}{berr}";
   if H.isFile "{dir}/{name}.warned" then
-    wantWarn = Str.trim (readPath "{dir}/{name}.warned");
-    if Str.contains wantWarn all then []
+    wantWarn = String.trim (readPath "{dir}/{name}.warned");
+    if String.contains wantWarn all then []
     else fail key "compiled, but without the warning \"{wantWarn}\"\n{tail 1500 berr}"
-  else if Str.contains "refutable pattern in a binding" all then
+  else if String.contains "refutable pattern in a binding" all then
     fail key "unexpected refutable-binding warning\n{tail 1500 berr}"
   else [].
 
 checkRunOutput key dir name code out err =
-  wantExit = if H.isFile "{dir}/{name}.exit" then parseInt (Str.trim (readPath "{dir}/{name}.exit")) else 0;
+  wantExit = if H.isFile "{dir}/{name}.exit" then parseInt (String.trim (readPath "{dir}/{name}.exit")) else 0;
   want = unwrap (readBytes "{dir}/{name}.expected");
   if code != wantExit then fail key "exit {code}, want {wantExit}\n--- stdout\n{tail 1500 (H.text out)}\n--- stderr\n{tail 1500 err}"
   else if out != want then fail key "stdout bytes differ\n--- want\n{tail 800 (H.text want)}\n--- got\n{tail 800 (H.text out)}"
@@ -66,7 +66,7 @@ runNativeCase root dir work builds name =
   key = "native:{name}";
   (_, bcode, bout, berr) = lookupResult name builds;
   refusal = "{dir}/{name}.refused";
-  if H.isFile refusal then refusedCase key (Str.trim (readPath refusal)) bcode bout berr
+  if H.isFile refusal then refusedCase key (String.trim (readPath refusal)) bcode bout berr
   else if bcode != 0 then fail key "build failed: exit {bcode}\n{tail 1500 bout}{tail 1500 berr}"
   else
     warnFail = checkWarnings key dir name bout berr;
@@ -81,15 +81,15 @@ shouldRunSol dir checks name =
   else
     (_, ccode, cout, cerr) = lookupResult name checks;
     if ccode != 0 then False
-    else if H.isFile "{dir}/{name}.warned" then Str.contains (Str.trim (readPath "{dir}/{name}.warned")) "{cout}{cerr}"
-    else not (Str.contains "refutable pattern in a binding" "{cout}{cerr}").
+    else if H.isFile "{dir}/{name}.warned" then String.contains (String.trim (readPath "{dir}/{name}.warned")) "{cout}{cerr}"
+    else not (String.contains "refutable pattern in a binding" "{cout}{cerr}").
 
 runSolCase : String -> String -> List (String, Int, String, String) -> List (String, Int, Bytes, String) -> String -> List String.
 runSolCase dir work checks runs name =
   key = "sol:{name}";
   (_, ccode, cout, cerr) = lookupResult name checks;
   refusal = "{dir}/{name}.refused";
-  if H.isFile refusal then refusedCase key (Str.trim (readPath refusal)) ccode cout cerr
+  if H.isFile refusal then refusedCase key (String.trim (readPath refusal)) ccode cout cerr
   else if ccode != 0 then fail key "sol --check failed: exit {ccode}\n{tail 1500 cout}{tail 1500 cerr}"
   else
     warnFail = checkWarnings key dir name cout cerr;

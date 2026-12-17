@@ -6,13 +6,13 @@ section title body =
 
 diskRow (path, total, available) = "{path}: total={total} available={available} bytes".
 processRow (pid, ppid, name) = "{pid}\t{ppid}\t{name}".
-renderReport (date, host, os, uptime, disks, processes) = Str.join "\n" [
+renderReport (date, host, os, uptime, disks, processes) = String.join "\n" [
   section "Date" date,
   section "Hostname" host,
   section "Operating system" os,
   section "Uptime" "{uptime} seconds",
-  section "Disk usage (bytes)" (Str.join "\n" (List.map diskRow disks)),
-  section "Processes (pid, parent pid, executable name)" (Str.join "\n" (List.map processRow processes))
+  section "Disk usage (bytes)" (String.join "\n" (List.map diskRow disks)),
+  section "Processes (pid, parent pid, executable name)" (String.join "\n" (List.map processRow processes))
 ].
 buildReport u = System.snapshot Unit |> mapOk renderReport.
 

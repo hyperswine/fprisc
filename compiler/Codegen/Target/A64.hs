@@ -548,7 +548,7 @@ selectInstrK cfg immediates bitImms small (Instr d op) = case op of
     emitI (plain (O.A64 A.LoadField) [any' rd] [any' (vreg obj), OI (8 + 8 * fromIntegral index)])
   OStrLen str -> a64Def d op $ \rd -> do
     tagged <- freshV True
-    call (CodeSymbol (halCallSymbol "strlen" 1)) Calling.RuntimeCall [vreg str] (Just tagged)
+    call (CodeSymbol (halCallSymbol "String.len" 1)) Calling.RuntimeCall [vreg str] (Just tagged)
     emitI (rri A.ShiftRightArithmeticImmediate rd tagged 1)
   OCharAt str index -> a64Def d op $ \rd -> do
     shifted <- freshV False
@@ -556,7 +556,7 @@ selectInstrK cfg immediates bitImms small (Instr d op) = case op of
     taggedResult <- freshV True
     emitI (rri A.ShiftLeftImmediate shifted (vreg index) 1)
     emitI (rri A.OrImmediate taggedIndex shifted 1)
-    call (CodeSymbol (halCallSymbol "charAt" 2)) Calling.RuntimeCall [vreg str, taggedIndex] (Just taggedResult)
+    call (CodeSymbol (halCallSymbol "String.at" 2)) Calling.RuntimeCall [vreg str, taggedIndex] (Just taggedResult)
     emitI (rri A.ShiftRightArithmeticImmediate rd taggedResult 1)
   OSymbol sym -> a64Def d op (\r -> emitI (la r (ExternalAddress sym))) -- an immutable symbol address
   OFunValue n -> a64Def d op (\r -> emitI (la r (StaticObject ("fpr_obj_" ++ mangleName n))))

@@ -3,7 +3,7 @@
 # then writes the fasta inputs into data/ when they are missing.
 B = use "../../../sol/lib/build".
 all = ["binarytrees","fannkuchredux","nbody","spectralnorm","mandelbrot","fasta","knucleotide","revcomp"].
-className name = "{Str.upper (Str.sub name 0 1)}{Str.slice name 1 (Str.len name)}".
+className name = "{String.upper (String.sub name 0 1)}{String.slice name 1 (String.len name)}".
 build compiler bin opt name =
   _ = print "== {name}";
   _ = B.command ["cc","-O2","-o","{bin}/{name}.c","c/{name}.c","-lm"];
@@ -23,7 +23,7 @@ inputs bin = _ = fastaInput bin 1000000; fastaInput bin 2500000.
   compiler = B.setting "FPR" "fpr";
   bin = "{B.query ["pwd","-P"]}/bin";
   _ = B.command ["mkdir","-p","{bin}/ocaml-build","{bin}/hs-build","{bin}/java-classes","bin-fpr","data"];
-  opt = (if List.any (fn line -> line == "flambda: true") (Str.lines (B.query ["ocamlopt","-config"])) then ["-O3"] else []);
+  opt = (if List.any (fn line -> line == "flambda: true") (String.lines (B.query ["ocamlopt","-config"])) then ["-O3"] else []);
   _ = List.map (build compiler bin opt) names;
   _ = (if List.has "fasta" names then inputs bin else Unit);
   print "built into {bin} and bin-fpr".

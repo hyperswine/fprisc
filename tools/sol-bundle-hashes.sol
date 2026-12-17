@@ -10,7 +10,7 @@ FileDigest = Effect { sha256 : String -> Result String String }.
 files : String -> List String | coeffect Ops.Workspace | effect Ops.FileRead.
 files inventory =
   bundle = get Ops.Workspace;
-  names = List.filter (fn path -> path != "") (Str.split 0 (unwrap (perform Ops.FileRead.readText inventory)));
+  names = List.filter (fn path -> path != "") (String.split 0 (unwrap (perform Ops.FileRead.readText inventory)));
   "{bundle}/fpr" :: List.map (fn name -> "{bundle}/source/{name}") names.
 # Streams require a regular file. Resolve links only when the direct open fails.
 digest : String -> String | effect FileDigest, Ops.Process.
@@ -19,7 +19,7 @@ digest path = case perform FileDigest.sha256 path of
   | Err why ->
       ProcessResult status out _ = unwrap (perform Ops.Process.run (ProcessSpec ["realpath",path] "" [] "" 0));
       if status != 0 then error "cannot resolve {path}: {why}" else
-        resolved = Str.sub out 0 (Str.len out - 1);
+        resolved = String.sub out 0 (String.len out - 1);
         unwrap (perform FileDigest.sha256 resolved).
 verify : List String -> List String -> Unit | effect FileDigest, Ops.Process.
 verify paths expected =
@@ -38,7 +38,7 @@ verify paths expected =
         _ = List.each (fn path -> print (digest path)) (files inventory); Unit
       }
     | ["verify",bundle,inventory,reference] -> with bundle as Ops.Workspace in {
-        verify (files inventory) (Str.split 10 (Str.trim (unwrap (perform Ops.FileRead.readText reference))))
+        verify (files inventory) (String.split 10 (String.trim (unwrap (perform Ops.FileRead.readText reference))))
       }
     | _ -> error "expected BUNDLE INVENTORY or verify BUNDLE INVENTORY REFERENCE"
   }.

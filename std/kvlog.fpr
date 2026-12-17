@@ -108,7 +108,7 @@ recordsGo ls acc bad = case ls of
     Nil -> (L.reverse acc, bad)
   | l :: r -> (case record l of
         O.Some rec -> recordsGo r (rec :: acc) bad
-      | O.None -> recordsGo r acc (if strlen (S.trim l) == 0 then bad else bad + 1)).
+      | O.None -> recordsGo r acc (if String.len (S.trim l) == 0 then bad else bad + 1)).
 record : String -> O.Option (Int, String, J.Value) .
 record line = case J.parse line of
     Err _ -> O.None
@@ -123,7 +123,7 @@ loadFrames bytes = case W.frames bytes of
     Err why -> Err why
   | Ok (W.Stream level fs bad) -> (case decodeAll fs (W.decoder Unit) Nil of
       Err why -> Err why
-    | Ok (recs, d) -> Ok (Loaded recs bad (formatOf level) d (strlen bytes - bad))).
+    | Ok (recs, d) -> Ok (Loaded recs bad (formatOf level) d (String.len bytes - bad))).
 decodeAll : (fs : List String | measure fs) -> W.Dec -> List (Int, String, J.Value) -> Result (List (Int, String, J.Value), W.Dec) String .
 decodeAll fs d acc = case fs of
     Nil -> Ok (L.reverse acc, d)
@@ -174,7 +174,7 @@ replayGo time recs m = case recs of
 
 # ---- writing records ---------------------------------------------------------------------
 jsonLine : Int -> String -> J.Value -> String .
-jsonLine t k v = strcat (J.render (J.object (("t", J.Integer t) :: ("k", J.Text k) :: ("v", v) :: Nil))) "\n".
+jsonLine t k v = String.cat (J.render (J.object (("t", J.Integer t) :: ("k", J.Text k) :: ("v", v) :: Nil))) "\n".
 
 encodeRec : Format -> W.Enc -> Int -> String -> J.Value -> (String, W.Enc) .
 encodeRec fmt e t k v = case fmt of
@@ -365,14 +365,14 @@ rewriteWith st recs kept = case st of St path m fmt want e sk dead ->
   (case serialise want kept of
     (bytes, e2) -> (case LF.replace path bytes of
       Err why -> (st, Err why)
-    | Ok _ -> (St path m want want e2 (LF.replaced sk (strlen bytes)) dead, Ok (listLen recs - listLen kept)))).
+    | Ok _ -> (St path m want want e2 (LF.replaced sk (String.len bytes)) dead, Ok (listLen recs - listLen kept)))).
 
 # a whole log in `fmt`
 serialise : Format -> List (Int, String, J.Value) -> (String, W.Enc) .
 serialise fmt recs = case fmt of
     Lines -> (strJoin "" (L.map (fn rec -> case rec of (t, k, v) -> jsonLine t k v) recs), W.encoder W.Fast)
   | _ -> (case serialiseGo fmt (W.encoder (levelOf fmt)) recs Nil of
-      (pieces, e) -> (strcat (W.header (levelOf fmt)) (strJoin "" pieces), e)).
+      (pieces, e) -> (String.cat (W.header (levelOf fmt)) (strJoin "" pieces), e)).
 serialiseGo : Format -> W.Enc -> (recs : List (Int, String, J.Value) | measure recs) -> List String -> (List String, W.Enc) .
 serialiseGo fmt e recs acc = case recs of
     Nil -> (L.reverse acc, e)

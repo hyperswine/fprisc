@@ -80,7 +80,7 @@ builtinEnv =
       -- Sys.caps, Apps.*) until 2026-09-19; QOS declares them itself now, in
       -- a --foreign= file of signatures (its core/foreign.fpr).  What stays
       -- is what THIS tree implements: the language, the runtime (actors,
-      -- Mod.*, the logs, irq and timer routing) and the machine layer
+      -- irq and timer routing) and the machine layer
       -- (register access).  docs/2026-09-19-HAL.md.
       -- the cast between Addr and a Layout's nominal type (FPRISC.expandLayout).
       -- `$` is not an identifier character, so no program can write it; Compile
@@ -88,11 +88,10 @@ builtinEnv =
       ("$cast", scheme [0, 1] (TFn (sv 0) (sv 1))),
       -- string / conversion prims (compiler-emitted or fpr_g_)
       ("str", scheme [0] (TFn (sv 0) tStr)),
-      ("strcat", mono (TFn tStr (TFn tStr tStr))),
-      ("strlen", mono (TFn tStr tInt)),
+      ("String.cat", mono (TFn tStr (TFn tStr tStr))),
       ("String.len", mono (TFn tStr tInt)),
-      ("charAt", mono (TFn tStr (TFn tInt tInt))), -- returns the char CODE
-      ("chr", mono (TFn tInt tStr)),
+      ("String.at", mono (TFn tStr (TFn tInt tInt))), -- returns the char CODE
+      ("String.fromCode", mono (TFn tInt tStr)),
       ("fileRead", mono (TFn tStr tStr)),
       -- the Base environment (machine/posix/base.c; docs/2026-09-18-BASE.md)
       ("fileWrite", mono (TFn tStr (TFn tStr (tcon "Result" [tUnit, tStr])))),
@@ -302,8 +301,8 @@ builtinEnv =
       ("I32.ofInt", mono (TFn tInt (tcon "Option" [tI32]))),
       ("I32.ofIntU", mono (TFn tInt (tcon "Option" [tI32]))),
       ("I32.truncN", mono (TFn tInt tI32)),
-      ("I32.toInt", mono (TFn tI32 (tcon "Result" [tInt, tStr]))),
-      ("I32.toIntU", mono (TFn tI32 (tcon "Result" [tInt, tStr]))),
+      ("I32.toInt", mono (TFn tI32 tInt)),
+      ("I32.toIntU", mono (TFn tI32 tInt)),
       ("I32.truncNI64", mono (TFn tI64 tI32)),
       ("I32.toI64", mono (TFn tI32 tI64)),
       ("I32.toI64U", mono (TFn tI32 tI64)),
@@ -311,10 +310,10 @@ builtinEnv =
       ("I32.toF32U", mono (TFn tI32 tF32)),
       ("I32.toF64", mono (TFn tI32 tF64)),
       ("I32.toF64U", mono (TFn tI32 tF64)),
-      ("I32.ofF32", mono (TFn tF32 (tcon "Result" [tI32, tStr]))),
-      ("I32.ofF32U", mono (TFn tF32 (tcon "Result" [tI32, tStr]))),
-      ("I32.ofF64", mono (TFn tF64 (tcon "Result" [tI32, tStr]))),
-      ("I32.ofF64U", mono (TFn tF64 (tcon "Result" [tI32, tStr]))),
+      ("I32.ofF32", mono (TFn tF32 (tcon "Option" [tI32]))),
+      ("I32.ofF32U", mono (TFn tF32 (tcon "Option" [tI32]))),
+      ("I32.ofF64", mono (TFn tF64 (tcon "Option" [tI32]))),
+      ("I32.ofF64U", mono (TFn tF64 (tcon "Option" [tI32]))),
       ("I32.ofF32Bits", mono (TFn tF32 tI32)),
       ("I32.toF32Bits", mono (TFn tI32 tF32)),
       ("I32.str", mono (TFn tI32 tStr)),
@@ -360,8 +359,10 @@ builtinEnv =
       ("I64.lo32", mono (TFn tI64 tI32)),
       ("I64.toF64", mono (TFn tI64 tF64)),
       ("I64.toF64U", mono (TFn tI64 tF64)),
-      ("I64.ofF64", mono (TFn tF64 (tcon "Result" [tI64, tStr]))),
-      ("I64.ofF64U", mono (TFn tF64 (tcon "Result" [tI64, tStr]))),
+      ("I64.ofF32", mono (TFn tF32 (tcon "Option" [tI64]))),
+      ("I64.ofF32U", mono (TFn tF32 (tcon "Option" [tI64]))),
+      ("I64.ofF64", mono (TFn tF64 (tcon "Option" [tI64]))),
+      ("I64.ofF64U", mono (TFn tF64 (tcon "Option" [tI64]))),
       ("I64.ofF64Bits", mono (TFn tF64 tI64)),
       ("I64.toF64Bits", mono (TFn tI64 tF64)),
       ("I64.str", mono (TFn tI64 tStr)),
@@ -450,7 +451,7 @@ builtinEnv =
       ("harts", mono (TFn tInt tInt)),
       ("fuelPreempts", mono (TFn tInt tInt)),
       ("fuelQuantum", mono (TFn tInt tInt)),
-      ("substr", mono (TFn tStr (TFn tInt (TFn tInt tStr)))),
+      ("String.sub", mono (TFn tStr (TFn tInt (TFn tInt tStr)))),
       -- Sol's names and contracts (Sol/Infer.hs): byte strings, 0-based, -1 = not found
       ("strJoin", mono (TFn tStr (TFn (TAp (TC "List") tStr) tStr))),
       ("strCompare", mono (TFn tStr (TFn tStr tInt))), -- byte order, -1/0/1 (runtime.c g_strCompare)
@@ -472,40 +473,18 @@ builtinEnv =
       ("sortListWith", scheme [0, 1] (TFn (TFn (sv 0) (TFn (sv 0) (sv 1))) (TFn (TAp (TC "List") (sv 0)) (TAp (TC "List") (sv 0))))),
       -- block device + net (bytes/words; loosely typed payloads)
       -- GPU tier (runtime/posix/gfx.c: scene-driven render function)
-      -- Mod runtime resolution (remote calling).  runtime/mod.c is the
-      -- registry and a row reader (table -1 = the image's own); the lookup
-      -- and compatibility policy (Mod.find, findAt, resolve, has, compatAt)
-      -- is core/prelude.fpr
-      ("Mod.fn", scheme [0] (TFn tStr (TFn tStr (sv 0)))),
-      ("Mod.rows", mono (TFn tInt tInt)),
-      ("Mod.rowHash", mono (TFn tInt (TFn tInt tStr))),
-      ("Mod.rowName", mono (TFn tInt (TFn tInt tStr))),
-      ("Mod.rowIface", mono (TFn tInt (TFn tInt tStr))),
-      ("Mod.rowFn", scheme [0] (TFn tInt (TFn tInt (sv 0)))),
-      ("Mod.rowArity", mono (TFn tInt (TFn tInt tInt))),
-      ("Mod.plugs", scheme [0] (TFn tInt tInt)),
       ("Sys.mtime", mono (TFn tUnit tInt)),
       ("Sys.uptimeMs", mono (TFn tUnit tInt)),
-      ("Mod.hashAt", mono (TFn tInt tStr)),
       ("Sys.actLive", scheme [0] (TFn tInt tInt)),
       ("Sys.nextId", mono (TFn tUnit tInt)),
       -- what a registered actor takes (std/typedactor register, check)
       ("Sys.actorAccept", mono (TFn tInt (TFn tStr tBool))),
       ("Sys.actorAccepts", mono (TFn tInt tStr)),
       ("Sys.actInfo", scheme [0] (TFn tInt (sv 0))),
-      -- the logs: the rings, echo and Sys.logAt/logSeq/logSnap/logKeep and
-      -- log/logWarn/logErr are a log actor in core/prelude.fpr; these are
-      -- C's staged lines (panics, failures, host threads) and its slot
-      ("Sys.logStage", mono (TFn tInt (TFn tStr tUnit))),
-      ("Sys.logStaged", mono (TFn tUnit (TTupT [tInt, tList (TTupT [tInt, tStr])]))),
-      ("Sys.logInstall", mono (TFn tInt tBool)),
-      ("Sys.logger", mono (TFn tUnit tInt)),
       ("Sys.memStats", scheme [0] (TFn tInt (sv 0))),
       ("Sys.memInfo", mono (TFn tInt (tList tInt))),
       ("Sys.stkStats", scheme [0] (TFn tInt (sv 0))),
-      ("Sys.growLog", scheme [0] (TFn tInt (sv 0))),
       ("Sys.poolReset", scheme [0] (TFn tInt (sv 0))),
-      ("Mod.detachLast", mono (TFn tUnit tUnit)),
       ("Sys.harts", mono (TFn tUnit tInt))
     ]
 

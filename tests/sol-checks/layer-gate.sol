@@ -16,7 +16,7 @@ env root work = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/c
 compileCase root work system flags name =
   ProcessResult code out err = H.call (List.concat [["{root}/fpr","compile","--system={system}","--check-only"], flags, ["{root}/tests/layer-gate/{name}.fpr","/dev/null"]]) (env root work) 180000;
   (code, out + err).
-gated text = Str.contains "cannot import" text or Str.contains "no row in" text or Str.contains "unknown layer" text.
+gated text = String.contains "cannot import" text or String.contains "no row in" text or String.contains "unknown layer" text.
 admitted root work system flags label name =
   (code, text) = compileCase root work system flags name;
   if gated text then _ = print "FAIL {label}: the gate refused it\n{text}"; [label] else _ = print "PASS {label}"; [].
@@ -30,7 +30,7 @@ solRefused root work label name needles = (code, text) = solCase root work [] na
 solAdmitted root work extra label name want =
   (code, text) = solCase root work extra name;
   if gated text and extra == [] then _ = print "FAIL {label}: the gate refused it\n{text}"; [label]
-  else if not (Str.contains want text) then _ = print "FAIL {label}: wanted {want}\n{text}"; [label]
+  else if not (String.contains want text) then _ = print "FAIL {label}: wanted {want}\n{text}"; [label]
   else _ = print "PASS {label}"; [].
 storeCase root work system extra name =
   ProcessResult code out err = unwrap (Proc.runNow (ProcessSpec ["{root}/fpr","compile","--system={system}","--check-only","{name}.fpr","/dev/null"] "{root}/tests/layer-gate/store" (List.append (env root work) extra) "" 180000));
@@ -39,10 +39,10 @@ storeRefused root work system label name needles = (code, text) = storeCase root
 storeAdmitted root work system extra label name want =
   (code, text) = storeCase root work system extra name;
   if gated text then _ = print "FAIL {label}: the gate refused it\n{text}"; [label]
-  else if not (Str.contains want text) then _ = print "FAIL {label}: wanted {want}\n{text}"; [label]
+  else if not (String.contains want text) then _ = print "FAIL {label}: wanted {want}\n{text}"; [label]
   else _ = print "PASS {label}"; [].
 judgeRefused label code text needles =
-  missing = List.filter (fn n -> not (Str.contains n text)) needles;
+  missing = List.filter (fn n -> not (String.contains n text)) needles;
   if code == 0 then _ = print "FAIL {label}: compiled; the gate should refuse it\n{text}"; [label]
   else if missing != [] then _ = print "FAIL {label}: the error lacks {missing}\n{text}"; [label]
   else _ = print "PASS {label}"; [].

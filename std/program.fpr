@@ -33,7 +33,7 @@ exit code = Sys.exit code.
 
 # say why on stderr, then end with a failing status
 fail : (code : ExitCode) -> String -> a .
-fail code why = _ = Sys.stderr (strcat why "\n"); Sys.exit code.
+fail code why = _ = Sys.stderr (String.cat why "\n"); Sys.exit code.
 
 # ---- the three streams ------------------------------------------------------
 # one line of stdin without its newline; None at the end of input
@@ -55,4 +55,4 @@ writeLine : String -> Unit .
 writeLine s = print s.
 
 writeError : String -> Unit .
-writeError s = Sys.stderr (strcat s "\n").
+writeError s = Sys.stderr (String.cat s "\n").

@@ -60,7 +60,7 @@ main =
     _ = Sys.sleepUs 80000;
     _ = case T.takeNow self of Some s -> print "stray message" | None -> print "mailbox empty";
     _ = T.tell (T.address self) "typed";
-    _ = case T.takeNow self of Some s -> print (strlen s) | None -> print "mailbox empty";
+    _ = case T.takeNow self of Some s -> print (String.len s) | None -> print "mailbox empty";
     Unit);
   _ = print "{T.callWithin 2000 me db Count}";
   _ = T.stop db;

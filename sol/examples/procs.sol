@@ -44,7 +44,7 @@ query argv = P.output (Proc.query (P.spec argv)).
     (query ["/bin/sh", "-c", "printf 'b\na\nc\n'"]
        |>? (fn s -> query ["/usr/bin/sort"] |> (fn r -> Ok s))
        |>? (fn s -> P.output (Proc.query (P.withStdin s (P.spec ["/usr/bin/sort"]))))
-       |>? (fn s -> Ok (Str.lines s))) (Ok ["a", "b", "c"]).
+       |>? (fn s -> Ok (String.lines s))) (Ok ["a", "b", "c"]).
 
 # ---- ordering is enforced by the runtime ----
 # (an immediate `sh` for scratch cleanup: it reruns per retry attempt, which
@@ -55,7 +55,7 @@ query argv = P.output (Proc.query (P.spec argv)).
     (readPathOr "absent" @/tmp/sol-procs-order.txt) "absent".
 >! u = Proc.afterCommit (P.spec ["/bin/sh", "-c", "true"]);
   expect "runNow refused while queued"
-    (mapErr (fn e -> Str.contains "queued" e) (Proc.runNow (P.spec ["/bin/sh", "-c", "true"]))) (Err True).
+    (mapErr (fn e -> String.contains "queued" e) (Proc.runNow (P.spec ["/bin/sh", "-c", "true"]))) (Err True).
 
 # ---- the string doors ----
 > expect "sh" (sh "printf hi; exit 0") "hi".
@@ -70,5 +70,5 @@ query argv = P.output (Proc.query (P.spec argv)).
     (isOk (Git.status (Git.repo "/tmp/sol-procs-not-a-repo"))) False.
 >! r = Git.repo "/tmp/sol-procs-repo" |> Git.init;
   expect "push after a queued mutation is refused"
-    (mapErr (fn e -> Str.contains "queued" e) (Git.pushNow "origin" "main" r)) (Err True).
+    (mapErr (fn e -> String.contains "queued" e) (Git.pushNow "origin" "main" r)) (Err True).
 > print "procs: OK".

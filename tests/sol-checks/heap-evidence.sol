@@ -7,7 +7,7 @@ F = use "../../tools/toolchain-files".
   compile = fn limit -> run ["compile","--profile=bare-metal-builtin","--lib","--export=seed:public_seed",
     "--heap-budget={limit}","{root}/examples/static-arena/word-state.fpr",asm];
   ProcessResult short _ why = compile 415;
-  _ = if short != 0 and Str.contains "needs 416" why then Unit else error "short heap accepted or unexpected refusal: {why}";
+  _ = if short != 0 and String.contains "needs 416" why then Unit else error "short heap accepted or unexpected refusal: {why}";
   ProcessResult exact _ err = compile 416;
   _ = if exact == 0 then Unit else error err;
   inspect = fn _ -> run ["sol","{root}/tools/static-arena-heap-proof.sol",asm,"416","public_seed"];
@@ -20,7 +20,7 @@ F = use "../../tools/toolchain-files".
     _ = unwrap (H.writeFile "{staging}/replacement" (unwrap (Utf8.encode contents)));
     case Fs.copyPublishNow "{staging}/replacement" dest 65536 True of Ok _ -> Unit | Err why -> error "{why}";
   refused = fn label -> ProcessResult status out err = inspect Unit;
-    if status != 0 and Str.contains "invalid compiler heap admission evidence" (out+err) then Unit else error "{label} accepted or unexpected refusal: {out}{err}";
+    if status != 0 and String.contains "invalid compiler heap admission evidence" (out+err) then Unit else error "{label} accepted or unexpected refusal: {out}{err}";
   _ = List.map (fn pair -> (key,value) = pair;
     _ = publish (J.render (J.set key value manifest)) path;
     refused key) [("target",J.JStr "rv32"),("abi",J.JStr "lp64d"),("codegen_revision",J.JNum 0),("limit",J.JNum 417)];

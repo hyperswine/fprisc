@@ -227,7 +227,7 @@ runCommand argv = runCommandEnv [] argv.
 queryCommand : List String -> String | effect Process.
 queryCommand argv =
   case perform Process.run (ProcessSpec argv "" [] "" 0) of
-    Ok (ProcessResult 0 out _) -> Str.trim out
+    Ok (ProcessResult 0 out _) -> String.trim out
   | Ok (ProcessResult code _ err) -> error "exit {code}: {argv}: {err}"
   | Err msg -> error "{argv}: {msg}".
 
@@ -244,7 +244,7 @@ tempDirIn : String -> String -> { acquire : Unit -> Result String String, releas
 tempDirIn parent prefix =
   { acquire = fn _ ->
       case Proc.runNow (ProcessSpec ["mktemp", "-d", "{parent}/{prefix}-XXXXXXXX"] "" [] "" 0) of
-        Ok (ProcessResult 0 out _) -> Ok (Str.trim out)
+        Ok (ProcessResult 0 out _) -> Ok (String.trim out)
       | Ok (ProcessResult code _ err) -> Err "mktemp exited {code}: {err}"
       | Err e -> Err (str e),
     release = fn dir ->

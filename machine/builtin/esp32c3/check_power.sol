@@ -31,7 +31,7 @@ header count fingerprint runIdHex = "[{count}, \"{fingerprint}\", \"{runIdHex}\"
 
 # eight random bytes as hex (Python used secrets.token_bytes)
 randomHex u = case Proc.runNow (ProcessSpec ["od","-An","-N8","-tx1","/dev/urandom"] "" [] "" 0) of
-    Ok (ProcessResult 0 out err) -> (case strJoin "" (Str.words out) of h -> if Str.len h == 16 then h else CB.die 1 "od gave '{out}'")
+    Ok (ProcessResult 0 out err) -> (case strJoin "" (String.words out) of h -> if String.len h == 16 then h else CB.die 1 "od gave '{out}'")
   | Ok (ProcessResult code out err) -> CB.die 1 "od exited {code}: {err}"
   | Err why -> CB.die 1 "od: {why}".
 
@@ -86,7 +86,7 @@ witnessCounts events = List.fold (fn acc entry -> case acc of
       else Err "Inconsistent host witness") (Ok (0, 0)) events.
 
 # The witness file's text: Ok (count, fingerprint, run id hex, sent, acked)
-parseWitness text = case Str.lines text of
+parseWitness text = case String.lines text of
     [] -> Err "Empty host witness"
   | first :: events -> (case J.parse first of
       Ok (J.JArr [J.JNum count, J.JStr fingerprint, J.JStr runIdHex]) ->
@@ -131,19 +131,19 @@ help = usage + "\n\nCompare a flash-booted journal with a host witness across ph
   "positional arguments:\n  \{arm,verify}\n  port\n  witness\n\noptions:\n  -h, --help            show this help message and exit\n  --max-records MAX_RECORDS   (default 128)".
 bad message = CB.usageError usage "check_power.sol" message.
 
-digitsOnly t = t != "" and List.all (fn c -> c >= 48 and c <= 57) (Str.codes t).
+digitsOnly t = t != "" and List.all (fn c -> c >= 48 and c <= 57) (String.codes t).
 parseArgs argv positional maxText = case argv of
     [] -> (List.rev positional, maxText)
   | a :: rest ->
       if a == "-h" or a == "--help" then CB.helpExit help
       else if a == "--max-records" then (case rest of v :: more -> parseArgs more positional v | [] -> bad "argument --max-records: expected one argument")
-      else if Str.startsWith "--max-records=" a then parseArgs rest positional (Str.slice a 14 (Str.len a))
-      else if Str.startsWith "-" a and a != "-" and not (digitsOnly (Str.slice a 1 (Str.len a))) then bad "unrecognized arguments: {a}"
+      else if String.startsWith "--max-records=" a then parseArgs rest positional (String.slice a 14 (String.len a))
+      else if String.startsWith "-" a and a != "-" and not (digitsOnly (String.slice a 1 (String.len a))) then bad "unrecognized arguments: {a}"
       else parseArgs rest (a :: positional) maxText.
 
 main argv =
   (positional, maxText) = parseArgs argv [] "128";
-  maxRecords = (case Try.parseInt (Str.trim maxText) of Ok n -> n | Err e -> bad "argument --max-records: invalid int value: '{maxText}'");
+  maxRecords = (case Try.parseInt (String.trim maxText) of Ok n -> n | Err e -> bad "argument --max-records: invalid int value: '{maxText}'");
   case positional of
     [mode, port, witness] ->
       if mode != "arm" and mode != "verify" then bad "argument mode: invalid choice: '{mode}' (choose from 'arm', 'verify')"

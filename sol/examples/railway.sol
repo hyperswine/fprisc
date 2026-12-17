@@ -45,13 +45,13 @@ half n = case n % 2 of 0 -> Ok (n / 2) | m -> Err "odd: {n}".
 > expect "Proc.query ok"
     (P.output (Proc.query (P.spec ["/bin/sh", "-c", "printf fine"]))) (Ok "fine").
 > expect "Proc.query nonzero is Err"
-    (mapErr (fn e -> Str.contains "oops" e)
+    (mapErr (fn e -> String.contains "oops" e)
       (P.output (Proc.query (P.spec ["/bin/sh", "-c", "echo oops >&2; exit 3"])))) (Err True).
 
 # ---- a whole file pipeline on the rails ----
 sumFile p =
   Try.readPath p
-    |>? (fn s -> collect (List.map Try.parseInt (Str.lines s)))
+    |>? (fn s -> collect (List.map Try.parseInt (String.lines s)))
     |>? (fn ns -> Ok (List.sum ns)).
 > u1 = writePath @/tmp/sol-railway-good.txt "10\n20\n30\n";
   u2 = writePath @/tmp/sol-railway-bad.txt "10\ntwenty\n30\n";

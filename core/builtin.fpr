@@ -12,11 +12,11 @@
 # low-level HAL/prim contract: a sig is a named row, a structure implements
 # it, generic code abstracts over `(s : Sig)`, and the compiler
 # monomorphizes. Operators (+ - * /) resolve by operand type -- Int hits the
-# primitive opcode, Str.+ concatenates, and at a sig carrier the operator
+# primitive opcode, String.+ concatenates, and at a sig carrier the operator
 # becomes s.(+) and specializes.
 #
-# The flat HAL names (read, strlen) still work; the structures are
-# ADDITIONS that make Int.max / Str.len / List.fold available and let
+# The flat HAL names (read, String.len) still work; the structures are
+# ADDITIONS that make Int.max / String.len / List.fold available and let
 # generics typecheck.
 
 # ---- a linear handle (the `1` marks linear; the checker keys on it) ---------
@@ -93,11 +93,11 @@ intSq x = x * x.
 # the CHECKED decimal parse a generated message codec uses (FPRISC.hs codecFor):
 # the whole string, an optional leading "-", digits -- or an Err
 wireInt : String -> Result Int String .
-wireInt s = case strlen s == 0 of
+wireInt s = case String.len s == 0 of
     True -> Err "not a number"
-  | False -> (case charAt s 0 == 45 of
-      True -> (case strlen s == 1 of True -> Err "not a number" | False -> wireDigits s 1 (strlen s) 0 True (0 - (2 ^ 62)))
-    | False -> wireDigits s 0 (strlen s) 0 False (0 - (2 ^ 62))).
+  | False -> (case String.at s 0 == 45 of
+      True -> (case String.len s == 1 of True -> Err "not a number" | False -> wireDigits s 1 (String.len s) 0 True (0 - (2 ^ 62)))
+    | False -> wireDigits s 0 (String.len s) 0 False (0 - (2 ^ 62))).
 # The digits accumulate NEGATIVELY so the most negative 63-bit wire Int is
 # readable; wire input is untrusted so values past 63 bits are rejected.
 wireDigits : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Bool -> Int -> Result Int String .
@@ -105,10 +105,10 @@ wireDigits s i n acc neg lo = case i >= n of
     True -> (case neg of
         True -> Ok acc
       | False -> (case acc == lo of True -> Err "out of range" | False -> Ok (0 - acc)))
-  | False -> (case charAt s i >= 48 and charAt s i <= 57 of
-      True -> (case acc < (lo + (charAt s i - 48) + 9) / 10 of
+  | False -> (case String.at s i >= 48 and String.at s i <= 57 of
+      True -> (case acc < (lo + (String.at s i - 48) + 9) / 10 of
           True -> Err "out of range"
-        | False -> wireDigits s (i + 1) n (acc * 10 - (charAt s i - 48)) neg lo)
+        | False -> wireDigits s (i + 1) n (acc * 10 - (String.at s i - 48)) neg lo)
     | False -> Err "not a number").
 
 # ---- Wire: the neutral tree a generated codec speaks (FPRISC.hs encE / decE) --------
@@ -127,7 +127,7 @@ wireAnd r f = case r of Ok x -> f x | Err e -> Err e.
 
 # name the place an error came from: "notes.2: expected a string"
 wireAt : String -> Result a String -> Result a String .
-wireAt place r = case r of Ok x -> Ok x | Err e -> Err (strcat place (strcat ": " e)).
+wireAt place r = case r of Ok x -> Ok x | Err e -> Err (String.cat place (String.cat ": " e)).
 
 wireToInt : Wire -> Result Int String .
 wireToInt w = case w of WInt n -> Ok n | WStr t -> wireInt t | _ -> Err "expected a number".
@@ -148,7 +148,7 @@ wireToList dec w = case w of WList xs -> wireListGo dec xs 0 Nil | _ -> Err "exp
 wireListGo : (Wire -> Result a String) -> (xs : List Wire | measure xs) -> Int -> List a -> Result (List a) String .
 wireListGo dec xs i acc = case xs of
     Nil -> Ok (wireRev acc Nil)
-  | x :: r -> (case dec x of Ok v -> wireListGo dec r (i + 1) (v :: acc) | Err e -> Err (strcat (str i) (strcat ": " e))).
+  | x :: r -> (case dec x of Ok v -> wireListGo dec r (i + 1) (v :: acc) | Err e -> Err (String.cat (str i) (String.cat ": " e))).
 wireRev : (xs : List a | measure xs) -> List a -> List a .
 wireRev xs acc = case xs of Nil -> acc | x :: r -> wireRev r (x :: acc).
 
@@ -166,18 +166,18 @@ wireCon w = case w of
   | WStr n -> Ok (n, Nil)
   | _ -> Err "expected a message: [name, field, ...]".
 
-# ---- Str: (+) concatenates; (-) is DEconcatenation --------------------------
+# ---- String: (+) concatenates; (-) is DEconcatenation --------------------------
 # (a + b) - b == a: removes b when it is a suffix of a, else a unchanged.
 strTake s n = strTakeGo s n 0 "".
 strTakeGo : String -> (n : Int) -> (i : Int | measure (n - i)) -> String -> String .
-strTakeGo s n i acc = case i >= n of True -> acc | False -> strTakeGo s n (i + 1) (strcat acc (chr (charAt s i))).
+strTakeGo s n i acc = case i >= n of True -> acc | False -> strTakeGo s n (i + 1) (String.cat acc (String.fromCode (String.at s i))).
 strSufEq : String -> String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> Bool .
 strSufEq s t off i n | i >= n = True.
-strSufEq s t off i n | charAt s (off + i) == charAt t i = strSufEq s t off (i + 1) n.
+strSufEq s t off i n | String.at s (off + i) == String.at t i = strSufEq s t off (i + 1) n.
 strSufEq s t off i n = False.
 strSub a b =
-  la = strlen a;
-  lb = strlen b;
+  la = String.len a;
+  lb = String.len b;
   case lb > la of
     True -> a
   | False -> strSubGo a b la lb.
@@ -186,7 +186,7 @@ strSubGo a b la lb = case strSufEq a b (la - lb) 0 lb of True -> strTake a (la -
 # ---- string order, search and parse (were C in runtime.c) -------------------
 # Same names and contracts as Sol's natives: byte strings, 0-based, -1 = not
 # found (docs/2026-10-02-ZERO-BASED.md).  strJoin stays a primitive: it is
-# one allocation and a copy, which repeated strcat cannot be.
+# one allocation and a copy, which repeated String.cat cannot be.
 
 # -1, 0, 1: bytewise, the shorter first on a tie
 strCmp : String -> String -> Int .
@@ -196,13 +196,13 @@ strCmp a b = strCompare a b. # runtime.c g_strCompare (memcmp); strCmpGo is the 
 strCmpGo : String -> String -> (i : Int | measure (la - i)) -> (la : Int) -> Int -> Int .
 strCmpGo a b i la lb | i >= la = (case la == lb of True -> 0 | False -> 0 - 1).
 strCmpGo a b i la lb | i >= lb = 1.
-strCmpGo a b i la lb | charAt a i == charAt b i = strCmpGo a b (i + 1) la lb.
-strCmpGo a b i la lb | charAt a i < charAt b i = 0 - 1.
+strCmpGo a b i la lb | String.at a i == String.at b i = strCmpGo a b (i + 1) la lb.
+strCmpGo a b i la lb | String.at a i < String.at b i = 0 - 1.
 strCmpGo a b i la lb = 1.
 
 # the first match of p in s at or after `from` (a negative from is 0); -1 = none
 strIndexFrom : String -> String -> Int -> Int .
-strIndexFrom p s from = strIndexGo p s (case from < 0 of True -> 0 | False -> from) (strlen p) (strlen s).
+strIndexFrom p s from = strIndexGo p s (case from < 0 of True -> 0 | False -> from) (String.len p) (String.len s).
 strIndexGo : String -> String -> (i : Int | measure (ls - i)) -> Int -> (ls : Int) -> Int .
 strIndexGo p s i lp ls | lp <= 0 = (case i <= ls of True -> i | False -> 0 - 1).
 strIndexGo p s i lp ls | i + lp > ls = 0 - 1.
@@ -213,7 +213,7 @@ strIndexGo p s i lp ls = strIndexGo p s (i + 1) lp ls.
 # so no Bool crosses the call
 strMatchAt : String -> String -> Int -> (k : Int | measure (lp - k)) -> (lp : Int) -> Int .
 strMatchAt p s i k lp | k >= lp = k.
-strMatchAt p s i k lp | charAt s (i + k) == charAt p k = strMatchAt p s i (k + 1) lp.
+strMatchAt p s i k lp | String.at s (i + k) == String.at p k = strMatchAt p s i (k + 1) lp.
 strMatchAt p s i k lp = k.
 strIndexOf : String -> String -> Int .
 strIndexOf p s = strIndexFrom p s 0.
@@ -225,37 +225,37 @@ strIndexOf p s = strIndexFrom p s 0.
 # non-digit and at the digit that would pass 2^62 - 1, and answer what it
 # had).  wireInt above and String.toInt answer a Result instead.
 parseInt : String -> Int .
-parseInt s = parseSigned s (parseSpaces s 0 (strlen s)).
+parseInt s = parseSigned s (parseSpaces s 0 (String.len s)).
 # private: a helper of parseInt
 parseSpaces : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int .
-parseSpaces s i n | i < n and charAt s i == 32 = parseSpaces s (i + 1) n.
+parseSpaces s i n | i < n and String.at s i == 32 = parseSpaces s (i + 1) n.
 parseSpaces s i n = i.
 # private: a helper of parseInt
 parseSigned : String -> Int -> Int .
-parseSigned s i = case i < strlen s and charAt s i == 45 of
+parseSigned s i = case i < String.len s and String.at s i == 45 of
     True -> 0 - parseFirst s (i + 1)
   | False -> parseFirst s i.
 # private: a helper of parseInt
 parseFirst : String -> Int -> Int .
-parseFirst s i = case i < strlen s and charAt s i >= 48 and charAt s i <= 57 of
-    True -> parseDigits s i (strlen s) 0
+parseFirst s i = case i < String.len s and String.at s i >= 48 and String.at s i <= 57 of
+    True -> parseDigits s i (String.len s) 0
   | False -> parseBad s.
 # private: a helper of parseInt
 parseDigits : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int .
 parseDigits s i n acc | i >= n = acc.
-parseDigits s i n acc | charAt s i >= 48 and charAt s i <= 57 = parseDigits s (i + 1) n (acc * 10 + (charAt s i - 48)).
+parseDigits s i n acc | String.at s i >= 48 and String.at s i <= 57 = parseDigits s (i + 1) n (acc * 10 + (String.at s i - 48)).
 parseDigits s i n acc = parseRest s i n acc.
 # private: a helper of parseInt
 parseRest : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int .
 parseRest s i n acc | i >= n = acc.
-parseRest s i n acc | charAt s i == 32 or charAt s i == 9 or charAt s i == 10 or charAt s i == 13 = parseRest s (i + 1) n acc.
+parseRest s i n acc | String.at s i == 32 or String.at s i == 9 or String.at s i == 10 or String.at s i == 13 = parseRest s (i + 1) n acc.
 parseRest s i n acc = parseBad s.
 # private: a helper of parseInt
 parseBad : String -> Int .
-parseBad s = error (strcat "parseInt: not an integer: " (strcat (chr 34) (strcat s (chr 34)))).
+parseBad s = error (String.cat "parseInt: not an integer: " (String.cat (String.fromCode 34) (String.cat s (String.fromCode 34)))).
 
-Str = Struct Add Eq {
-  (+) = fn a b -> strcat a b,
+String = Struct Add Eq {
+  (+) = fn a b -> String.cat a b,
   (-) = fn a b -> strSub a b,
   zero = "",
   (==) = fn a b -> a == b,
@@ -264,9 +264,6 @@ Str = Struct Add Eq {
   (<=) = fn a b -> strCompare a b <= 0,
   (>) = fn a b -> strCompare a b > 0,
   (>=) = fn a b -> strCompare a b >= 0,
-  len = fn s -> strlen s,
-  at = fn s i -> charAt s i,
-  fromCode = fn c -> chr c,
   parse = fn s -> parseInt s
 }.
 
@@ -343,7 +340,7 @@ parMapList length splitAt mapChunk append xs = mapChunk xs.
 # Native `Bytes` is a byte string kept apart from `String` by its type. The
 # operations are Sol's (sol-vm/Sol/ScriptIO.hs `api`), with Sol's results and
 # messages, so one source means the same on both sides (Q6; checked by
-# tests/shared/bytes.fpr). In 1.0 a `String` is also a byte sequence: `chr`
+# tests/shared/bytes.fpr). In 1.0 a `String` is also a byte sequence: `String.fromCode`
 # makes one byte and slicing counts bytes (docs/2026-12-09-NATIVE-BYTES.md).
 Bytes = Type (BytesOf String).
 
@@ -352,7 +349,7 @@ bytesStr b = case b of BytesOf s -> s.
 
 bytesFromList : List Int -> Result Bytes String .
 bytesFromList xs = case bytesAllOctets xs of
-    True -> Ok (BytesOf (strJoin "" (mapV chr xs)))
+    True -> Ok (BytesOf (strJoin "" (mapV String.fromCode xs)))
   | False -> Err "byte values must be integers in 0..255".
 bytesAllOctets : (xs : List Int | measure xs) -> Bool .
 bytesAllOctets xs = case xs of
@@ -360,30 +357,30 @@ bytesAllOctets xs = case xs of
   | x :: r -> (case x >= 0 and x <= 255 of True -> bytesAllOctets r | False -> False).
 
 bytesToList : Bytes -> List Int .
-bytesToList b = s = bytesStr b; bytesCodes s (strlen s - 1) Nil.
+bytesToList b = s = bytesStr b; bytesCodes s (String.len s - 1) Nil.
 bytesCodes : String -> (i : Int | measure i) -> List Int -> List Int .
-bytesCodes s i acc = case i < 0 of True -> acc | False -> bytesCodes s (i - 1) (charAt s i :: acc).
+bytesCodes s i acc = case i < 0 of True -> acc | False -> bytesCodes s (i - 1) (String.at s i :: acc).
 
 bytesAt : Int -> Bytes -> Result Int String .
 bytesAt i b = s = bytesStr b;
-  case i >= 0 and i < strlen s of True -> Ok (charAt s i) | False -> Err "byte index out of range".
+  case i >= 0 and i < String.len s of True -> Ok (String.at s i) | False -> Err "byte index out of range".
 
 bytesSlice : Int -> Int -> Bytes -> Result Bytes String .
 bytesSlice start count b = s = bytesStr b;
-  case start >= 0 and count >= 0 and start + count <= strlen s of
-    True -> Ok (BytesOf (substr s start count))
+  case start >= 0 and count >= 0 and start + count <= String.len s of
+    True -> Ok (BytesOf (String.sub s start count))
   | False -> Err "byte slice out of range".
 
 # fixed-width unsigned reads: a read past the end is None (std/binary's rule)
 bytesUint : Int -> Bool -> Int -> Bytes -> Option Int .
 bytesUint w big at b = s = bytesStr b;
-  case at >= 0 and at + w <= strlen s of
+  case at >= 0 and at + w <= String.len s of
     True -> Some (bytesUintGo s at w big 0 0)
   | False -> None.
 bytesUintGo : String -> Int -> (w : Int) -> Bool -> (k : Int | measure (w - k)) -> Int -> Int .
 bytesUintGo s at w big k acc = case k >= w of
     True -> acc
-  | False -> bytesUintGo s at w big (k + 1) (acc * 256 + charAt s (case big of True -> at + k | False -> at + w - 1 - k)).
+  | False -> bytesUintGo s at w big (k + 1) (acc * 256 + String.at s (case big of True -> at + k | False -> at + w - 1 - k)).
 
 # fixed-width writes: the low bits, negatives as two's complement
 bytesPow256 : (w : Int | measure w) -> Int .
@@ -393,29 +390,29 @@ bytesPut w big v = m = band v (bytesPow256 w - 1); BytesOf (strJoin "" (bytesPut
 bytesPutGo : Int -> (w : Int) -> Bool -> (k : Int | measure (w - k)) -> List String -> List String .
 bytesPutGo m w big k acc = case k >= w of
     True -> acc
-  | False -> bytesPutGo m w big (k + 1) (chr (band (m / bytesPow256 (case big of True -> k | False -> w - 1 - k)) 255) :: acc).
+  | False -> bytesPutGo m w big (k + 1) (String.fromCode (band (m / bytesPow256 (case big of True -> k | False -> w - 1 - k)) 255) :: acc).
 
 bytesSet : Int -> Int -> Bytes -> Result Bytes String .
-bytesSet i v b = s = bytesStr b; n = strlen s;
+bytesSet i v b = s = bytesStr b; n = String.len s;
   case i >= 0 and i < n of
     False -> Err "byte index out of range"
   | True -> (case v >= 0 and v <= 255 of
       False -> Err "not a byte: {v}"
-    | True -> Ok (BytesOf (strJoin "" [substr s 0 i, chr v, substr s (i + 1) (n - i - 1)]))).
+    | True -> Ok (BytesOf (strJoin "" [String.sub s 0 i, String.fromCode v, String.sub s (i + 1) (n - i - 1)]))).
 
 bytesPatch : Int -> Bytes -> Bytes -> Result Bytes String .
-bytesPatch at new b = s = bytesStr b; p = bytesStr new; n = strlen s; k = strlen p;
+bytesPatch at new b = s = bytesStr b; p = bytesStr new; n = String.len s; k = String.len p;
   case at >= 0 and at + k <= n of
-    True -> Ok (BytesOf (strJoin "" [substr s 0 at, p, substr s (at + k) (n - at - k)]))
+    True -> Ok (BytesOf (strJoin "" [String.sub s 0 at, p, String.sub s (at + k) (n - at - k)]))
   | False -> Err "byte patch out of range".
 
 # CRC-32, IEEE 802.3 (zlib's): the check value of "123456789" is 0xCBF43926
 bytesCrc32 : Bytes -> Int .
-bytesCrc32 b = s = bytesStr b; bxor (bytesCrcGo s 0 (strlen s) 4294967295) 4294967295.
+bytesCrc32 b = s = bytesStr b; bxor (bytesCrcGo s 0 (String.len s) 4294967295) 4294967295.
 bytesCrcGo : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int .
 bytesCrcGo s i n crc = case i >= n of
     True -> crc
-  | False -> bytesCrcGo s (i + 1) n (bytesCrcBits (bxor crc (charAt s i)) 8).
+  | False -> bytesCrcGo s (i + 1) n (bytesCrcBits (bxor crc (String.at s i)) 8).
 bytesCrcBits : Int -> (k : Int | measure k) -> Int .
 bytesCrcBits c k = case k <= 0 of
     True -> c
@@ -425,7 +422,7 @@ Bytes = Struct {
   empty = fn u -> BytesOf "",
   fromList = fn xs -> bytesFromList xs,
   toList = fn b -> bytesToList b,
-  len = fn b -> strlen (bytesStr b),
+  len = fn b -> String.len (bytesStr b),
   at = fn i b -> bytesAt i b,
   slice = fn start count b -> bytesSlice start count b,
   concat = fn bs -> BytesOf (strJoin "" (mapV bytesStr bs)),
@@ -453,7 +450,7 @@ Bytes = Struct {
 # sequence at byte i, or 0. Decoding refuses at the first byte that does not
 # start one; replacing decodes each such byte as U+FFFD, one per byte, as Sol.
 utf8In : String -> Int -> Int -> Int -> Int -> Bool .
-utf8In s j n lo hi = case j < n of True -> (case charAt s j >= lo of True -> charAt s j <= hi | False -> False) | False -> False.
+utf8In s j n lo hi = case j < n of True -> (case String.at s j >= lo of True -> String.at s j <= hi | False -> False) | False -> False.
 utf8Tail : String -> Int -> Int -> Int -> Int -> Int -> Int .
 utf8Tail s i n w lo hi = case utf8In s (i + 1) n lo hi of
     False -> 0
@@ -463,7 +460,7 @@ utf8Tail s i n w lo hi = case utf8In s (i + 1) n lo hi of
         False -> 0
       | True -> (case w == 3 of True -> 3 | False -> (case utf8In s (i + 3) n 128 191 of True -> 4 | False -> 0)))).
 utf8SeqAt : String -> Int -> Int -> Int .
-utf8SeqAt s i n = c = charAt s i;
+utf8SeqAt s i n = c = String.at s i;
   if c < 128 then 1
   else if c < 194 then 0
   else if c <= 223 then utf8Tail s i n 2 128 191
@@ -491,28 +488,28 @@ utf8BadAt s i n = case i >= n of
 
 utf8Decode : Bytes -> Result String String .
 utf8Decode b = s = bytesStr b;
-  i = utf8BadAt s 0 (strlen s);
+  i = utf8BadAt s 0 (String.len s);
   if i < 0 then Ok s else Err "invalid UTF-8 at byte {i}".
 
 utf8Replace : String -> String .
-utf8Replace s = n = strlen s; if utf8BadAt s 0 n < 0 then s else strJoin "" (utf8ReplaceGo s 0 0 n Nil).
+utf8Replace s = n = String.len s; if utf8BadAt s 0 n < 0 then s else strJoin "" (utf8ReplaceGo s 0 0 n Nil).
 # run: where the current well-formed run began; pieces are kept reversed
 utf8ReplaceGo : String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> List String .
 utf8ReplaceGo s run i n acc = case i >= n of
-    True -> utf8Rev (substr s run (i - run) :: acc) Nil
+    True -> utf8Rev (String.sub s run (i - run) :: acc) Nil
   | False -> (case utf8SeqAt s i n of
       1 -> utf8ReplaceGo s run (i + 1) n acc
     | 2 -> utf8ReplaceGo s run (i + 2) n acc
     | 3 -> utf8ReplaceGo s run (i + 3) n acc
     | 4 -> utf8ReplaceGo s run (i + 4) n acc
-    | _ -> utf8ReplaceGo s (i + 1) (i + 1) n ("\xEF\xBF\xBD" :: substr s run (i - run) :: acc)).
+    | _ -> utf8ReplaceGo s (i + 1) (i + 1) n ("\xEF\xBF\xBD" :: String.sub s run (i - run) :: acc)).
 utf8Rev : (xs : List String | measure xs) -> List String -> List String .
 utf8Rev xs acc = case xs of Nil -> acc | x :: r -> utf8Rev r (x :: acc).
 
 # streaming: at most three bytes of an unfinished sequence carry to the next
 # chunk; a prefix that can no longer become valid is decoded now (Sol's rule)
 utf8Incomplete : String -> Int -> Int -> Bool .
-utf8Incomplete s i n = c = charAt s i; have = n - i;
+utf8Incomplete s i n = c = String.at s i; have = n - i;
   w = if c >= 194 and c <= 223 then 2 else if c >= 224 and c <= 239 then 3 else if c >= 240 and c <= 244 then 4 else 0;
   w > have and utf8AllCont s (i + 1) n and utf8SecondOk s i n c.
 utf8AllCont : String -> (j : Int | measure (n - j)) -> (n : Int) -> Bool .
@@ -520,17 +517,17 @@ utf8AllCont s j n = case j >= n of True -> True | False -> (case utf8In s j n 12
 utf8SecondOk : String -> Int -> Int -> Int -> Bool .
 utf8SecondOk s i n c = case i + 1 >= n of
     True -> True
-  | False -> x = charAt s (i + 1);
+  | False -> x = String.at s (i + 1);
       (c != 224 or x >= 160) and (c != 237 or x < 160) and (c != 240 or x >= 144) and (c != 244 or x < 144).
 utf8SplitAt : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int .
 utf8SplitAt s i n = case i >= n of True -> n | False -> (case utf8Incomplete s i n of True -> i | False -> utf8SplitAt s (i + 1) n).
 utf8Chunk : Bool -> Bytes -> Bytes -> Bool -> Result (String, Bytes) String .
 utf8Chunk replace carry chunk final = c = bytesStr carry;
-  case strlen c > 3 of
+  case String.len c > 3 of
     True -> Err "UTF-8 carry must contain at most three bytes"
-  | False -> s = strcat c (bytesStr chunk); n = strlen s;
+  | False -> s = String.cat c (bytesStr chunk); n = String.len s;
       cut = if final then n else utf8SplitAt s (if n > 3 then n - 3 else 0) n;
-      prefix = substr s 0 cut; rest = BytesOf (substr s cut (n - cut));
+      prefix = String.sub s 0 cut; rest = BytesOf (String.sub s cut (n - cut));
       if replace then Ok (utf8Replace prefix, rest)
       else (case utf8Decode (BytesOf prefix) of Ok t -> Ok (t, rest) | Err why -> Err why).
 

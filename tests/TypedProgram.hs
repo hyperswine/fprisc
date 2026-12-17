@@ -213,7 +213,7 @@ checkResultSizes=do
         , "inner : List (List Int) -> List Int."
         , "inner xs = case xs of [] -> [] | x :: _ -> x."
         , "unicode = \"éλ🙂\"."
-        , "cat x = strcat x \"éλ🙂\"."
+        , "cat x = String.cat x \"éλ🙂\"."
         , "sorted : (a -> a -> b) -> List a -> List a."
         , "sorted cmp xs = sortListWith cmp xs."
         ]

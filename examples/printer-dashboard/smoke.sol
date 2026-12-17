@@ -14,7 +14,7 @@ statusOf url =
   | Err e -> (0, Bytes.empty Unit).
 
 startsDoctype bytes = case Utf8.decode bytes of
-    Ok text -> Str.startsWith "<!doctype html>" (Str.lower (Str.slice text 0 15))
+    Ok text -> String.startsWith "<!doctype html>" (String.lower (String.slice text 0 15))
   | Err e -> False.
 
 check base (path, want, page) =

@@ -151,42 +151,42 @@ seed =
 
 rev l acc = l |> foldE (fn x xs -> x :: xs) acc.
 # the leading digits of s, 0 when there are none (a line's numbers are our own)
-num s = numGo s 0 (strlen s) 0.
+num s = numGo s 0 (String.len s) 0.
 numGo : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int .
 numGo s i n acc | i >= n = acc.
-numGo s i n acc | S.isDigit (charAt s i) = numGo s (i + 1) n (acc * 10 + charAt s i - 48).
+numGo s i n acc | S.isDigit (String.at s i) = numGo s (i + 1) n (acc * 10 + String.at s i - 48).
 numGo s i n acc = acc.
 words s = S.words s.
 unwords ws = S.join " " ws.
 # "a=b=c" -> list of parts
-splitEq s = seGo s 0 0 (strlen s) Nil.
+splitEq s = seGo s 0 0 (String.len s) Nil.
 seGo : String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> List String .
-seGo s st i n acc | i >= n = rev (substr s st (i - st) :: acc) Nil.
-seGo s st i n acc | charAt s i == 61 = seGo s (i + 1) (i + 1) n (substr s st (i - st) :: acc).
+seGo s st i n acc | i >= n = rev (String.sub s st (i - st) :: acc) Nil.
+seGo s st i n acc | String.at s i == 61 = seGo s (i + 1) (i + 1) n (String.sub s st (i - st) :: acc).
 seGo s st i n acc = seGo s st (i + 1) n acc.
 takeN l n = List.take n l.
 # a name for the log: letters and digits only, 1..16 of them
-wordy s = strlen s >= 1 and strlen s <= 16 and wdGo s 0 (strlen s).
+wordy s = String.len s >= 1 and String.len s <= 16 and wdGo s 0 (String.len s).
 wdGo : String -> (i : Int | measure (n - i)) -> (n : Int) -> Bool .
 wdGo s i n | i >= n = True.
 wdGo s i n =
-  c = charAt s i;
+  c = String.at s i;
   ok = (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122);
   case ok of True -> wdGo s (i + 1) n | False -> False.
 pad2 n | n < 10 = "0{n}".
 pad2 n = "{n}".
 money c = Money.format c.
 # "12.50", "12.5" or "12" -> cents (other characters are skipped)
-cents s = cWhole s 0 (strlen s) 0.
+cents s = cWhole s 0 (String.len s) 0.
 cWhole : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int .
 cWhole s i n acc | i >= n = acc * 100.
-cWhole s i n acc | charAt s i == 46 = acc * 100 + cFrac s (i + 1) n 10 0.
-cWhole s i n acc | S.isDigit (charAt s i) = cWhole s (i + 1) n (acc * 10 + charAt s i - 48).
+cWhole s i n acc | String.at s i == 46 = acc * 100 + cFrac s (i + 1) n 10 0.
+cWhole s i n acc | S.isDigit (String.at s i) = cWhole s (i + 1) n (acc * 10 + String.at s i - 48).
 cWhole s i n acc = cWhole s (i + 1) n acc.
 cFrac : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int -> Int .
 cFrac s i n mul acc | i >= n = acc.
 cFrac s i n mul acc | mul == 0 = acc.
-cFrac s i n mul acc | S.isDigit (charAt s i) = cFrac s (i + 1) n (mul / 10) (acc + (charAt s i - 48) * mul).
+cFrac s i n mul acc | S.isDigit (String.at s i) = cFrac s (i + 1) n (mul / 10) (acc + (String.at s i - 48) * mul).
 cFrac s i n mul acc = acc.
 bi True = 1.
 bi False = 0.
@@ -218,7 +218,7 @@ dayOf t = t / 86400.
 findP ps sku = case List.find (fn p -> (p.sku == sku)) ps of Option.Some p -> p | Option.None -> mkProduct "" 0 0 "".
 hasP cat sku =
   p = findP cat sku;
-  strlen p.sku > 0.
+  String.len p.sku > 0.
 priceOf cat sku = p = findP cat sku; p.price.
 stockOf cat sku = p = findP cat sku; p.stock.
 nameOf cat sku = p = findP cat sku; p.name.
@@ -517,7 +517,7 @@ checkout m sid s pay tendered =
   sub = subtotal m s.cart;
   tax = taxOn m sub;
   total = sub + tax;
-  case strlen short > 0 of
+  case String.len short > 0 of
     True -> refuse m sid short
   | False -> (case pay == 0 of
       False -> sell m sid s pay tendered total tax
@@ -550,7 +550,7 @@ voidSale m sid s n =
 
 restock m sid s sku d =
   p = findP m.cat sku;
-  case strlen p.sku == 0 of
+  case String.len p.sku == 0 of
     True -> refuse m sid "no such product"
   | False -> (case Core.restock p.stock d of
       Core.BadDelta -> refuse m sid "restock by 1 to 999"
@@ -884,7 +884,7 @@ watch label v = UI.card { UI.panel | gap = 0, pad = 2, tile = True } [ UI.label 
 
 # the page's script: the client, plus the round trip it sees -- from a send to
 # the next frame that arrives -- written into the Admin tab's slot when there is one
-script = strcat rttScript (strcat cartScript (LJ.src 0)).
+script = String.cat rttScript (String.cat cartScript (LJ.src 0)).
 # the cart's arithmetic, in the page: after every paint of the locals, each
 # line's total and the cart's, from the quantities the page holds and the
 # prices and the tax the server drew. The program below is data: numeric/text

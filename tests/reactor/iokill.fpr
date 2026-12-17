@@ -4,7 +4,7 @@
 T = use "std/typedactor".
 Os.read : Int -> Int -> Result String String .
 
-reader boss me = n = (case Os.read 0 100 of Ok s -> strlen s | Err e -> 0 - 1); send boss (1000 + n).
+reader boss me = n = (case Os.read 0 100 of Ok s -> String.len s | Err e -> 0 - 1); send boss (1000 + n).
 
 main = T.withMailbox (fn self ->
   me = T.address self;

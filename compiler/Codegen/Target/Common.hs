@@ -206,7 +206,15 @@ mangleName = concatMap enc
 
 -- Boxed foreign declarations export a closure object and a saturated C entry.
 halObjectSymbol :: Name -> String
-halObjectSymbol name = "fpr_g_" ++ mangleName name
+halObjectSymbol name = "fpr_g_" ++ mangleName (runtimeName name)
+
+-- Keep the boxed host ABI independent of the public source spelling.
+runtimeName :: Name -> Name
+runtimeName "String.len" = "strlen"
+runtimeName "String.at" = "charAt"
+runtimeName "String.sub" = "substr"
+runtimeName "String.fromCode" = "chr"
+runtimeName n = n
 
 halCallSymbol :: Name -> Int -> String
 halCallSymbol name arity = halObjectSymbol name ++ "_call" ++ show arity

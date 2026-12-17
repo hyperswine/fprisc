@@ -6,7 +6,7 @@ count (_ :: r) = 1 + count r.
 joined : unsafe List String -> String .
 joined Nil = "".
 joined (a :: Nil) = a.
-joined (a :: r) = strcat (strcat a ",") (joined r).
+joined (a :: r) = String.cat (String.cat a ",") (joined r).
 main =
   as = Sys.args Unit;
   _ = print "args: {joined as} ({count as})";

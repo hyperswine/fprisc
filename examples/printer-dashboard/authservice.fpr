@@ -19,18 +19,18 @@ Stored = Record {digest : String, origin : String, expiresMs : Int}.
 Running = Record {policy : Auth.State, entries : List Stored, problem : Bool}.
 wall u = C.now Unit * 1000.
 fingerprint keys = D.sha256 (J.render (J.strings (L.sortWith S.compare (L.map (fn key -> E.hex key.public) keys)))).
-hex value = strlen value == 64 and S.toLower value == value and (case E.fromHex value of Ok bytes -> strlen bytes == 32 | _ -> False).
+hex value = String.len value == 64 and S.toLower value == value and (case E.fromHex value of Ok bytes -> String.len bytes == 32 | _ -> False).
 fields value = case J.asObject value of O.Some map -> M.keys map | _ -> Nil.
 integer name value = O.withDefault 0 (O.andThen J.asInt (J.field name value)).
 row value = {digest = Auth.text "digest" value, origin = Auth.text "origin" value, expiresMs = integer "expires_ms" value}.
 validRow value =
   r = row value;
   fields value == ["digest", "expires_ms", "origin"] and hex r.digest and r.expiresMs > 0 and
-    strlen r.origin <= 512 and (S.startsWith "https://" r.origin or S.startsWith "http://" r.origin) and
-    L.all (fn i -> charAt r.origin i > 32 and charAt r.origin i < 127) (L.range 0 (strlen r.origin - 1)).
+    String.len r.origin <= 512 and (S.startsWith "https://" r.origin or S.startsWith "http://" r.origin) and
+    L.all (fn i -> String.at r.origin i > 32 and String.at r.origin i < 127) (L.range 0 (String.len r.origin - 1)).
 active cfg at rows = L.filter (fn r -> r.expiresMs > at and r.expiresMs <= at + cfg.sessionMs) rows.
 decode cfg expected at raw =
-  if strlen raw > 1048576 or not (PT.scan raw 0 (strlen raw) 0 False False) then Err "session store exceeds size/depth bound" else
+  if String.len raw > 1048576 or not (PT.scan raw 0 (String.len raw) 0 False False) then Err "session store exceeds size/depth bound" else
   case J.parse raw of Err _ -> Err "invalid session store JSON" | Ok value ->
     storedKeys = Auth.text "allowlist" value;
     if fields value != ["allowlist", "schema", "sessions"] or integer "schema" value != 1 or not (hex storedKeys) then Err "invalid session store schema" else
@@ -46,7 +46,7 @@ encoded expected entries = J.render (J.object [("schema", J.Integer 1), ("allowl
 # Deployment supplies a private directory and umask 077. No fsync guarantee.
 save path expected entries =
   raw = encoded expected entries;
-  if strlen raw > 1048576 then Err "session store exceeds size bound" else
+  if String.len raw > 1048576 then Err "session store exceeds size bound" else
   case F.writeText "{path}.tmp" raw of Err _ -> Err "cannot write session store" | Ok _ ->
   case F.rename "{path}.tmp" path of Err _ -> Err "cannot replace session store" | Ok _ -> Ok Unit.
 load path cfg expected at =

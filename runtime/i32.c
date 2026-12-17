@@ -177,20 +177,20 @@ static V trunc_(V v) {
   uint32_t lo=(uint32_t)b->limbs[0];
   return fpr_i32_pack(b->var ? (0u-lo) : lo);
 }
-static V toInt(V v) {
-  int32_t n=s32(v);
+/* Int is exact even when the tagged payload only has 31 bits. */
+static V widen32(uint32_t bits, int negative) {
 #if UINTPTR_MAX <= 0xFFFFFFFFu
-  if (n<-(1<<30) || n>((1<<30)-1)) return error("I32.toInt: does not fit an Int (31 bits)");
+  if (negative ? bits < 0xc0000000u : bits >= 0x40000000u) {
+    bigint_t *b=(bigint_t *)fpr_alloc(sizeof(bigint_t)+sizeof(uint64_t));
+    b->tid=T_BIGINT; b->var=negative; b->len=1;
+    b->limbs[0]=negative ? 0u-bits : bits;
+    return (V)b;
+  }
 #endif
-  return result(0,TAG((sw)n));
+  return negative ? TAG((sw)(int32_t)bits) : TAG((sw)bits);
 }
-static V toIntU(V v) {
-  uint32_t n=fpr_i32_bits(v);
-#if UINTPTR_MAX <= 0xFFFFFFFFu
-  if (n>((1u<<30)-1)) return error("I32.toIntU: does not fit an Int (31 bits)");
-#endif
-  return result(0,TAG((sw)n));
-}
+static V toInt(V v) { return widen32(fpr_i32_bits(v),s32(v)<0); }
+static V toIntU(V v) { return widen32(fpr_i32_bits(v),0); }
 static V digits(uint32_t n,int negative) {
   char buf[12];unsigned i=12;
   do { buf[--i]=(char)('0'+n%10u);n/=10u; } while(n);

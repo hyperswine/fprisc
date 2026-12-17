@@ -30,7 +30,7 @@ bytesOf text = unwrap (Utf8.encode text).
 bytesFrom xs = unwrap (Bytes.fromList xs).
 upto n = if n <= 0 then [] else List.range 0 (n - 1).
 sliceB start count b = unwrap (Bytes.slice start count b).
-hexDigit n = substr "0123456789abcdef" n 1.
+hexDigit n = String.sub "0123456789abcdef" n 1.
 # Python's "{:#x}"
 hexOf n = if n < 16 then hexDigit n else hexOf (n / 16) + hexDigit (n % 16).
 hex0x n = "0x{hexOf n}".
@@ -38,24 +38,24 @@ hex0x n = "0x{hexOf n}".
 reprBytes b =
   xs = Bytes.toList b;
   quote = if List.has 39 xs and not (List.has 34 xs) then 34 else 39;
-  one c = if c == 92 then "\\\\" else if c == quote then "\\" + chr c
+  one c = if c == 92 then "\\\\" else if c == quote then "\\" + String.fromCode c
     else if c == 9 then "\\t" else if c == 10 then "\\n" else if c == 13 then "\\r"
-    else if c >= 32 and c < 127 then chr c
+    else if c >= 32 and c < 127 then String.fromCode c
     else "\\x" + hexDigit (c / 16) + hexDigit (c % 16);
-  "b" + chr quote + strJoin "" (List.map one xs) + chr quote.
+  "b" + String.fromCode quote + strJoin "" (List.map one xs) + String.fromCode quote.
 # a lower-case hexadecimal field of exactly `width` digits (the regexes' [0-9a-f]{8})
 hexField width text =
-  codes = Str.codes text;
-  if Str.len text != width or not (List.all (fn c -> (c >= 48 and c <= 57) or (c >= 97 and c <= 102)) codes) then None
+  codes = String.codes text;
+  if String.len text != width or not (List.all (fn c -> (c >= 48 and c <= 57) or (c >= 97 and c <= 102)) codes) then None
   else Some (List.fold (fn acc c -> acc * 16 + (if c <= 57 then c - 48 else c - 87)) 0 codes).
 # milliseconds as Python's f"{ms / 1000:.3f}" (non-negative)
-seconds3 ms = frac = str (ms % 1000); "{ms / 1000}.{Str.repeat (3 - Str.len frac) "0"}{frac}".
+seconds3 ms = frac = str (ms % 1000); "{ms / 1000}.{String.repeat (3 - String.len frac) "0"}{frac}".
 
 # The repository root: $FPRISC_ROOT, else the nearest ancestor of the current
 # directory that holds this directory (a Sol script cannot see its own path).
-parentDir p = parts = List.filter (fn s -> s != "") (Str.split 47 p);
-  if List.len parts <= 1 then "/" else "/" + Str.join "/" (List.take (List.len parts - 1) parts).
-absolute p = if Str.startsWith "/" p then p else "{unwrap (IO.cwd Unit)}/{p}".
+parentDir p = parts = List.filter (fn s -> s != "") (String.split 47 p);
+  if List.len parts <= 1 then "/" else "/" + String.join "/" (List.take (List.len parts - 1) parts).
+absolute p = if String.startsWith "/" p then p else "{unwrap (IO.cwd Unit)}/{p}".
 findRootFrom dir = if exists "{dir}/{here}/serial_lines.c" then dir
   else if dir == "/" then die 1 "run inside the FP-RISC repository or set FPRISC_ROOT"
   else findRootFrom (parentDir dir).
@@ -64,7 +64,7 @@ findRoot u = case unwrap (Env.get "FPRISC_ROOT") of
   | EnvMissing -> findRootFrom (unwrap (IO.cwd Unit)).
 
 # the esptool command: ESPTOOL split on spaces, or esptool.py
-esptoolCommand u = case Str.words (setting "ESPTOOL" "esptool.py") of [] -> ["esptool.py"] | ws -> ws.
+esptoolCommand u = case String.words (setting "ESPTOOL" "esptool.py") of [] -> ["esptool.py"] | ws -> ws.
 # one esptool run against the P4 at the ROM downloader's 115,200 baud
 esptoolArgv port before after rest =
   List.concat [esptoolCommand Unit, ["--chip","esp32p4","--port",port,"--baud","115200","--before",before,"--after",after], rest].
@@ -77,20 +77,20 @@ esptoolRun argv = case Proc.streamNow (ProcessSpec argv "" [] "" 0) of
 # The DTR/RTS tool: P4_SERIAL_LINES (split on spaces), else serial_lines.c built
 # now with the host compiler into this run's scratch directory.
 linesTool root = case unwrap (Env.get "P4_SERIAL_LINES") of
-    EnvText cmd -> if cmd != "" then Str.words cmd else buildLines root
+    EnvText cmd -> if cmd != "" then String.words cmd else buildLines root
   | EnvMissing -> buildLines root.
 buildLines root =
   out = "{tempDir "p4-lines"}/serial_lines";
   argv = [setting "HOST_CC" "cc", "-O2", "-o", out, "{root}/{here}/serial_lines.c"];
   case Proc.runNow (ProcessSpec argv "" [] "" 0) of
     Ok (ProcessResult 0 o e) -> [out]
-  | Ok (ProcessResult code o e) -> die 1 "{strJoin " " argv} exited {code}: {Str.trim (e + o)}"
+  | Ok (ProcessResult code o e) -> die 1 "{strJoin " " argv} exited {code}: {String.trim (e + o)}"
   | Err why -> die 1 "{strJoin " " argv}: {why}".
 # Run the steps (dtr=0|1, rts=0|1, lines=DR, ms=N) on the port: Ok, or Err.
 lines tool port steps = argv = List.concat [tool, [port], steps];
   case Proc.runNow (ProcessSpec argv "" [] "" 0) of
     Ok (ProcessResult 0 o e) -> Ok Unit
-  | Ok (ProcessResult code o e) -> Err "{strJoin " " argv} exited {code}: {Str.trim (e + o)}"
+  | Ok (ProcessResult code o e) -> Err "{strJoin " " argv} exited {code}: {String.trim (e + o)}"
   | Err why -> Err "{strJoin " " argv}: {why}".
 # esptool's HardReset: RTS (EN low) for 0.1 s with DTR off, so GPIO35 stays high
 hardResetSteps = ["lines=01", "ms=100", "rts=0"].
@@ -135,9 +135,9 @@ irqCountFrom text from =
   marker = "P4 GPIO35 IRQs ";
   at = strIndexFrom marker text from;
   if at < 0 then 0 - 1 else
-  start = at + Str.len marker;
-  case hexField 8 (substr text start 8) of
-    Some n -> if substr text (start + 8) 1 == "\n" then n else irqCountFrom text (at + 1)
+  start = at + String.len marker;
+  case hexField 8 (String.sub text start 8) of
+    Some n -> if String.sub text (start + 8) 1 == "\n" then n else irqCountFrom text (at + 1)
   | None -> irqCountFrom text (at + 1).
 
 check path image mode =

@@ -43,17 +43,17 @@ eprint message =
 die code message = _ = eprint "fpr run: {message}"; _ = Script.exit code; error message.
 nowUs u = Sys.mtime Unit / 10.
 upto n = if n <= 0 then [] else List.range 0 (n - 1).
-textOf bytes = strJoin "" (List.map chr (Bytes.toList bytes)).
+textOf bytes = strJoin "" (List.map String.fromCode (Bytes.toList bytes)).
 bytesOf text = unwrap (Utf8.encode text).
-baseName path = parts = Str.split 47 path; List.last parts.
-stem name = if Str.endsWith ".fpr" name then Str.slice name 0 (Str.len name - 4) else name.
+baseName path = parts = String.split 47 path; List.last parts.
+stem name = if String.endsWith ".fpr" name then String.slice name 0 (String.len name - 4) else name.
 
 # ---- options -----------------------------------------------------------------
 Opts = Record { prog : String, port : String, out : String, timeout : Int, inputs : List String,
          verbose : Bool, consoleOnly : Bool }.
 defaults = { prog = "", port = "", out = "", timeout = 0, inputs = [], verbose = False, consoleOnly = False }.
 seconds flag s =
-  if s == "" or not (List.all (fn c -> c >= 48 and c <= 57) (Str.codes s)) then die 2 "{flag} needs whole seconds, got '{s}'"
+  if s == "" or not (List.all (fn c -> c >= 48 and c <= 57) (String.codes s)) then die 2 "{flag} needs whole seconds, got '{s}'"
   else parseInt s.
 parseOpts o argv = case argv of
     [] -> if o.prog == "" then die 2 "usage: run.sol PROGRAM.fpr [--port DEVICE] [--out DIR] [--timeout SECONDS] [--input LINE]... [--verbose] [--console-only]" else o
@@ -66,7 +66,7 @@ parseOpts o argv = case argv of
   | "--timeout" :: v :: rest -> parseOpts { o | timeout = seconds "--timeout" v } rest
   | "--input" :: v :: rest -> parseOpts { o | inputs = List.append o.inputs [v] } rest
   | a :: rest ->
-      if Str.startsWith "-" a then die 2 "unknown or incomplete option {a}"
+      if String.startsWith "-" a then die 2 "unknown or incomplete option {a}"
       else if o.prog != "" then die 2 "unexpected argument {a}"
       else parseOpts { o | prog = a } rest.
 
@@ -74,10 +74,10 @@ parseOpts o argv = case argv of
 # the first entry of a directory, by name, or "" (ESP-IDF installs one version
 # of each tool under a directory named after the version)
 firstIn dir = case Proc.runNow (ProcessSpec ["ls", dir] "" [] "" 0) of
-    Ok (ProcessResult 0 out _) -> (case List.filter (fn n -> n != "") (Str.lines out) of n :: _ -> "{dir}/{n}" | [] -> "")
+    Ok (ProcessResult 0 out _) -> (case List.filter (fn n -> n != "") (String.lines out) of n :: _ -> "{dir}/{n}" | [] -> "")
   | _ -> "".
 firstMatching dir prefix = case Proc.runNow (ProcessSpec ["ls", dir] "" [] "" 0) of
-    Ok (ProcessResult 0 out _) -> (case List.filter (Str.startsWith prefix) (Str.lines out) of n :: _ -> "{dir}/{n}" | [] -> "")
+    Ok (ProcessResult 0 out _) -> (case List.filter (String.startsWith prefix) (String.lines out) of n :: _ -> "{dir}/{n}" | [] -> "")
   | _ -> "".
 # what the retired env.sh exported, for the commands this script runs
 idfEnv u =
@@ -99,15 +99,15 @@ idfEnv u =
 # ---- the board's port -----------------------------------------------------------
 serialDevices u = case Proc.runNow (ProcessSpec ["ls", "/dev"] "" [] "" 0) of
     Ok (ProcessResult 0 out _) ->
-      List.map (fn n -> "/dev/{n}") (List.filter (fn n -> Str.startsWith "cu.usbmodem" n or Str.startsWith "cu.usbserial" n
-        or Str.startsWith "ttyACM" n or Str.startsWith "ttyUSB" n) (Str.lines out))
+      List.map (fn n -> "/dev/{n}") (List.filter (fn n -> String.startsWith "cu.usbmodem" n or String.startsWith "cu.usbserial" n
+        or String.startsWith "ttyACM" n or String.startsWith "ttyUSB" n) (String.lines out))
   | _ -> [].
 portOf o =
   named = (if o.port != "" then o.port else B.setting "FPR_ESP_PORT" "");
   if named != "" then named
   else case serialDevices Unit of
       [one] -> one
-    | found -> die 1 "say which serial port the board is on (--port or FPR_ESP_PORT); found: {if found == [] then "none" else Str.join " " found}".
+    | found -> die 1 "say which serial port the board is on (--port or FPR_ESP_PORT); found: {if found == [] then "none" else String.join " " found}".
 
 # ---- build and flash ------------------------------------------------------------
 # a command with both its streams in a log file; its exit status
@@ -120,10 +120,10 @@ streamed dir env argv = case Proc.streamNow (ProcessSpec argv dir env "" 0) of
     Ok code -> code
   | Err why -> die 1 "{argv ! 0}: {str why}".
 tailOf log n = case Proc.runNow (ProcessSpec ["tail", "-{n}", log] "" [] "" 0) of
-    Ok (ProcessResult _ out _) -> eprint (Str.trim out)
+    Ok (ProcessResult _ out _) -> eprint (String.trim out)
   | _ -> Unit.
 errorsOf log = case Proc.runNow (ProcessSpec ["sh", "-c", "grep -aE 'error|Error|FAILED' \"$1\" | tail -20", "fpr-run", log] "" [] "" 0) of
-    Ok (ProcessResult _ out _) -> (if Str.trim out == "" then tailOf log 20 else eprint (Str.trim out))
+    Ok (ProcessResult _ out _) -> (if String.trim out == "" then tailOf log 20 else eprint (String.trim out))
   | _ -> Unit.
 
 build o root out env =
@@ -147,12 +147,12 @@ reset port env =
   argv = ["python", "-m", "esptool", "--chip", "esp32p4", "-p", port, "--before", "default_reset", "--after", "hard_reset", "chip_id"];
   case Proc.runNow (ProcessSpec argv "" env "" 0) of
     Ok (ProcessResult 0 _ _) -> Unit
-  | Ok (ProcessResult code out err) -> _ = eprint (Str.trim (out + err)); die 1 "the board did not reset (esptool exit {code})"
+  | Ok (ProcessResult code out err) -> _ = eprint (String.trim (out + err)); die 1 "the board did not reset (esptool exit {code})"
   | Err why -> die 1 "esptool: {str why}".
 
 # ---- the console ------------------------------------------------------------------
 # without ANSI colour sequences (ESC [ ... letter) and carriage returns
-plain line = plainGo (Str.codes line) [] |> List.rev |> List.map chr |> strJoin "".
+plain line = plainGo (String.codes line) [] |> List.rev |> List.map String.fromCode |> strJoin "".
 plainGo codes acc = case codes of
     [] -> acc
   | 27 :: 91 :: rest -> plainGo (afterSequence rest) acc
@@ -163,18 +163,18 @@ afterSequence codes = case codes of
   | c :: rest -> if (c >= 48 and c <= 57) or c == 59 then afterSequence rest else rest.
 # an ESP-IDF log line "L (12345) tag: ..." -> its level letter, else ""
 idfLevel line =
-  close = Str.indexOf ") " line;
-  level = Str.slice line 0 1;
-  if Str.len line > 5 and (level == "I" or level == "W" or level == "E" or level == "D") and Str.slice line 1 3 == " ("
-     and close > 3 and List.all (fn c -> c >= 48 and c <= 57) (Str.codes (Str.slice line 3 close)) then level
+  close = String.indexOf ") " line;
+  level = String.slice line 0 1;
+  if String.len line > 5 and (level == "I" or level == "W" or level == "E" or level == "D") and String.slice line 1 3 == " ("
+     and close > 3 and List.all (fn c -> c >= 48 and c <= 57) (String.codes (String.slice line 3 close)) then level
   else "".
 # "[fpr] program ended (status N)" -> N, else -1
 endedStatus line =
   head = "[fpr] program ended (status ";
-  if not (Str.startsWith head line) then 0 - 1
+  if not (String.startsWith head line) then 0 - 1
   else
-    digits = leadingDigits (Str.codes (Str.slice line (Str.len head) (Str.len line)));
-    (if digits == [] then 0 - 1 else parseInt (strJoin "" (List.map chr digits))).
+    digits = leadingDigits (String.codes (String.slice line (String.len head) (String.len line)));
+    (if digits == [] then 0 - 1 else parseInt (strJoin "" (List.map String.fromCode digits))).
 leadingDigits codes = case codes of
     c :: rest -> if c >= 48 and c <= 57 then c :: leadingDigits rest else []
   | [] -> [].
@@ -191,25 +191,25 @@ consoleLine o started line =
   status = endedStatus line;
   level = idfLevel line;
   if not started then 0 - 1
-  else if Str.startsWith "rst:" line or Str.indexOf "Guru Meditation" line >= 0 then
+  else if String.startsWith "rst:" line or String.indexOf "Guru Meditation" line >= 0 then
     _ = eprint "fpr run: the board reset under the program: {line}";
     # FP-RISC code has no breakpoints and no debugger is attached: this is the
     # watchpoint on the running actor's stack bottom
-    _ = (if Str.indexOf "(Breakpoint)" line >= 0 then
+    _ = (if String.indexOf "(Breakpoint)" line >= 0 then
            eprint "fpr run: that is the stack guard: C code on an actor's stack ran past its bottom (machine/esp-idf/hal.c hal_actor_stack)"
          else Unit);
     2
   else if status >= 0 then status
   else if level != "" then _ = (if level == "E" or o.verbose then eprint line else Unit); 0 - 1
-  else if Str.startsWith "[fpr] " line then _ = eprint line; 0 - 1
+  else if String.startsWith "[fpr] " line then _ = eprint line; 0 - 1
   else _ = print line; 0 - 1.
 
 watch o deadline st s =
-  nl = Str.indexOf "\n" st.pending;
+  nl = String.indexOf "\n" st.pending;
   if nl >= 0 then
-    line = plain (Str.slice st.pending 0 nl);
-    rest = Str.slice st.pending (nl + 1) (Str.len st.pending);
-    starts = not st.started and Str.startsWith "[fpr] " line;
+    line = plain (String.slice st.pending 0 nl);
+    rest = String.slice st.pending (nl + 1) (String.len st.pending);
+    starts = not st.started and String.startsWith "[fpr] " line;
     started = st.started or starts;
     # typed before the runtime is up, input would meet a board still booting,
     # whose console driver discards what came before it (main.c flushes it)
@@ -235,10 +235,10 @@ console o port =
 
 main u =
   o = parseOpts defaults (args Unit);
-  root = (case Proc.runNow (ProcessSpec ["pwd", "-P"] "" [] "" 0) of Ok (ProcessResult 0 out _) -> Str.trim out | _ -> die 1 "pwd failed");
-  prog = (if Str.startsWith "/" o.prog then o.prog else "{root}/{o.prog}");
+  root = (case Proc.runNow (ProcessSpec ["pwd", "-P"] "" [] "" 0) of Ok (ProcessResult 0 out _) -> String.trim out | _ -> die 1 "pwd failed");
+  prog = (if String.startsWith "/" o.prog then o.prog else "{root}/{o.prog}");
   named = (if o.out != "" then o.out else B.setting "FPR_ESP_OUT" "");
-  out = (if named == "" then "{root}/build/esp-idf/{stem (baseName prog)}" else if Str.startsWith "/" named then named else "{root}/{named}");
+  out = (if named == "" then "{root}/build/esp-idf/{stem (baseName prog)}" else if String.startsWith "/" named then named else "{root}/{named}");
   o2 = { o | prog = prog };
   port = portOf o2;
   _ = (if o2.consoleOnly then reset port (idfEnv Unit) else

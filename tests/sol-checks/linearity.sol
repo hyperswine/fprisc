@@ -18,7 +18,7 @@ check work compiler (name, body, expected) =
   _ = H.writeFile path (unwrap (Utf8.encode (base + body)));
   env = [("SOL_GPU","0"),("SOL_JIT","0"),("SOL_CACHE","0"),("SOL_CACHE_DIR","{work}/cache")];
   ProcessResult code out err = H.call [compiler,"sol",path] env 30000;
-  ok = if expected == "" then and (code == 1) (and (out == "") (Str.contains "LINEARITY" err))
+  ok = if expected == "" then and (code == 1) (and (out == "") (String.contains "LINEARITY" err))
        else and (code == 0) (and (out == expected) (err == ""));
   if ok then Unit else error "{name}: exit {code}, stdout={out}, stderr={err}".
 >! work = tempDir "sol-linearity"; root = H.root Unit;

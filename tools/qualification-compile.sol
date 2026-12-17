@@ -9,7 +9,7 @@ compile env root source exe cross driver probe hal =
   if status == 0 then Unit else error "{source}: compiler exited {status}: {out}{err}".
 verifyPiImage exe =
   ProcessResult status out err = unwrap (Proc.runNow (ProcessSpec ["od","-An","-v","-tu1","-N20",exe] "" [] "" 0));
-  bytes = List.concat (List.map Str.words (Str.lines out));
+  bytes = List.concat (List.map String.words (String.lines out));
   if status != 0 then error "reading {exe}: {err}" else
     if List.len bytes == 20 and List.take 6 bytes == ["127","69","76","70","2","1"] and List.drop 18 bytes == ["183","0"]
     then Unit else error "{exe}: expected a little-endian AArch64 ELF64 image".

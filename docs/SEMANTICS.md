@@ -108,8 +108,7 @@ file suffixes; a clause applies to both unless it says which.
   Floats inside structures cannot be printed via the tid-directed
   render and the compiler REFUSES at compile time rather than printing
   garbage.  (today)  `[test: tests/float.fpr, check-all "Literal suffixes"]`
-- Strings: (decide) bytes or code points.  Sol is 1-based (`charAt`,
-  `Str.at`).  Interpolation `"{expr}"`.  Escapes: (list).  `[test: ]`
+- Strings use zero-based byte offsets in FP-RISC and Sol (String.at).  Interpolation `"{expr}"`.  Escapes: (list).  `[test: ]`
 - Bool, Unit, tuples up to 8, lists, records `{a = 1, b = "x"}` with
   update `{r | b = 2}` and nested `{n | p.q = 42}`, sum types `T = Type
   (A Int | B String Int)`.  (today)  `[test: ]`

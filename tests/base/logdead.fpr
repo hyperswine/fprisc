@@ -5,7 +5,7 @@ profile base.
 T = use "std/typedactor".
 main =
   _ = log "before";
-  r = Sys.logger Unit;
+  r = BaseHost.logger Unit;
   _ = T.stopAny (Handle.toAny r);
   _ = Sys.sleepUs 20000;
   _ = log "after (staged by C)";

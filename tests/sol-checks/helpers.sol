@@ -3,10 +3,10 @@ envOr name fallback = case unwrap (Env.get name) of EnvText value -> value | Env
 call argv env millis = unwrap (Proc.runNow (ProcessSpec argv "" env "" millis)).
 callBytes argv env millis = unwrap (P.captureBytesNow 1048576 (ProcessSpec argv "" env "" millis)).
 root u = ProcessResult code out err = call ["pwd","-P"] [] 5000;
-  if code == 0 then Str.trim out else error err.
+  if code == 0 then String.trim out else error err.
 writeFile path bytes = writer = unwrap (Stream.openWrite path (Bytes.len bytes));
   (result, next) = Stream.writeChunk bytes writer; _ = unwrap result; Stream.closeWrite next.
-cpus u = ProcessResult code out _ = call ["nproc"] [] 5000; if code == 0 then parseInt (Str.trim out) else 2.
+cpus u = ProcessResult code out _ = call ["nproc"] [] 5000; if code == 0 then parseInt (String.trim out) else 2.
 full u = envOr "FPR_CHECK_FULL" "0" == "1".
 text b = case Utf8.decode b of Ok s -> s | Err _ -> "<non-UTF-8 output>".
 # Parallel jobs: (label, argv, cwd, env, millis) -> (label, exit code, stdout, stderr), in input order.
@@ -17,7 +17,7 @@ launch (label, argv, cwd, env, millis) = stage = ProcessSpec argv cwd env "" 0;
 finishJobBytes (label, started) = case started of
   Err why -> (label, -1, Bytes.empty Unit, why)
 | Ok job -> (case Proc.wait job of
-    Ok (PipelineResult code _ out errs) -> (label, code, out, Str.join "" (List.map text errs))
+    Ok (PipelineResult code _ out errs) -> (label, code, out, String.join "" (List.map text errs))
   | Err why -> (label, -1, Bytes.empty Unit, "{why}")).
 finishJob (label, started) = (l, code, out, err) = finishJobBytes (label, started); (l, code, text out, err).
 poolBytes : unsafe Int -> List (String, List String, String, List (String, String), Int) -> List (String, Result ProcessJob String) -> List (String, Int, Bytes, String) -> List (String, Int, Bytes, String).
@@ -30,9 +30,9 @@ parallelBytes slots jobs = poolBytes slots jobs [] [].
 parallel : unsafe Int -> List (String, List String, String, List (String, String), Int) -> List (String, Int, String, String).
 parallel slots jobs = List.map (fn r -> (l, c, o, e) = r; (l, c, text o, e)) (parallelBytes slots jobs).
 # Known failures inside one check: rows "<check>:<item>" in tests/sol-checks-known-failures.tsv.
-knownItems check root = prefix = "{check}:"; List.concat (List.map (fn row -> case Str.split 9 row of
-    key :: _ -> if Str.startsWith prefix key then [Str.slice key (Str.len prefix) (Str.len key)] else []
-  | [] -> []) (Str.lines (readPath "{root}/tests/sol-checks-known-failures.tsv"))).
+knownItems check root = prefix = "{check}:"; List.concat (List.map (fn row -> case String.split 9 row of
+    key :: _ -> if String.startsWith prefix key then [String.slice key (String.len prefix) (String.len key)] else []
+  | [] -> []) (String.lines (readPath "{root}/tests/sol-checks-known-failures.tsv"))).
 # Fails on an unexpected failed item, or on a known item that did not fail.
 settle check root failed = known = knownItems check root;
   unexpected = List.filter (fn i -> not (List.has i known)) failed;

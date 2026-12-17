@@ -47,12 +47,12 @@ readJson path =
   bytes = need (F.readText path);
   _ = if not (PT.bounded bytes) then P.fail 2 "printer host: configuration exceeds size/depth bound" else Unit;
   need (J.parse bytes).
-slug value = strlen value >= 1 and strlen value <= 32 and slugGo value 0.
+slug value = String.len value >= 1 and String.len value <= 32 and slugGo value 0.
 slugGo : unsafe String -> Int -> Bool .
-slugGo value at = if at >= strlen value then True else
-  c = charAt value at;
+slugGo value at = if at >= String.len value then True else
+  c = String.at value at;
   ((c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 45) and slugGo value (at + 1).
-envName value = strlen value > 0 and L.all (fn c -> (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95) (L.map (fn i -> charAt value i) (L.range 0 (strlen value - 1))).
+envName value = String.len value > 0 and L.all (fn c -> (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95) (L.map (fn i -> String.at value i) (L.range 0 (String.len value - 1))).
 credentials path selected = if path == "" then Nil else
   facts = need (F.info path);
   _ = if facts.size > 65536 then P.fail 2 "printer host: credential file exceeds bound" else Unit;
@@ -64,9 +64,9 @@ credentials path selected = if path == "" then Nil else
     name = if at < 0 then "" else S.trim (S.left at clean);
     if not (L.member name selected) then O.None else
     value = S.trim (S.dropLeft (at + 1) clean);
-    quoted = strlen value >= 2 and ((charAt value 0 == 39 and charAt value (strlen value - 1) == 39) or (charAt value 0 == 34 and charAt value (strlen value - 1) == 34));
-    code = if quoted then substr value 1 (strlen value - 2) else value;
-    if code == "" or strlen code > 32 or S.contains "$" code or S.contains "`" code or S.contains "\\" code or S.contains " " code or S.contains ";" code then P.fail 2 "printer host: invalid selected runtime credential" else O.Some (name, code)) (S.lines bytes).
+    quoted = String.len value >= 2 and ((String.at value 0 == 39 and String.at value (String.len value - 1) == 39) or (String.at value 0 == 34 and String.at value (String.len value - 1) == 34));
+    code = if quoted then String.sub value 1 (String.len value - 2) else value;
+    if code == "" or String.len code > 32 or S.contains "$" code or S.contains "`" code or S.contains "\\" code or S.contains " " code or S.contains ";" code then P.fail 2 "printer host: invalid selected runtime credential" else O.Some (name, code)) (S.lines bytes).
 rows value demo =
   values = need (case J.asList value of O.Some xs -> Ok xs | _ -> Err "printers must be an array");
   _ = if L.length values < 1 or L.length values > 24 then P.fail 2 "printer host: configure 1..24 printers" else Unit;
@@ -79,7 +79,7 @@ rows value demo =
     peer = text "tls_peer" v;
     ca = text "tls_ca" v;
     port = integer 8883 "mqtt_port" v;
-    _ = if not (slug id) or name == "" or strlen name > 80 or (not demo and (host == "" or serial == "" or not (Q.topic serial) or S.contains "/" serial or not (envName codeEnv) or peer == "" or ca == "" or port < 1 or port > 65535)) then P.fail 2 "printer host: invalid public printer configuration" else Unit;
+    _ = if not (slug id) or name == "" or String.len name > 80 or (not demo and (host == "" or serial == "" or not (Q.topic serial) or S.contains "/" serial or not (envName codeEnv) or peer == "" or ca == "" or port < 1 or port > 65535)) then P.fail 2 "printer host: invalid public printer configuration" else Unit;
     mode = field "none" "camera" v;
     snapshot = mode == "bambu-rtsps-snapshot";
     h264 = mode == "bambu-rtsps-h264";
@@ -192,7 +192,7 @@ run v =
   outcomes = field (text "store" v + ".outcomes.jsonl") "job-outcomes" v;
   cameras = L.filterMap (fn row ->
     code = O.withDefault (P.envOr "" row.codeEnv) ((L.find (fn pair -> case pair of (name, _) -> name == row.codeEnv) codes |> O.map (fn pair -> case pair of (_, code) -> code)));
-    _ = if not demo and (strlen code < 1 or strlen code > 32) then P.fail 2 "printer host: runtime credential unavailable" else Unit;
+    _ = if not demo and (String.len code < 1 or String.len code > 32) then P.fail 2 "printer host: runtime credential unavailable" else Unit;
     _ = if demo then Registry.put registry (Registry.Telemetry row.id (J.object [("connection", J.Text "ONLINE"), ("state", J.Text "IDLE"), ("progress", J.Integer 0)])) else _ = TA.startWith (A.Static 16) (telemetry registry row code); Unit;
     if not row.camera then O.None else
     gate = need (Auth.random Unit);

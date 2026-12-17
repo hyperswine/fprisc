@@ -160,7 +160,7 @@ assumeAtoms on caller shadowed hidden atoms body
       SInt _ -> True
       e | Just _ <- truncConst e -> True
       -- a String's byte length is one load from its header
-      SApp (SVar "strlen") x@(SVar _) -> not (S.member "strlen" shadowed) && side x
+      SApp (SVar "String.len") x@(SVar _) -> not (S.member "String.len" shadowed) && side x
       SBin op a b | op `elem` ["+", "-"] -> side a && side b
       _ -> False
     constA = \case
@@ -169,7 +169,7 @@ assumeAtoms on caller shadowed hidden atoms body
       _ -> True
 
 -- Functions that compute a length, recognised from their definitions, each
--- mapped to the primitive it equals (listLen or strlen): a one-parameter
+-- mapped to the primitive it equals (listLen or String.len): a one-parameter
 -- function whose body is that primitive (or another such function) applied
 -- to the parameter, directly or as a lambda (the prelude's `List.len`,
 -- std/string's `length`), and one whose body counts a list from 0 with
@@ -278,7 +278,7 @@ lowerLen tys own ownName = go
       t <- if j < length tys then Just (tys !! j) else Nothing
       case t of
         TCon "List" [_] -> Just "listLen"
-        TCon "String" [] -> Just "strlen"
+        TCon "String" [] -> Just "String.len"
         _ -> Nothing
 
 --------------------------------------------------------------------------------
@@ -438,7 +438,7 @@ argName n = case argIndex n of
 
 -- the length functions the solver reads as the length atom
 lenFns :: [Name]
-lenFns = ["listLen", "strlen"]
+lenFns = ["listLen", "String.len"]
 
 -- and2/or2 are predicate grammar, not calls to a caller's (possibly
 -- shadowed) helper. Lower them to the unshadowable Boolean syntax before
@@ -1208,6 +1208,21 @@ spine = go []
     go acc (SBin "|>" x f) = let (h, as) = go [] f in (h, as ++ (x : acc))
     go acc e = (e, acc)
 
+-- Literal strings have already been encoded as bytes by the parser.
+-- Length facts live in the normal lexical fact set so rebinding drops them.
+indexLength :: [Atom] -> SExpr -> Maybe Integer
+indexLength facts e = case unmark e of
+  SList xs -> Just (fromIntegral (length xs))
+  SVar "Nil" -> Just 0
+  SStrI ss -> sum <$> mapM segment ss
+  SVar x -> lookup x [(v,n) | (SApp (SVar "$indexLength") (SVar v),"==",SInt n) <- facts]
+  _ -> case spine (stripMarks e) of
+    (SVar "Vector.fromList",[xs]) -> indexLength facts xs
+    _ -> Nothing
+  where
+    segment (SegStr s) = Just (fromIntegral (length s))
+    segment _ = Nothing
+
 goE :: PreTable -> PreInts -> Name -> S.Set Name -> [Atom] -> SExpr -> PM SExpr
 goE tab ints caller = go
   where
@@ -1219,6 +1234,9 @@ goE tab ints caller = go
       SVar f | not (S.member f sh), not (M.member f tab), Just (_, pn, p0) <- M.lookup f builtinPres ->
         do note (PreNote caller f (renderP p0 ++ ", for " ++ argName pn ++ " not given at the call") Unproved)
            pure e
+      SBin "!" xs i -> do
+        checkIndex facts "(!)" xs i
+        SBin "!" <$> go sh facts xs <*> go sh facts i
       -- builtin axiom: the divisor of / must be nonzero.  Analyzed and
       -- reported; the dynamic tier is the runtime's existing trap (no
       -- wrapper: / is TYPE-dispatched after this pass).
@@ -1291,7 +1309,10 @@ goE tab ints caller = go
               | f `elem` lenFns, not (S.member f sh), v /= x -> (SVar x, "==", SApp (SVar f) (SVar v)) : facts1
             ([], c0) | x == resultVar, c <- stripMarks c0, fragA sh c, not (S.member x (varsA c)) -> (SVar x, "==", c) : facts1
             _ -> facts1
-          facts3 = facts2 ++ resultDom x ++ postFacts sh x ps rhs
+          lengths = case (ps,indexLength facts1 rhs') of
+            ([],Just n) -> [(SApp (SVar "$indexLength") (SVar x),"==",SInt n)]
+            _ -> []
+          facts3 = lengths ++ facts2 ++ resultDom x ++ postFacts sh x ps rhs
           sh' = S.insert x sh
       (rest', sh'', facts') <- goStmts sh' facts3 rest
       pure (SBind x ps rhs' : rest', sh'', facts')
@@ -1407,11 +1428,24 @@ goE tab ints caller = go
         ]
         ++ concat [conjuncts scrut | PCon "False" [] <- prior]
 
-    -- an application spine: recurse into args, then settle each
-    -- preconditioned parameter -- discharged, or bound + checked
+    -- Unknown lengths and dynamic indices keep the runtime bounds check.
+    checkIndex facts name xs i =
+      let env = M.fromList [(x,k) | (SVar x,"==",SInt k) <- facts]
+          size = indexLength facts xs
+      in case evalA env (stripMarks i) of
+        Just k | k < 0 || maybe False (k >=) size ->
+          note (PreNote caller name ("index " ++ show k ++ " out of bounds" ++ maybe "" (\n -> " for length " ++ show n) size) Refuted)
+        _ -> pure ()
+
     goSpine sh facts e = do
       let (h, args) = spine e
       args' <- mapM (go sh facts) args
+      case (unmark h,args') of
+        (SVar f,_) | S.member f sh -> pure ()
+        (SVar "String.at",xs:i:_) -> checkIndex facts "String.at" xs i
+        (SVar "Vector.get",i:xs:_) -> checkIndex facts "Vector.get" xs i
+        (SVar "Vector.set",i:_:xs:_) -> checkIndex facts "Vector.set" xs i
+        _ -> pure ()
       case unmark h of
         SVar f
           | not (S.member f sh),

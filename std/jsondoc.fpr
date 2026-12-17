@@ -47,22 +47,22 @@ parse s = parseWith defaultLimits s.
 
 parseWith : Limits -> String -> Result Json String .
 parseWith limits s = case limits of
-  Limits input depth items field -> (if strlen s > input
+  Limits input depth items field -> (if String.len s > input
       then Err "json: input byte limit exceeded"
-      else (case value (strlen s * 4 + 4) limits 0 s (ws s 0) of
+      else (case value (String.len s * 4 + 4) limits 0 s (ws s 0) of
           Err why -> Err why
-        | Ok (v, i) -> (if ws s i >= strlen s
+        | Ok (v, i) -> (if ws s i >= String.len s
               then Ok v
               else Err "json: trailing characters at {i}"))).
 
 peek : String -> Int -> Int .
-peek s i = if i >= strlen s then 0 else charAt s i.
+peek s i = if i >= String.len s then 0 else String.at s i.
 ws : String -> Int -> Int .
-ws s i = wsGo s i (strlen s - i).
+ws s i = wsGo s i (String.len s - i).
 wsGo : String -> Int -> (rem : Int | measure rem) -> Int .
 wsGo s i rem =
   if rem <= 0 then i
-  else if S.isSpace (charAt s i) then wsGo s (i + 1) (rem - 1)
+  else if S.isSpace (String.at s i) then wsGo s (i + 1) (rem - 1)
   else i.
 
 value : (fuel : Int | measure fuel) -> Limits -> Int -> String -> Int -> Result (Json, Int) String .
@@ -77,13 +77,13 @@ value fuel limits depth s i =
   | 110 -> literal s i "null" JNull
   | c -> (if c == 45 or S.isDigit c
         then number s i
-        else (if i >= strlen s
+        else (if i >= String.len s
             then Err "json: unexpected end of input"
             else Err "json: unexpected character at {i}")).
 
 literal : String -> Int -> String -> Json -> Result (Json, Int) String .
-literal s i word v = if substr s i (strlen word) == word
-    then Ok (v, i + strlen word)
+literal s i word v = if String.sub s i (String.len word) == word
+    then Ok (v, i + String.len word)
     else Err "json: invalid literal at {i}".
 
 container : (fuel : Int | measure fuel) -> Limits -> Int -> String -> Int -> Result (Json, Int) String .
@@ -136,11 +136,11 @@ object fuel limits depth s i n acc =
 # ---- numbers -----------------------------------------------------------------
 
 digits : String -> Int -> Int .
-digits s i = digitsGo s i (strlen s - i).
+digits s i = digitsGo s i (String.len s - i).
 digitsGo : String -> Int -> (rem : Int | measure rem) -> Int .
 digitsGo s i rem =
   if rem <= 0 then i
-  else if S.isDigit (charAt s i) then digitsGo s (i + 1) (rem - 1)
+  else if S.isDigit (String.at s i) then digitsGo s (i + 1) (rem - 1)
   else i.
 
 number : String -> Int -> Result (Json, Int) String .
@@ -153,7 +153,7 @@ number s i =
       | Ok b -> (case exponentEnd s b of
             Err e -> Err e
           | Ok j ->
-              t = substr s i (j - i);
+              t = String.sub s i (j - i);
               (if b == a and j == b and a - start <= 18 and t != "-0"
                   then Ok (JNum (parseInt t), j)
                   else Ok (JReal t, j)))).
@@ -184,7 +184,7 @@ fieldLimit limits = case limits of Limits input depth items field -> field.
 # past the closing quote.  [from, i) is a clean run, acc the decoded pieces
 # newest first, size their total bytes.
 string : Limits -> String -> Int -> Result (String, Int) String .
-string limits s i = stringGo (fieldLimit limits) s i i (strlen s - i) Nil 0.
+string limits s i = stringGo (fieldLimit limits) s i i (String.len s - i) Nil 0.
 
 stringGo : Int -> String -> Int -> Int -> (rem : Int | measure rem) -> List String -> Int -> Result (String, Int) String .
 stringGo limit s from i rem acc size =
@@ -192,17 +192,17 @@ stringGo limit s from i rem acc size =
     if size + (i - from) > limit then Err "json: string byte limit exceeded"
     else Err "json: unterminated string"
   else if size + (i - from) > limit then Err "json: string byte limit exceeded"
-  else case charAt s i of
-      34 -> Ok (strJoin "" (L.reverse (substr s from (i - from) :: acc)), i + 1)
+  else case String.at s i of
+      34 -> Ok (strJoin "" (L.reverse (String.sub s from (i - from) :: acc)), i + 1)
     | 92 ->
-        acc1 = substr s from (i - from) :: acc;
+        acc1 = String.sub s from (i - from) :: acc;
         size1 = size + (i - from);
         (case decodeEscape s i of
             Err e -> Err e
           | Ok (t, step) ->
-              if step == 2 then stringGo limit s (i + 2) (i + 2) (rem - 2) (t :: acc1) (size1 + strlen t)
-              else if step == 6 then stringGo limit s (i + 6) (i + 6) (rem - 6) (t :: acc1) (size1 + strlen t)
-              else stringGo limit s (i + 12) (i + 12) (rem - 12) (t :: acc1) (size1 + strlen t))
+              if step == 2 then stringGo limit s (i + 2) (i + 2) (rem - 2) (t :: acc1) (size1 + String.len t)
+              else if step == 6 then stringGo limit s (i + 6) (i + 6) (rem - 6) (t :: acc1) (size1 + String.len t)
+              else stringGo limit s (i + 12) (i + 12) (rem - 12) (t :: acc1) (size1 + String.len t))
     | c -> (if c < 32
           then Err "json: raw control character in string at {i}"
           else stringGo limit s from (i + 1) (rem - 1) acc size).
@@ -220,8 +220,8 @@ simpleEscape c =
   if c == 110 then "\n"
   else if c == 116 then "\t"
   else if c == 114 then "\r"
-  else if c == 98 then chr 8
-  else if c == 102 then chr 12
+  else if c == 98 then String.fromCode 8
+  else if c == 102 then String.fromCode 12
   else if c == 34 then "\""
   else if c == 92 then "\\"
   else if c == 47 then "/"
@@ -232,7 +232,7 @@ decodeUnicode : String -> Int -> Result (String, Int) String .
 decodeUnicode s i = case hex4 s (i + 2) of
     Err e -> Err e
   | Ok hi -> (if hi >= 55296 and hi <= 56319
-        then (if substr s (i + 6) 2 == "\\u"
+        then (if String.sub s (i + 6) 2 == "\\u"
             then (case hex4 s (i + 8) of
                 Err e -> Err e
               | Ok lo -> (if lo >= 56320 and lo <= 57343
@@ -265,12 +265,12 @@ hexVal c =
 # a code point as UTF-8 bytes
 utf8 : Int -> String .
 utf8 cp = if cp < 128
-    then chr cp
+    then String.fromCode cp
     else (if cp < 2048
-        then strJoin "" [chr (192 + cp / 64), chr (128 + cp % 64)]
+        then strJoin "" [String.fromCode (192 + cp / 64), String.fromCode (128 + cp % 64)]
         else (if cp < 65536
-            then strJoin "" [chr (224 + cp / 4096), chr (128 + (cp / 64) % 64), chr (128 + cp % 64)]
-            else strJoin "" [chr (240 + cp / 262144), chr (128 + (cp / 4096) % 64), chr (128 + (cp / 64) % 64), chr (128 + cp % 64)])).
+            then strJoin "" [String.fromCode (224 + cp / 4096), String.fromCode (128 + (cp / 64) % 64), String.fromCode (128 + cp % 64)]
+            else strJoin "" [String.fromCode (240 + cp / 262144), String.fromCode (128 + (cp / 4096) % 64), String.fromCode (128 + (cp / 64) % 64), String.fromCode (128 + cp % 64)])).
 
 # ---- render ------------------------------------------------------------------
 
@@ -290,14 +290,14 @@ renderObj kvs acc = case kvs of Nil -> acc | (k, v) :: r -> renderObj r ("{quote
 
 # a string as a JSON string literal
 quote : String -> String .
-quote t = "\"{strJoin "" (L.reverse (quoteGo t 0 0 (strlen t) Nil))}\"".
+quote t = "\"{strJoin "" (L.reverse (quoteGo t 0 0 (String.len t) Nil))}\"".
 # [from, i) is a run that needs no escape; acc the pieces, newest first
 quoteGo : String -> Int -> Int -> (rem : Int | measure rem) -> List String -> List String .
 quoteGo t from i rem acc = if rem <= 0
-    then substr t from (i - from) :: acc
-    else (case escapeOf (charAt t i) of
+    then String.sub t from (i - from) :: acc
+    else (case escapeOf (String.at t i) of
         "" -> quoteGo t from (i + 1) (rem - 1) acc
-      | e -> quoteGo t (i + 1) (i + 1) (rem - 1) (e :: substr t from (i - from) :: acc)).
+      | e -> quoteGo t (i + 1) (i + 1) (rem - 1) (e :: String.sub t from (i - from) :: acc)).
 escapeOf : Int -> String .
 escapeOf c =
   if c == 34 then "\\\""
@@ -305,7 +305,7 @@ escapeOf c =
   else if c < 32 then "\\u00{hexDigit (c / 16)}{hexDigit (c % 16)}"
   else "".
 hexDigit : Int -> String .
-hexDigit n = substr "0123456789abcdef" n 1.
+hexDigit n = String.sub "0123456789abcdef" n 1.
 
 # two-space indentation; empty containers and scalars stay inline
 pretty : Json -> String .

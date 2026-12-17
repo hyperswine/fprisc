@@ -125,7 +125,7 @@ main = TA.withMailbox (fn self ->
   _ = check "watched transport cancellation" (cancelled == Err (T.Cancelled, ""));
   large = S.repeat 2097152 "abcdefgh";
   (blocked, c4) = T.writeAll (need (T.forMs 20)) large c3;
-  _ = check "watched writable backpressure retains prefix" (case blocked of Err (T.TimedOut, n) -> n > 0 and n < strlen large | _ -> False);
+  _ = check "watched writable backpressure retains prefix" (case blocked of Err (T.TimedOut, n) -> n > 0 and n < String.len large | _ -> False);
   (active, _, _) = need (R.stats p);
   _ = check "transport waits retired" (active == 0);
   # Stop resolves outstanding waits before watcher/IRQ reuse.

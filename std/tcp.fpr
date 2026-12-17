@@ -50,7 +50,7 @@ acceptGo f wait0 =
 busy : String -> Bool .
 busy why = strIndexOf "busy: " why == 0.
 shortage : String -> Unit .
-shortage why = _ = Sys.stderr "tcp: accept: {substr why 6 (strlen why - 6)} (still serving)\n"; Sys.sleepUs 20000.
+shortage why = _ = Sys.stderr "tcp: accept: {String.sub why 6 (String.len why - 6)} (still serving)\n"; Sys.sleepUs 20000.
 
 stop : Listener -> Result Unit String .
 stop l = case l of Listener f -> IO.close f.

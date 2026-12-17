@@ -209,7 +209,7 @@ compileWithReport opts0 accepted report = do
       (guardNotes, preTab, preludeE', root'', units', tops', rootBinds) <-
         checkAndApplyPreconds report anchored codegen diagnostic profile checkOnly preludeEC root' units tops
       -- typecheck the merged expanded program; rewritten tops carry
-      -- operator sites resolved to prims / Str.+ / s.(+)
+      -- operator sites resolved to prims / String.+ / s.(+)
       (inferred, terrs, notes, holes, linsigs, interfaces) <- timed "typecheck" $ do
         let inf = inferTopsChecked (Namespace rootHash) aotProf sigs structs tops'
             ts = inferenceDiagnostics inf
@@ -643,7 +643,7 @@ checkUnknownTypes report inp rootSrc rootTopsParsed tops0RL root0L preludeTops =
         TVApp _ as -> concatMap tyNames as
         TRecT fs _ -> concatMap (tyNames . snd) fs
         _ -> []
-      primitiveTypes = S.fromList ["Int", "String", "Str", "Bool", "Unit", "F64", "F32", "I64", "I32", "Addr", "List", "Option", "Result", "Vector", "VectorLin", "MapLin", "FixedMap", "Q", "Actor", "Self", "Me", "Reply", "AnyActor", "Mailbox", "Bytes", "Word", "Inf"]
+      primitiveTypes = S.fromList ["Int", "String", "Bool", "Unit", "F64", "F32", "I64", "I32", "Addr", "List", "Option", "Result", "Vector", "VectorLin", "MapLin", "FixedMap", "Q", "Actor", "Self", "Me", "Reply", "AnyActor", "Mailbox", "Bytes", "Word", "Inf"]
       -- `Map 1` and other linear forms are resolved by Frontend.LinearForms
       known n = S.member n declaredTypes || S.member n primitiveTypes || any (`elem` (".#? @" :: String)) n || n == "??"
       sigTypes = [(f, n) | TSig f (as, r) _ <- rootTopsParsed, take 1 f /= "$", t <- r : as, n <- tyNames t, take 1 n /= "$"]

@@ -4,6 +4,6 @@ L = use "std/list".
 O = use "std/os".
 J = use "std/json".
 main =
-  s = strcat "ab" (strcat (chr 0) "cd");
-  _ = print "len={strlen s} text=[{s}]";
+  s = String.cat "ab" (String.cat (String.fromCode 0) "cd");
+  _ = print "len={String.len s} text=[{s}]";
   print "done".

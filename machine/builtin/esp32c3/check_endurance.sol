@@ -9,31 +9,31 @@
 unsafe program.
 CB = use "./check_board".
 
-digitsOnly t = t != "" and List.all (fn c -> c >= 48 and c <= 57) (Str.codes t).
+digitsOnly t = t != "" and List.all (fn c -> c >= 48 and c <= 57) (String.codes t).
 isSpace c = c == 32 or (c >= 9 and c <= 13).
 # Python's bytes.strip(): ASCII whitespace off both ends
 stripText t =
-  n = Str.len t;
-  first = List.fold (fn acc i -> if acc < 0 and not (isSpace (charAt t i)) then i else acc) (0 - 1) (CB.upto n);
-  last = List.fold (fn acc i -> if not (isSpace (charAt t i)) then i else acc) (0 - 1) (CB.upto n);
-  if first < 0 then "" else Str.slice t first (last + 1).
+  n = String.len t;
+  first = List.fold (fn acc i -> if acc < 0 and not (isSpace (String.at t i)) then i else acc) (0 - 1) (CB.upto n);
+  last = List.fold (fn acc i -> if not (isSpace (String.at t i)) then i else acc) (0 - 1) (CB.upto n);
+  if first < 0 then "" else String.slice t first (last + 1).
 rstripText t =
-  n = Str.len t;
-  last = List.fold (fn acc i -> if not (isSpace (charAt t i)) then i else acc) (0 - 1) (CB.upto n);
-  Str.slice t 0 (last + 1).
+  n = String.len t;
+  last = List.fold (fn acc i -> if not (isSpace (String.at t i)) then i else acc) (0 - 1) (CB.upto n);
+  String.slice t 0 (last + 1).
 
 # "FPR STATS G blocks=B live=L peak=P heap=H minheap=M stack=S", the whole
 # stripped line: Some [G, B, L, P, H, M, S]
 fieldNames = ["blocks","live","peak","heap","minheap","stack"].
 parseStats line =
-  words = Str.split 32 (stripText line);
+  words = String.split 32 (stripText line);
   case words of
     "FPR" :: "STATS" :: group :: rest ->
       if List.len rest != 6 or not (digitsOnly group) then None else
         values = List.map (fn pair -> (name, word) = pair;
             prefix = name + "=";
-            if Str.startsWith prefix word and digitsOnly (Str.slice word (Str.len prefix) (Str.len word))
-            then parseInt (Str.slice word (Str.len prefix) (Str.len word)) else 0 - 1) (List.zip fieldNames rest);
+            if String.startsWith prefix word and digitsOnly (String.slice word (String.len prefix) (String.len word))
+            then parseInt (String.slice word (String.len prefix) (String.len word)) else 0 - 1) (List.zip fieldNames rest);
         if List.any (fn v -> v < 0) values then None else Some (parseInt group :: values)
   | _ -> None.
 
@@ -59,7 +59,7 @@ nextCheckpoint deadline s =
         _ = print (Utf8.decodeReplace (CB.bytesOf (rstripText text)));
         (case parseStats text of
           Some fields -> (fields, s2)
-        | None -> if Str.contains "PANIC" text or Str.contains "FPR DONE" text or Str.contains "FPR READY" text
+        | None -> if String.contains "PANIC" text or String.contains "FPR DONE" text or String.contains "FPR READY" text
                   then CB.fail s2 "Device exited or restarted" else nextCheckpoint deadline s2).
 
 # start: the monotonic millisecond of the first checkpoint (-1 before it)
@@ -83,7 +83,7 @@ check port image seconds =
   s = (case Serial.open port 115200 of Ok p -> p | Err why -> CB.die 1 "{port}: {why}");
   (r1, s1) = CB.until "FPR READY free_heap=" s;
   (heap, s2) = CB.until "\n" s1;
-  _ = print "Entry heap {Str.trim (Utf8.decodeReplace heap)}";
+  _ = print "Entry heap {String.trim (Utf8.decodeReplace heap)}";
   measure seconds 0 (0 - 1) [] s2.
 
 usage = "usage: fpr sol check_endurance.sol [-h] [--seconds SECONDS] port image".
@@ -98,13 +98,13 @@ parseArgs argv positional seconds = case argv of
   | a :: rest ->
       if a == "-h" or a == "--help" then CB.helpExit help
       else if a == "--seconds" then (case rest of v :: more -> parseArgs more positional v | [] -> bad "argument --seconds: expected one argument")
-      else if Str.startsWith "--seconds=" a then parseArgs rest positional (Str.slice a 10 (Str.len a))
-      else if Str.startsWith "-" a and a != "-" and not (digitsOnly (Str.slice a 1 (Str.len a))) then bad "unrecognized arguments: {a}"
+      else if String.startsWith "--seconds=" a then parseArgs rest positional (String.slice a 10 (String.len a))
+      else if String.startsWith "-" a and a != "-" and not (digitsOnly (String.slice a 1 (String.len a))) then bad "unrecognized arguments: {a}"
       else parseArgs rest (a :: positional) seconds.
 
 main argv =
   (positional, secondsText0) = parseArgs argv [] "7200";
-  seconds = (case Try.parseInt (Str.trim secondsText0) of Ok n -> n | Err e -> bad "argument --seconds: invalid int value: '{secondsText0}'");
+  seconds = (case Try.parseInt (String.trim secondsText0) of Ok n -> n | Err e -> bad "argument --seconds: invalid int value: '{secondsText0}'");
   case positional of
     [port, image] -> (if seconds <= 0 then bad "duration must be positive" else check port image seconds)
   | [] -> bad "the following arguments are required: port, image"

@@ -13,7 +13,7 @@ J = use "std/jsondoc".
 need r = case r of Ok x -> x | Err why -> error "{why}".
 check why yes = if yes then Unit else error why.
 passed name = _ = print "PASS  {name}"; name.
-hasAny words text = List.any (fn word -> Str.contains (Str.lower word) (Str.lower text)) words.
+hasAny words text = List.any (fn word -> String.contains (String.lower word) (String.lower text)) words.
 
 command argv = need (P.output (Proc.runNow (P.withTimeout 900000 (P.spec argv)))).
 observe argv = need (Proc.runNow (P.withTimeout 900000 (P.spec argv))).

@@ -808,8 +808,8 @@ rvSelectValue ctx d = \case
     forM_ (zip [0..] fs) $ \(n, v) -> storeAt (rvStoreWord ctx) (vreg root) (vreg v) (8 + rvWordBytes ctx * n)
     emit (plain (O.RV R.Move) [anyV d] [anyV (vreg root)])
   OField n v -> loadAt (rvLoadWord ctx) d (vreg v) (8 + rvWordBytes ctx * fromIntegral n)
-  OStrLen s -> do t <- fresh; call (CodeSymbol (halCallSymbol "strlen" 1)) Calling.RuntimeCall [vreg s] (Just t) False; ri R.ShiftRightArithmeticImmediate d t 1
-  OCharAt s n -> do i <- boxed (vreg n); t <- fresh; call (CodeSymbol (halCallSymbol "charAt" 2)) Calling.RuntimeCall [vreg s, i] (Just t) False; ri R.ShiftRightArithmeticImmediate d t 1
+  OStrLen s -> do t <- fresh; call (CodeSymbol (halCallSymbol "String.len" 1)) Calling.RuntimeCall [vreg s] (Just t) False; ri R.ShiftRightArithmeticImmediate d t 1
+  OCharAt s n -> do i <- boxed (vreg n); t <- fresh; call (CodeSymbol (halCallSymbol "String.at" 2)) Calling.RuntimeCall [vreg s, i] (Just t) False; ri R.ShiftRightArithmeticImmediate d t 1
   OKernelArith op a b -> arith (rvWordBytes ctx) True op d (vreg a) (vreg b)
   OArith op a b -> arith (rvWordBytes ctx) False op d (vreg a) (vreg b)
   OArithFits op a b -> arithFits (rvWordBytes ctx) op d (vreg a) (vreg b)

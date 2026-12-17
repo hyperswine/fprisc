@@ -24,8 +24,8 @@ putc c = putc c .
 puts : unsafe String -> Unit .
 puts s = putsFrom s 0 .
 putsFrom : unsafe String -> Int -> Unit .
-putsFrom s i | i >= strlen s = Unit.
-putsFrom s i = putc (charAt s i) >> putsFrom s (i + 1) .
+putsFrom s i | i >= String.len s = Unit.
+putsFrom s i = putc (String.at s i) >> putsFrom s (i + 1) .
 nl : unsafe Unit .
 nl = putc 13 >> putc 10 .
 

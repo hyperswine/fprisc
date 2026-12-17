@@ -20,7 +20,7 @@ number value = case value of
     J.Integer n -> if n >= 0 - 1000000000 and n <= 1000000000 then value else J.Null
   | J.Real text ->
       whole = case S.split "." text of x :: _ -> x | _ -> "";
-      if strlen text <= 24 and strlen whole <= 9 and not (S.contains "e" (S.toLower text)) then value else J.Null
+      if String.len text <= 24 and String.len whole <= 9 and not (S.contains "e" (S.toLower text)) then value else J.Null
   | _ -> J.Null.
 numeric = ["mc_percent", "nozzle_temper", "bed_temper", "mc_remaining_time", "layer_num", "total_layer_num", "nozzle_target_temper", "bed_target_temper", "print_error"].
 texts = ["gcode_state", "gcode_file", "subtask_name", "wifi_signal"].
@@ -28,7 +28,7 @@ texts = ["gcode_state", "gcode_file", "subtask_name", "wifi_signal"].
 fans = ["cooling_fan_speed", "big_fan1_speed", "big_fan2_speed"].
 fanLevel value = case value of
     J.Integer n -> if n >= 0 and n <= 15 then value else J.Null
-  | J.Text s -> (if strlen s > 2 then J.Null else case S.toInt s of Ok n -> (if n >= 0 and n <= 15 then J.Integer n else J.Null) | Err _ -> J.Null)
+  | J.Text s -> (if String.len s > 2 then J.Null else case S.toInt s of Ok n -> (if n >= 0 and n <= 15 then J.Integer n else J.Null) | Err _ -> J.Null)
   | _ -> J.Null.
 putField payload key fields = case J.field key payload of
     O.None -> fields
@@ -51,7 +51,7 @@ filaments payload =
   S.join ", " (L.take 32 (L.append trays (tray (get "vt_tray" payload)))).
 spool value =
   raw = short value "";
-  parsed = if strlen raw > 3 then Err "invalid" else S.toInt raw;
+  parsed = if String.len raw > 3 then Err "invalid" else S.toInt raw;
   case parsed of Ok n -> if n == 254 then "External spool" else if n >= 0 and n < 254 then "AMS {n / 4 + 1} / slot {n % 4 + 1}" else "No active spool reported" | _ -> "Not reported".
 whole value = case value of J.Integer n -> O.Some n | J.Real text -> (case S.split "." text of x :: _ -> resultOption (S.toInt x) | _ -> O.None) | _ -> O.None.
 level key fields = O.withDefault 0 (whole (M.getOr J.Null key fields)).
@@ -65,8 +65,8 @@ coolingNow fields =
     and L.any (fn key -> level key fields > 0) fans.
 # Minutes of cool-down the job asked for, from a "-coolN-" part of its name
 # (coscad's print.sol writes it); 0 when the name does not say.
-planned name = L.fold (fn acc part -> if acc > 0 or not (S.startsWith "cool" part) or strlen part > 7 then acc else
-    case S.toInt (substr part 4 (strlen part - 4)) of Ok n -> (if n > 0 and n <= 600 then n else 0) | Err _ -> 0) 0 (L.take 32 (S.split "-" name)).
+planned name = L.fold (fn acc part -> if acc > 0 or not (S.startsWith "cool" part) or String.len part > 7 then acc else
+    case S.toInt (String.sub part 4 (String.len part - 4)) of Ok n -> (if n > 0 and n <= 600 then n else 0) | Err _ -> 0) 0 (L.take 32 (S.split "-" name)).
 fanText state =
   one label key = case M.getOr J.Null key state.fields of J.Integer n -> ["{label} {(n * 100 + 7) / 15}%"] | _ -> Nil;
   parts = L.append (one "Part" "cooling_fan_speed") (L.append (one "Aux" "big_fan1_speed") (one "Chamber" "big_fan2_speed"));
@@ -109,10 +109,10 @@ report now wall value state =
   {state | cooling = began, fields = fields2, buckets = M.insert second (M.getOr 0 second buckets + 1) buckets, reports = state.reports + 1, last = now, wall = wall}.
 # Depth preflight bounds the recursive JSON parser even for malicious reports.
 # Quotes/escapes are tracked so braces inside strings do not count as nesting.
-bounded text = strlen text <= 262144 and scan text 0 (strlen text) 0 False False.
+bounded text = String.len text <= 262144 and scan text 0 (String.len text) 0 False False.
 scan : String -> Int -> (rem : Int | measure rem) -> Int -> Bool -> Bool -> Bool .
 scan text at rem depth quoted escaped = if rem <= 0 then depth == 0 and not quoted else
-  byte = charAt text at;
+  byte = String.at text at;
   if quoted then scan text (at + 1) (rem - 1) depth (if escaped then True else byte != 34) (not escaped and byte == 92)
   else if byte == 34 then scan text (at + 1) (rem - 1) depth True False
   else if byte == 123 or byte == 91 then depth < 32 and scan text (at + 1) (rem - 1) (depth + 1) False False

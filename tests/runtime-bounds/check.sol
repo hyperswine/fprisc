@@ -7,12 +7,12 @@ build exe src flags = invoke (List.append ["./fpr","build",src,"-o",exe] flags) 
 put path s = unwrap (H.writeFile path (unwrap (Utf8.encode s))).
 check ok label = if ok then Unit else error label.
 available name = ProcessResult code _ _ = H.call ["which",name] [] 5000; code == 0.
-stack row = case Str.words row of
+stack row = case String.words row of
   name :: size :: _ -> if name == ".stack" or name == ".trap_stack" or name == ".irq_stack" then [parseInt size] else []
 | _ -> [].
 sizes exe args expected =
   _ = invoke args 0;
-  rows = Str.lines (invoke ["riscv64-unknown-elf-size","-A",exe] 0);
+  rows = String.lines (invoke ["riscv64-unknown-elf-size","-A",exe] 0);
   actual = List.concat (List.map stack rows);
   check (actual == expected) "{args} stack sizes {actual}".
 link exe obj ld = if not (available ld) then Unit else
@@ -26,20 +26,20 @@ linkers tmp exe = if not (available "riscv64-unknown-elf-as") then print "skippi
   _ = put "{tmp}/boot.s" ".text\n.global _start\n_start: nop\n";
   _ = invoke ["riscv64-unknown-elf-as","{tmp}/boot.s","-o",obj] 0;
   _ = List.map (link exe obj) ["riscv64-unknown-elf-ld","ld.lld"]; Unit.
-maps args = check (Str.contains "parallel maps agree" (invoke args 0)) "parallel maps {args}".
+maps args = check (String.contains "parallel maps agree" (invoke args 0)) "parallel maps {args}".
 >! tmp = tempDir "runtime-bounds"; exe = "{tmp}/program";
   src = "tests/conformance/render-large.fpr";
   _ = build exe src [];
   _ = check (invoke [exe] 0 == readPath "tests/conformance/render-large.expected") "nested render";
   code = readPath src; direct = "{tmp}/direct.fpr";
-  _ = put direct (strcat (Str.slice code 0 (Str.indexOf "  _ = print" code)) "  print pair.\n");
+  _ = put direct (String.cat (String.slice code 0 (String.indexOf "  _ = print" code)) "  print pair.\n");
   _ = build exe direct [];
-  xs = Str.join "" (List.map (fn i -> "x") (List.range 1 4096));
+  xs = String.join "" (List.map (fn i -> "x") (List.range 1 4096));
   _ = check (invoke [exe] 0 == "({xs}, 12345)\n") "direct render";
   _ = build exe "tests/runtime-bounds/mailbox.fpr" [];
-  online = parseInt (Str.trim (invoke ["getconf","_NPROCESSORS_ONLN"] 0));
-  _ = check (parseInt (Str.trim (invoke [exe] 0)) == online) "online harts";
-  _ = check (parseInt (Str.trim (invoke ["FPR_HARTS=1",exe] 0)) == 1) "one hart";
+  online = parseInt (String.trim (invoke ["getconf","_NPROCESSORS_ONLN"] 0));
+  _ = check (parseInt (String.trim (invoke [exe] 0)) == online) "online harts";
+  _ = check (parseInt (String.trim (invoke ["FPR_HARTS=1",exe] 0)) == 1) "one hart";
   _ = build exe "tests/base/parmap.fpr" [];
   _ = List.map (fn n -> maps ["FPR_HARTS={n}",exe]) [1,2,if online < 4 then online else 4];
   _ = build exe "tests/base/parmap.fpr" ["--harts","1"];

@@ -26,7 +26,7 @@ main =
   _ = print line;
   d2 = Bytes.put 0 255 (Bytes.put 1 0 d1);
   (raw, d3) = Bytes.pack 0 2 d2;
-  _ = print (strlen raw);
-  _ = print (charAt raw 0);
-  _ = print (charAt raw 1);
+  _ = print (String.len raw);
+  _ = print (String.at raw 0);
+  _ = print (String.at raw 1);
   Bytes.free d3.

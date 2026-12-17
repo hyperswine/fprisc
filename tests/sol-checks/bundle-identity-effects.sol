@@ -3,7 +3,7 @@ profile sol, effects.
 I = use "../../tools/sol-bundle-identity".
 
 check ok msg = if ok then Unit else error msg.
-fixture path = I.Ops.fixtureRead [("paths","a" + Str.fromCode 0),("hashes","runner\nsource\n")] path.
+fixture path = I.Ops.fixtureRead [("paths","a" + String.fromCode 0),("hashes","runner\nsource\n")] path.
 sortFixture spec = case spec of
     ProcessSpec argv "" [("LC_ALL","C")] input 0 ->
       if (argv == ["awk","!seen[$1]++"] and input == "61 source") or (argv == ["sort"] and input == "61 source\n") then Ok (ProcessResult 0 "61 source\n" "")
@@ -17,10 +17,10 @@ sortFixture spec = case spec of
     | I.Ops.FileWrite.remove _ -> error "unexpected removal"
     | I.Ops.FileWrite.writeText p body ->
         if p == "/preview/source/bundle-source.json" then
-          ( _ = check (Str.contains "\"a\"" body) "wrong inventory"; Ok Unit )
+          ( _ = check (String.contains "\"a\"" body) "wrong inventory"; Ok Unit )
         else
-          ( _ = check (p == "/preview/manifest.json" and Str.contains "\"a\": \"source\"" body) "wrong manifest"; Ok Unit )
+          ( _ = check (p == "/preview/manifest.json" and String.contains "\"a\": \"source\"" body) "wrong manifest"; Ok Unit )
   in {
     (id,runner) = I.build "Sol 1.2.3 (scripting API 1)" "Linux" "arm64" "paths" "hashes";
-    check (runner == "runner" and Str.startsWith "sol-1.2.3-api1-linux-arm64-" id) "wrong bundle identity"
+    check (runner == "runner" and String.startsWith "sol-1.2.3-api1-linux-arm64-" id) "wrong bundle identity"
   }.

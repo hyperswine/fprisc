@@ -27,7 +27,7 @@ helpExit text = _ = print text; _ = Script.exit 0; error "help".
 nowMs u = Sys.mtime Unit / 10000.
 bytesOf text = unwrap (Utf8.encode text).
 bytesFrom xs = unwrap (Bytes.fromList xs).
-textOf bytes = strJoin "" (List.map chr (Bytes.toList bytes)).
+textOf bytes = strJoin "" (List.map String.fromCode (Bytes.toList bytes)).
 upto n = if n <= 0 then [] else List.range 0 (n - 1).
 sliceB start count b = unwrap (Bytes.slice start count b).
 
@@ -35,12 +35,12 @@ sliceB start count b = unwrap (Bytes.slice start count b).
 reprBytes b =
   xs = Bytes.toList b;
   quote = if List.has 39 xs and not (List.has 34 xs) then 34 else 39;
-  hexDigit n = substr "0123456789abcdef" n 1;
-  one c = if c == 92 then "\\\\" else if c == quote then "\\" + chr c
+  hexDigit n = String.sub "0123456789abcdef" n 1;
+  one c = if c == 92 then "\\\\" else if c == quote then "\\" + String.fromCode c
     else if c == 9 then "\\t" else if c == 10 then "\\n" else if c == 13 then "\\r"
-    else if c >= 32 and c < 127 then chr c
+    else if c >= 32 and c < 127 then String.fromCode c
     else "\\x" + hexDigit (c / 16) + hexDigit (c % 16);
-  "b" + chr quote + strJoin "" (List.map one xs) + chr quote.
+  "b" + String.fromCode quote + strJoin "" (List.map one xs) + String.fromCode quote.
 
 sha256Hex b = Hex.encode (Sha256.bytes b).
 # a whole file's bytes, now (an immediate read: esptool writes the files read here)
@@ -60,7 +60,7 @@ createFileNow path bytes = case Stream.openWrite path (Numeric.max 1 (Bytes.len 
 
 # the esptool command: ESPTOOL split on spaces, or esptool.py
 esptoolCommand u = case Env.get "ESPTOOL" of
-    Ok (EnvText v) -> (case Str.words v of [] -> ["esptool.py"] | ws -> ws)
+    Ok (EnvText v) -> (case String.words v of [] -> ["esptool.py"] | ws -> ws)
   | _ -> ["esptool.py"].
 # one esptool run against the C3 at the downloader's 115200 baud
 esptoolArgv port before after rest =
@@ -82,10 +82,10 @@ scriptDir name = case Env.get "FPR_C3_BOARD" of
   | _ -> scriptDirFromCommand name.
 scriptDirFromCommand name =
   ProcessResult code out err = unwrap (Proc.runNow (ProcessSpec ["sh","-c","ps -o args= -p \"$PPID\""] "" [] "" 0));
-  case List.filter (fn w -> w == name or Str.endsWith "/{name}" w) (Str.words out) of
+  case List.filter (fn w -> w == name or String.endsWith "/{name}" w) (String.words out) of
     script :: _ ->
       ProcessResult c2 dir e2 = unwrap (Proc.runNow (ProcessSpec ["sh","-c","cd \"$(dirname \"$1\")\" && pwd -P","scriptdir",script] "" [] "" 0));
-      if c2 == 0 then Str.trim dir else die 1 "cannot find the directory of {script}; set FPR_C3_BOARD"
+      if c2 == 0 then String.trim dir else die 1 "cannot find the directory of {script}; set FPR_C3_BOARD"
   | [] -> die 1 "cannot find {name} on the command line; set FPR_C3_BOARD to its directory".
 
 # A failure closes the port first.
@@ -169,9 +169,9 @@ check port image mode =
   s = (case Serial.open port 115200 of Ok p -> p | Err why -> die 1 "{port}: {why}");
   (r1, s1) = until "FPR READY free_heap=" s;
   (heap, s2) = until "\n" s1;
-  _ = print "Free heap at entry: {Str.trim (Utf8.decodeReplace heap)}";
+  _ = print "Free heap at entry: {String.trim (Utf8.decodeReplace heap)}";
   payload = payloadBytes Unit;
-  s3 = (if List.has mode ["write","read","exclusive"] then (r, t) = until (chr 6) s2; t else s2); # filesystem mounted; boot diagnostics have ended
+  s3 = (if List.has mode ["write","read","exclusive"] then (r, t) = until (String.fromCode 6) s2; t else s2); # filesystem mounted; boot diagnostics have ended
   if mode == "echo" then
     # Each write forces reads spanning several 64-byte device buffers.
     s4 = echoChunks payload 0 s3; _ = Serial.close s4; passLine mode payload
@@ -196,8 +196,8 @@ help = usage + "\n\nValidate a RAM-loaded or flash-booted example over USB, usin
 bad message = usageError usage "check_board.sol" message.
 
 main argv =
-  flags = List.filter (Str.startsWith "-") argv;
-  positional = List.filter (fn a -> not (Str.startsWith "-" a)) argv;
+  flags = List.filter (String.startsWith "-") argv;
+  positional = List.filter (fn a -> not (String.startsWith "-" a)) argv;
   attach = List.has "--attach" flags;
   _ = (if List.has "-h" flags or List.has "--help" flags then _ = print help; Script.exit 0 else Unit);
   unknown = List.filter (fn f -> f != "--attach") flags;

@@ -18,7 +18,7 @@ eprint message =
   _ = Stream.closeWrite w;
   Unit.
 die code message = _ = eprint "esp board: {message}"; _ = Script.exit code; error message.
-lastChars n s = if Str.len s <= n then s else Str.slice s (Str.len s - n) (Str.len s).
+lastChars n s = if String.len s <= n then s else String.slice s (String.len s - n) (String.len s).
 
 # name, expected exit status, lines that must be printed, lines that must not,
 # what stderr must hold, input lines, build directory, timeout in seconds
@@ -68,7 +68,7 @@ parseOpts o argv = case argv of
     [] -> o
   | "--quick" :: rest -> parseOpts { o | quick = True } rest
   | "--port" :: v :: rest -> parseOpts { o | port = v } rest
-  | "--only" :: v :: rest -> parseOpts { o | only = List.filter (fn n -> n != "") (Str.split 44 v) } rest
+  | "--only" :: v :: rest -> parseOpts { o | only = List.filter (fn n -> n != "") (String.split 44 v) } rest
   | a :: _ -> die 2 "usage: examples.sol [--quick] [--port DEVICE] [--only NAME,NAME...] (got {a})".
 
 # one case on the board: True for a pass
@@ -81,9 +81,9 @@ runCase root port c =
   case Proc.runNow (ProcessSpec argv root c.env "" 1200000) of
     Err why -> _ = print "{c.name}: FAIL: {str why}"; False
   | Ok (ProcessResult status out err) ->
-      missing = List.filter (fn m -> Str.indexOf m out < 0) c.must;
-      present = List.filter (fn m -> Str.indexOf m out >= 0) c.mustNot;
-      unsaid = List.filter (fn m -> Str.indexOf m err < 0) c.errMust;
+      missing = List.filter (fn m -> String.indexOf m out < 0) c.must;
+      present = List.filter (fn m -> String.indexOf m out >= 0) c.mustNot;
+      unsaid = List.filter (fn m -> String.indexOf m err < 0) c.errMust;
       if status == c.status and missing == [] and present == [] and unsaid == [] then
         _ = print "{c.name}: {c.says}: PASS"; True
       else
@@ -93,10 +93,10 @@ runCase root port c =
 
 main u =
   o = parseOpts { quick = False, port = "", only = [] } (args Unit);
-  root = (case Proc.runNow (ProcessSpec ["pwd", "-P"] "" [] "" 0) of Ok (ProcessResult 0 out _) -> Str.trim out | _ -> die 1 "pwd failed");
+  root = (case Proc.runNow (ProcessSpec ["pwd", "-P"] "" [] "" 0) of Ok (ProcessResult 0 out _) -> String.trim out | _ -> die 1 "pwd failed");
   all = board + radio;
   unknown = List.filter (fn n -> not (List.any (fn c -> c.name == n) all)) o.only;
-  _ = (if unknown == [] then Unit else die 2 "no such case: {Str.join ", " unknown}");
+  _ = (if unknown == [] then Unit else die 2 "no such case: {String.join ", " unknown}");
   chosen = (if o.only != [] then List.filter (fn c -> List.any (fn n -> n == c.name) o.only) all
             else if o.quick then board else all);
   results = List.map (fn c -> runCase root o.port c) chosen;

@@ -3,7 +3,7 @@
 #   Keys = use "std/signkey".
 #   Msg = Type (... | KeyFound String | KeySigned String String | KeyFailed String).
 #   keys = Keys.engine "my-app" codec KeyFound KeySigned KeyFailed.
-#   page script = strcat (LJ.src Unit) (Keys.script keys)      -- std/livejs's first
+#   page script = String.cat (LJ.src Unit) (Keys.script keys)      -- std/livejs's first
 #   Keys.importer [G.Att ...]                                    -- a file input that restores a key file
 #   UI.input UI.field Keys.importing                             -- the same, styled
 #   Live.Emit sid "signkey" (Keys.order Keys.Create)                -- from the session
@@ -81,7 +81,7 @@ verify publicHex message signatureHex = case E.fromHex publicHex of
     Err _ -> False
   | Ok key -> (case E.fromHex signatureHex of
       Err _ -> False
-    | Ok sig -> Ed.verify key (strcat prefix message) sig).
+    | Ok sig -> Ed.verify key (String.cat prefix message) sig).
 
 # plain Ed25519 over bytes: a 32-byte key, a 64-byte signature
 verifyBytes : String -> String -> String -> Bool .
@@ -89,7 +89,7 @@ verifyBytes key message sig = Ed.verify key message sig.
 
 # 64 lower-case hex digits (one spelling a key) that decode to a curve point
 validPublic : String -> Bool .
-validPublic publicHex = strlen publicHex == 64 and S.toLower publicHex == publicHex and (case E.fromHex publicHex of Ok key -> Ed.validKey key | Err _ -> False).
+validPublic publicHex = String.len publicHex == 64 and S.toLower publicHex == publicHex and (case E.fromHex publicHex of Ok key -> Ed.validKey key | Err _ -> False).
 
 script : Engine -> String .
 script e =

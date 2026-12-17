@@ -115,14 +115,14 @@ updateWith store ev m = case ev of
 
 # the id is taken NOW, in update; the clock and the write are the command's
 post store sid tags text m =
-  if strlen text == 0 then (m, Nil)
+  if String.len text == 0 then (m, Nil)
   else
     id = m.nextId;
     ({m | nextId = id + 1},
      Live.Run (fn u -> _ = Store.put {id = id, at = Clock.now Unit, text = text, tags = tags} store; Stored sid id)
      :: Live.setClient sid [G.assign @Client.draft "", G.assign @Client.tags ""] :: Nil).
 change store sid id tags text m =
-  if strlen text == 0 then (m, Nil)
+  if String.len text == 0 then (m, Nil)
   else (m, Live.Run (fn u -> (case Store.get id store of
             Option.Some e -> _ = Store.put {e | text = text, tags = tags} store; Saved sid id
           | Option.None -> Saved sid id)) :: Nil).
@@ -137,7 +137,7 @@ sessOf sid m = case List.find (fn s -> s.sid == sid) m.sessions of
   | Option.None -> newSess sid.
 
 # tags as typed: comma separated, blanks dropped
-tagList tags = List.filter (fn t -> strlen t > 0) (List.map String.trim (String.split "," tags)).
+tagList tags = List.filter (fn t -> String.len t > 0) (List.map String.trim (String.split "," tags)).
 # an old journal's "tags|text": the part before the first bar is the tags
 textOf raw = case String.indexOf "|" raw of Option.Some i -> String.trim (String.dropLeft (i + 1) raw) | Option.None -> String.trim raw.
 tagsOf raw = case String.indexOf "|" raw of
@@ -168,13 +168,13 @@ Page = Record {rows : List Entry, count : Int, total : Int, pages : Int, page : 
 # two fetches, no recursion
 load store v =
   q = String.toLower v.q;
-  fetch = fn page -> (if strlen q == 0 then Store.page (page * pageSize) pageSize store
+  fetch = fn page -> (if String.len q == 0 then Store.page (page * pageSize) pageSize store
                       else Store.search (matches q) (page * pageSize) pageSize store);
   (rows0, n) = fetch v.page;
   pages = (if n == 0 then 1 else (n + pageSize - 1) / pageSize);
   page = (if v.page >= pages and v.page > 0 then pages - 1 else v.page);
   rows = (if page == v.page then rows0 else (case fetch page of (r, _) -> r));
-  {rows = rows, count = n, total = (if strlen q == 0 then n else Store.count store), pages = pages, page = page}.
+  {rows = rows, count = n, total = (if String.len q == 0 then n else Store.count store), pages = pages, page = page}.
 
 # ---- view: std/ui ---------------------------------------------------------------------------
 # The page is FIVE SECTIONS, each a function of only what it shows, so each can
@@ -204,7 +204,7 @@ renderSection sec = case sec of
       UI.hstack { UI.stack | gap = 2 } [
         UI.input { UI.field | fill = UI.Grow, placeholder = "search text or tag" } [G.bind @Client.q, G.enterWith codec Search @Client.q],
         UI.button tall [G.sendWith codec Search @Client.q] "search",
-        (if strlen q == 0 then UI.none Unit else btn "clear" (Search "")) ]
+        (if String.len q == 0 then UI.none Unit else btn "clear" (Search "")) ]
   | Foot page pages ->
       (if pages <= 1 then UI.none Unit
        else UI.hstack { UI.stack | gap = 2, align = UI.Center } [
@@ -214,7 +214,7 @@ renderSection sec = case sec of
 
 # the list: its cards (or why there are none), in a keyed container
 listNode q n cards = UI.keyed "entries" (UI.vstack { UI.stack | gap = 3 }
-  (if n == 0 then [UI.label caption (if strlen q == 0 then "nothing logged yet" else "nothing matches \"{q}\"")] else cards)).
+  (if n == 0 then [UI.label caption (if String.len q == 0 then "nothing logged yet" else "nothing matches \"{q}\"")] else cards)).
 
 # the sections in page order, the list between the search bar and the pager.
 # Mobile first: the canvas padding is a phone's, the column is a reading column
@@ -310,7 +310,7 @@ decodeOne v = case v of
     Json.Null -> Option.None
   | _ -> (case rowsCodec.dec (WList (Json.toWire v :: Nil)) of Ok (e :: Nil) -> Option.Some e | _ -> Option.None).
 
-openStore kvPath = case Store.open {dir = strcat kvPath ".store", span = 512, key = (fn e -> e.id), codec = rowsCodec} of
+openStore kvPath = case Store.open {dir = String.cat kvPath ".store", span = 512, key = (fn e -> e.id), codec = rowsCodec} of
     Ok s -> s
   | Err why -> Program.fail 1 "logbook: {why}".
 

@@ -3,7 +3,7 @@
 # compiler can supply the site hint that enables feedback here.
 unsafe base.
 grow : unsafe Int -> List Int -> List Int .
-grow n xs = if n == 0 then xs else grow (n - 1) ((strlen "{n}") :: n :: n :: xs).
+grow n xs = if n == 0 then xs else grow (n - 1) ((String.len "{n}") :: n :: n :: xs).
 one n = case grow n Nil of
     Nil -> 0
   | x :: _ -> x.

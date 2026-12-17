@@ -2,13 +2,13 @@
 H = use "helpers".
 check ok why = if ok then Unit else error why.
 collectFn name (inside,lines) line =
-  if Str.startsWith "# fn " line then (Str.startsWith "# fn {name} " line,lines)
-  else if inside then (True,Str.trim line :: lines) else (False,lines).
+  if String.startsWith "# fn " line then (String.startsWith "# fn {name} " line,lines)
+  else if inside then (True,String.trim line :: lines) else (False,lines).
 routine asm name =
-  (_,lines) = List.fold (collectFn name) (False,[]) (Str.lines asm);
+  (_,lines) = List.fold (collectFn name) (False,[]) (String.lines asm);
   _ = check (lines != []) "missing QA64 routine {name}";
   lines.
-indirect lines = List.has "bl fpr_applyN" lines or List.any (Str.startsWith "blr ") lines.
+indirect lines = List.has "bl fpr_applyN" lines or List.any (String.startsWith "blr ") lines.
 direct lines name = List.has "bl fpr_fn_{name}" lines or List.has "b fpr_fn_{name}" lines.
 assembly root work name =
   path = "{work}/{name}.s";
@@ -36,15 +36,15 @@ native root work name expected =
   _ = native root work "dispatch-worker" 42;
   captured = assembly root work "dispatch-capture";
   make = routine captured "main";
-  _ = check (List.any (Str.contains "fpr_obj__x24typed_x2emono_x2emain_x2e1") make) "worker did not capture a specialized body";
+  _ = check (List.any (String.contains "fpr_obj__x24typed_x2emono_x2emain_x2e1") make) "worker did not capture a specialized body";
   body = routine captured "$typed.mono.main.1";
   _ = check (not (indirect body)) "captured update, subscriptions or view remains indirect";
   _ = native root work "dispatch-capture" 42;
   hot = assembly root work "driverhot";
   _ = check (not (indirect (routine hot "main"))) "Game.driver launch became indirect";
-  _ = List.map (fn callback -> check (direct (List.map Str.trim (Str.lines hot)) callback) "Game.driver lost direct {callback}") ["update","listen","view"];
+  _ = List.map (fn callback -> check (direct (List.map String.trim (String.lines hot)) callback) "Game.driver lost direct {callback}") ["update","listen","view"];
   game = native root work "driverhot" 0;
-  _ = check (Str.contains "game over [mvu:" game and Str.contains "1 statics builds" game) game;
+  _ = check (String.contains "game over [mvu:" game and String.contains "1 statics builds" game) game;
   trace = native root work "dispatch-order" 0;
-  _ = check (Str.lines (Str.trim trace) == ["config","capture","field","argument","42"]) "evaluation order: {trace}";
+  _ = check (String.lines (String.trim trace) == ["config","capture","field","argument","42"]) "evaluation order: {trace}";
   print "MVU direct calls, specialized worker and evaluation order passed".

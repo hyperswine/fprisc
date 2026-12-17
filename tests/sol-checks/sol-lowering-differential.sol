@@ -14,25 +14,25 @@
 # effect/deferred-job order each fail the comparison.
 H = use "helpers".
 
-tail n s = if Str.len s > n then Str.slice s (Str.len s - n) (Str.len s) else s.
+tail n s = if String.len s > n then String.slice s (String.len s - n) (String.len s) else s.
 isDigit c = c >= 48 and c <= 57.
 
 # Extract diagnostic category from stderr so comparison catches category drift
 # even when line/path wording varies across runs.
 diagCategory err =
-  if Str.contains "=== TYPE ERRORS ===" err then "type-error"
-  else if Str.contains "=== SAFETY:" err then "safety"
-  else if Str.contains "=== LINEARITY: ERRORS ===" err then "linearity"
-  else if Str.contains "=== EFFECTS: ERRORS ===" err then "effects"
-  else if Str.contains "=== PRECONDITION: ERRORS ===" err then "precondition"
-  else if Str.contains "=== SIG/STRUCT: ERRORS ===" err then "sig-struct"
-  else if Str.contains "=== STATEMENTS: ERRORS ===" err then "statements"
-  else if Str.contains "=== PATH LITERALS: ERRORS ===" err then "path-literal"
-  else if Str.contains "=== NAMES: ERRORS ===" err then "prelude-name"
-  else if Str.contains "=== TYPED HOLES ===" err then "typed-hole"
-  else if Str.contains "*** SOL PANIC" err then "panic"
-  else if Str.contains "parse error" err or Str.contains "unexpected" err then "parse"
-  else if Str.trim err == "" then "none"
+  if String.contains "=== TYPE ERRORS ===" err then "type-error"
+  else if String.contains "=== SAFETY:" err then "safety"
+  else if String.contains "=== LINEARITY: ERRORS ===" err then "linearity"
+  else if String.contains "=== EFFECTS: ERRORS ===" err then "effects"
+  else if String.contains "=== PRECONDITION: ERRORS ===" err then "precondition"
+  else if String.contains "=== SIG/STRUCT: ERRORS ===" err then "sig-struct"
+  else if String.contains "=== STATEMENTS: ERRORS ===" err then "statements"
+  else if String.contains "=== PATH LITERALS: ERRORS ===" err then "path-literal"
+  else if String.contains "=== NAMES: ERRORS ===" err then "prelude-name"
+  else if String.contains "=== TYPED HOLES ===" err then "typed-hole"
+  else if String.contains "*** SOL PANIC" err then "panic"
+  else if String.contains "parse error" err or String.contains "unexpected" err then "parse"
+  else if String.trim err == "" then "none"
   else "other".
 
 # Normalize generated numeric IDs in `--asm` lines:
@@ -41,39 +41,39 @@ diagCategory err =
 #   - `lifted_<digits>` -> `lifted_<ID>`
 stripLeadingDigits : unsafe String -> String.
 stripLeadingDigits s =
-  if Str.len s > 0 and isDigit (Str.at s 0)
-  then stripLeadingDigits (Str.slice s 1 (Str.len s))
+  if String.len s > 0 and isDigit (String.at s 0)
+  then stripLeadingDigits (String.slice s 1 (String.len s))
   else s.
 
 normLifted : unsafe String -> String.
 normLifted s =
-  idx = Str.indexOf "lifted_" s;
+  idx = String.indexOf "lifted_" s;
   if idx < 0 then s
   else
-    before = Str.slice s 0 idx;
-    after = stripLeadingDigits (Str.slice s (idx + 7) (Str.len s));
+    before = String.slice s 0 idx;
+    after = stripLeadingDigits (String.slice s (idx + 7) (String.len s));
     "{before}lifted_<ID>{normLifted after}".
 
 normWords ws = case ws of
-    "Mk" :: r :: _ :: rest -> Str.join " " ("Mk" :: r :: "<TID>" :: rest)
-  | "TagEq" :: r :: _ :: rest -> Str.join " " ("TagEq" :: r :: "<TID>" :: rest)
-  | _ -> Str.join " " ws.
+    "Mk" :: r :: _ :: rest -> String.join " " ("Mk" :: r :: "<TID>" :: rest)
+  | "TagEq" :: r :: _ :: rest -> String.join " " ("TagEq" :: r :: "<TID>" :: rest)
+  | _ -> String.join " " ws.
 
 normAsmLine : unsafe String -> String.
 normAsmLine line =
-  trimmed = Str.trim line;
+  trimmed = String.trim line;
   if trimmed == "" then ""
   else
-    ws = List.filter (fn w -> w != "") (Str.split 32 (normLifted trimmed));
+    ws = List.filter (fn w -> w != "") (String.split 32 (normLifted trimmed));
     case ws of
         pc :: op :: rest ->
-          if Str.len pc > 0 and isDigit (Str.at pc 0)
+          if String.len pc > 0 and isDigit (String.at pc 0)
           then "{pc} {normWords (op :: rest)}"
           else normLifted trimmed
       | _ -> normLifted trimmed.
 
 normAsm : unsafe String -> String.
-normAsm txt = Str.join "\n" (List.map normAsmLine (Str.lines txt)).
+normAsm txt = String.join "\n" (List.map normAsmLine (String.lines txt)).
 
 # Snapshot every regular file created inside a fresh run directory (ignoring
 # cache/state subdirectories), sorted by relative path.
@@ -85,11 +85,11 @@ snapshotFiles dir =
     prefix = "{dir}/";
     raw = List.concat (List.map (fn p ->
       if p == "" then []
-      else if Str.startsWith prefix p then
-        rel = Str.slice p (Str.len prefix) (Str.len p);
-        if Str.startsWith ".sol" rel then [] else [rel]
-      else []) (Str.lines out));
-    rels = sortListWith Str.cmp raw;
+      else if String.startsWith prefix p then
+        rel = String.slice p (String.len prefix) (String.len p);
+        if String.startsWith ".sol" rel then [] else [rel]
+      else []) (String.lines out));
+    rels = sortListWith String.cmp raw;
     List.map (fn rel -> (rel, unwrap (readBytes "{dir}/{rel}"))) rels.
 
 runOne : unsafe String -> String -> String -> String -> (Int, Bytes, String, String, List (String, Bytes)).
@@ -125,7 +125,7 @@ compareAsm label a b =
   (c1, asm1, _) = a;
   (c2, asm2, _) = b;
   if c1 != c2 then ["{label}: --asm exit {c1} vs {c2}"]
-  else if c1 == 0 and (Str.trim asm1 == "" or Str.trim asm2 == "") then ["{label}: --asm output empty"]
+  else if c1 == 0 and (String.trim asm1 == "" or String.trim asm2 == "") then ["{label}: --asm output empty"]
   else [].
 
 checkPair : unsafe String -> String -> String -> String -> String -> List String.
@@ -140,7 +140,7 @@ checkPair root work name pathA pathB =
   asmDiffs = compareAsm name aA aB;
   diffs = List.append runDiffs asmDiffs;
   if diffs == [] then (_ = print "PASS {name}"; [])
-  else (_ = print "FAIL {name}: {Str.join "; " diffs}"; [name]).
+  else (_ = print "FAIL {name}: {String.join "; " diffs}"; [name]).
 
 # Synthetic local fixtures:
 #  1. effect-order: local transactional + deferred-job ordering (never publishes externally)
@@ -149,7 +149,7 @@ checkPair root work name pathA pathB =
 writeFixtures work =
   fdir = "{work}/fixtures";
   _ = H.call ["mkdir", "-p", fdir] [] 5000;
-  effSrc = Str.join "\n" [
+  effSrc = String.join "\n" [
     "profile sol, effects.",
     "Job = Effect \{ emitLater : String -> Deferred String | deferred \}.",
     "runJob : String -> Deferred String | effect Job, IO.",
@@ -160,7 +160,7 @@ writeFixtures work =
     "r2 = > onLocal (fn _ -> runJob \"second\").",
     "> print \"\{Defer.value r1\},\{Defer.value r2\}\"."
   ];
-  effBadOrderSrc = Str.join "\n" [
+  effBadOrderSrc = String.join "\n" [
     "profile sol, effects.",
     "Job = Effect \{ emitLater : String -> Deferred String | deferred \}.",
     "runJob : String -> Deferred String | effect Job, IO.",
@@ -171,10 +171,10 @@ writeFixtures work =
     "r2 = > onLocal (fn _ -> runJob \"first\").",
     "> print \"\{Defer.value r1\},\{Defer.value r2\}\"."
   ];
-  fileOutSrc = Str.join "\n" [
+  fileOutSrc = String.join "\n" [
     "> writePath \"out-a.txt\" \"alpha\\n\"; writePath \"out-b.txt\" \"beta\\n\"; print \"wrote\"."
   ];
-  fileOutMutatedSrc = Str.join "\n" [
+  fileOutMutatedSrc = String.join "\n" [
     "> writePath \"out-a.txt\" \"alpha\\n\"; writePath \"out-b.txt\" \"beta\\n\"; print \"changed\"."
   ];
   refTypeSrc = "bad : Int -> Int.\nbad x = \"nope\".\n> bad 1.\n";

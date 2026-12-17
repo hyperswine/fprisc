@@ -7,7 +7,7 @@ H = use "helpers".
 tracked root = List.append [("vecwide", "{root}/tests/base/vecwide.fpr")]
   (if H.full Unit then [("clientstate", "{root}/tests/std/clientstate.fpr")] else []).
 job root work (name, file) = (name, ["{root}/fpr","check",file], root, [("XDG_CACHE_HOME","{work}/check-cache-{name}"),("FPR_HOME",root),("GHCRTS","")], 1800000).
-stamp u = ProcessResult code out err = H.call ["date","+%s%N"] [] 5000; parseInt (Str.trim out) / 1000000.
+stamp u = ProcessResult code out err = H.call ["date","+%s%N"] [] 5000; parseInt (String.trim out) / 1000000.
 measure : unsafe String -> String -> (String, String) -> Unit.
 measure root work item =
   t0 = stamp Unit;

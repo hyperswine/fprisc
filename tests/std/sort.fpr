@@ -50,7 +50,7 @@ main =
   _ = print "ascending {List.sortWith Order.int asc == asc} descending {List.sortWith Order.int desc == asc} all equal stays put {List.sortWith byKey flat == flat}";
   _ = print "vector ascending {Vector.Lin.toList (V.sortWith Order.int (Vector.Lin.fromList desc)) == asc} descending {Vector.Lin.toList (V.sortWith (Order.reverse Order.int) (Vector.Lin.fromList asc)) == desc}";
   ws = "pear" :: "fig" :: "apple" :: "kiwi" :: "date" :: "fig" :: Nil;
-  _ = print "strings {List.sortWith Order.string ws} {Vector.Lin.toList (V.sortWith Order.string (Vector.Lin.fromList ws))} by length {Vector.Lin.toList (V.sortBy Order.int (fn w -> strlen w) (Vector.Lin.fromList ws))}";
+  _ = print "strings {List.sortWith Order.string ws} {Vector.Lin.toList (V.sortWith Order.string (Vector.Lin.fromList ws))} by length {Vector.Lin.toList (V.sortBy Order.int (fn w -> String.len w) (Vector.Lin.fromList ws))}";
   fs = Vector.Lin.toList (V.sortWith cmpF (Vector.Lin.fromList (2.5 :: 0.25 :: 1.0 :: 0.5 :: 0.25 :: Nil)));
   _ = print "a float column {showF fs}";
   _ = print "thenBy {List.sortWith (Order.thenBy (Order.by pos (Order.reverse Order.int)) byKey) (items 2 10)}";

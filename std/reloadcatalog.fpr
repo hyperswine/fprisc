@@ -16,7 +16,7 @@ parseRows name ls acc count = case ls of
   | line :: rest ->
       (case S.split "\t" line of
           n :: version :: from :: to :: path :: Nil ->
-            if not (strlen n > 0 and strlen version > 0 and strlen to > 0 and strlen path > 0) then
+            if not (String.len n > 0 and String.len version > 0 and String.len to > 0 and String.len path > 0) then
               Err "watch: malformed publication row"
             else if n == name then
               parseRows name rest (Candidate {name = n, from = from, to = to, version = version} path :: acc) count

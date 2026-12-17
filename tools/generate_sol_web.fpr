@@ -11,8 +11,8 @@ Client = use "sol/web/client".
 need value = case value of Ok answer -> answer | Err why -> P.fail 1 "Sol web generation: {why}".
 hs text = "\"{strJoin "" (L.reverse (hsChars text 0 Nil))}\"".
 hsChars : unsafe String -> Int -> List String -> List String .
-hsChars text at acc = if at >= strlen text then acc else
-  c = charAt text at;
+hsChars text at acc = if at >= String.len text then acc else
+  c = String.at text at;
   hsChars text (at + 1) ("\\{c}\\&" :: acc).
 atom (G.Atom scope property css) = "({scope},{J.quote property},{J.quote (G.atomClass (G.Atom scope property css))})".
 binding pair = case pair of (name, attrs) -> "{name} = Utilities [{strJoin "," (L.map atom (G.localAtoms attrs))}].\n".

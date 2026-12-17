@@ -15,9 +15,9 @@ CLI = use "../sol/lib/cli".
 D = use "../sol/lib/digest".
 J = use "std/jsondoc".
 E = use "toolchain-elf".
-digits text = text != "" and List.all (fn c -> c >= 48 and c <= 57) (Str.codes text).
-stable reported = case Str.split 32 reported of
-    ["fprmeta",version] -> (case Str.split 46 version of
+digits text = text != "" and List.all (fn c -> c >= 48 and c <= 57) (String.codes text).
+stable reported = case String.split 32 reported of
+    ["fprmeta",version] -> (case String.split 46 version of
         [a,b,c] -> if List.all digits [a,b,c] then version else error "expected stable manager version"
       | _ -> error "expected stable manager version")
   | _ -> error "expected fprmeta version".
@@ -30,9 +30,9 @@ hostPlatform system machine =
 # glibc's own libraries and loader (toolchain-elf's system set) plus libarchive
 linuxDirect = List.append E.systemNames ["libarchive.so.13"].
 # one ldd line without its load address: "libc.so.6 => /lib/.../libc.so.6"
-lddLine line = t = Str.trim line; i = Str.indexOf " (0x" t; if i >= 0 then Str.slice t 0 i else t.
-systemPath p = Str.startsWith "/lib/" p or Str.startsWith "/lib64/" p or Str.startsWith "/usr/lib/" p.
-lddOk line = case Str.words line of
+lddLine line = t = String.trim line; i = String.indexOf " (0x" t; if i >= 0 then String.slice t 0 i else t.
+systemPath p = String.startsWith "/lib/" p or String.startsWith "/lib64/" p or String.startsWith "/usr/lib/" p.
+lddOk line = case String.words line of
     name :: "=>" :: path :: _ -> systemPath path
   | [path] -> systemPath path
   | _ -> False.
@@ -40,17 +40,17 @@ lddOk line = case Str.words line of
 linuxDeps binary =
   direct = E.needed binary;
   _ = (if List.all (fn n -> List.has n linuxDirect) direct then Unit else error "manager links a library other than glibc and libarchive: {direct}");
-  lines = List.filter (fn l -> l != "" and not (Str.startsWith "linux-vdso" l)) (List.map lddLine (Str.lines (B.query ["ldd",binary])));
+  lines = List.filter (fn l -> l != "" and not (String.startsWith "linux-vdso" l)) (List.map lddLine (String.lines (B.query ["ldd",binary])));
   _ = (if List.all lddOk lines then Unit else error "manager loads a library outside /lib, /lib64 and /usr/lib: {lines}");
   owners = List.map (fn pair -> (name, path) = pair; E.packageOf path) (E.resolvedClosure binary);
   _ = (if List.has "" owners then error "a library the manager loads belongs to no Debian package" else Unit);
-  packages = List.fold (fn acc p -> pkg = (Str.split 58 p) ! 0; if List.has pkg acc then acc else List.append acc [pkg]) [] owners;
-  glibc = (case Str.words (B.query ["getconf","GNU_LIBC_VERSION"]) of [_, v] -> v | _ -> error "cannot read this system's glibc version");
+  packages = List.fold (fn acc p -> pkg = (String.split 58 p) ! 0; if List.has pkg acc then acc else List.append acc [pkg]) [] owners;
+  glibc = (case String.words (B.query ["getconf","GNU_LIBC_VERSION"]) of [_, v] -> v | _ -> error "cannot read this system's glibc version");
   (lines, packages, glibc).
 # macOS checks, as in 0.2.x
 darwinDeps binary =
-  ds = List.map Str.trim (List.drop 1 (Str.lines (B.query ["/usr/bin/otool","-L",binary])));
-  _ = (if List.all (fn line -> Str.startsWith "/usr/lib/" line or Str.startsWith "/System/" line) ds then Unit else error "manager links a non-system library");
+  ds = List.map String.trim (List.drop 1 (String.lines (B.query ["/usr/bin/otool","-L",binary])));
+  _ = (if List.all (fn line -> String.startsWith "/usr/lib/" line or String.startsWith "/System/" line) ds then Unit else error "manager links a non-system library");
   _ = B.command ["/usr/bin/codesign","--verify",binary];
   (ds, [], "").
 package : String -> String -> String -> Unit .
@@ -83,7 +83,7 @@ package root binary output =
     [("sourceRevision",J.JStr revision),("archive",J.JStr filename),("sha256",J.JStr hash),("size",J.JNum size),
      ("nativeLibraries",J.JArr (List.map J.JStr deps))],
     owned,
-    [("publicKey",J.JStr (Str.trim (readPath "{prefix}/release.pub")))]]);
+    [("publicKey",J.JStr (String.trim (readPath "{prefix}/release.pub")))]]);
   text = J.pretty manifest;
   _ = writePath "{output}/SHA256SUMS" "{hash}  {filename}\n";
   _ = writePath "{output}/{if darwin then "release.json" else "release-{platform}.json"}" (text + "\n");

@@ -21,13 +21,13 @@ Found = Record { file : String, value : String, line : Int }.
 # Strip comments outside basic/literal strings, including section comments.
 # Pin values are versions, but the rest of a project may contain quoted '#'.
 commentEnd : String -> Int -> Int -> Bool -> Int .
-commentEnd s i quote escaped = commentEndGo s i (strlen s - i) quote escaped.
+commentEnd s i quote escaped = commentEndGo s i (String.len s - i) quote escaped.
 
 commentEndGo : String -> Int -> (rem : Int | measure rem) -> Int -> Bool -> Int .
 commentEndGo s i rem quote escaped =
   if rem <= 0 then i
   else
-    c = charAt s i;
+    c = String.at s i;
     if escaped then commentEndGo s (i + 1) (rem - 1) quote False
     else if quote == 34 and c == 92 then commentEndGo s (i + 1) (rem - 1) quote True
     else if quote != 0 and c == quote then commentEndGo s (i + 1) (rem - 1) 0 False
@@ -39,8 +39,8 @@ clean : String -> String .
 clean raw = raw |> S.left (commentEnd raw 0 0 False) |> S.trim.
 
 quoted : String -> Result String String .
-quoted value | S.startsWith "'" value and S.endsWith "'" value and strlen value >= 2 =
-  body = S.slice 1 (strlen value - 1) value;
+quoted value | S.startsWith "'" value and S.endsWith "'" value and String.len value >= 2 =
+  body = S.slice 1 (String.len value - 1) value;
   if S.contains "'" body then Err "text after a pin string" else Ok body.
 quoted value = case J.parse value of
     Ok (J.Text s) -> Ok s
@@ -56,7 +56,7 @@ readValue lines section key current n found = case lines of
       line = clean raw;
       if S.startsWith "[" line then
         if not (S.endsWith "]" line) then Err "line {n}: malformed section header"
-        else readValue rest section key (line |> S.slice 1 (strlen line - 1) |> S.trim) (n + 1) found
+        else readValue rest section key (line |> S.slice 1 (String.len line - 1) |> S.trim) (n + 1) found
       else if current != section then
         readValue rest section key current (n + 1) found
       else case S.indexOf "=" line of
@@ -77,7 +77,7 @@ readValue lines section key current n found = case lines of
 
 # the nearest directory at or above `dir` holding `name`
 nearest : String -> String -> O.Option String .
-nearest name dir = nearestGo name dir (strlen dir + 1).
+nearest name dir = nearestGo name dir (String.len dir + 1).
 
 nearestGo : String -> String -> (fuel : Int | measure fuel) -> O.Option String .
 nearestGo name dir fuel =

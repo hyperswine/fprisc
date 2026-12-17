@@ -37,7 +37,7 @@ argAt i fallback = case List.drop i (args Unit) of a :: _ -> a | [] -> fallback.
 fresh = { count = 0, online = 0, ticks = 0, ticking = False }.
 # only the count is durable: it is saved as its digits and comes back into a fresh model
 store path = Some { path = path, save = fn m -> "{m.count}",
-                    load = fn t -> case Try.parseInt (Str.trim t) of Ok n -> Ok { fresh | count = n } | Err e -> Err (str e) }.
+                    load = fn t -> case Try.parseInt (String.trim t) of Ok n -> Ok { fresh | count = n } | Err e -> Err (str e) }.
 
 >! Live.serveApp (parseInt (argAt 0 "8080"))
      { title = "Room", init = fresh,

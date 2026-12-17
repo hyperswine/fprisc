@@ -81,9 +81,9 @@ step cfg pool watcher pair =
 main = case P.args Unit of
     [host, portText, serial, peer, ca, codeEnv] ->
       port = need (S.toInt portText);
-      _ = if port < 1 or port > 65535 or strlen host == 0 or strlen ca == 0 or strlen peer == 0 or not (Q.topic serial) or S.contains "/" serial then P.fail 2 "printer telemetry: invalid public configuration" else Unit;
+      _ = if port < 1 or port > 65535 or String.len host == 0 or String.len ca == 0 or String.len peer == 0 or not (Q.topic serial) or S.contains "/" serial then P.fail 2 "printer telemetry: invalid public configuration" else Unit;
       code = P.envOr "" codeEnv;
-      _ = if strlen code == 0 then P.fail 2 "printer telemetry: access-code environment variable is not set" else Unit;
+      _ = if String.len code == 0 then P.fail 2 "printer telemetry: access-code environment variable is not set" else Unit;
       session = need (Q.configAuth (Q.UserPassword "bblp" code) "fpr-read-{serial}" True 30 5000 8);
       pool = need (T.resolverCreate 1);
       watcher = Ready.start Unit;

@@ -69,26 +69,26 @@ varint : Int -> List String -> List String .
 varint n acc = varintGo 10 n acc.
 varintGo : (fuel : Int | measure fuel) -> Int -> List String -> List String .
 varintGo fuel n acc =
-  if fuel <= 0 then chr n :: acc
-  else if n < 128 then chr n :: acc
-  else varintGo (fuel - 1) (BITSHIFTR n 7) (chr (bor (band n 127) 128) :: acc).
+  if fuel <= 0 then String.fromCode n :: acc
+  else if n < 128 then String.fromCode n :: acc
+  else varintGo (fuel - 1) (BITSHIFTR n 7) (String.fromCode (bor (band n 127) 128) :: acc).
 
 bytes : String -> List String -> List String .
-bytes s acc = s :: varint (strlen s) acc.
+bytes s acc = s :: varint (String.len s) acc.
 
 int : Int -> List String -> List String .
-int n acc = if n >= 0 then varint n (chr tUint :: acc) else varint (0 - (n + 1)) (chr tNeg :: acc).
+int n acc = if n >= 0 then varint n (String.fromCode tUint :: acc) else varint (0 - (n + 1)) (String.fromCode tNeg :: acc).
 
 # a string: inline, or numbered on first sight and referred to after
 str : Bool -> String -> Enc -> List String -> (List String, Enc) .
 str intern s e acc =
   if intern then strNumbered s e acc
-  else (bytes s (chr tText :: acc), e).
+  else (bytes s (String.fromCode tText :: acc), e).
 strNumbered : String -> Enc -> List String -> (List String, Enc) .
 strNumbered s e acc = case e of
   Enc level seen next -> (case M.get s seen of
-      O.Some i -> (varint i (chr tRef :: acc), e)
-    | O.None -> (bytes s (chr tDef :: acc), Enc level (M.insert s next seen) (next + 1))).
+      O.Some i -> (varint i (String.fromCode tRef :: acc), e)
+    | O.None -> (bytes s (String.fromCode tDef :: acc), Enc level (M.insert s next seen) (next + 1))).
 
 internNames : Enc -> Bool .
 internNames e = case e of Enc level _ _ -> (case level of Fast -> False | _ -> True).
@@ -105,11 +105,11 @@ text s e acc = str (internStrings e) s e acc.
 wire : (w : Wire | measure w) -> Enc -> List String -> (List String, Enc) .
 wire w e acc = case w of
     WInt n -> (int n acc, e)
-  | WBool b -> (chr (if b then tTrue else tFalse) :: acc, e)
+  | WBool b -> (String.fromCode (if b then tTrue else tFalse) :: acc, e)
   | WStr s -> text s e acc
-  | WList xs -> wires xs e (varint (listLen xs) (chr tList :: acc))
-  | WRec fs -> fields fs e (varint (listLen fs) (chr tRec :: acc))
-  | WCon c xs -> (case name c e (chr tCon :: acc) of (acc2, e2) -> wires xs e2 (varint (listLen xs) acc2)).
+  | WList xs -> wires xs e (varint (listLen xs) (String.fromCode tList :: acc))
+  | WRec fs -> fields fs e (varint (listLen fs) (String.fromCode tRec :: acc))
+  | WCon c xs -> (case name c e (String.fromCode tCon :: acc) of (acc2, e2) -> wires xs e2 (varint (listLen xs) acc2)).
 wires : (xs : List Wire | measure xs) -> Enc -> List String -> (List String, Enc) .
 wires xs e acc = case xs of
     Nil -> (acc, e)
@@ -122,13 +122,13 @@ fields fs e acc = case fs of
 # ---- a Json.Value (lossless: null and reals have tags of their own) ----
 value : (v : J.Value | measure v) -> Enc -> List String -> (List String, Enc) .
 value v e acc = case v of
-    J.Null -> (chr tNull :: acc, e)
-  | J.Boolean b -> (chr (if b then tTrue else tFalse) :: acc, e)
+    J.Null -> (String.fromCode tNull :: acc, e)
+  | J.Boolean b -> (String.fromCode (if b then tTrue else tFalse) :: acc, e)
   | J.Integer n -> (int n acc, e)
-  | J.Real t -> (bytes t (chr tReal :: acc), e)
+  | J.Real t -> (bytes t (String.fromCode tReal :: acc), e)
   | J.Text s -> text s e acc
-  | J.Sequence xs -> values xs e (varint (listLen xs) (chr tList :: acc))
-  | J.Object m -> (case m of M.SortedMap _ n t -> memberTree t e (varint n (chr tRec :: acc))).
+  | J.Sequence xs -> values xs e (varint (listLen xs) (String.fromCode tList :: acc))
+  | J.Object m -> (case m of M.SortedMap _ n t -> memberTree t e (varint n (String.fromCode tRec :: acc))).
 values : (xs : List J.Value | measure xs) -> Enc -> List String -> (List String, Enc) .
 values xs e acc = case xs of
     Nil -> (acc, e)
@@ -165,9 +165,9 @@ varAt s at shift acc = varAtGo 10 s at shift acc.
 varAtGo : (fuel : Int | measure fuel) -> String -> Int -> Int -> Int -> Result (Int, Int) String .
 varAtGo fuel s at shift acc =
   if fuel <= 0 then Err "wire: number too large"
-  else if at >= strlen s then Err "wire: truncated number"
+  else if at >= String.len s then Err "wire: truncated number"
   else
-    b = charAt s at;
+    b = String.at s at;
     if shift > 56 or (shift == 56 and band b 127 > 63) then Err "wire: number too large"
     else if b >= 128 then varAtGo (fuel - 1) s (at + 1) (shift + 7) (bor acc (BITSHIFTL (b - 128) shift))
     else Ok (bor acc (BITSHIFTL b shift), at + 1).
@@ -175,8 +175,8 @@ varAtGo fuel s at shift acc =
 # a string in one of its three forms (inline, defined here, referred to)
 strAt : String -> Int -> Dec -> Got String .
 strAt s at d =
-  if at >= strlen s then Bad "wire: truncated string"
-  else strTag s (at + 1) d (charAt s at).
+  if at >= String.len s then Bad "wire: truncated string"
+  else strTag s (at + 1) d (String.at s at).
 strTag : String -> Int -> Dec -> Int -> Got String .
 strTag s at d tag = case varAt s at 0 0 of
     Err why -> Bad why
@@ -185,22 +185,22 @@ strTag s at d tag = case varAt s at 0 0 of
         case d of Dec seen next -> (case M.get n seen of
             O.Some t -> Got t p d
           | O.None -> Bad "wire: string {n} referred to before it was defined")
-      else if p + n > strlen s then Bad "wire: truncated string"
+      else if p + n > String.len s then Bad "wire: truncated string"
       else strDef s p n d tag.
 strDef : String -> Int -> Int -> Dec -> Int -> Got String .
 strDef s p n d tag =
-  if tag == tText or tag == tReal then Got (substr s p n) (p + n) d
+  if tag == tText or tag == tReal then Got (String.sub s p n) (p + n) d
   else if tag == tDef then
-    case d of Dec seen next -> Got (substr s p n) (p + n) (Dec (M.insert next (substr s p n) seen) (next + 1))
+    case d of Dec seen next -> Got (String.sub s p n) (p + n) (Dec (M.insert next (String.sub s p n) seen) (next + 1))
   else Bad "wire: expected a string, found tag {tag}".
 
 getWire : Dec -> String -> Int -> Got Wire .
-getWire d s at = wireAt ((strlen s - at) * 4 + 4) s at d.
+getWire d s at = wireAt ((String.len s - at) * 4 + 4) s at d.
 wireAt : (fuel : Int | measure fuel) -> String -> Int -> Dec -> Got Wire .
 wireAt fuel s at d =
   if fuel <= 0 then Bad "wire: truncated value"
-  else if at >= strlen s then Bad "wire: truncated value"
-  else wireTag (fuel - 1) s at d (charAt s at).
+  else if at >= String.len s then Bad "wire: truncated value"
+  else wireTag (fuel - 1) s at d (String.at s at).
 wireTag : (fuel : Int | measure fuel) -> String -> Int -> Dec -> Int -> Got Wire .
 wireTag fuel s at d tag =
   if fuel <= 0 then Bad "wire: truncated value"
@@ -241,12 +241,12 @@ wireFields fuel s at d n acc =
     | Got k p d2 -> (case wireAt (fuel - 1) s p d2 of Bad why -> Bad why | Got w q d3 -> wireFields (fuel - 1) s q d3 (n - 1) ((k, w) :: acc)).
 
 getValue : Dec -> String -> Int -> Got J.Value .
-getValue d s at = valueAt ((strlen s - at) * 4 + 4) s at d.
+getValue d s at = valueAt ((String.len s - at) * 4 + 4) s at d.
 valueAt : (fuel : Int | measure fuel) -> String -> Int -> Dec -> Got J.Value .
 valueAt fuel s at d =
   if fuel <= 0 then Bad "wire: truncated value"
-  else if at >= strlen s then Bad "wire: truncated value"
-  else valueTag (fuel - 1) s at d (charAt s at).
+  else if at >= String.len s then Bad "wire: truncated value"
+  else valueTag (fuel - 1) s at d (String.at s at).
 valueTag : (fuel : Int | measure fuel) -> String -> Int -> Dec -> Int -> Got J.Value .
 valueTag fuel s at d tag =
   if fuel <= 0 then Bad "wire: truncated value"
@@ -278,8 +278,8 @@ valueMembers fuel s at d n m =
 
 getInt : String -> Int -> Got Int .
 getInt s at =
-  if at >= strlen s then Bad "wire: truncated number"
-  else case charAt s at of
+  if at >= String.len s then Bad "wire: truncated number"
+  else case String.at s at of
       0 -> intGot (varAt s (at + 1) 0 0) False (decoder Unit) (fn n -> n)
     | 1 -> intGot (varAt s (at + 1) 0 0) True (decoder Unit) (fn n -> n)
     | t -> Bad "wire: expected a number, found tag {t}".
@@ -289,17 +289,17 @@ getString d s at = strAt s at d.
 # ---- frames and streams -------------------------------------------------------------------
 # Adler-32 of a String, as four bytes (little-endian)
 adler : String -> Int .
-adler s = adlerGo s 0 (strlen s) 1 0.
+adler s = adlerGo s 0 (String.len s) 1 0.
 adlerGo : String -> Int -> (rem : Int | measure rem) -> Int -> Int -> Int .
 adlerGo s i rem a b =
   if rem <= 0 then b * 65536 + a
   else
-    a1 = (a + charAt s i) % 65521;
+    a1 = (a + String.at s i) % 65521;
     adlerGo s (i + 1) (rem - 1) a1 ((b + a1) % 65521).
 u32 : Int -> String .
-u32 v = strJoin "" (chr (band v 255) :: chr (band (BITSHIFTR v 8) 255) :: chr (band (BITSHIFTR v 16) 255) :: chr (band (BITSHIFTR v 24) 255) :: Nil).
+u32 v = strJoin "" (String.fromCode (band v 255) :: String.fromCode (band (BITSHIFTR v 8) 255) :: String.fromCode (band (BITSHIFTR v 16) 255) :: String.fromCode (band (BITSHIFTR v 24) 255) :: Nil).
 u32At : String -> Int -> Int .
-u32At s at = charAt s at + charAt s (at + 1) * 256 + charAt s (at + 2) * 65536 + charAt s (at + 3) * 16777216.
+u32At s at = String.at s at + String.at s (at + 1) * 256 + String.at s (at + 2) * 65536 + String.at s (at + 3) * 16777216.
 
 magic : String .
 magic = "FPRW".
@@ -307,16 +307,16 @@ version : Int .
 version = 1.
 
 header : Level -> String .
-header level = strJoin "" (magic :: chr version :: chr (levelByte level) :: Nil).
+header level = strJoin "" (magic :: String.fromCode version :: String.fromCode (levelByte level) :: Nil).
 headerSize : Int .
 headerSize = 6.
 
 # does this byte string start like a Wire stream?
 isStream : String -> Bool .
-isStream s = strlen s >= headerSize and substr s 0 4 == magic.
+isStream s = String.len s >= headerSize and String.sub s 0 4 == magic.
 
 frame : String -> String .
-frame payload = strJoin "" (strJoin "" (rev (varint (strlen payload) Nil) Nil) :: payload :: u32 (adler payload) :: Nil).
+frame payload = strJoin "" (strJoin "" (rev (varint (String.len payload) Nil) Nil) :: payload :: u32 (adler payload) :: Nil).
 
 # a stream's level, its frames' payloads in order (the valid prefix), and how
 # many bytes after that prefix could not be read
@@ -324,31 +324,31 @@ Stream = Type (Stream Level (List String) Int).
 frames : String -> Result Stream String .
 frames s =
   if not (isStream s) then Err "wire: not a Wire stream (no FPRW header)"
-  else if charAt s 4 != version then Err "wire: unknown version {charAt s 4}"
-  else case levelOf (charAt s 5) of
+  else if String.at s 4 != version then Err "wire: unknown version {String.at s 4}"
+  else case levelOf (String.at s 5) of
       Err why -> Err why
-    | Ok level -> Ok (framesGo (strlen s + 1) s headerSize level Nil).
+    | Ok level -> Ok (framesGo (String.len s + 1) s headerSize level Nil).
 framesGo : (fuel : Int | measure fuel) -> String -> Int -> Level -> List String -> Stream .
 framesGo fuel s at level acc =
-  if fuel <= 0 then Stream level (rev acc Nil) (strlen s - at)
-  else if at >= strlen s then Stream level (rev acc Nil) 0
+  if fuel <= 0 then Stream level (rev acc Nil) (String.len s - at)
+  else if at >= String.len s then Stream level (rev acc Nil) 0
   else case varAt s at 0 0 of
-      Err _ -> Stream level (rev acc Nil) (strlen s - at)
+      Err _ -> Stream level (rev acc Nil) (String.len s - at)
     | Ok (n, p) ->
-        if p + n + 4 > strlen s then Stream level (rev acc Nil) (strlen s - at)
+        if p + n + 4 > String.len s then Stream level (rev acc Nil) (String.len s - at)
         else frameCheck (fuel - 1) s at p n level acc.
 frameCheck : (fuel : Int | measure fuel) -> String -> Int -> Int -> Int -> Level -> List String -> Stream .
 frameCheck fuel s at p n level acc =
-  if fuel <= 0 then Stream level (rev acc Nil) (strlen s - at)
+  if fuel <= 0 then Stream level (rev acc Nil) (String.len s - at)
   else
-    chunk = substr s p n;
+    chunk = String.sub s p n;
     if adler chunk == u32At s (p + n) then framesGo (fuel - 1) s (p + n + 4) level (chunk :: acc)
-    else Stream level (rev acc Nil) (strlen s - at).
+    else Stream level (rev acc Nil) (String.len s - at).
 
 # ---- one value, whole: a header and one frame ---------------------------------------------
 pickle : Level -> { enc : a -> Wire | r } -> a -> String .
 pickle level codec x = case putWire (encoder level) (codec.enc x) of
-  (payload, _) -> strcat (header level) (frame payload).
+  (payload, _) -> String.cat (header level) (frame payload).
 
 unpickle : { dec : Wire -> Result a String | r } -> String -> Result a String .
 unpickle codec s = case frames s of
@@ -363,7 +363,7 @@ unpickle codec s = case frames s of
 
 pickleValue : Level -> J.Value -> String .
 pickleValue level v = case putValue (encoder level) v of
-  (payload, _) -> strcat (header level) (frame payload).
+  (payload, _) -> String.cat (header level) (frame payload).
 
 unpickleValue : String -> Result J.Value String .
 unpickleValue s = case frames s of

@@ -200,25 +200,24 @@ mkHal cons scriptArgs tx preempts rt =
             Just v -> pure v
             Nothing -> vmPanic ("statement result " ++ show i ++ " read before its statement committed"))),
       -- Strings retain lazy sequential text and share an on-demand character index.
-      ("strcat", (2, \[a, b] -> fmap VStr (liftA2 (++) (vsStr a) (vsStr b)))),
+      ("String.cat", (2, \[a, b] -> fmap VStr (liftA2 (++) (vsStr a) (vsStr b)))),
       -- byte order, -1 / 0 / 1 (runtime.c g_strCompare; std/order's String comparison): UTF-8 keeps
       -- code point order, so comparing the characters answers what comparing the bytes does
       ("strCompare", (2, \[a, b] -> (\x y -> VInt (case compare x y of LT -> -1; EQ -> 0; GT -> 1)) <$> vsStr a <*> vsStr b)),
       ("String.len", (1, \[v] -> case stringLength v of Just n -> pure (VInt (fromIntegral n)); Nothing -> vmPanic "strlen: not a String")),
-      ("strlen", (1, \[v] -> case stringLength v of Just n -> pure (VInt (fromIntegral n)); Nothing -> vmPanic "strlen: not a String")),
       -- MapLin's hashes (Sol.MapLin; the native 64-bit values, Strings as UTF-8)
       ("strHash", (1, \[v] -> MM.strHashV <$> vsStr v)),
       ("intHash", (1, \[v] -> case v of VInt i -> pure (MM.intHashV i); _ -> vmPanic "intHash: not an Int")),
       -- deprecated compatibility bounds fixed at the old 64-bit small-Int range
-      ("charAt", (2, charAtH)),
+      ("String.at", (2, charAtH)),
       -- std/string's byte scans (runtime.c g_strFindByte/g_strFindSpace/g_strDigits):
       -- charFrom, wordEnd and digitsGo's loops, a charAt a step
       ("strFindByte", (4, findByteH)),
       ("strFindSpace", (3, findSpaceH)),
       ("strDigits", (3, digitsH)),
-      ("substr", (3, substrH)),
+      ("String.sub", (3, substrH)),
       -- the O(n) string tier: one pass each, no re-slicing of the rest
-      -- (Str.split / indexOf / replace / upper / lower / trim / join in
+      -- (String.split / indexOf / replace / upper / lower / trim / join in
       -- the preamble dispatch here; semantics are the preamble's own:
       -- split "" = [], a trailing separator ends the list, indexOf is
       -- 0-based with -1 = miss and "" never found, replace is leftmost
@@ -240,14 +239,14 @@ mkHal cons scriptArgs tx preempts rt =
       ("strLower", (1, \[v] -> VStr . map (\ch -> if ch >= 'A' && ch <= 'Z' then toEnum (fromEnum ch + 32) else ch) <$> vsStr v)),
       ("strTrim", (1, \[v] -> VStr . trimStr <$> vsStr v)),
       ("strJoin", (2, \[sepv, lv] -> do sep <- vsStr sepv; xs <- mapM vsStr (listItems lv); pure (VStr (intercalate sep xs)))),
-      -- Str.cmp: -1 / 0 / 1 by code (the sort comparator the prelude's
-      -- Int-only < could not be); Str.codes: the characters as a list of
+      -- String.cmp: -1 / 0 / 1 by code (the sort comparator the prelude's
+      -- Int-only < could not be); String.codes: the characters as a list of
       -- codes, one pass -- a scanner walks that instead of charAt s i
       ("strCmp", (2, \[av, bv] -> liftA2 (\a b -> VInt (case compare a b of LT -> -1; EQ -> 0; GT -> 1)) (vsStr av) (vsStr bv))),
       -- bytes, as native's String.codes today (v1.0 semantics §5)
       ("strCodes", (1, \[v] -> vsStr v >>= \s -> pure (foldr (\b acc -> VData listT 1 [VInt (fromIntegral b), acc]) (VData listT 0 []) (encodeRoundTrip s)))),
       -- one byte, as native: a byte >= 128 alone is not UTF-8, so it is held as an escape
-      ("chr", (1, \[VInt c] -> if c < 0 || c > 255 then vmPanic "chr: byte outside 0..255" else pure (VStr (decodeRoundTrip [fromIntegral c])))),
+      ("String.fromCode", (1, \[VInt c] -> if c < 0 || c > 255 then vmPanic "chr: byte outside 0..255" else pure (VStr (decodeRoundTrip [fromIntegral c])))),
       -- ---- BStr ops: the fast byte-buffer string tier ----
       -- At the Sol level, BStr looks like `BStr Int` (the Int is a ref-table
       -- key). The HAL dispatches via mkBStr/withBStr/consumeBStr.

@@ -7,7 +7,7 @@ S = use "std/string".
 # separately through QOS Portable and an independent WASI runtime.
 moduleFor ops =
   body = strJoin "" [B.bytes [1,4,127], B.bytes ops, B.bytes [11]];
-  code = strcat (B.bytes [1,strlen body]) body;
+  code = String.cat (B.bytes [1,String.len body]) body;
   strJoin "" [B.declarations,B.section 10 code,B.section 11 (B.bytes [1,0,65,0,11,0])].
 check label predicate = if predicate then Unit else error "failed: {label}".
 main =
@@ -18,5 +18,5 @@ main =
   _ = check "unclosed block" (W.run (moduleFor [2,64]) "" == Err "unsupported or missing opcode at 6");
   _ = check "undeclared local" (W.run (moduleFor [32,4]) "" == Err "invalid local");
   _ = check "bad import" (W.run (moduleFor [16,2]) "" == Err "invalid call or branch");
-  _ = check "trailing section" (W.run (strcat (moduleFor Nil) "x") "" == Err "trailing sections");
+  _ = check "trailing section" (W.run (String.cat (moduleFor Nil) "x") "" == Err "trailing sections");
   print "WASI command checks passed".

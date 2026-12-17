@@ -4,8 +4,6 @@ expect name yes = if yes then Unit else error "I32 FAIL {name}".
 parsed text = case I32.parse text of Ok x -> x | Err why -> error why.
 isErr (Ok _) = False.
 isErr (Err _) = True.
-intSaid (Ok x) = str x.
-intSaid (Err _) = "Err".
 
 run : Unit -> Unit .
 run u =
@@ -51,21 +49,14 @@ run u =
   _ = expect "ctz" (I32.ctz zero == 32 and I32.ctz minus1 == 0 and I32.ctz one == 0 and I32.ctz min32 == 31);
   _ = expect "popcnt" (I32.popcnt zero == 0 and I32.popcnt minus1 == 32 and I32.popcnt min32 == 1 and I32.popcnt pattern == 13);
   _ = expect "ofInt signed" (I32.truncN -42 == parsed "-42");
-  _ = expect "toInt small" (intSaid (I32.toInt (I32.truncN -42)) == "-42");
-  _ = expect "toIntU small" (intSaid (I32.toIntU (I32.truncN 42)) == "42");
-  _ = expect "toInt tagged max" (intSaid (I32.toInt (parsed "1073741823")) == "1073741823");
-  _ = expect "toInt tagged min" (intSaid (I32.toInt (parsed "-1073741824")) == "-1073741824");
-  _ = expect "toInt unsigned tagged max" (intSaid (I32.toIntU (parsed "1073741823")) == "1073741823");
-  _ = if isErr (I32.toInt max32) then
-    _ = expect "toInt full min refuses RV32" (isErr (I32.toInt min32));
-    _ = expect "toInt full max refuses RV32" (isErr (I32.toInt max32));
-    _ = expect "toInt lower edge refuses RV32" (isErr (I32.toInt (parsed "-1073741825")));
-    _ = expect "toIntU upper edge refuses RV32" (isErr (I32.toIntU (parsed "1073741824")));
-    expect "toIntU full width refuses RV32" (isErr (I32.toIntU minus1))
-  else
-    _ = expect "toInt min fits64" (intSaid (I32.toInt min32) == "-2147483648");
-    _ = expect "toInt max fits64" (intSaid (I32.toInt max32) == "2147483647");
-    expect "toIntU full width fits64" (intSaid (I32.toIntU minus1) == "4294967295");
+  _ = expect "toInt small" (str (I32.toInt (I32.truncN -42)) == "-42");
+  _ = expect "toIntU small" (str (I32.toIntU (I32.truncN 42)) == "42");
+  _ = expect "toInt tagged max" (str (I32.toInt (parsed "1073741823")) == "1073741823");
+  _ = expect "toInt tagged min" (str (I32.toInt (parsed "-1073741824")) == "-1073741824");
+  _ = expect "toInt unsigned tagged max" (str (I32.toIntU (parsed "1073741823")) == "1073741823");
+  _ = expect "toInt min" (str (I32.toInt min32) == "-2147483648");
+  _ = expect "toInt max" (str (I32.toInt max32) == "2147483647");
+  _ = expect "toIntU full width" (str (I32.toIntU minus1) == "4294967295");
   _ = expect "parse unsigned magnitude wraps" (parsed "4294967295" == minus1 and parsed "-4294967295" == one);
   _ = expect "parse hex separators" (parsed "0xffff_ffff" == minus1 and parsed "+0x8000_0000" == min32);
   _ = expect "parse decimal separators" (parsed "2_147_483_647" == max32);

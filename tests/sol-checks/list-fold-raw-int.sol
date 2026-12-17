@@ -68,32 +68,32 @@ preludeWant =
   "9223372036854775811\n" +
   "4611686018430390893\n".
 marker = "typed-ir: | fn ".
-fnName l = rest = Str.slice l (Str.len marker) (Str.len l); i = Str.find 32 rest;
-  if i < 0 then rest else Str.slice rest 0 i.
+fnName l = rest = String.slice l (String.len marker) (String.len l); i = String.find 32 rest;
+  if i < 0 then rest else String.slice rest 0 i.
 # the dump's functions as (name, body)
-sections : unsafe List Str -> Str -> Str -> List (Str, Str) -> List (Str, Str).
+sections : unsafe List String -> String -> String -> List (String, String) -> List (String, String).
 sections ls name body acc = case ls of
     Nil -> (name, body) :: acc
   | l :: rest ->
-      if Str.startsWith marker l then sections rest (fnName l) "" ((name, body) :: acc)
-      else if Str.startsWith "typed-ir: |" l then sections rest name "{body}\n{l}" acc
+      if String.startsWith marker l then sections rest (fnName l) "" ((name, body) :: acc)
+      else if String.startsWith "typed-ir: |" l then sections rest name "{body}\n{l}" acc
       else sections rest name body acc.
 # a monomorphised list walk with exact Int arithmetic
 foldWorker s = (n, body) = s;
-  Str.startsWith "$typed.mono." n and Str.contains "vartest " body and Str.contains "arithval " body.
-named prefix s = (n, body) = s; Str.startsWith prefix n.
-check : unsafe Str -> Str -> Str -> Str -> Str -> List Str -> Int.
+  String.startsWith "$typed.mono." n and String.contains "vartest " body and String.contains "arithval " body.
+named prefix s = (n, body) = s; String.startsWith prefix n.
+check : unsafe String -> String -> String -> String -> String -> List String -> Int.
 check root work label prog want prefixes =
   src = "{work}/{label}.fpr"; asm = "{work}/{label}.s"; exe = "{work}/{label}";
   _ = H.writeFile src (unwrap (Utf8.encode prog));
   env = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache-{label}")];
   ProcessResult code out err = H.call ["{root}/fpr","compile","--system=posix",src,asm] (List.append env [("FPR_TYPED_IR","dump")]) 240000;
   _ = (if code == 0 then Unit else error "{label}: compile exit {code}\n{out}{err}");
-  workers = List.filter foldWorker (sections (Str.lines "{out}\n{err}") "" "" []);
+  workers = List.filter foldWorker (sections (String.lines "{out}\n{err}") "" "" []);
   missing = List.filter (fn p -> List.filter (named p) workers == []) prefixes;
-  _ = (if missing == [] then Unit else error "{label}: no List.fold worker for {Str.join ", " missing} in the typed-IR dump");
-  tagged = List.filter (fn s -> (n, body) = s; not (Str.contains "arith! " body)) workers;
-  _ = (if tagged == [] then Unit else error "{label}: List.fold workers left on tagged words (no raw copy): {Str.join ", " (List.map (fn s -> (n, body) = s; n) tagged)}");
+  _ = (if missing == [] then Unit else error "{label}: no List.fold worker for {String.join ", " missing} in the typed-IR dump");
+  tagged = List.filter (fn s -> (n, body) = s; not (String.contains "arith! " body)) workers;
+  _ = (if tagged == [] then Unit else error "{label}: List.fold workers left on tagged words (no raw copy): {String.join ", " (List.map (fn s -> (n, body) = s; n) tagged)}");
   ProcessResult bcode bout berr = H.call ["{root}/fpr","build","-o",exe,src] env 240000;
   _ = (if bcode == 0 then Unit else error "{label}: build exit {bcode}\n{bout}{berr}");
   ProcessResult rcode rout rerr = H.call [exe] [] 60000;

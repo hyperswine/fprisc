@@ -104,8 +104,7 @@ legacyTable :: TEnv
 legacyTable =
   M.fromList
     [ ("str", scheme [0] (TFn (sv 0) tStr)),
-      ("strcat", mono (TFn tStr (TFn tStr tStr))),
-      ("strlen", mono (TFn tStr tInt)),
+      ("String.cat", mono (TFn tStr (TFn tStr tStr))),
       ("String.len", mono (TFn tStr tInt)),
       ("error", scheme [0] (TFn tStr (sv 0))),
       -- the Ok/Err tier: fallible primitives return Result, chained
@@ -131,12 +130,12 @@ legacyTable =
       ("Try.tempFile", mono (TFn tStr (tcon "Result" [tStr, tcon "FsError" []]))),
       -- sh's honest tier: Ok stdout, Err (ShError cmd code stdout stderr)
       ("Try.sh", mono (TFn tStr (tcon "Result" [tStr, tcon "ShError" []]))),
-      ("charAt", mono (TFn tStr (TFn tInt tInt))), -- returns the char CODE
-      ("substr", mono (TFn tStr (TFn tInt (TFn tInt tStr)))),
-      -- the O(n) string tier (VM.hs): what Str.split / indexOf / replace /
+      ("String.at", mono (TFn tStr (TFn tInt tInt))), -- returns the char CODE
+      ("String.sub", mono (TFn tStr (TFn tInt (TFn tInt tStr)))),
+      -- the O(n) string tier (VM.hs): what String.split / indexOf / replace /
       -- upper / lower / trim / join dispatch to -- the preamble versions
       -- re-sliced the rest of the string per separator, which made
-      -- Str.lines of a 100 KB file a minute's work
+      -- String.lines of a 100 KB file a minute's work
       ("strSplit", mono (TFn tInt (TFn tStr (tList tStr)))),
       ("strCompare", mono (TFn tStr (TFn tStr tInt))),
       -- std/string's byte scans (runtime.c g_strFindByte/g_strFindSpace/g_strDigits)
@@ -189,7 +188,7 @@ legacyTable =
       ("fixedmapFree", scheme [0, 1] (TFn (tFixedMap (sv 0) (sv 1)) tUnit)),
       ("strCmp", mono (TFn tStr (TFn tStr tInt))),
       ("strCodes", mono (TFn tStr (tList tInt))),
-      ("chr", mono (TFn tInt tStr)),
+      ("String.fromCode", mono (TFn tInt tStr)),
       -- read/write: THE two HAL doors. What comes back (read) or is
       -- accepted (write) depends on the path/query value the HAL decodes,
       -- so both are maximally generic — the same stance `stat` already took.

@@ -40,11 +40,11 @@ parseGo spec args afterDash pos vals seen = case args of
         parseGo spec rest False pos vals (a :: seen)
       else if S.startsWith "--" a and strIndexOf "=" a > 0 then
         eq = strIndexOf "=" a;
-        name = substr a 0 eq;
-        val = substr a (eq + 1) (strlen a - eq - 1);
+        name = String.sub a 0 eq;
+        val = String.sub a (eq + 1) (String.len a - eq - 1);
         if L.member name spec.options then parseGo spec rest False pos ((name, val) :: vals) seen
         else Err "unrecognized option: {name}"
-      else if S.startsWith "-" a and strlen a > 1 then
+      else if S.startsWith "-" a and String.len a > 1 then
         Err "unrecognized option: {a}"
       else
         parseGo spec rest False (a :: pos) vals seen.

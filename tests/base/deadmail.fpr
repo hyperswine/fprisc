@@ -7,7 +7,7 @@ unsafe base.
 T = use "std/typedactor".
 kib : Int -> String .
 kib 0 = "".
-kib n = strcat "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" (kib (n - 1)).
+kib n = String.cat "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" (kib (n - 1)).
 
 # fill w's mailbox with n copies of the payload (the first one wakes it)
 Mail = Type (Go | Load String).

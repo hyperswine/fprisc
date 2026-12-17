@@ -5,8 +5,8 @@ D = use "../../sol/lib/digest".
 J = use "std/jsondoc".
 hash path = unwrap (D.sha256File (F.canonical path)).
 unavailable detail =
-  why = Str.trim detail;
-  J.JObj [("revision",J.JNull),("diff_sha256",J.JNull),("error",J.JStr (Str.slice why (Numeric.max 0 (Str.len why - 400)) (Str.len why)))].
+  why = String.trim detail;
+  J.JObj [("revision",J.JNull),("diff_sha256",J.JNull),("error",J.JStr (String.slice why (Numeric.max 0 (String.len why - 400)) (String.len why)))].
 repository root =
   case Git.head (Git.repo root) of
     Err why -> unavailable "{why}"
@@ -15,13 +15,13 @@ repository root =
       path = "{work}/diff";
       diff = ProcessSpec ["git","diff","HEAD"] root [] "" 0;
       case Proc.pipeline (PipelineSpec [diff] (PipeBytes (Bytes.empty Unit)) (PipeFileNew path) (PipeCapture 65536) 0 PipeFail) of
-        Ok (PipelineResult 0 _ _ _) -> J.JObj [("revision",J.JStr (Str.trim rev)),("diff_sha256",J.JStr (hash path))]
+        Ok (PipelineResult 0 _ _ _) -> J.JObj [("revision",J.JStr (String.trim rev)),("diff_sha256",J.JStr (hash path))]
       | Ok (PipelineResult status _ _ errors) -> unavailable (case Utf8.decode (Bytes.concat errors) of Ok s -> s | _ -> "git diff exited {status}")
       | Err why -> unavailable "{why}".
 manifest root program out width rvc mhz soft =
-  units = List.filter (fn p -> p != "") (Str.lines (F.readText "{out}/base.s.units"));
+  units = List.filter (fn p -> p != "") (String.lines (F.readText "{out}/base.s.units"));
   source = F.canonical program;
-  gcc = Str.lines (B.query ["riscv64-unknown-elf-gcc","-ffixed-x27","--version"]) ! 0;
+  gcc = String.lines (B.query ["riscv64-unknown-elf-gcc","-ffixed-x27","--version"]) ! 0;
   preset = case unwrap (Env.get "FPR_PRESET") of EnvMissing -> J.JNull | EnvText name -> J.JStr name;
   config = J.JObj [("xlen",J.JNum (parseInt width)),("compressed",J.JBool (rvc == "1")),("cpu_mhz",J.JNum (parseInt mhz)),
     ("reclamation",J.JStr "regions"),("qemu",J.JBool (B.setting "FPR_QEMU" "0" == "1"))];

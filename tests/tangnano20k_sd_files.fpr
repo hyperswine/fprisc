@@ -5,7 +5,7 @@ Sd = use "std/tangnano20k/sd".
 Fat = use "std/tangnano20k/fat".
 need r = case r of Ok value -> value | Err why -> error why.
 expect yes why = if yes then Unit else error why.
-payload = strJoin "" ["FP-RISC Tang Nano 20K SD file\n", "I32 + SPI + FAT in FP-RISC\n", chr 0, chr 255, "\n"] .
+payload = strJoin "" ["FP-RISC Tang Nano 20K SD file\n", "I32 + SPI + FAT in FP-RISC\n", String.fromCode 0, String.fromCode 255, "\n"] .
 main : Unit .
 main =
   card = need (Sd.open 7);
@@ -23,4 +23,4 @@ main =
   _ = case Fat.create volume "FPRTEST.TXT" "must not overwrite" of
     Err _ -> Unit | Ok _ -> error "SD existing file overwritten";
   _ = expect (need (Fat.read volume "FPRTEST.TXT") == payload) "SD file changed after overwrite refusal";
-  print "FP SD FILE ROUNDTRIP HOLDS {strlen readback} BYTES".
+  print "FP SD FILE ROUNDTRIP HOLDS {String.len readback} BYTES".

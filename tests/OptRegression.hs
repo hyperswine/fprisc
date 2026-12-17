@@ -86,8 +86,12 @@ intervalOpts = Options False Nothing True (Just W64) False False
 -- the source-level cases (TypedIR.hs uses the same shape).
 prims :: M.Map String Prim
 prims = M.fromList $
-  [(n, Prim 2 (Just ("fpr_g_" ++ n ++ "_call2")) (Just ("fpr_g_" ++ n))) | n <- ["band","bor","bxor","strcat"]]
-  ++ [(n, Prim 1 (Just ("fpr_g_" ++ n ++ "_call1")) (Just ("fpr_g_" ++ n))) | n <- ["strlen","str","String.len"]]
+  [(n, Prim 2 (Just ("fpr_g_" ++ abi n ++ "_call2")) (Just ("fpr_g_" ++ abi n))) | n <- ["band","bor","bxor","String.cat"]]
+  ++ [(n, Prim 1 (Just ("fpr_g_" ++ abi n ++ "_call1")) (Just ("fpr_g_" ++ abi n))) | n <- ["String.len","str"]]
+  where
+    abi "String.len" = "strlen"
+    abi "String.cat" = "strcat"
+    abi n = n
 
 lowered :: Native.NativeCore -> Program
 lowered core =
@@ -382,14 +386,14 @@ g4Callbacks = do
 g5Strcat :: IO ()
 g5Strcat = do
   let src = unlines
-        -- Surface `+` elaborates to Str.+, which inlines to strcat at link
-        -- time. These tests use strcat so Normalize / BuildStrings see it
+        -- Surface `+` elaborates to String.+, which inlines to String.cat at link
+        -- time. These tests use String.cat so Normalize / BuildStrings see it
         -- in a single-unit compileSelection.
-        [ "lit u = strcat (strcat (strcat \"k\" \"=\") \"v\") \";\"."
-        , "len u = strlen (lit u)."
-        , "chain a b = strcat (strcat (strcat \"L\" a) b) \"R\"."
-        , "three a = strcat (strcat \"L\" a) \"R\"."
-        , "five a b c = strcat (strcat (strcat (strcat \"L\" a) b) c) \"R\"."
+        [ "lit u = String.cat (String.cat (String.cat \"k\" \"=\") \"v\") \";\"."
+        , "len u = String.len (lit u)."
+        , "chain a b = String.cat (String.cat (String.cat \"L\" a) b) \"R\"."
+        , "three a = String.cat (String.cat \"L\" a) \"R\"."
+        , "five a b c = String.cat (String.cat (String.cat (String.cat \"L\" a) b) c) \"R\"."
         ]
       core0 = compile "g5" src (S.fromList ["lit", "len", "chain", "three", "five"])
       inlined = right (Native.inlineNativePrograms 3 24 64 (M.singleton () (S.empty, S.empty, core0))) M.! ()
@@ -640,7 +644,7 @@ hotspots = do
     (countOp ofIntCall fl <= 1)
 
 -- Hardening probes: trapping sibling record fields, linear Vector fields,
--- and strcat evaluation order.
+-- and String.cat evaluation order.
 hardening :: IO ()
 hardening = do
   -- Field projection parses on identifiers (r.b), not on inline literals,
@@ -657,10 +661,10 @@ hardening = do
   caseKnownListLiteral
 
   -- chainFromRhs: a later let whose RHS traps must not run before earlier
-  -- strcat pieces. Built in Core so the let sits in the strcat tree (surface
+  -- String.cat pieces. Built in Core so the let sits in the String.cat tree (surface
   -- `let ... in` does not parse). After BuildStrings, evaluating the
   -- function must trap "left", not the hoisted "right".
-  let cat a b = CApp (CApp (CVar "strcat") a) b
+  let cat a b = CApp (CApp (CVar "String.cat") a) b
       coreF = M.singleton "f" (["x"], cat (cat (CStr "L") (CErr "left"))
                                            (CLet "k" (CErr "right") (cat (CVar "k") (CStr "R"))))
       opts = Opt.OptimizationOptions True True

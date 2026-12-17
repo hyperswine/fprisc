@@ -54,7 +54,7 @@ method _ _ _ _ _ = Http.text 405 "method not allowed\n".
 get actor req | String.startsWith "/kv/" req.path = ask (T.current Unit) actor (Get (keyOf req)) |> getReply (keyOf req).
 get actor req | req.path == "/keys" = ask (T.current Unit) actor Keys |> keysReply.
 get _ req = missing req.
-put actor req | String.startsWith "/kv/" req.path and strlen (keyOf req) > 0 =
+put actor req | String.startsWith "/kv/" req.path and String.len (keyOf req) > 0 =
   _ = ask (T.current Unit) actor (Put (keyOf req) req.body);
   Http.text 201 "stored {keyOf req}\n".
 put _ _ = Http.text 404 "PUT /kv/<key>\n".
@@ -77,10 +77,10 @@ awaitEnd self a = case receiveFromRes self (Handle.toActor (Handle.ofAny a)) of 
 # Configuration validation is a Result; this internal API carries its invariant.
 digests : (workers : Int | workers >= 1) -> String -> {status : Int, headers : List (String, String), body : String} .
 digests workers body = String.lines body |> Task.mapBounded workers Digest.sha256 |> digested.
-digested (Ok hashes) = hashes |> String.join "\n" |> (fn text -> strcat text "\n") |> Http.text 200.
+digested (Ok hashes) = hashes |> String.join "\n" |> (fn text -> String.cat text "\n") |> Http.text 200.
 digested (Err why) = Http.text 500 "{why}\n".
 
-requestFields req resp = [("method", req.method), ("path", req.path), ("status", str resp.status), ("bytes", str (strlen resp.body))].
+requestFields req resp = [("method", req.method), ("path", req.path), ("status", str resp.status), ("bytes", str (String.len resp.body))].
 logResponse log req resp | resp.status >= 400 = Log.warn log "request failed" (requestFields req resp).
 logResponse log req resp = Log.info log "request" (requestFields req resp).
 logged log handler req = resp = handler req; _ = logResponse log req resp; resp.

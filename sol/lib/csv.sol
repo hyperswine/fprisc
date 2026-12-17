@@ -14,13 +14,13 @@ parseWith limits s = case limits of Limits input records fields field record ->
 # field-count/decoded-field-byte/source-record-byte limits. They preserve the
 # linear ByteReader owner; this module's render/header views work on each row.
 
-render rs = Str.join "" (List.map renderRow rs).
+render rs = String.join "" (List.map renderRow rs).
 renderRow r = case r of
     [] -> error "csv: cannot represent a zero-field row"
-  | _ -> "{Str.join "," (List.map field r)}\n".
+  | _ -> "{String.join "," (List.map field r)}\n".
 field f =
-  if f == "" or Str.contains "," f or Str.contains "\"" f or Str.contains "\r" f or Str.contains "\n" f then
-    "\"{Str.replace "\"" "\"\"" f}\""
+  if f == "" or String.contains "," f or String.contains "\"" f or String.contains "\r" f or String.contains "\n" f then
+    "\"{String.replace "\"" "\"\"" f}\""
   else f.
 
 # Header views reject duplicate names and ragged rows rather than truncating.

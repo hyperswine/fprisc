@@ -24,15 +24,15 @@ identifier n = n > 0 and n <= 65535.
 # Strict UTF-8, no NUL, surrogate or Unicode noncharacter scalars. BOM remains
 # part of the string. This also rejects overlong encodings and bad continuations.
 utf8 : String -> Bool .
-utf8 text = utfGo (strlen text + 1) text 0.
+utf8 text = utfGo (String.len text + 1) text 0.
 utfGo : (fuel : Int | measure fuel) -> String -> Int -> Bool .
 utfGo fuel text at | fuel <= 0 = False.
-utfGo fuel text at | at >= strlen text = True.
+utfGo fuel text at | at >= String.len text = True.
 utfGo fuel text at =
-  lead = charAt text at;
+  lead = String.at text at;
   if lead < 128 then lead != 0 and utfGo (fuel - 1) text (at + 1) else
   count = if lead >= 194 and lead <= 223 then 1 else if lead >= 224 and lead <= 239 then 2 else if lead >= 240 and lead <= 244 then 3 else 0;
-  if count == 0 or at + count >= strlen text then False else
+  if count == 0 or at + count >= String.len text then False else
   cp = continuation text (at + 1) count (band lead (if count == 1 then 31 else if count == 2 then 15 else 7));
   cp >= (if count == 1 then 128 else if count == 2 then 2048 else 65536) and cp <= 1114111 and
   not (cp >= 55296 and cp <= 57343) and not (cp >= 64976 and cp <= 65007) and band cp 65535 < 65534 and
@@ -40,62 +40,62 @@ utfGo fuel text at =
 continuation : String -> Int -> (left : Int | measure left) -> Int -> Int .
 continuation text at left value | left <= 0 = value.
 continuation text at left value =
-  b = charAt text at;
+  b = String.at text at;
   if b < 128 or b > 191 then 0 - 1 else continuation text (at + 1) (left - 1) (value * 64 + b - 128).
-topic text = strlen text > 0 and utf8 text and not (S.contains "+" text) and not (S.contains "#" text).
-filter text = strlen text > 0 and utf8 text and filterLevels (S.split "/" text).
+topic text = String.len text > 0 and utf8 text and not (S.contains "+" text) and not (S.contains "#" text).
+filter text = String.len text > 0 and utf8 text and filterLevels (S.split "/" text).
 filterLevels : (levels : List String | measure levels) -> Bool .
 filterLevels levels = case levels of Nil -> True | level :: rest ->
   if level == "#" then rest == Nil else
   if level == "+" then filterLevels rest else
   not (S.contains "#" level) and not (S.contains "+" level) and filterLevels rest.
-field text = if strlen text > 65535 or not (utf8 text) then Err "invalid MQTT UTF-8 field" else Ok (strcat (B.putU16be (strlen text)) text).
-takeField bytes = if strlen bytes < 2 then Err "short MQTT field" else
-  n = charAt bytes 0 * 256 + charAt bytes 1;
-  if n > strlen bytes - 2 then Err "short MQTT field" else
-  text = substr bytes 2 n;
-  if not (utf8 text) then Err "invalid MQTT UTF-8 field" else Ok (text, substr bytes (n + 2) (strlen bytes - n - 2)).
+field text = if String.len text > 65535 or not (utf8 text) then Err "invalid MQTT UTF-8 field" else Ok (String.cat (B.putU16be (String.len text)) text).
+takeField bytes = if String.len bytes < 2 then Err "short MQTT field" else
+  n = String.at bytes 0 * 256 + String.at bytes 1;
+  if n > String.len bytes - 2 then Err "short MQTT field" else
+  text = String.sub bytes 2 n;
+  if not (utf8 text) then Err "invalid MQTT UTF-8 field" else Ok (text, String.sub bytes (n + 2) (String.len bytes - n - 2)).
 remaining : Int -> String .
 remaining n = remainingGo 8 n.
 remainingGo : (fuel : Int | measure fuel) -> Int -> String .
 remainingGo fuel n | fuel <= 0 = B.putU8 n.
 remainingGo fuel n | n < 128 = B.putU8 n.
-remainingGo fuel n = strcat (B.putU8 (n % 128 + 128)) (remainingGo (fuel - 1) (n / 128)).
-frame header body = if strlen body > 268435455 then Err "MQTT packet too large" else Ok (strJoin "" [B.putU8 header, remaining (strlen body), body]).
+remainingGo fuel n = String.cat (B.putU8 (n % 128 + 128)) (remainingGo (fuel - 1) (n / 128)).
+frame header body = if String.len body > 268435455 then Err "MQTT packet too large" else Ok (strJoin "" [B.putU8 header, remaining (String.len body), body]).
 fields : (xs : List String | measure xs) -> Result String String .
 fields xs = case xs of Nil -> Ok "" | text :: rest -> case field text of
-  Err why -> Err why | Ok part -> case fields rest of Err why -> Err why | Ok tail -> Ok (strcat part tail).
+  Err why -> Err why | Ok part -> case fields rest of Err why -> Err why | Ok tail -> Ok (String.cat part tail).
 subscriptions : (xs : List (String, Int) | measure xs) -> Result String String .
 subscriptions xs = case xs of Nil -> Ok "" | (text, qos) :: rest ->
   if not (filter text) or qos < 0 or qos > 1 then Err "unsupported MQTT filter/QoS" else
   case field text of Err why -> Err why | Ok part -> case subscriptions rest of Err why -> Err why | Ok tail -> Ok (strJoin "" [part, B.putU8 qos, tail]).
 # MQTT usernames are UTF-8; passwords are length-delimited BINARY bytes,
 # including empty values, NUL and non-UTF-8. Errors never include their values.
-binaryField text = if strlen text > 65535 then Err "MQTT binary field too long" else Ok (strcat (B.putU16be (strlen text)) text).
-takeBinary bytes = if strlen bytes < 2 then Err "short MQTT binary field" else
-  n = charAt bytes 0 * 256 + charAt bytes 1;
-  if n > strlen bytes - 2 then Err "short MQTT binary field" else Ok (substr bytes 2 n, substr bytes (n + 2) (strlen bytes - n - 2)).
+binaryField text = if String.len text > 65535 then Err "MQTT binary field too long" else Ok (String.cat (B.putU16be (String.len text)) text).
+takeBinary bytes = if String.len bytes < 2 then Err "short MQTT binary field" else
+  n = String.at bytes 0 * 256 + String.at bytes 1;
+  if n > String.len bytes - 2 then Err "short MQTT binary field" else Ok (String.sub bytes 2 n, String.sub bytes (n + 2) (String.len bytes - n - 2)).
 credentials auth = case auth of
     UserName name -> (case field name of Err why -> Err why | Ok user -> Ok (128, user))
   | UserPassword name secret -> case field name of Err why -> Err why | Ok user ->
-      case binaryField secret of Err why -> Err why | Ok password -> Ok (192, strcat user password).
+      case binaryField secret of Err why -> Err why | Ok password -> Ok (192, String.cat user password).
 connectPacket client clean keepalive auth = case auth of O.None -> Connect client clean keepalive | O.Some c -> ConnectAuth client clean keepalive c.
-connectBody client clean keepalive flags payload = if strlen client == 0 or keepalive < 0 or keepalive > 65535 then Err "invalid MQTT CONNECT" else
+connectBody client clean keepalive flags payload = if String.len client == 0 or keepalive < 0 or keepalive > 65535 then Err "invalid MQTT CONNECT" else
   case field client of Err why -> Err why | Ok name -> frame 16 (strJoin "" [B.putU16be 4, "MQTT", B.putU8 4, B.putU8 (flags + (if clean then 2 else 0)), B.putU16be keepalive, name, payload]).
 encode packet = case packet of
     Connect client clean keepalive -> connectBody client clean keepalive 0 ""
   | ConnectAuth client clean keepalive auth -> (case credentials auth of Err why -> Err why | Ok (flags, payload) -> connectBody client clean keepalive flags payload)
-  | ConnAck present code -> if code < 0 or code > 5 or (present and code != 0) then Err "invalid CONNACK" else frame 32 (strcat (B.putU8 (if present then 1 else 0)) (B.putU8 code))
+  | ConnAck present code -> if code < 0 or code > 5 or (present and code != 0) then Err "invalid CONNACK" else frame 32 (String.cat (B.putU8 (if present then 1 else 0)) (B.putU8 code))
   | Publish name data qos id retain dup ->
       if not (topic name) or qos < 0 or qos > 1 or (qos == 1 and not (identifier id)) or (qos == 0 and (id != 0 or dup)) then Err "invalid/unsupported MQTT PUBLISH" else
       (case field name of Err why -> Err why | Ok text -> frame (48 + qos * 2 + (if retain then 1 else 0) + (if dup then 8 else 0))
         (strJoin "" [text, (if qos == 1 then B.putU16be id else ""), data]))
   | PubAck id -> idPacket 64 id
   | Subscribe id topics -> if not (identifier id) or topics == Nil then Err "invalid SUBSCRIBE" else
-      (case subscriptions topics of Err why -> Err why | Ok bytes -> frame 130 (strcat (B.putU16be id) bytes))
-  | SubAck id grants -> if not (identifier id) or grants == Nil or not (L.all (fn q -> q == 0 or q == 1 or q == 2 or q == 128) grants) then Err "invalid SUBACK" else frame 144 (strcat (B.putU16be id) (strJoin "" (L.map B.putU8 grants)))
+      (case subscriptions topics of Err why -> Err why | Ok bytes -> frame 130 (String.cat (B.putU16be id) bytes))
+  | SubAck id grants -> if not (identifier id) or grants == Nil or not (L.all (fn q -> q == 0 or q == 1 or q == 2 or q == 128) grants) then Err "invalid SUBACK" else frame 144 (String.cat (B.putU16be id) (strJoin "" (L.map B.putU8 grants)))
   | Unsubscribe id topics -> if not (identifier id) or topics == Nil or not (L.all filter topics) then Err "invalid UNSUBSCRIBE" else
-      (case fields topics of Err why -> Err why | Ok bytes -> frame 162 (strcat (B.putU16be id) bytes))
+      (case fields topics of Err why -> Err why | Ok bytes -> frame 162 (String.cat (B.putU16be id) bytes))
   | UnsubAck id -> idPacket 176 id
   | PingReq -> frame 192 ""
   | PingResp -> frame 208 ""
@@ -103,9 +103,9 @@ encode packet = case packet of
 idPacket header id = if identifier id then frame header (B.putU16be id) else Err "invalid MQTT packet identifier".
 lengthAt : String -> (at : Int | measure (5 - at)) -> Int -> Int -> Result Length String .
 lengthAt bytes at value multiplier | at > 4 = Err "MQTT Remaining Length exceeds four bytes".
-lengthAt bytes at value multiplier | at >= strlen bytes = Ok Incomplete.
+lengthAt bytes at value multiplier | at >= String.len bytes = Ok Incomplete.
 lengthAt bytes at value multiplier =
-  b = charAt bytes at;
+  b = String.at bytes at;
   total = value + band b 127 * multiplier;
   if b < 128 then
     if at > 1 and b == 0 then Err "noncanonical MQTT Remaining Length" else Ok (Sized (at + 1) total)
@@ -115,38 +115,38 @@ lengthAt bytes at value multiplier =
 decoder : (packetLimit : Int | packetLimit >= 1 and packetLimit <= 268435455) -> (chunkLimit : Int | chunkLimit >= 1) -> _ .
 decoder packetLimit chunkLimit = Ok (Decoder packetLimit chunkLimit "").
 feed bytes dec = case dec of Decoder packetLimit chunkLimit pending ->
-  if strlen bytes > chunkLimit then Err "MQTT input chunk exceeds limit" else
-    combined = strcat pending bytes;
-    decodeFrames (strlen combined + 1) packetLimit chunkLimit combined Nil.
+  if String.len bytes > chunkLimit then Err "MQTT input chunk exceeds limit" else
+    combined = String.cat pending bytes;
+    decodeFrames (String.len combined + 1) packetLimit chunkLimit combined Nil.
 decodeFrames : (fuel : Int | measure fuel) -> Int -> Int -> String -> List Packet -> Result (List Packet, Decoder) String .
 decodeFrames fuel limit chunk bytes acc | fuel <= 0 = Ok (L.reverse acc, Decoder limit chunk bytes).
-decodeFrames fuel limit chunk bytes acc | strlen bytes < 2 = Ok (L.reverse acc, Decoder limit chunk bytes).
+decodeFrames fuel limit chunk bytes acc | String.len bytes < 2 = Ok (L.reverse acc, Decoder limit chunk bytes).
 decodeFrames fuel limit chunk bytes acc =
   case lengthAt bytes 1 0 1 of
     Err why -> Err why
   | Ok Incomplete -> Ok (L.reverse acc, Decoder limit chunk bytes)
   | Ok (Sized header n) -> if n > limit then Err "MQTT packet exceeds limit" else
-      if strlen bytes - header < n then Ok (L.reverse acc, Decoder limit chunk bytes) else
-      case decodePacket (charAt bytes 0) (substr bytes header n) of
+      if String.len bytes - header < n then Ok (L.reverse acc, Decoder limit chunk bytes) else
+      case decodePacket (String.at bytes 0) (String.sub bytes header n) of
         Err why -> Err why
-      | Ok packet -> decodeFrames (fuel - 1) limit chunk (substr bytes (header + n) (strlen bytes - header - n)) (packet :: acc).
-readId bytes = if strlen bytes < 2 then Err "short MQTT identifier" else
-  id = charAt bytes 0 * 256 + charAt bytes 1;
-  if identifier id then Ok (id, substr bytes 2 (strlen bytes - 2)) else Err "zero MQTT identifier".
+      | Ok packet -> decodeFrames (fuel - 1) limit chunk (String.sub bytes (header + n) (String.len bytes - header - n)) (packet :: acc).
+readId bytes = if String.len bytes < 2 then Err "short MQTT identifier" else
+  id = String.at bytes 0 * 256 + String.at bytes 1;
+  if identifier id then Ok (id, String.sub bytes 2 (String.len bytes - 2)) else Err "zero MQTT identifier".
 decodeSubscriptions : String -> Result (List (String, Int)) String .
-decodeSubscriptions bytes = decodeSubsGo (strlen bytes + 1) bytes.
+decodeSubscriptions bytes = decodeSubsGo (String.len bytes + 1) bytes.
 decodeSubsGo : (fuel : Int | measure fuel) -> String -> Result (List (String, Int)) String .
 decodeSubsGo fuel bytes | fuel <= 0 = Ok Nil.
-decodeSubsGo fuel bytes | strlen bytes == 0 = Ok Nil.
+decodeSubsGo fuel bytes | String.len bytes == 0 = Ok Nil.
 decodeSubsGo fuel bytes = case takeField bytes of
     Err why -> Err why
-  | Ok (text, rest) -> if strlen rest == 0 or not (filter text) or charAt rest 0 > 1 then Err "invalid/unsupported subscription" else
-      case decodeSubsGo (fuel - 1) (substr rest 1 (strlen rest - 1)) of Err why -> Err why | Ok tail -> Ok ((text, charAt rest 0) :: tail).
+  | Ok (text, rest) -> if String.len rest == 0 or not (filter text) or String.at rest 0 > 1 then Err "invalid/unsupported subscription" else
+      case decodeSubsGo (fuel - 1) (String.sub rest 1 (String.len rest - 1)) of Err why -> Err why | Ok tail -> Ok ((text, String.at rest 0) :: tail).
 decodeFields : String -> Result (List String) String .
-decodeFields bytes = decodeFieldsGo (strlen bytes + 1) bytes.
+decodeFields bytes = decodeFieldsGo (String.len bytes + 1) bytes.
 decodeFieldsGo : (fuel : Int | measure fuel) -> String -> Result (List String) String .
 decodeFieldsGo fuel bytes | fuel <= 0 = Ok Nil.
-decodeFieldsGo fuel bytes | strlen bytes == 0 = Ok Nil.
+decodeFieldsGo fuel bytes | String.len bytes == 0 = Ok Nil.
 decodeFieldsGo fuel bytes = case takeField bytes of
     Err why -> Err why
   | Ok (text, rest) -> if not (filter text) then Err "invalid topic filter" else
@@ -157,12 +157,12 @@ decodePacket first body =
   if kind != 3 and flags != (if kind == 8 or kind == 10 then 2 else 0) then Err "invalid MQTT fixed flags" else
   case kind of
     1 -> (case takeField body of Err why -> Err why | Ok (protocol, rest) ->
-      if protocol != "MQTT" or strlen rest < 4 or charAt rest 0 != 4 then Err "unsupported MQTT protocol" else
-      flags = charAt rest 1;
+      if protocol != "MQTT" or String.len rest < 4 or String.at rest 0 != 4 then Err "unsupported MQTT protocol" else
+      flags = String.at rest 1;
       if band flags 61 != 0 or (band flags 64 != 0 and band flags 128 == 0) then Err "unsupported/invalid CONNECT flags" else
-      case takeField (substr rest 4 (strlen rest - 4)) of Err why -> Err why | Ok (client, tail) ->
-        if strlen client == 0 then Err "invalid MQTT CONNECT payload" else
-        clean = band flags 2 != 0; keepalive = charAt rest 2 * 256 + charAt rest 3;
+      case takeField (String.sub rest 4 (String.len rest - 4)) of Err why -> Err why | Ok (client, tail) ->
+        if String.len client == 0 then Err "invalid MQTT CONNECT payload" else
+        clean = band flags 2 != 0; keepalive = String.at rest 2 * 256 + String.at rest 3;
         if band flags 128 == 0 then
           if tail != "" then Err "invalid MQTT CONNECT payload" else Ok (Connect client clean keepalive)
         else case takeField tail of Err why -> Err why | Ok (user, more) ->
@@ -170,8 +170,8 @@ decodePacket first body =
             if more != "" then Err "invalid MQTT CONNECT payload" else Ok (ConnectAuth client clean keepalive (UserName user))
           else case takeBinary more of Err why -> Err why | Ok (secret, extra) ->
             if extra != "" then Err "invalid MQTT CONNECT payload" else Ok (ConnectAuth client clean keepalive (UserPassword user secret)))
-  | 2 -> if strlen body != 2 then Err "invalid CONNACK size" else
-      present = charAt body 0; code = charAt body 1;
+  | 2 -> if String.len body != 2 then Err "invalid CONNACK size" else
+      present = String.at body 0; code = String.at body 1;
       if present > 1 or code > 5 or (code != 0 and present != 0) then Err "invalid CONNACK" else Ok (ConnAck (present == 1) code)
   | 3 ->
       qos = band (BITSHIFTR flags 1) 3;
@@ -184,8 +184,8 @@ decodePacket first body =
   | 4 -> (case readId body of Err why -> Err why | Ok (id, rest) -> if rest == "" then Ok (PubAck id) else Err "invalid PUBACK size")
   | 8 -> (case readId body of Err why -> Err why | Ok (id, rest) -> case decodeSubscriptions rest of Err why -> Err why | Ok xs -> if xs == Nil then Err "empty SUBSCRIBE" else Ok (Subscribe id xs))
   | 9 -> (case readId body of Err why -> Err why | Ok (id, rest) ->
-      grants = L.map (fn at -> charAt rest at) (L.range 0 (strlen rest - 1));
-      if strlen rest == 0 or not (L.all (fn q -> q == 0 or q == 1 or q == 2 or q == 128) grants) then Err "invalid SUBACK grants" else Ok (SubAck id grants))
+      grants = L.map (fn at -> String.at rest at) (L.range 0 (String.len rest - 1));
+      if String.len rest == 0 or not (L.all (fn q -> q == 0 or q == 1 or q == 2 or q == 128) grants) then Err "invalid SUBACK grants" else Ok (SubAck id grants))
   | 10 -> (case readId body of Err why -> Err why | Ok (id, rest) -> case decodeFields rest of Err why -> Err why | Ok xs -> if xs == Nil then Err "empty UNSUBSCRIBE" else Ok (Unsubscribe id xs))
   | 11 -> (case readId body of Err why -> Err why | Ok (id, rest) -> if rest == "" then Ok (UnsubAck id) else Err "invalid UNSUBACK size")
   | 12 -> if body == "" then Ok PingReq else Err "invalid PINGREQ size"
@@ -207,7 +207,7 @@ Effect = Type (Send Int Packet | Delivered String String Int Bool Bool |
 config client clean keepalive ackMs capacity = configWith O.None client clean keepalive ackMs capacity.
 configAuth auth client clean keepalive ackMs capacity = configWith (O.Some auth) client clean keepalive ackMs capacity.
 configWith auth client clean keepalive ackMs capacity =
-  if strlen client == 0 or strlen client > 65535 or not (utf8 client) or keepalive < 0 or keepalive > 65535 or ackMs < 1 or capacity < 1 or capacity > 65535 then Err "invalid MQTT session configuration"
+  if String.len client == 0 or String.len client > 65535 or not (utf8 client) or keepalive < 0 or keepalive > 65535 or ackMs < 1 or capacity < 1 or capacity > 65535 then Err "invalid MQTT session configuration"
   else case encode (connectPacket client clean keepalive auth) of
     Err _ -> Err "invalid MQTT authentication configuration"
   | Ok _ -> Ok (Config client clean keepalive ackMs capacity auth).
@@ -345,7 +345,7 @@ apply budget event client = if needsRoom event and L.length client.outbox >= cap
   (updated, notices) = update event client;
   case flush budget updated of (Err why, next) -> (Err why, next) | (Ok _, next) -> (Ok notices, next).
 begin budget client = apply budget (Start (now Unit)) client.
-publish budget topic payload qos retain client = if strlen topic > client.packetLimit or strlen payload > client.packetLimit - strlen topic then
+publish budget topic payload qos retain client = if String.len topic > client.packetLimit or String.len payload > client.packetLimit - String.len topic then
   (Err (T.Invalid "outgoing MQTT packet exceeds limit"), client)
   else apply budget (PublishMsg (now Unit) topic payload qos retain) client.
 subscribe budget topics client = apply budget (SubscribeTo (now Unit) topics) client.

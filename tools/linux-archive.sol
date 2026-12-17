@@ -33,21 +33,21 @@ ArchiveConfig = Record {
 
 ArchiveEnv = Coeffect ArchiveConfig.
 
-buildSteps = Str.join " && " [
+buildSteps = String.join " && " [
   "git config --global --add safe.directory /src", "git config --global --add safe.directory /src/.git",
   "if [ -d /build/fprisc/.git ]; then cd /build/fprisc && git fetch -q /src '+refs/heads/*:refs/remotes/src/*' && git checkout -q -f \"$REV\"; else git clone -q /src /build/fprisc && cd /build/fprisc && git fetch -q /src '+refs/heads/*:refs/remotes/src/*' && git checkout -q -f \"$REV\"; fi",
   "([ -f /root/.cabal/packages/hackage.haskell.org/01-index.tar ] || cabal update >/dev/null)",
   "make fpr", "./fpr --version", "rm -rf /tmp/work",
   "./fpr sol tools/archive-smoke.sol --work /tmp/work", "cp /tmp/work/fprisc-*.tar.gz /out/"].
 
-releaseSteps = Str.join " && " [
+releaseSteps = String.join " && " [
   "cd /build/fprisc", "rm -rf /tmp/notices /tmp/stage /tmp/release",
   "./fpr sol tools/compiler-licenses.sol --plan dist-newstyle/cache/plan.json --output /tmp/notices",
   "./fpr sol tools/stage-toolchain.sol --output /tmp/stage",
   "./fpr sol tools/package-toolchain.sol --sdk /tmp/stage --version \"$VERSION\" --notices /tmp/notices --output /tmp/release",
   "rm -rf /out/release", "mkdir -p /out/release", "cp /tmp/release/* /out/release/", "ls -l /out/release"].
 
-smokeSteps archive = Str.join " && " [
+smokeSteps archive = String.join " && " [
   "apt-get update >/dev/null", "apt-get install -y --no-install-recommends gcc libc6-dev >/dev/null",
   "mkdir -p '/x/with space'", "tar -xzf {archive} -C '/x/with space'",
   "P=$(ls -d '/x/with space'/fprisc-*)",
@@ -88,7 +88,7 @@ resolveConfig : List String -> ArchiveConfig | effect Ops.Process, IO.
 resolveConfig argv =
   parsed = unwrap (CLI.parse (List.map (fn n -> CLI.Option n "" CLI.One) ["platform","rev","out","cache","version"]) argv);
   platform = CLI.valueOr "linux/amd64" "platform" parsed;
-  arch = List.last (Str.split 47 platform);
+  arch = List.last (String.split 47 platform);
   root = Ops.queryCommand ["git","rev-parse","--show-toplevel"];
   rev = Ops.queryCommand ["git","rev-parse","--short",CLI.valueOr "HEAD" "rev" parsed];
   out = CLI.valueOr "" "out" parsed;
@@ -97,7 +97,7 @@ resolveConfig argv =
   cache = CLI.valueOr "{home}/.cache/fprisc-linux/{arch}" "cache" parsed;
   _ = (if out == "" then error "expected --out DIRECTORY [--platform linux/amd64|linux/arm64] [--rev REV] [--cache DIR]" else Unit);
   common = Ops.queryCommand ["git","-C",root,"rev-parse","--path-format=absolute","--git-common-dir"];
-  source = Str.slice common 0 (Str.len common - 5);
+  source = String.slice common 0 (String.len common - 5);
   version = CLI.valueOr "" "version" parsed;
   { platform = platform, rev = rev, out = out, cache = cache, packages = packages, version = version, root = root, source = source }.
 

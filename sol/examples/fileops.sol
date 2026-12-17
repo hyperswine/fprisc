@@ -13,7 +13,7 @@
 # (absence expected? spell it: readPathOr for a default, Try.readPath for
 #  the Ok/Err chain — see tryops.sol for the pattern.)
 #
-# BUILTINS FIRST: the prelude's Str.* / List.* / booleans cover the
+# BUILTINS FIRST: the prelude's String.* / List.* / booleans cover the
 # everyday shapes, so a script is pipelines over them, not a helper zoo.
 
 base = use "../lib/base".
@@ -31,13 +31,13 @@ scaffold root =
 lineCountAll dir =
   total = ls dir
     |> List.filter (fn n -> not (isDir "{dir}/{n}"))
-    |> List.map (fn n -> List.len (Str.lines (readPath "{dir}/{n}")))
+    |> List.map (fn n -> List.len (String.lines (readPath "{dir}/{n}")))
     |> List.sum;
   print "total lines under {dir}: {total}".
 
 # ---- prune: remove all files matching a suffix, transactionally ----
 pruneSuffix dir suf =
-  hits = ls dir |> List.filter (Str.endsWith suf);
+  hits = ls dir |> List.filter (String.endsWith suf);
   us = List.map (fn n -> rm "{dir}/{n}") hits;
   print "pruned {List.len hits} '{suf}' file(s) from {dir}".
 

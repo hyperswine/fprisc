@@ -5,11 +5,11 @@ L = use "std/list".
 M = use "std/sortedmap".
 check name yes = if yes then Unit else error "MQTT: {name}".
 need r = case r of Ok x -> x | Err why -> error "MQTT fixture: {why}".
-bytes ns = strJoin "" (L.map chr ns).
+bytes ns = strJoin "" (L.map String.fromCode ns).
 decode text = need (Q.feed text (need (Q.decoder 4096 4096))).
-fragmented text decoder = if strlen text == 0 then (Nil, decoder) else
-  (packets, next) = need (Q.feed (substr text 0 1) decoder);
-  (tail, final) = fragmented (substr text 1 (strlen text - 1)) next;
+fragmented text decoder = if String.len text == 0 then (Nil, decoder) else
+  (packets, next) = need (Q.feed (String.sub text 0 1) decoder);
+  (tail, final) = fragmented (String.sub text 1 (String.len text - 1)) next;
   (L.append packets tail, final).
 roundtrip packet =
   wire = need (Q.encode packet);
@@ -17,9 +17,9 @@ roundtrip packet =
   (split, _) = fragmented wire (need (Q.decoder 4096 4096));
   _ = check "whole and byte-fragmented decode" (whole == [packet] and split == [packet]);
   _ = L.map (fn at ->
-    (prefix, decoder) = decode (substr wire 0 at);
-    (suffix, _) = need (Q.feed (substr wire at (strlen wire - at)) decoder);
-    check "all incomplete prefixes retained" (prefix == Nil and suffix == [packet])) (L.range 0 (strlen wire - 1));
+    (prefix, decoder) = decode (String.sub wire 0 at);
+    (suffix, _) = need (Q.feed (String.sub wire at (String.len wire - at)) decoder);
+    check "all incomplete prefixes retained" (prefix == Nil and suffix == [packet])) (L.range 0 (String.len wire - 1));
   Unit.
 bad wire = case Q.feed wire (need (Q.decoder 32 4096)) of Err _ -> True | Ok _ -> False.
 main =
@@ -30,7 +30,7 @@ main =
   _ = L.map roundtrip [auth, Q.ConnectAuth "abc" False 0 (Q.UserName ""), Q.ConnectAuth "abc" True 1 (Q.UserPassword "λ" "")];
   base = bytes [0,4,77,81,84,84,4];
   tail = bytes [0,30,0,3,97,98,99];
-  _ = check "auth flags, lengths, username UTF8 and trailing bytes refused" (L.all bad [need (Q.frame 16 (strJoin "" [base, chr 64, tail])), need (Q.frame 16 (strJoin "" [base, chr 3, tail])), need (Q.frame 16 (strJoin "" [base, chr 128, tail, bytes [0,2,192,128]])), need (Q.frame 16 (strJoin "" [base, chr 192, tail, bytes [0,1,117,0,3,0]]))] and bad (need (Q.frame 16 (strJoin "" [base, chr 128, tail, bytes [0,0,1]]))));
+  _ = check "auth flags, lengths, username UTF8 and trailing bytes refused" (L.all bad [need (Q.frame 16 (strJoin "" [base, String.fromCode 64, tail])), need (Q.frame 16 (strJoin "" [base, String.fromCode 3, tail])), need (Q.frame 16 (strJoin "" [base, String.fromCode 128, tail, bytes [0,2,192,128]])), need (Q.frame 16 (strJoin "" [base, String.fromCode 192, tail, bytes [0,1,117,0,3,0]]))] and bad (need (Q.frame 16 (strJoin "" [base, String.fromCode 128, tail, bytes [0,0,1]]))));
   _ = check "auth maximum fields bounded without echo" (case Q.encode (Q.ConnectAuth "x" True 0 (Q.UserPassword "u" (S.repeat 65536 "x"))) of Err why -> not (S.contains "xxx" why) | _ -> False);
   packets = [Q.Connect "abc" False 0, Q.ConnAck True 0, Q.ConnAck False 5,
     Q.Publish "t/λ" "binary\0data" 0 0 True False,

@@ -16,8 +16,8 @@ boot port image =
   s = (case Serial.open port 115200 of Ok p -> p | Err why -> CB.die 1 "{port}: {why}");
   (r1, s1) = CB.until "FPR READY free_heap=" s;
   (heap, s2) = CB.until "\n" s1;
-  _ = print "Entry heap {Str.trim (Utf8.decodeReplace heap)}";
-  (r2, s3) = CB.until (chr 6) s2;
+  _ = print "Entry heap {String.trim (Utf8.decodeReplace heap)}";
+  (r2, s3) = CB.until (String.fromCode 6) s2;
   s3.
 
 # The journal's records in order and whether it reports a healthy tail
@@ -72,7 +72,7 @@ help = usage + "\n\nAppend three records to the test journal and check ordered r
 main argv =
   _ = (if List.has "-h" argv or List.has "--help" argv then _ = print help; Script.exit 0 else Unit);
   case argv of
-    [port, image] -> (if Str.startsWith "-" port or Str.startsWith "-" image then CB.usageError usage "check_journal.sol" "unrecognized arguments: {strJoin " " argv}" else check port image)
+    [port, image] -> (if String.startsWith "-" port or String.startsWith "-" image then CB.usageError usage "check_journal.sol" "unrecognized arguments: {strJoin " " argv}" else check port image)
   | [] -> CB.usageError usage "check_journal.sol" "the following arguments are required: port, image"
   | [p] -> CB.usageError usage "check_journal.sol" "the following arguments are required: image"
   | _ -> CB.usageError usage "check_journal.sol" "unrecognized arguments: {strJoin " " (List.drop 2 argv)}".

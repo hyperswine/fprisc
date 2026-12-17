@@ -28,7 +28,7 @@ pick r t = case t of
 repeatLines : unsafe Int -> String -> Int -> Unit .
 repeatLines n s pos = if n <= 0 then Unit else
   len = if n < 60 then n else 60;
-  _ = print (substr s pos len);
+  _ = print (String.sub s pos len);
   repeatLines (n - len) s ((pos + len) % 287).
 
 # bytes 0..k-1 of the buffer: k random characters; answers the seed and the buffer
@@ -48,7 +48,7 @@ randomLines t n seed b = if n <= 0 then (seed, b) else
 main =
   n = case Sys.args Unit of a :: _ -> (case String.toInt a of Ok v -> v | Err _ -> 2500000) | Nil -> 2500000;
   _ = print ">ONE Homo sapiens alu";
-  _ = repeatLines (2 * n) (strcat alu alu) 0;
+  _ = repeatLines (2 * n) (String.cat alu alu) 0;
   _ = print ">TWO IUB ambiguity codes";
   (seed, b1) = randomLines (cumulative iub) (3 * n) 42 (Bytes.new 60);
   _ = print ">THREE Homo sapiens frequency";

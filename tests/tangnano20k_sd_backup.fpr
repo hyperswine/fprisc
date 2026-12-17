@@ -5,9 +5,9 @@ Sd = use "std/tangnano20k/sd".
 need r = case r of Ok value -> value | Err why -> error why.
 fill : (at : Int | measure (end - at)) -> (end : Int) -> String -> List String -> List String .
 fill at end text acc = if at >= end then acc else
-  byte = charAt text at;
+  byte = String.at text at;
   digits = "0123456789abcdef";
-  pair = strcat (chr (charAt digits (byte / 16))) (chr (charAt digits (byte % 16)));
+  pair = String.cat (String.fromCode (String.at digits (byte / 16))) (String.fromCode (String.at digits (byte % 16)));
   fill (at + 1) end text (pair :: acc).
 chunk at text = strJoin "" (wireRev (fill at (at + 64) text Nil) Nil).
 hex text = strJoin "" [chunk 0 text, chunk 64 text, chunk 128 text,

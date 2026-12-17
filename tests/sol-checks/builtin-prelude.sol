@@ -13,22 +13,22 @@
 # tests/sol-checks-known-failures.tsv.
 H = use "helpers".
 replaced = ["parMapList"].
-rowOf line = case Str.split 9 line of n :: l :: rest -> [(n, l, Str.join "\t" rest)] | _ -> [].
-catalogue root = List.concat (List.map rowOf (List.filter (fn l -> l != "" and not (Str.startsWith "#" l)) (Str.lines (readPath "{root}/std/layers.tsv")))).
+rowOf line = case String.split 9 line of n :: l :: rest -> [(n, l, String.join "\t" rest)] | _ -> [].
+catalogue root = List.concat (List.map rowOf (List.filter (fn l -> l != "" and not (String.startsWith "#" l)) (String.lines (readPath "{root}/std/layers.tsv")))).
 low root = List.concat (List.map (fn r -> (n, l, note) = r; if l == "core" or l == "builtin" then [(n, note)] else []) (catalogue root)).
 env root work = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")].
-probe work m = "{work}/probe-{Str.replace "/" "-" m}.fpr".
+probe work m = "{work}/probe-{String.replace "/" "-" m}.fpr".
 typeJob root work m =
   _ = H.writeFile (probe work m) (unwrap (Utf8.encode "profile builtin.\nM = use \"std/{m}\".\nmain = print \"ok\".\n"));
   (m, ["{root}/fpr","compile","--system=bare-metal","--check-only",probe work m,"/dev/null"], work, env root work, 300000).
 typeFinding r = (m, code, out, err) = r;
   if code == 0 then [] else _ = print "FAIL {m}: does not type-check under profile builtin\n{out}{err}"; ["type:{m}"].
 # a top-level name: the first word of a line that starts in column 0
-topName line = if line == "" or Str.startsWith "#" line or Str.startsWith " " line then [] else
-  (case Str.split 32 line of
-      w :: _ -> if List.any (fn p -> Str.startsWith p w) ["}", ")", "(", "|", "]", "-"] then [] else [w]
+topName line = if line == "" or String.startsWith "#" line or String.startsWith " " line then [] else
+  (case String.split 32 line of
+      w :: _ -> if List.any (fn p -> String.startsWith p w) ["}", ")", "(", "|", "]", "-"] then [] else [w]
     | [] -> []).
-namesIn path = List.concat (List.map topName (Str.lines (readPath path))).
+namesIn path = List.concat (List.map topName (String.lines (readPath path))).
 twice root =
   b = namesIn "{root}/core/builtin.fpr";
   base = namesIn "{root}/core/prelude.fpr";
@@ -56,7 +56,7 @@ imageFindings root work mods =
     ProcessResult code out err = H.call ["make","-C",root,"bare-metal-builtin-run","FPRC={root}/fpr","SOL={sol}","PROG={src}","BUILD={work}/image","IMAGE={work}/all.elf"] (env root work) 1200000;
     want = "BUILTIN PRELUDE: sum=110 words=3 at=2 int=42 wire=Ok 17 not=True";
     sha = "BUILTIN SHA: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad a9993e364706816aba3e25717850c26c9cd0d89d";
-    if code == 0 and Str.contains want out and Str.contains sha out and Str.contains "BUILTIN PRELUDE BOOTS" out
+    if code == 0 and String.contains want out and String.contains sha out and String.contains "BUILTIN PRELUDE BOOTS" out
       then _ = print "PASS image: {List.len mods} modules link, boot and print"; []
     else _ = print "FAIL image: exit {code}, wanted the lines {want} and {sha}\n{out}{err}"; ["image"].
 check : unsafe Unit -> Unit.
@@ -66,7 +66,7 @@ check u = root = H.root Unit; work = tempDir "fpr-builtin-prelude";
   typed = List.concat (List.map typeFinding (H.parallel (H.cpus Unit) (List.map (typeJob root work) names)));
   _ = print "type checks: {List.len names - List.len typed} of {List.len names} core/builtin modules under profile builtin";
   # board drivers are linked by their boards' builds, not into a virt image
-  imaged = List.concat (List.map (fn p -> (n, note) = p; if Str.contains "board" note then [] else [n]) mods);
+  imaged = List.concat (List.map (fn p -> (n, note) = p; if String.contains "board" note then [] else [n]) mods);
   failed = List.concat [typed, twice root, imageFindings root work imaged];
   _ = print "builtin-prelude: {List.len failed} failures";
   H.settle "builtin-prelude" root failed.

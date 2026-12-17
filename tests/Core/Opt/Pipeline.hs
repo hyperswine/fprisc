@@ -52,7 +52,7 @@ optimizeCore opts input = do
               let enabled = optReuse opts && optNormalize opts
                   p = if enabled then M.map (\(ps,b)->(ps,normIn (S.fromList ps) b)) before else before
               in (p,[],enabled)
-            -- strcat chains into one call over a tuple of the pieces; on
+            -- String.cat chains into one call over a tuple of the pieces; on
             -- where reuse is (64-bit, fuelled, no ARC: the runtime has it)
             BuildStrings -> let p=if optReuse opts then buildStrings before else before
                             in (p,["string pieces: "++n | (n,b)<-M.toList p, M.lookup n before /= Just b],optReuse opts)
@@ -91,7 +91,7 @@ buildStringsIn b0=if hasStrcat b0 then go b0 else b0
         let folded = foldLits (map go leaves)
             built = case folded of
               [x] -> x
-              [a, b] -> CApp (CApp (CVar "strcat") a) b
+              [a, b] -> CApp (CApp (CVar "String.cat") a) b
               xs@[_, _, _] -> foldl CApp (CVar "$strcat3") (map unstr xs)
               xs@[_, _, _, _] -> foldl CApp (CVar "$strcat4") (map unstr xs)
               xs -> CApp (CVar "$strcatT") (CMk (tupleTid (length xs)) 0 (map unstr xs))
@@ -107,7 +107,7 @@ buildStringsIn b0=if hasStrcat b0 then go b0 else b0
         _ -> e
     -- most functions build no string: leave them untouched (no copy)
     hasStrcat x=case x of
-      CApp (CApp (CVar "strcat") _) _ -> True
+      CApp (CApp (CVar "String.cat") _) _ -> True
       CApp f a -> hasStrcat f || hasStrcat a
       CLet _ a b -> hasStrcat a || hasStrcat b
       CIf c a b -> hasStrcat c || hasStrcat a || hasStrcat b
@@ -122,12 +122,12 @@ buildStringsIn b0=if hasStrcat b0 then go b0 else b0
       let (ts, core) = stripFuel rest in ((k, a) : ts, core)
     stripFuel x = ([], x)
     wrapFuel ts body = foldr (\(k, a) acc -> CLet k a acc) body ts
-    -- Collect a strcat chain, stepping through $fuel ticks and single-use
-    -- let bindings produced by inlining Str.+ (fn a b -> strcat a b).
-    -- Leading non-strcat lets from the leftmost RHS may hoist outside the
+    -- Collect a String.cat chain, stepping through $fuel ticks and single-use
+    -- let bindings produced by inlining String.+ (fn a b -> String.cat a b).
+    -- Leading non-String.cat lets from the leftmost RHS may hoist outside the
     -- combined call when their binder does not occur in the continuation.
     collectChain e = case stripFuel e of
-      (ts, CApp (CApp (CVar "strcat") a) b) ->
+      (ts, CApp (CApp (CVar "String.cat") a) b) ->
         let (tsA, lsA) = chainArg a
             (tsB, lsB) = chainArg b
             ls = lsA ++ lsB
@@ -145,7 +145,7 @@ buildStringsIn b0=if hasStrcat b0 then go b0 else b0
                else Nothing
       _ -> Nothing
     chainArg x = case stripFuel x of
-      (ts, CApp (CApp (CVar "strcat") a) b) ->
+      (ts, CApp (CApp (CVar "String.cat") a) b) ->
         let (tsA, lsA) = chainArg a
             (tsB, lsB) = chainArg b
         in (ts ++ tsA ++ tsB, lsA ++ lsB)
@@ -157,7 +157,7 @@ buildStringsIn b0=if hasStrcat b0 then go b0 else b0
             (ts ++ tsR ++ tsB, lsR ++ lsB)
       _ -> ([], [x])
     chainFromRhs rhs = case stripFuel rhs of
-      (ts, CApp (CApp (CVar "strcat") a) b) ->
+      (ts, CApp (CApp (CVar "String.cat") a) b) ->
         let (tsA, lsA) = chainArg a
             (tsB, lsB) = chainArg b
         in Just (ts ++ tsA ++ tsB, lsA ++ lsB)
@@ -167,9 +167,9 @@ buildStringsIn b0=if hasStrcat b0 then go b0 else b0
           all (\(b, _) -> not (occurs b b1)) ts1,
           Just (ts2, ls2) <- consumeLeft k b1 ->
             Just (ts ++ ts1 ++ ts2, ls1 ++ ls2)
-      -- Hoist a leading non-strcat let only when its RHS is a value.
+      -- Hoist a leading non-String.cat let only when its RHS is a value.
       -- An effectful or trapping r1 would otherwise run before earlier
-      -- strcat pieces, which become arguments of the combined $strcatT.
+      -- String.cat pieces, which become arguments of the combined $strcatT.
       (ts, CLet k r1 b1)
         | not (isFuel r1),
           isValue r1,
@@ -183,7 +183,7 @@ buildStringsIn b0=if hasStrcat b0 then go b0 else b0
       CLam _ _ -> True
       _ -> False
     consumeLeft k body = case stripFuel body of
-      (ts, CApp (CApp (CVar "strcat") (CVar v)) b) | v == k, not (occurs k b) ->
+      (ts, CApp (CApp (CVar "String.cat") (CVar v)) b) | v == k, not (occurs k b) ->
         let (tsB, lsB) = chainArg b in Just (ts ++ tsB, lsB)
       (ts, CLet k2 rhs2 rest2)
         | not (isFuel rhs2), not (occurs k rest2),

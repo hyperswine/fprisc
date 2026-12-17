@@ -212,12 +212,12 @@ Field model = Type (Field String Policy (KV.KvLog -> model -> Snap model) (KV.Kv
 # The value is ONE record: every change writes all of it.  For a list that grows,
 # see `each`.
 field : unsafe Policy -> { get : m -> a, set : a -> m -> m, segs : List String, enc : a -> Wire, dec : Wire -> Result a String | r } -> Field m .
-field policy path = whole (strcat "model." (strJoin "." path.segs)) policy path.get path.set
+field policy path = whole (String.cat "model." (strJoin "." path.segs)) policy path.get path.set
   (fn x -> J.fromWire (path.enc x)) (fn v -> path.dec (J.toWire v)).
 
 # the same with a codec of your own, for a field whose type has none
 custom : unsafe Policy -> { get : m -> a, set : a -> m -> m, segs : List String | r } -> (a -> J.Value) -> D.Decoder a -> Field m .
-custom policy path enc dec = whole (strcat "model." (strJoin "." path.segs)) policy path.get path.set enc (fn v -> D.run dec v).
+custom policy path enc dec = whole (String.cat "model." (strJoin "." path.segs)) policy path.get path.set enc (fn v -> D.run dec v).
 
 whole : unsafe String -> Policy -> (m -> a) -> (a -> m -> m) -> (a -> J.Value) -> (J.Value -> Result a String) -> Field m .
 whole key policy get set enc dec = Field key policy
@@ -241,9 +241,9 @@ wholeSnap key get enc x = Snap (fn m -> get m == x) (fn db m -> y = get m; _ = K
 # at start.
 each : unsafe Policy -> { get : m -> List a, set : List a -> m -> m, segs : List String, enc : List a -> Wire, dec : Wire -> Result (List a) String | r } -> (a -> String) -> (a -> a -> Ord.Ordering) -> Field m .
 each policy path keyOf order =
-  base = strcat "model." (strJoin "." path.segs);
+  base = String.cat "model." (strJoin "." path.segs);
   one = fn x -> (case path.enc (x :: Nil) of WList (w :: Nil) -> J.fromWire w | w -> J.fromWire w);
-  ek = fn k -> strcat base (strcat "/" k);
+  ek = fn k -> String.cat base (String.cat "/" k);
   Field base policy
     (fn db m ->
         xs = path.get m;
@@ -252,14 +252,14 @@ each policy path keyOf order =
         # Otherwise (a new store, or one record from before) write every
         # element, then the marker.
         _ = (if KV.get base db == O.Some (J.Text "each") then
-               (case elements db (strcat base "/") path.dec (KV.keys db) Nil of
+               (case elements db (String.cat base "/") path.dec (KV.keys db) Nil of
                    Ok stored -> byKey db keyOf one ek stored xs
                  | Err _ -> putAll db keyOf one ek xs)
              else _ = putAll db keyOf one ek xs; KV.post base (J.Text "each") db);
         eachSnap path.get keyOf one ek xs)
     (fn db m -> case KV.get base db of
         O.None -> Ok m
-      | O.Some (J.Text "each") -> (case elements db (strcat base "/") path.dec (KV.keys db) Nil of
+      | O.Some (J.Text "each") -> (case elements db (String.cat base "/") path.dec (KV.keys db) Nil of
             Ok xs -> Ok (path.set (L.sortWith order xs) m)
           | Err why -> Err "{base}: {why}")
       | O.Some v -> (case path.dec (J.toWire v) of Ok xs -> Ok (path.set xs m) | Err why -> Err "{base}: {why}")).
@@ -347,12 +347,15 @@ Rs = Type (Rs cfg app model sessions nextSid db saved tickers version told).
 # Writers own their evolving caches. The register sends only the projection
 # and same lets an unchanged session skip rendering.
 Reads v h = Type (NoReads | WithReads ((Unit -> Result v String) -> List h)).
+projected : SessionConfig -> List G.Attr -> (Int -> Unit) -> _ -> _ .
 projected cfg body ready spec =
   server = { address = cfg.address, port = cfg.port, title = cfg.title, store = cfg.store,
     journal = cfg.journal, script = cfg.script, watch = cfg.watch,
     rebuild = cfg.rebuild, restart = cfg.restart, body = body, ready = ready, handlers = Nil };
   options NoReads server spec O.None O.None O.None.
+routed : ServeConfig -> _ -> _ .
 routed cfg spec = options NoReads cfg spec (O.Some spec.route) (O.Some spec.title) O.None.
+withStatus : ServeConfig -> _ -> _ .
 withStatus cfg spec = options NoReads cfg spec (O.Some spec.route) (O.Some spec.title) (O.Some spec.status).
 options routes server spec route title status =
   {routes = routes, server = server, flags = Unit, presentation =
@@ -419,7 +422,7 @@ startServer routes cfg app initial =
       | _ -> finishTurn self state (processTurn (fn ev -> if cfg.journal then journal app.codec db ev else Unit)
           app.update (model,L.map (fn c -> (0,c)) initial));
     T.tell last (case opened of O.Some st -> register self listener st A.tidy0 | O.None -> "quit"));
-  _ = Sys.stderr "live: http://{(if strlen cfg.address == 0 then "127.0.0.1" else cfg.address)}:{TCP.port listener}/  (store {cfg.store})\n";
+  _ = Sys.stderr "live: http://{(if String.len cfg.address == 0 then "127.0.0.1" else cfg.address)}:{TCP.port listener}/  (store {cfg.store})\n";
   _ = print "ready {TCP.port listener}";
   _ = cfg.ready (TCP.port listener);
   # ONE actor waits on every socket (std/poller.fpr): idle sessions sleep in their
@@ -492,7 +495,7 @@ handle me q st = case st of Rs cfg app model sessions nextSid db saved tickers v
         arrived = (case joined of
             O.None -> O.None
           | O.Some st2 -> (case app.route of
-                O.Some f -> (if strlen url == 0 then joined else advance me (Msg sid (f url)) st2)
+                O.Some f -> (if String.len url == 0 then joined else advance me (Msg sid (f url)) st2)
               | O.None -> joined));
         (case arrived of
             O.None -> _ = T.replySure (T.me me) rt 0; O.None
@@ -632,9 +635,9 @@ evOf codec v = case D.run (D.field "e" D.string) v of
 # its final fields (View.sendWith, the client-state mirror).  The codec decides:
 # anything it refuses never reaches update.
 decodeWire codec wire arg =
-  kind = substr wire 0 1;
+  kind = String.sub wire 0 1;
   if kind != "=" and kind != "+" and kind != "*" then Err "not a typed message: {wire}"
-  else (case J.parse (substr wire 1 (strlen wire)) of
+  else (case J.parse (String.sub wire 1 (String.len wire)) of
         Err why -> Err why
       | Ok v -> (case kind of
           "=" -> codec.dec (J.toWire v)
@@ -836,12 +839,12 @@ headRefused why rd conn =
 dispatch : unsafe Actor (Reg msg view) -> PL.Poller -> { body : List G.Attr | a } -> { cache : b | c } -> ST.Stream -> d -> String -> ST.Reader -> (Bool, ST.Reader) .
 dispatch reg poller cfg app conn peer head rd =
   (path, query) = H.splitTarget (targetOf head);
-  if strlen head == 0 then (True, rd)   # an empty line before a request (RFC 9112 2.2)
+  if String.len head == 0 then (True, rd)   # an empty line before a request (RFC 9112 2.2)
   else if path == "/ws" then (case H.requestOfHead H.limits head rd of
       (Ok req, rd2) -> _ = session reg poller app conn req (ST.onPoller poller rd2); (False, rd2)
     | (Err why, rd2) -> _ = ST.write (H.renderResponse (H.text 400 "bad request: {why}\n")) conn; (False, rd2))
   else case handlerFor cfg.handlers path of
-      O.Some take -> (case take (ST.unread (strcat head "\r\n\r\n") rd) conn peer of
+      O.Some take -> (case take (ST.unread (String.cat head "\r\n\r\n") rd) conn peer of
           O.Some rd2 -> (True, rd2)
         | O.None -> (False, rd))
     | O.None -> (case H.requestOfHead H.limits head rd of
@@ -865,7 +868,7 @@ handlerFor hs path = case L.find (fn h -> case h of (prefix, _) -> S.startsWith 
 # an app with routes has a page at every address (its view says what is not
 # there); one without has its page at "/" only
 pageResponse reg cfg app req = case app.route of
-    O.Some _ -> (case page reg cfg app (if strlen req.query == 0 then req.path else "{req.path}?{req.query}") of (code, html) -> H.html code html)
+    O.Some _ -> (case page reg cfg app (if String.len req.query == 0 then req.path else "{req.path}?{req.query}") of (code, html) -> H.html code html)
   | O.None -> (if req.path == "/" then (case page reg cfg app req.path of (code, html) -> H.html code html) else H.text 404 "no such page\n").
 
 page reg cfg app url = case app.route of
@@ -985,7 +988,7 @@ writerStart patches reg app conn self =
     | O.Some (sid, view) -> (case app.view sid view app.cache of ((s, d), cache) ->
         _ = WS.sendText (full s d) conn;
         title = titleOf app view;
-        _ = (if strlen title > 0 then WS.sendText (titleFrame title) conn else Ok Unit);
+        _ = (if String.len title > 0 then WS.sendText (titleFrame title) conn else Ok Unit);
         _ = L.each (fn text -> _ = WS.sendText text conn; Unit) (L.reverse held);
         writing patches reg app conn sid self (Wr (keep s) (keep d) 0 False 0 (keep cache) view (keep title)) A.tidySmall)).
 
@@ -1070,12 +1073,12 @@ structural proto s d s2 d2 =
        (if 2 * (inserted ss 0 + inserted ds 0) >= raw then full s2 d2
         else patch = "\{\"p\":3,\"s\":{multiOf ss},\"d\":{multiOf ds}}"; pick patch raw s2 d2)
      else pick "\{\"p\":2,\"s\":{splice s s2},\"d\":{splice d d2}}" raw s2 d2).
-pick patch raw s2 d2 = if strlen patch < raw then patch
-  else snapshot = full s2 d2; (if strlen patch < strlen snapshot then patch else snapshot).
+pick patch raw s2 d2 = if String.len patch < raw then patch
+  else snapshot = full s2 d2; (if String.len patch < String.len snapshot then patch else snapshot).
 inserted : (sps : List (Int, Int, List String) | measure sps) -> Int -> Int .
 inserted sps n = case sps of Nil -> n | (_, _, ins) :: r -> inserted r (rawLength ins n).
 rawLength : (xs : List String | measure xs) -> Int -> Int .
-rawLength xs n = case xs of Nil -> n | x :: r -> rawLength r (n + strlen x).
+rawLength xs n = case xs of Nil -> n | x :: r -> rawLength r (n + String.len x).
 
 # v3: [[start, deleteCount, [inserted...]], ...], applied in order
 multi : List String -> List String -> String .
@@ -1164,10 +1167,22 @@ watcher reg cfg seenInit self =
   Unit.
 
 # a config to start from: Live.defaults |> change what you need
+SessionConfig = Record {
+  address : String, port : Int, title : String, store : String, journal : Bool,
+  script : String, watch : List String, rebuild : List String, restart : List String
+}.
+ServeConfig = Record {
+  address : String, port : Int, title : String, store : String, journal : Bool,
+  script : String, watch : List String, rebuild : List String, restart : List String,
+  body : List G.Attr, ready : Int -> Unit,
+  handlers : List (String, ST.Reader -> ST.Stream -> String -> O.Option ST.Reader)
+}.
+defaults : SessionConfig .
 defaults = { address = "127.0.0.1", port = 8080, title = "Live", store = "live.kvlog", journal = True,
              script = "", watch = Nil, rebuild = Nil, restart = Nil }.
 # the same with routed's own fields: the body's attributes, who is told
 # the port, and the route handlers
+routedDefaults : ServeConfig .
 routedDefaults = { address = "127.0.0.1", port = 8080, title = "Live", store = "live.kvlog", journal = True,
                    script = "", watch = Nil, rebuild = Nil, restart = Nil,
                    body = Nil, ready = (fn port -> Unit), handlers = Nil }.

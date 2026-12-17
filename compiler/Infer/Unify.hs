@@ -367,7 +367,6 @@ tyToTypeA aliases tbl0 ty = runStateT (go ty) tbl0
       case M.lookup ('|' : n) tbl of
         Just (TRec r) -> pure r
         _ -> do r <- lift freshR; put (M.insert ('|' : n) (TRec r) tbl); pure r
-    canon "Str" = "String"
     -- the prelude's `Vector 1 = VectorLin.`, for sources checked without
     -- the module loader (which resolves it with every other linear alias)
     canon "Vector 1" = "VectorLin"

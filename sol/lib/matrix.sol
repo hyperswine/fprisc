@@ -227,8 +227,8 @@ mFold f z m = Mat r c v = m; (x, v2) = Vector.Lin.fold f z v; (x, Mat r c v2).
 
 # ---- CSV -------------------------------------------------------------------
 
-mCsvLines s = filter (fn l -> not (l == "")) (Str.split 10 s).
-mParseRow line = map (fn f -> base.pI f) (Str.split 44 line).
+mCsvLines s = filter (fn l -> not (l == "")) (String.split 10 s).
+mParseRow line = map (fn f -> base.pI f) (String.split 44 line).
 
 # integer cells; blank lines ignored
 mFromCsv s = mFromRows (map (fn l -> mParseRow l) (mCsvLines s)).
@@ -236,7 +236,7 @@ mFromCsv s = mFromRows (map (fn l -> mParseRow l) (mCsvLines s)).
 # first line is a header: (headerFields, matrix)
 mFromCsvHeader s = case mCsvLines s of
     [] -> ([], mFromRows [])
-  | h :: rest -> (Str.split 44 h, mFromRows (map (fn l -> mParseRow l) rest)).
+  | h :: rest -> (String.split 44 h, mFromRows (map (fn l -> mParseRow l) rest)).
 
 mJoinC : (xs : List a | measure xs) -> String .
 mJoinC xs = case xs of

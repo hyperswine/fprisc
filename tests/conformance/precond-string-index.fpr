@@ -5,18 +5,18 @@
 L = use "std/list".
 
 byteAt : (i : Int | i >= 0 and i < len s) -> (s : String) -> Int.
-byteAt i s = charAt s i.
+byteAt i s = String.at s i.
 
 final : (s : String | len s > 0) -> Int.
-final s = byteAt (strlen s - 1) s.
+final s = byteAt (String.len s - 1) s.
 
 total : (n : Int | measure n) -> String -> Int -> Int.
 total n s acc | n <= 0 = acc.
-total n s acc | n <= strlen s = total (n - 1) s (acc + byteAt (n - 1) s).
+total n s acc | n <= String.len s = total (n - 1) s (acc + byteAt (n - 1) s).
 total n s acc = acc.
 
 pick : Int -> String -> Int.
-pick i s | i >= 0, i < strlen s = byteAt i s.
+pick i s | i >= 0, i < String.len s = byteAt i s.
 pick i s = 0 - 1.
 
 big : Int.

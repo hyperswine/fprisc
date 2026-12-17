@@ -29,11 +29,11 @@ run which = case which of
       (t, v) = Vector.Lin.fold sum 4611686018427387000 (Vector.Lin.Experimental.iota 1000);
       _ = Vector.Lin.free v;
       print "fold {t}"
-  | "chr" -> print "{strlen (chr 256)}"
+  | "String.fromCode" -> print "{String.len (String.fromCode 256)}"
   | "exit" -> Sys.exit 300
   | _ ->
       # the edges themselves are fine
       (t, v) = Vector.Lin.fold sum 0 (Vector.Lin.Experimental.iota 1000);
       _ = Vector.Lin.free v;
-      print "ok {big Unit - 1 + 1} {small Unit + 1 - 1} {(0 - 1) * (small Unit + 1) / (0 - 1)} {2147483647 * 2147483647} {small Unit / 2} {chr 65}{chr 255 == chr 255} {t}".
+      print "ok {big Unit - 1 + 1} {small Unit + 1 - 1} {(0 - 1) * (small Unit + 1) / (0 - 1)} {2147483647 * 2147483647} {small Unit / 2} {String.fromCode 65}{String.fromCode 255 == String.fromCode 255} {t}".
 main = run (case Sys.args Unit of a :: _ -> a | Nil -> "ok").

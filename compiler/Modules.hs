@@ -421,7 +421,12 @@ refName env conPos bound nm0
             (s, '.' : fld)
               | S.member s (M.findWithDefault S.empty a (reDepStructs env)) ->
                   Left (qualify h s ++ "." ++ fld)
-            _ | rest `elem` ["Option", "None", "Some", "Result", "Ok", "Err"],
+            -- A String import extends the primitive namespace. An explicit
+            -- module member still wins, including a user-defined String.at.
+            _ | a == "String", rest `elem` ["len","at","sub","fromCode","cat","parse"],
+                S.notMember rest (M.findWithDefault S.empty a (reDepSelfNames env)) ->
+                  Left nm
+              | rest `elem` ["Option", "None", "Some", "Result", "Ok", "Err"],
                 S.notMember rest (M.findWithDefault S.empty a (reDepSelfNames env)) ->
                   Left rest
               | otherwise -> Left (qualify h rest)

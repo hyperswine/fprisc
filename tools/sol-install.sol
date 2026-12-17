@@ -17,7 +17,7 @@ options argv binary prefix output = case argv of
   | _ -> error usage.
 
 absolute : String -> String | effect Ops.Process.
-absolute path = if path == "" then "" else if Str.at path 0 == 47 then path else Ops.queryCommand ["pwd"] + "/" + path.
+absolute path = if path == "" then "" else if String.at path 0 == 47 then path else Ops.queryCommand ["pwd"] + "/" + path.
 
 nullable : String -> String | pure.
 nullable path = if path == "" then "null" else J.quote path.
@@ -40,7 +40,7 @@ runBundleBuild exe launcher =
   work = get Ops.Workspace;
   argv = List.concat [launcher,["{cfg.root}/tools/sol-bundle-build.sol",cfg.root,exe,work,cfg.prefix,absolute cfg.output],launcher];
   case perform Ops.Process.run (ProcessSpec argv "" [] "" 0) of
-    Ok (ProcessResult 0 out _) -> (case Str.split 10 (Str.trim out) of
+    Ok (ProcessResult 0 out _) -> (case String.split 10 (String.trim out) of
         [id,digest] -> print "\{\"bundle_id\": {J.quote id}, \"prefix\": {nullable cfg.prefix}, \"archive\": {nullable cfg.output}, \"binary_sha256\": {J.quote digest}}"
       | _ -> error "invalid bundle build output")
   | Ok (ProcessResult code _ err) -> error "bundle build exited {code}: {err}"

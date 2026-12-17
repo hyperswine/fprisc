@@ -114,7 +114,7 @@ check box who =
   Err "actor accepts {mailboxName have}, not {mailboxName want}".
 # the text is the hash, a space and the name
 mailboxName : String -> String .
-mailboxName text = substr text 33 (strlen text - 33).
+mailboxName text = String.sub text 33 (String.len text - 33).
 
 # ---- messages -----------------------------------------------------------------------------
 tell : Actor q -> q -> Result Unit String .

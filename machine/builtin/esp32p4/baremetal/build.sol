@@ -21,16 +21,16 @@ C = use "check".
 Cmd = Effect { run : String -> List String -> Unit }.
 
 # an absolute path with "." and ".." resolved lexically, as `cd DIR && pwd` spells it
-logical path = parts = Str.split 47 (C.absolute path);
+logical path = parts = String.split 47 (C.absolute path);
   kept = List.fold (fn acc part -> if part == "" or part == "." then acc
       else if part == ".." then (case acc of [] -> [] | p :: rest -> rest) else part :: acc) [] parts;
-  "/" + Str.join "/" (List.rev kept).
+  "/" + String.join "/" (List.rev kept).
 isDirectory path = ProcessResult code o e = unwrap (Proc.runNow (ProcessSpec ["test", "-d", path] "" [] "" 0)); code == 0.
 # the source file with its directory made absolute (the directory must exist)
 absoluteSource path =
-  slash = List.fold (fn acc i -> if charAt path i == 47 then i else acc) (0 - 1) (C.upto (Str.len path));
-  dir = (if slash < 0 then "." else if slash == 0 then "/" else Str.slice path 0 slash);
-  base = Str.slice path (slash + 1) (Str.len path);
+  slash = List.fold (fn acc i -> if String.at path i == 47 then i else acc) (0 - 1) (C.upto (String.len path));
+  dir = (if slash < 0 then "." else if slash == 0 then "/" else String.slice path 0 slash);
+  base = String.slice path (slash + 1) (String.len path);
   if not (isDirectory dir) then C.die 1 "cd: {dir}: No such file or directory" else
   real = logical dir;
   if real == "/" then "/{base}" else "{real}/{base}".
@@ -40,7 +40,7 @@ absoluteSource path =
 runCommand dir argv = status = unwrap (Proc.streamNow (ProcessSpec argv dir [] "" 0));
   if status == 0 then Unit else C.die status "build.sol: {argv ! 0} exited {status}".
 # the --dry-run handler
-showCommand dir argv = print "({dir}) {Str.join " " argv}".
+showCommand dir argv = print "({dir}) {String.join " " argv}".
 
 Config = Record { root : String, here : String, build : String, cc : String, mode : String, heapStats : List String }.
 # the settings of this build, provided once by `build`; `compile` and `build`

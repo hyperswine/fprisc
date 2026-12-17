@@ -13,13 +13,13 @@ Notices = use "toolchain-notices".
 Release = use "toolchain-release".
 field obj key = unwrap (J.get key obj).
 textField obj key = unwrap (J.text (field obj key)).
-digits s = s != "" and List.all (fn c -> c >= 48 and c <= 57) (Str.codes s).
+digits s = s != "" and List.all (fn c -> c >= 48 and c <= 57) (String.codes s).
 versionCore version =
-  pieces = Str.split 45 version;
+  pieces = String.split 45 version;
   core = case pieces of first :: _ -> first | [] -> "";
-  components = Str.split 46 core;
-  suffix = case pieces of [_] -> True | [_,rc] -> Str.startsWith "rc" rc and digits (Str.slice rc 2 (Str.len rc)) | _ -> False;
-  if suffix and version == Str.join "-" pieces and core == Str.join "." components and List.len components == 3 and List.all digits components
+  components = String.split 46 core;
+  suffix = case pieces of [_] -> True | [_,rc] -> String.startsWith "rc" rc and digits (String.slice rc 2 (String.len rc)) | _ -> False;
+  if suffix and version == String.join "-" pieces and core == String.join "." components and List.len components == 3 and List.all digits components
   then core else error "expected MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-rcN".
 insist ok why = if ok then Unit else error why.
 libraryNotices sdk lib =
@@ -30,7 +30,7 @@ releaseFiles sdk =
   ProcessResult status out err = unwrap (Proc.runNow (ProcessSpec ["find",".","(","-name",".git","-o","-name","dist-newstyle",
     "-o","-name","*.hs","-o","-name","*.o","-o","-name","*.hi",")","-print0"] sdk [] "" 0));
   if status != 0 then error "cannot inspect release files: {err}" else
-    if out == "" then Unit else error ("unexpected release file: " + (Str.split 0 out ! 0)).
+    if out == "" then Unit else error ("unexpected release file: " + (String.split 0 out ! 0)).
 # the release's platform, from the host that staged it
 platform meta = host = field meta "host"; system = textField host "system"; machine = textField host "machine";
   if system == "Darwin" and machine == "arm64" then "macos-arm64"
@@ -53,7 +53,7 @@ verify root prefix core notices meta =
   _ = insist (List.len (unwrap (J.fields recorded)) == List.len entries and List.all (fn pair ->
     (name,value) = pair; J.get name recorded == Ok value) entries and unwrap (D.sha256File "{sdk}/fpr") == textField meta "compilerSha256")
     "staged toolchain inventory mismatch";
-  _ = (if textField host "system" == "Darwin" then insist ((Str.split 46 (textField meta "minimumMacOS") ! 0) == "27") "review the formula macOS requirement before packaging" else Unit);
+  _ = (if textField host "system" == "Darwin" then insist ((String.split 46 (textField meta "minimumMacOS") ! 0) == "27") "review the formula macOS requirement before packaging" else Unit);
   _ = releaseFiles sdk;
   _ = insist (B.testPath "-f" "{sdk}/LICENSE") "the stage must include the FP-RISC license";
   _ = List.map (libraryNotices sdk) (unwrap (J.items (field meta "bundledLibraries")));
@@ -97,4 +97,4 @@ main : Unit -> Unit .
     root = (if explicit == "" then B.query ["git","rev-parse","--show-toplevel"] else F.canonical explicit);
     out = required "output";
     package root (F.canonical (required "sdk")) (required "version") (F.canonical (required "notices"))
-      (if Str.startsWith "/" out then out else unwrap (IO.cwd Unit) + "/" + out).
+      (if String.startsWith "/" out then out else unwrap (IO.cwd Unit) + "/" + out).

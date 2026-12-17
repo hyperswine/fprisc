@@ -28,16 +28,16 @@ main = case P.args Unit of
       raw = case F.readBytes capture of Ok b -> b | Err e -> P.fail 2 e;
       text = case F.readText sdpFile of Ok b -> b | Err e -> P.fail 2 e;
       (R.Sdp control profile sets) = R.sdp text;
-      sdpOk = check "sdp control {control}, profile {profile}, {L.length sets} parameter sets" (control == "track1" and strlen profile == 6 and L.length sets == 2);
+      sdpOk = check "sdp control {control}, profile {profile}, {L.length sets} parameter sets" (control == "track1" and String.len profile == 6 and L.length sets == 2);
       (st, rev) = drain raw (R.initialDepacketizer sets, Nil) 100000;
       frames = L.reverse rev;
       keys = L.length (L.filter (fn f -> case f of R.Frame k _ _ -> k) frames);
       first = case frames of R.Frame k _ _ :: _ -> k | _ -> False;
-      bytes = L.fold (fn n f -> case f of R.Frame _ _ d -> n + strlen d) 0 frames;
+      bytes = L.fold (fn n f -> case f of R.Frame _ _ d -> n + String.len d) 0 frames;
       _ = print "frames {L.length frames}, keyframes {keys}, {bytes} bytes Annex B";
       shape = check "frames assembled" (L.length frames > 20 and keys >= 1);
       annex = strJoin "" (L.map (fn f -> case f of R.Frame _ _ d -> d) (L.dropWhile (fn f -> case f of R.Frame k _ _ -> not k) frames));
       _ = case F.writeText out annex of Ok _ -> Unit | Err e -> P.fail 2 e;
-      record = check "record framing" (strlen (R.record 1 0 "abc") == 12);
+      record = check "record framing" (String.len (R.record 1 0 "abc") == 12);
       if vectors and digOk and chal and sdpOk and shape and record then 0 else P.fail 1 "rtsph264 checks failed"
   | _ -> P.fail 2 "usage: rtsph264_check CAPTURE.bin SDP.txt OUT.h264".

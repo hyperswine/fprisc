@@ -43,7 +43,7 @@ charFor c = case c == 0 of
   True -> "@"
 | False -> palette ! (case c / 10 > 8 of True -> 8 | False -> c / 10).
 
-rowStr cs = cs |> List.map charFor |> Str.join "".
+rowStr cs = cs |> List.map charFor |> String.join "".
 
 # row r (0-based) of the row-major counts
 rowOf : List Int -> (r : Int | r >= 0) -> String .
@@ -55,5 +55,5 @@ rowOf cs r = cs |> List.drop (r * w) |> List.take w |> rowStr.
   counts = Vector.Lin.map pix v;
   (checksum, c2) = Vector.Lin.fold plus 0 counts;
   cl = Vector.Lin.toList c2;
-  u = print (List.range 0 (h - 1) |> List.map (rowOf cl) |> Str.join (Str.fromCode 10));
+  u = print (List.range 0 (h - 1) |> List.map (rowOf cl) |> String.join (String.fromCode 10));
   print "checksum: {checksum} ({w}x{h}, {maxIter} iters)".

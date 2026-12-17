@@ -12,7 +12,7 @@ parsePart s = case Try.parseInt s of
 parseVersion s =
   case s == "" of
     True -> Err "version is empty"
-  | False -> collect (List.map parsePart (Str.split 46 s)).
+  | False -> collect (List.map parsePart (String.split 46 s)).
 
 compareLeft : (xs : List Int | measure xs) -> Order .
 compareLeft xs = case xs of [] -> Same | x :: xr -> (case x > 0 of True -> After | False -> compareLeft xr).

@@ -3,4 +3,4 @@ S = use "std/string".
 L = use "std/list".
 O = use "std/os".
 J = use "std/json".
-main = print "{case Sys.env "BIG" of Ok v -> strlen v | Err e -> 0 - 1}".
+main = print "{case Sys.env "BIG" of Ok v -> String.len v | Err e -> 0 - 1}".

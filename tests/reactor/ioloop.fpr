@@ -5,7 +5,7 @@ T = use "std/typedactor".
 Os.read : Int -> Int -> Result String String .
 
 readAll boss total me = case Os.read 0 4096 of
-    Ok s -> (if strlen s == 0 then send boss (1000000 + total) else readAll boss (total + strlen s) me)
+    Ok s -> (if String.len s == 0 then send boss (1000000 + total) else readAll boss (total + String.len s) me)
   | Err e -> send boss (0 - 1).
 
 tick boss k me | k >= 50 = send boss k.

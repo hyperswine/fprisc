@@ -13,7 +13,7 @@ runTool root argv =
 compilerInputs asm =
   manifest = "{asm}.units";
   bytes = F.readFileBytes manifest;
-  units = Str.lines (unwrap (Utf8.decode bytes));
+  units = String.lines (unwrap (Utf8.decode bytes));
   (units,J.set manifest (J.JStr (Hex.encode (Sha256.bytes bytes))) (inventory (asm :: units))).
 link root out sequence =
   asm = "{out}/callback.s";
@@ -30,7 +30,7 @@ link root out sequence =
   _ = runTool root command;
   if inventory tracked != before then error "link inputs changed during admission" else
     info = List.append driver ["--version"];
-    version = Str.lines (runTool root info) ! 0;
+    version = String.lines (runTool root info) ! 0;
     J.JObj [("flags",J.JArr (List.map J.JStr opts)),("inputs",before),("toolchain",J.JStr version),
             ("commands",J.JArr (List.map (fn argv -> J.JArr (List.map J.JStr argv)) [command,info]))].
 >! case args Unit of

@@ -152,7 +152,7 @@ entry u = parsed = (case CLI.parse specs (args Unit) of Ok p -> p | Err e -> usa
   if CLI.flag "help" parsed then print help else
   case CLI.operands parsed of
       [path, ssid, address, observer] -> runChecks parsed path ssid address observer
-    | more -> if List.len more > 4 then usageError "unrecognized arguments: {Str.join " " (List.drop 4 more)}"
-              else usageError "the following arguments are required: {Str.join ", " (List.drop (List.len more) ["port","ssid","address","observer"])}".
+    | more -> if List.len more > 4 then usageError "unrecognized arguments: {String.join " " (List.drop 4 more)}"
+              else usageError "the following arguments are required: {String.join ", " (List.drop (List.len more) ["port","ssid","address","observer"])}".
 
 >! entry Unit.

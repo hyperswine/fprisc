@@ -124,10 +124,10 @@ gopFrames = 240.
 gopLimit = 8388608.
 video key record codec state =
   entry = (state.seq, record);
-  if key then {state | gop = [entry], gopBytes = strlen record, codec = codec}
+  if key then {state | gop = [entry], gopBytes = String.len record, codec = codec}
   else if state.gop == Nil then state
-  else if L.length state.gop >= gopFrames or state.gopBytes + strlen record > gopLimit then {state | gop = Nil, gopBytes = 0}
-  else {state | gop = entry :: state.gop, gopBytes = state.gopBytes + strlen record}.
+  else if L.length state.gop >= gopFrames or state.gopBytes + String.len record > gopLimit then {state | gop = Nil, gopBytes = 0}
+  else {state | gop = entry :: state.gop, gopBytes = state.gopBytes + String.len record}.
 managerStep cfg pool watcher me state =
   fresh = expire cfg.name state;
   case receiveNow me of
@@ -212,7 +212,7 @@ replyStep deadline state =
       (result, next) = OT.readSome (budget 5000) 65536 conn;
       (case result of
         Err _ -> (False, (next, rest, Nil))
-      | Ok bytes -> (strlen bytes > 0, (next, rest + bytes, Nil))).
+      | Ok bytes -> (String.len bytes > 0, (next, rest + bytes, Nil))).
 exchange text conn =
   (sent, written) = OT.writeAll (budget 3000) text conn;
   case sent of

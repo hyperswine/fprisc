@@ -11,7 +11,7 @@ CLI = use "../../../../../sol/lib/cli".
 runChecked argv = status = unwrap (Proc.streamNow (ProcessSpec argv "" [] "" 0));
   if status == 0 then Unit else error "Command {argv} returned non-zero exit status {status}.".
 resolved path = ProcessResult code out err = unwrap (Proc.runNow (ProcessSpec ["realpath", path] "" [] "" 0));
-  if code == 0 then Str.trim out else error "realpath {path}: {Str.trim err}".
+  if code == 0 then String.trim out else error "realpath {path}: {String.trim err}".
 word i blob = case Bytes.u32le (i * 4) blob of Some v -> str v | None -> "None".
 bytesAt i blob = case Bytes.slice (i * 4) 4 blob of Ok b -> b | Err e -> Bytes.empty Unit.
 
@@ -29,13 +29,13 @@ check package cc objcopy rustc =
   _ = writeNow "{work}/wifi_config.h" (G.header b + "\n");
   _ = writeNow "{work}/layout.c" ("#include \"wifi_config.h\"\n"
         + "__attribute__((section(\".fpr_abi\"), used))\n"
-        + "const uint32_t layout[] = \{\n    {Str.join ",\n    " cTypes}\n};\n");
+        + "const uint32_t layout[] = \{\n    {String.join ",\n    " cTypes}\n};\n");
   _ = writeNow "{work}/layout.rs" ("#![no_std]\n#![allow(warnings)]\n"
         + "#[path = \"{source}/c_types.rs\"] mod c_types;\n"
         + "#[path = \"{source}/include.rs\"] mod bindings;\n"
         + "use bindings::*;\nuse core::mem::\{size_of, align_of, offset_of};\n"
         + "#[link_section = \".fpr_abi\"]\n#[no_mangle]\n#[used]\n"
-        + "pub static LAYOUT: [u32; {List.len rustTypes}] = [\n    {Str.join ",\n    " (List.map (fn x -> x + " as u32") rustTypes)}\n];\n");
+        + "pub static LAYOUT: [u32; {List.len rustTypes}] = [\n    {String.join ",\n    " (List.map (fn x -> x + " as u32") rustTypes)}\n];\n");
   _ = runChecked [cc, "-std=c11", "-march=rv32imc", "-mabi=ilp32", "-ffreestanding",
                   "-Wall", "-Wextra", "-Werror", "-c", "{work}/layout.c", "-o", "{work}/c.o"];
   _ = runChecked [rustc, "--edition=2021", "--crate-type=lib", "--emit=obj",
@@ -64,6 +64,6 @@ entry u = parsed = (case CLI.parse [CLI.Option "help" "h" CLI.Switch, CLI.Option
   case CLI.operands parsed of
       [package] -> check (resolved package) "{prefix}gcc" "{prefix}objcopy" (CLI.valueOr "rustc" "rustc" parsed)
     | [] -> usageError "the following arguments are required: package"
-    | more -> usageError "unrecognized arguments: {Str.join " " (List.drop 1 more)}".
+    | more -> usageError "unrecognized arguments: {String.join " " (List.drop 1 more)}".
 
 >! entry Unit.

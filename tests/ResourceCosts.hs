@@ -51,7 +51,7 @@ checkResourceCosts = do
     (all (C.hasOmega . allocs eqs) ["left","right"])
 
   let stringBody next = CIf cond (CInt 0)
-        (CLet "allocated" (app "strcat" [v "s",v "s"]) (app "grow" [dec,next]))
+        (CLet "allocated" (app "String.cat" [v "s",v "s"]) (app "grow" [dec,next]))
       stringCosts next = derive [("grow",(["n","s"],stringBody next))]
         (M.singleton "grow" (measure "grow" ["n","s"] ["grow"]))
   check "unchanged per-step payload length remains composable"
@@ -76,12 +76,12 @@ checkResourceCosts = do
   let shadows = derive [("f",(["x"],CInt 0)),
         ("param",(["f"],app "f" [CInt 0])),
         ("local",([],CLet "f" (app "unknown" []) (app "f" [CInt 0]))),
-        ("primitive",(["strlen"],app "strlen" [CStr "hello"])),
+        ("primitive",(["String.len"],app "String.len" [CStr "hello"])),
         ("lambda",([],CLam ["x"] (v "x")))] M.empty
   check "parameter shadow cannot inherit a global's allocation-free contract"
     (allocs shadows "param" == C.CA "f")
   check "primitive shadow is a callback, not the builtin"
-    (allocs shadows "primitive" == C.CA "strlen")
+    (allocs shadows "primitive" == C.CA "String.len")
   check "local shadow and unlifted lambda stay unproved"
     (C.hasOmega (allocs shadows "local") && C.hasOmega (allocs shadows "lambda"))
 
@@ -197,7 +197,7 @@ checkResourceCosts = do
     [(a,b) | a<-expressions,b<-expressions,C.checkBoundsAssuming facts a b==C.Proven]) domains
 
   let encoded=map toEnum [0xc3,0xa9,0xce,0xbb,0xf0,0x9f,0x99,0x82]
-      strings=derive [("main",([],app "strcat" [CStr encoded,CStr encoded]))] M.empty
+      strings=derive [("main",([],app "String.cat" [CStr encoded,CStr encoded]))] M.empty
   check "resource String lengths use UTF-8 bytes rather than code points"
     (allocs strings "main" == C.CN 32)
   let fact=C.CAdd [C.CP "hi",C.CMul [C.CN (-1),C.CP "lo"]]
@@ -206,7 +206,7 @@ checkResourceCosts = do
      C.checkBounds (C.CN 0) (C.CAdd [fact,C.CN 1]) /= C.Proven)
 
   let producer=("make",(["n"],CStr "abcdefgh"))
-      consumer=("use",(["n"],app "strcat" [app "make" [v "n"],app "make" [v "n"]]))
+      consumer=("use",(["n"],app "String.cat" [app "make" [v "n"],app "make" [v "n"]]))
       forged=M.singleton "make" (C.Declared Nothing Nothing Nothing (Just (C.CN 0)))
       untrusted=C.costProgram M.empty forged (M.fromList [producer,consumer])
   check "an unchecked result-size annotation cannot supply a caller length"
@@ -218,7 +218,7 @@ checkResourceCosts = do
       composed=C.costProgramForWithSizes (M.singleton "make" (C.CN 10)) (M.keysSet source) M.empty nonmonotone source
   check "an upper size estimate cannot reduce a decreasing callee budget"
     (C.hasOmega (C.ceWork (fst (composed M.! "main"))))
-  let fakeList=derive [("main",([],app "strcat" [CMk 77 1 [CInt 1,CMk 77 0 []],CStr ""]))] M.empty
+  let fakeList=derive [("main",([],app "String.cat" [CMk 77 1 [CInt 1,CMk 77 0 []],CStr ""]))] M.empty
   check "two fields do not establish builtin list length"
     (C.hasOmega (allocs fakeList "main"))
 
@@ -247,7 +247,7 @@ checkResourceCosts = do
     (C.prettyCost (work consed "walk") == "6\183len xs + 4\183(len acc + len xs + 1) + 3" &&
      C.evalConst (work consed "main") == Just 32 && C.evalConst (work atEntry "main") == Just 16)
   check "an accumulator that grows by an unknown amount stays opaque"
-    (C.hasOmega (work (walkWith (app "count" [v "acc"]) (app "strcat" [v "acc",v "acc"])) "walk"))
+    (C.hasOmega (work (walkWith (app "count" [v "acc"]) (app "String.cat" [v "acc",v "acc"])) "walk"))
   check "a consed accumulator read on every step stays opaque"
     (let body = CIf (isNil (v "xs")) (CInt 0)
                   (CLet "n" (app "count" [v "acc"]) (app "walk" [CProj 1 (v "xs"),CMk 2 1 [v "n",v "acc"]]))

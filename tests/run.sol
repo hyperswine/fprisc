@@ -7,11 +7,11 @@
 # the run only if it starts passing, so the list has to shrink when a fix lands.
 # FPR_CHECK_SOL selects the launcher for child Sol checks (default: sol on PATH).
 must r = case r of Ok x -> x | Err e -> error "{e}".
-rows path = List.filter (fn line -> line != "" and not (Str.startsWith "#" line)) (Str.lines (readPath path)).
-parse launcher row = case Str.split 9 row of
+rows path = List.filter (fn line -> line != "" and not (String.startsWith "#" line)) (String.lines (readPath path)).
+parse launcher row = case String.split 9 row of
   [name, seconds, port, tier] -> (name, parseInt seconds, [launcher,port], tier)
 | _ -> error "invalid check row (want name, seconds, sol path, tier): {row}".
-known = List.map (fn row -> case Str.split 9 row of name :: _ -> name | [] -> row) (rows "tests/sol-checks-known-failures.tsv").
+known = List.map (fn row -> case String.split 9 row of name :: _ -> name | [] -> row) (rows "tests/sol-checks-known-failures.tsv").
 start env (name, seconds, argv, tier) =
   stage = ProcessSpec argv "" env "" 0;
   pipe = PipelineSpec [stage] (PipeBytes (Bytes.empty Unit)) (PipeCapture 4194304) (PipeCapture 4194304) (seconds * 1000) PipeFail;

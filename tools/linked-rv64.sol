@@ -56,7 +56,7 @@ symbol img name = case M.get name img.symbols of
   | _ -> error "missing/weak symbol: {name}".
 hex n =
   (_,text) = List.fold (fn state i -> (started,text) = state; digit = bits n (i*4) 4;
-    if not started and digit == 0 and i != 0 then state else (True,text+Str.fromCode (Str.at "0123456789abcdef" digit))) (False,"") (List.rev (List.range 0 15));
+    if not started and digit == 0 and i != 0 then state else (True,text+String.fromCode (String.at "0123456789abcdef" digit))) (False,"") (List.rev (List.range 0 15));
   "0x"+text.
 label img address = case List.filter (fn pair -> (_,value) = pair; (a,_) = value; a == address) (M.entries img.symbols) of
     (name,_) :: _ -> name | [] -> hex address.

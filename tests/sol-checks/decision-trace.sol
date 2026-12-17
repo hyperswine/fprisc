@@ -2,7 +2,7 @@
 H = use "helpers".
 writeSource path text = unwrap (H.writeFile path (unwrap (Utf8.encode text))).
 expect yes why = if yes then Unit else error why.
-contains text part = expect (Str.contains part text) "missing {part} in {text}".
+contains text part = expect (String.contains part text) "missing {part} in {text}".
 invoke root work args extra ok =
   env = [("FPR_HOME",root),("XDG_CACHE_HOME","{work}/cache")];
   ProcessResult code out err = H.call ("{root}/fpr" :: args) (List.append extra env) 180000;
@@ -15,10 +15,10 @@ native root work source flags ok =
   (err,if ok then readPath asm else "").
 # Check the actual caller and main bodies separately from generated wrappers.
 hasGuard name code =
-  start = Str.indexOf "# fn {name} (" code;
-  rest = Str.slice code (start + 1) (Str.len code);
-  stop = Str.indexOf "# fn " rest;
-  start >= 0 and Str.contains "_fpr_prim_fn_error" (if stop < 0 then rest else Str.slice rest 0 stop).
+  start = String.indexOf "# fn {name} (" code;
+  rest = String.slice code (start + 1) (String.len code);
+  stop = String.indexOf "# fn " rest;
+  start >= 0 and String.contains "_fpr_prim_fn_error" (if stop < 0 then rest else String.slice rest 0 stop).
 guards root work =
   before = "{work}/before.fpr"; after = "{work}/after.fpr";
   prefix = "guarded : (n : Int | n > 0) -> Int .\nguarded n = n + 1.\n";
@@ -66,13 +66,13 @@ main u =
   debug = invoke root work ["sol",script];
   (out,normal) = debug [] True;
   (observed,log) = debug [("SOL_DEBUG_FN","square"),("SOL_DEBUG_STUCK","3")] True;
-  _ = expect (out == observed and normal == "" and not (Str.contains "#2]" log)) "unexpected on-change output {log}";
+  _ = expect (out == observed and normal == "" and not (String.contains "#2]" log)) "unexpected on-change output {log}";
   _ = contains log "#3] possibly stuck"; _ = contains log "#4] args=[5] result=[25]";
   (_,invalid) = debug [("SOL_DEBUG_FN","square"),("SOL_DEBUG_SAMPLE","0")] False;
   _ = contains invalid "positive integer";
   _ = writeSource "{work}/tail.sol" "down : unsafe Int -> Int.\ndown n = if n == 0 then 0 else down (n - 1).\n> print (down 100000).\n";
   (zero,samples) = invoke root work ["sol","{work}/tail.sol"] [("SOL_DEBUG_FN","down"),("SOL_DEBUG_SAMPLE","50000")] True;
   _ = contains samples "#50000] args=[50001]"; _ = contains samples "#100000] args=[1]";
-  _ = expect (Str.trim zero == "0" and List.len (Str.lines (Str.trim samples)) == 2) "tail sampling {samples}";
+  _ = expect (String.trim zero == "0" and List.len (String.lines (String.trim samples)) == 2) "tail sampling {samples}";
   print "decision trace and sampled debugging PASS".
 >! main Unit.

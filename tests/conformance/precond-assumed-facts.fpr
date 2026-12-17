@@ -25,6 +25,6 @@ main =
   _ = print "{ratio 8 999} {ratio 1 0} {ratio (0 - 8) 999} {ratio (0 - 1) 7}";
   _ = print "{window 4} {window 49} {window 50}";
   _ = print (L.map clamp [0, 50, 99]);
-  n = strlen "four";
+  n = String.len "four";
   _ = print (L.map above [n, big]);
   print (L.map clamp [99, 100]).

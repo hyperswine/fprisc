@@ -9,7 +9,7 @@ S = use "std/string".
 L = use "std/list".
 O = use "std/option".
 
-handle req = Http.text 200 "ok {strlen req.body}\n".
+handle req = Http.text 200 "ok {String.len req.body}\n".
 
 # send raw bytes, answer the status line the server replies with
 probe : Int -> String -> String .

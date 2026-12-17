@@ -23,16 +23,16 @@ builtin = ["--system=bare-metal","--profile=builtin","--target=rv32"].
 refused root work env name body needle =
   (code, text) = compileSrc root work env name body builtin;
   if code == 0 then _ = print "FAIL {name}: compiled; A4 wants an error\n{text}"; ["{name}:compiled"]
-  else if not (Str.contains needle text) then _ = print "FAIL {name}: the error does not say why\n{text}"; ["{name}:message"]
+  else if not (String.contains needle text) then _ = print "FAIL {name}: the error does not say why\n{text}"; ["{name}:message"]
   else _ = print "PASS {name}"; [].
 indexed root work env =
   out = "{work}/sieve.s";
   ProcessResult code stdout stderr = H.call (["{root}/fpr","compile"] + builtin + ["{root}/tests/tangnano20k_stress/sieve.fpr",out]) env 180000;
   if code != 0 then _ = print "FAIL sieve: compile exit {code}\n{stdout}{stderr}"; ["sieve:compile"] else
     asm = unwrap (Utf8.decode (unwrap (readBytes out)));
-    calls = List.filter (fn l -> Str.contains "call" l) (Str.lines asm);
-    boxed = List.filter (fn l -> Str.contains "Addr_x2eadd" l) calls;
-    fused = List.filter (fn l -> Str.contains "_x24mem_x2eread8at" l or Str.contains "_x24mem_x2ewrite8at" l) calls;
+    calls = List.filter (fn l -> String.contains "call" l) (String.lines asm);
+    boxed = List.filter (fn l -> String.contains "Addr_x2eadd" l) calls;
+    fused = List.filter (fn l -> String.contains "_x24mem_x2eread8at" l or String.contains "_x24mem_x2ewrite8at" l) calls;
     if boxed == [] and fused != [] then _ = print "PASS sieve: indexed, no address box"; []
     else _ = print "FAIL sieve: {List.len boxed} Addr.add calls, {List.len fused} indexed calls"; ["sieve:boxed"].
 warned root work env =
@@ -41,18 +41,18 @@ warned root work env =
   # the alias used to compile with a warning; after its removal the only
   # acceptable outcome is a refusal that says what to write instead
   if code == 0 then _ = print "FAIL send-arc: compiled; the alias is removed\n{text}"; ["send-arc:compiled"]
-  else if not (Str.contains "unbound name: sendArc" text and Str.contains "write sendFrozen" text) then _ = print "FAIL send-arc: the error does not name sendFrozen\n{text}"; ["send-arc:message"]
+  else if not (String.contains "unbound name: sendArc" text and String.contains "write sendFrozen" text) then _ = print "FAIL send-arc: the error does not name sendFrozen\n{text}"; ["send-arc:message"]
   else _ = print "PASS send-arc: refused, naming sendFrozen"; [].
 rv64 = ["--system=bare-metal","--profile=builtin"].
 rawCase root work env name body flags want =
   (code, text) = compileSrc root work env name ("profile builtin.\n" + body) (rv64 + flags);
-  ok = if want == "" then code == 0 else code != 0 and Str.contains want text;
+  ok = if want == "" then code == 0 else code != 0 and String.contains want text;
   if ok then _ = print "PASS {name}"; [] else _ = print "FAIL {name}: exit {code}, want {want}\n{text}"; ["{name}"].
 optionC root work env =
   word = "f : I64 -> I64 .\nf x = x + I64.truncN 1.\n";
   irq = "machineInterrupt : Word -> Word -> Word -> Unit .\nmachineInterrupt cause pc value = Unit.\nmain : Unit -> Unit .\nmain u = Unit.\n";
   ProcessResult mk out err = H.call ["make","-C",root,"-n","bare-metal-builtin","ARC=1","PROG=tests/builtin.fpr"] env 60000;
-  made = if mk != 0 and Str.contains "ARC=1 was removed" (out + err) then _ = print "PASS make-arc"; [] else _ = print "FAIL make-arc: exit {mk}\n{out}{err}"; ["make-arc"];
+  made = if mk != 0 and String.contains "ARC=1 was removed" (out + err) then _ = print "PASS make-arc"; [] else _ = print "FAIL make-arc: exit {mk}\n{out}{err}"; ["make-arc"];
   List.concat [
     rawCase root work env "arc-flag" word ["--arc","--raw","--lib","--export=f"] "--arc was removed by the ARC amendment",
     rawCase root work env "lib-manual" word ["--lib","--export=f"] "need profile builtin with --raw",

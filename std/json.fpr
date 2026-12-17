@@ -167,14 +167,14 @@ emitTree t first acc = case t of
 
 # a JSON string literal: quotes, backslashes and control bytes escaped; UTF-8 passes
 quote : String -> String .
-quote s = strJoin "" ("\"" :: rev ("\"" :: quoteGo s 0 0 (strlen s) Nil) Nil).
+quote s = strJoin "" ("\"" :: rev ("\"" :: quoteGo s 0 0 (String.len s) Nil) Nil).
 # [from, i) is a clean run not yet emitted
 quoteGo : String -> Int -> Int -> (rem : Int | measure rem) -> List String -> List String .
 quoteGo s from i rem acc =
-  if rem <= 0 then substr s from (i - from) :: acc
-  else case escapeOf (charAt s i) of
+  if rem <= 0 then String.sub s from (i - from) :: acc
+  else case escapeOf (String.at s i) of
       O.None -> quoteGo s from (i + 1) (rem - 1) acc
-    | O.Some e -> quoteGo s (i + 1) (i + 1) (rem - 1) (e :: substr s from (i - from) :: acc).
+    | O.Some e -> quoteGo s (i + 1) (i + 1) (rem - 1) (e :: String.sub s from (i - from) :: acc).
 escapeOf : Int -> O.Option String .
 escapeOf c =
   if c == 34 then O.Some "\\\""
@@ -183,21 +183,21 @@ escapeOf c =
   else if c == 10 then O.Some "\\n"
   else if c == 9 then O.Some "\\t"
   else if c == 13 then O.Some "\\r"
-  else O.Some (strcat "\\u00" (hex2 c)).
+  else O.Some (String.cat "\\u00" (hex2 c)).
 hex2 : Int -> String .
-hex2 c = strcat (hexDigit (c / 16)) (hexDigit (c - (c / 16) * 16)).
+hex2 c = String.cat (hexDigit (c / 16)) (hexDigit (c - (c / 16) * 16)).
 hexDigit : Int -> String .
-hexDigit d = chr (if d < 10 then 48 + d else 87 + d).
+hexDigit d = String.fromCode (if d < 10 then 48 + d else 87 + d).
 
 # ---- parsing -----------------------------------------------------------------------
 # A parser step answers Ok (value, next position) or Err (position, what was
 # expected); `parse` turns the position into a line and a column.
 parse : String -> Result Value String .
-parse s = case value (strlen s * 4 + 4) s (skip s 0) of
+parse s = case value (String.len s * 4 + 4) s (skip s 0) of
     Err (at, why) -> Err (located s at why)
   | Ok (v, next) ->
       after = skip s next;
-      if after >= strlen s then Ok v
+      if after >= String.len s then Ok v
       else Err (located s after "unexpected text after the value").
 
 located : String -> Int -> String -> String .
@@ -205,22 +205,22 @@ located s at why = case lineCol s 0 at 1 1 of (l, c) -> "line {l}, column {c}: {
 lineCol : String -> Int -> (rem : Int | measure rem) -> Int -> Int -> (Int, Int) .
 lineCol s i rem l c =
   if rem <= 0 then (l, c)
-  else if charAt s i == 10 then lineCol s (i + 1) (rem - 1) (l + 1) 1
+  else if String.at s i == 10 then lineCol s (i + 1) (rem - 1) (l + 1) 1
   else lineCol s (i + 1) (rem - 1) l (c + 1).
 
 skip : String -> Int -> Int .
-skip s i = skipGo s i (strlen s - i).
+skip s i = skipGo s i (String.len s - i).
 skipGo : String -> Int -> (rem : Int | measure rem) -> Int .
 skipGo s i rem =
   if rem <= 0 then i
-  else if S.isSpace (charAt s i) then skipGo s (i + 1) (rem - 1)
+  else if S.isSpace (String.at s i) then skipGo s (i + 1) (rem - 1)
   else i.
 
 value : (fuel : Int | measure fuel) -> String -> Int -> Result (Value, Int) (Int, String) .
 value fuel s i =
   if fuel <= 0 then Err (i, "expected a value, found the end of the text")
-  else if i >= strlen s then Err (i, "expected a value, found the end of the text")
-  else valueAt (fuel - 1) s i (charAt s i).
+  else if i >= String.len s then Err (i, "expected a value, found the end of the text")
+  else valueAt (fuel - 1) s i (String.at s i).
 valueAt : (fuel : Int | measure fuel) -> String -> Int -> Int -> Result (Value, Int) (Int, String) .
 valueAt fuel s i c =
   if fuel <= 0 then Err (i, "expected a value")
@@ -233,9 +233,9 @@ valueAt fuel s i c =
 
 keyword : String -> Int -> O.Option (Value, Int) .
 keyword s i =
-  if substr s i 4 == "true" then O.Some (Boolean True, i + 4)
-  else if substr s i 5 == "false" then O.Some (Boolean False, i + 5)
-  else if substr s i 4 == "null" then O.Some (Null, i + 4)
+  if String.sub s i 4 == "true" then O.Some (Boolean True, i + 4)
+  else if String.sub s i 5 == "false" then O.Some (Boolean False, i + 5)
+  else if String.sub s i 4 == "null" then O.Some (Null, i + 4)
   else O.None.
 
 # after "[" (and whitespace): items until "]"
@@ -283,7 +283,7 @@ membersSep fuel s i m =
 
 # 0 past the end, so comparisons just fail
 charAtOr : String -> Int -> Int .
-charAtOr s i = if i >= strlen s then 0 else charAt s i.
+charAtOr s i = if i >= String.len s then 0 else String.at s i.
 
 # ---- numbers ---------------------------------------------------------------------
 number : String -> Int -> Result (Value, Int) (Int, String) .
@@ -297,18 +297,18 @@ numberTail s i k =
   f = if charAtOr s k == 46 then digits s (k + 1) else k;
   e = expEnd s f;
   if e == k then
-    raw = substr s i (k - i);
+    raw = String.sub s i (k - i);
     case S.toInt raw of
         Ok n -> Ok (if str n == raw then Integer n else Real raw, k)
       | Err _ -> Ok (Real raw, k)
   else if f == k + 1 then Err (k, "expected digits after '.'")
-  else Ok (Real (substr s i (e - i)), e).
+  else Ok (Real (String.sub s i (e - i)), e).
 digits : String -> Int -> Int .
-digits s i = digitsGo s i (strlen s - i).
+digits s i = digitsGo s i (String.len s - i).
 digitsGo : String -> Int -> (rem : Int | measure rem) -> Int .
 digitsGo s i rem =
   if rem <= 0 then i
-  else if S.isDigit (charAt s i) then digitsGo s (i + 1) (rem - 1)
+  else if S.isDigit (String.at s i) then digitsGo s (i + 1) (rem - 1)
   else i.
 # past an exponent at i, or i itself
 expEnd : String -> Int -> Int .
@@ -324,16 +324,16 @@ expDigits s i =
 # `i` is just past the opening quote; answers the decoded text and the position
 # past the closing quote
 stringLit : String -> Int -> Result (String, Int) (Int, String) .
-stringLit s i = stringGo s i i (strlen s - i) Nil.
+stringLit s i = stringGo s i i (String.len s - i) Nil.
 # [from, i) is a clean run; acc the decoded pieces, newest first
 stringGo : String -> Int -> Int -> (rem : Int | measure rem) -> List String -> Result (String, Int) (Int, String) .
 stringGo s from i rem acc =
   if rem <= 0 then Err (i, "unterminated string")
   else
-    c = charAt s i;
-    if c == 34 then Ok (strJoin "" (rev (substr s from (i - from) :: acc) Nil), i + 1)
+    c = String.at s i;
+    if c == 34 then Ok (strJoin "" (rev (String.sub s from (i - from) :: acc) Nil), i + 1)
     else if c == 92 then
-      acc1 = substr s from (i - from) :: acc;
+      acc1 = String.sub s from (i - from) :: acc;
       case decodeEscape s i of
           Err e -> Err e
         | Ok (t, step) ->
@@ -356,8 +356,8 @@ simpleEscape c =
   if c == 110 then O.Some "\n"
   else if c == 116 then O.Some "\t"
   else if c == 114 then O.Some "\r"
-  else if c == 98 then O.Some (chr 8)
-  else if c == 102 then O.Some (chr 12)
+  else if c == 98 then O.Some (String.fromCode 8)
+  else if c == 102 then O.Some (String.fromCode 12)
   else if c == 34 then O.Some "\""
   else if c == 92 then O.Some "\\"
   else if c == 47 then O.Some "/"
@@ -369,7 +369,7 @@ decodeUnicode s i = case hex4 s (i + 2) of
     O.None -> Err (i, "expected four hex digits after \\u")
   | O.Some hi ->
       if hi < 55296 or hi > 56319 then Ok (utf8 hi, 6)
-      else if substr s (i + 6) 2 != "\\u" then Err (i, "a lone surrogate")
+      else if String.sub s (i + 6) 2 != "\\u" then Err (i, "a lone surrogate")
       else case hex4 s (i + 8) of
           O.None -> Err (i + 6, "expected four hex digits after \\u")
         | O.Some lo -> Ok (utf8 (65536 + (hi - 55296) * 1024 + (lo - 56320)), 12).
@@ -392,13 +392,13 @@ hexVal c =
 # a code point as UTF-8 bytes
 utf8 : Int -> String .
 utf8 cp =
-  if cp < 128 then chr cp
+  if cp < 128 then String.fromCode cp
   else if cp < 2048 then
-    strJoin "" (chr (192 + cp / 64) :: chr (128 + (cp - (cp / 64) * 64)) :: Nil)
+    strJoin "" (String.fromCode (192 + cp / 64) :: String.fromCode (128 + (cp - (cp / 64) * 64)) :: Nil)
   else if cp < 65536 then
-    strJoin "" (chr (224 + cp / 4096) :: chr (128 + (cp / 64 - (cp / 4096) * 64)) :: chr (128 + (cp - (cp / 64) * 64)) :: Nil)
+    strJoin "" (String.fromCode (224 + cp / 4096) :: String.fromCode (128 + (cp / 64 - (cp / 4096) * 64)) :: String.fromCode (128 + (cp - (cp / 64) * 64)) :: Nil)
   else
-    strJoin "" (chr (240 + cp / 262144) :: chr (128 + (cp / 4096 - (cp / 262144) * 64)) :: chr (128 + (cp / 64 - (cp / 4096) * 64)) :: chr (128 + (cp - (cp / 64) * 64)) :: Nil).
+    strJoin "" (String.fromCode (240 + cp / 262144) :: String.fromCode (128 + (cp / 4096 - (cp / 262144) * 64)) :: String.fromCode (128 + (cp / 64 - (cp / 4096) * 64)) :: String.fromCode (128 + (cp - (cp / 64) * 64)) :: Nil).
 
 # ---- Wire: what a compiler-minted codec speaks (the prelude's neutral tree) ---------------
 # `@Msg` and `@Model.field` literals carry `enc : a -> Wire` and `dec : Wire ->

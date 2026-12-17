@@ -8,11 +8,11 @@ textField row k = unwrap (J.get k row |>? J.text).
 children dir =
   if not (B.testPath "-d" dir) then [] else
     ProcessResult status out err = unwrap (Proc.runNow (ProcessSpec ["find",".","-mindepth","1","-maxdepth","1","-print0"] dir [] "" 0));
-    if status != 0 then error "listing {dir} failed: {err}" else F.ordered (List.map M.base (List.filter (fn s -> s != "") (Str.split 0 out))).
-safeComponent s = s != "" and s != "." and s != ".." and not (Str.contains "/" s) and not (Str.contains (Str.fromCode 0) s).
+    if status != 0 then error "listing {dir} failed: {err}" else F.ordered (List.map M.base (List.filter (fn s -> s != "") (String.split 0 out))).
+safeComponent s = s != "" and s != "." and s != ".." and not (String.contains "/" s) and not (String.contains (String.fromCode 0) s).
 docGroup docs label section =
   dir = "{docs}/{section}/{label}";
-  List.map (fn name -> (name,F.readFileBytes (F.canonical "{dir}/{name}"))) (List.filter (fn n -> Str.startsWith "LICENSE" n) (children dir)).
+  List.map (fn name -> (name,F.readFileBytes (F.canonical "{dir}/{name}"))) (List.filter (fn n -> String.startsWith "LICENSE" n) (children dir)).
 documentNotices docs label = List.concat (List.map (docGroup docs label) (children docs)).
 # bsdtar selects notice members and streams them into a newc archive. Reading
 # its length-delimited records retains tar order and repeated basenames without
@@ -50,7 +50,7 @@ writeNotice output label index pair =
   (relative,J.JStr (Hex.encode (Sha256.bytes bytes))).
 collectPackage : unsafe String -> String -> String -> String -> String -> List (String,J.Json) .
 collectPackage docs cache output ghc key =
-  (name,version) = case Str.split 47 key of [n,v] -> (n,v) | _ -> error "invalid Cabal package {key}";
+  (name,version) = case String.split 47 key of [n,v] -> (n,v) | _ -> error "invalid Cabal package {key}";
   label = "{name}-{version}";
   doc = documentNotices docs (if name == "rts" then "ghc-{ghc}" else label);
   texts = if doc == [] then archiveNotices "{cache}/packages/hackage.haskell.org/{name}/{version}/{label}.tar.gz" else doc;
@@ -66,15 +66,15 @@ collectNotices : unsafe String -> String -> Unit .
 collectNotices planPath output =
   plan = unwrap (J.parse (F.readText planPath));
   compiler = textField plan "compiler-id";
-  ghc = if Str.startsWith "ghc-" compiler then Str.slice compiler 4 (Str.len compiler) else compiler;
+  ghc = if String.startsWith "ghc-" compiler then String.slice compiler 4 (String.len compiler) else compiler;
   libdir = B.query ["ghc","--print-libdir"];
-  if not (safeComponent ghc and Str.contains ghc libdir) then error "selected GHC differs from the compiler plan" else
+  if not (safeComponent ghc and String.contains ghc libdir) then error "selected GHC differs from the compiler plan" else
     docs = M.parent (M.parent (M.parent libdir)) + "/share/doc";
     cache = B.query ["cabal","path","--cache-home"];
     _ = B.command ["mkdir","-p",M.parent output];
     _ = B.command ["mkdir",output];
     keys = List.map packageKey (unwrap (J.get "install-plan" plan |>? J.items));
-    packages = F.ordered (List.fold (fn acc k -> if Str.startsWith "fp-risc/" k or List.has k acc then acc else k :: acc) [] keys);
+    packages = F.ordered (List.fold (fn acc k -> if String.startsWith "fp-risc/" k or List.has k acc then acc else k :: acc) [] keys);
     entries = List.concat (List.map (collectPackage docs cache output ghc) packages);
     _ = writePath "{output}/manifest.json" (J.pretty (J.JObj [("compiler",J.JStr compiler),("notices",J.JObj entries)]) + "\n");
     print "Collected notices for {List.len packages} packages in {output}".
@@ -83,4 +83,4 @@ main : Unit -> Unit .
   plan = CLI.valueOr "" "plan" parsed;
   output = CLI.valueOr "" "output" parsed;
   if plan == "" or output == "" or CLI.operands parsed != [] then error "expected --plan CABAL_PLAN --output DIRECTORY" else
-    collectNotices plan (if Str.startsWith "/" output then output else unwrap (IO.cwd Unit) + "/" + output).
+    collectNotices plan (if String.startsWith "/" output then output else unwrap (IO.cwd Unit) + "/" + output).

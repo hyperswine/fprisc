@@ -41,10 +41,10 @@ update ("refresh", v) model = (model, Get "logins" "gotlogins").
 update ("gotlogins", v) model = ({model | logins = v}, Cmd.None).
 update ("tick", v) model | unwrapU model == "" = (model, Cmd.None).
 update ("tick", v) model = (model, Rng 20 95 "sample").
-update ("sample", v) model = ({model | reqs = Str.parse v, series = List.take 10 (Str.parse v :: model.series)}, Cmd.None).
+update ("sample", v) model = ({model | reqs = String.parse v, series = List.take 10 (String.parse v :: model.series)}, Cmd.None).
 update msg model = (model, Cmd.None).
 
-bar n = Str.repeat n "#".
+bar n = String.repeat n "#".
 
 sampleRow : Int -> ui.Html .
 sampleRow v = ui.el "div" [ui.Style.textsm] [ui.text "{bar (v / 8)} {v}"].

@@ -92,7 +92,7 @@ main = TA.withMailbox (fn self ->
   start4 = Sys.timeUs Unit;
   (timed, c4b) = T.readExactly limit4 10 c4;
   elapsed4 = Sys.timeUs Unit - start4;
-  _ = check "slow drip cannot renew deadline" (case timed of Err (T.TimedOut, prefix) -> strlen prefix > 0 and strlen prefix < 10 and elapsed4 < 300000 | _ -> False);
+  _ = check "slow drip cannot renew deadline" (case timed of Err (T.TimedOut, prefix) -> String.len prefix > 0 and String.len prefix < 10 and elapsed4 < 300000 | _ -> False);
   _ = T.close c4b;
   _ = finish self p4 l4;
   large = S.repeat 2097152 "abcdefgh";
@@ -111,7 +111,7 @@ main = TA.withMailbox (fn self ->
   start5 = Sys.timeUs Unit;
   (blocked, c5b) = T.writeAll limit5 large c5;
   elapsed5 = Sys.timeUs Unit - start5;
-  _ = check "native backpressure bounded, with committed count" (case blocked of Err (T.TimedOut, sent) -> sent >= 0 and sent < strlen large and elapsed5 < 400000 | _ -> False);
+  _ = check "native backpressure bounded, with committed count" (case blocked of Err (T.TimedOut, sent) -> sent >= 0 and sent < String.len large and elapsed5 < 400000 | _ -> False);
   (closed5, shut5) = T.close c5b;
   (closedAgain, shut5b) = T.close shut5;
   (stale, _) = T.writeAll (budget 100) "" shut5b;

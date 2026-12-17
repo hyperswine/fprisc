@@ -60,7 +60,7 @@ model root hdl build mhz =
      _ = say "{dir}/core.il" (run [fpr,"run","{hdl}/components/rv32imac/core.fpr"] dir);
      _ = say "{dir}/board.il" (run [fpr,"run","{hdl}/boards/tangnano20k/rv32imac/{system}.fpr"] dir);
      _ = run [H.envOr "YOSYS" "yosys","-Q","-q","-p","read_rtlil core.il; read_rtlil board.il; hierarchy -check -top system; check -assert; write_cxxrtl system.cc"] dir;
-     data = Str.trim (run [H.envOr "YOSYS_CONFIG" "yosys-config","--datdir"] dir);
+     data = String.trim (run [H.envOr "YOSYS_CONFIG" "yosys-config","--datdir"] dir);
      _ = run [H.envOr "CXX" "c++","-O2","-std=c++17","-DCLOCK_MHZ={mhz}","-I{data}/include/backends/cxxrtl/runtime","-I.","-I{hdl}/tests/rv32imac","{hdl}/tests/rv32imac/wcet_sim.cc","-o","sim.new"] dir;
      _ = run ["mv","sim.new","sim"] dir;
      sim).
@@ -71,7 +71,7 @@ model root hdl build mhz =
 # call (auipc, jalr) and the csrr after it, all of 4 bytes. (.balign comes
 # before norvc, under which the assembler cannot pad 2 bytes.)
 harness : String .
-harness = "{Str.join "\n" ([" .text"," .globl fpr_board_main","fpr_board_main: addi sp,sp,-16"," sw ra,0(sp)"," sw s0,4(sp)"," sw s1,8(sp)"," sw s2,12(sp)"," li s0,{results}"]
+harness = "{String.join "\n" ([" .text"," .globl fpr_board_main","fpr_board_main: addi sp,sp,-16"," sw ra,0(sp)"," sw s0,4(sp)"," sw s1,8(sp)"," sw s2,12(sp)"," li s0,{results}"]
   + List.concat (L.indexedMap window cases)
   + [" li t0,{doneAt}"," li t1,0x600DCAFE"," sw t1,0(t0)","1: j 1b"])}\n".
 window i c = case c of (name, args, _) ->
@@ -130,7 +130,7 @@ measure : String -> String -> List Int .
 measure work sim =
   _ = run ["{cross}objcopy","-O","binary","{work}/image.elf","{work}/ram.bin"] "";
   out = run [sim,"{work}/ram.bin","{results}","{repeats * L.length cases}","{doneAt}"] "";
-  List.concat (List.map (fn l -> case Str.words l of "result" :: _ :: n :: _ -> [parseInt n] | _ -> []) (Str.lines out)).
+  List.concat (List.map (fn l -> case String.words l of "result" :: _ :: n :: _ -> [parseInt n] | _ -> []) (String.lines out)).
 
 slowest : List Int -> Int -> Int .
 slowest seen i = L.fold larger 0 (L.take repeats (L.drop (i * repeats) seen)).
@@ -139,7 +139,7 @@ slowest seen i = L.fold larger 0 (L.take repeats (L.drop (i * repeats) seen)).
 over : unsafe Bool -> J.Json -> J.Json -> List Int -> Int .
 over table manifest report seen =
   row i c = (case c of (name, args, _) -> b = bound manifest report c; t = slowest seen i;
-    _ = (if table then print "  {S.padRight 9 " " name}{S.padRight 18 " " (Str.join " " (List.map (fn a -> "{a}") args))}{S.padLeft 8 " " "{t}"} of {S.padLeft 8 " " "{b}"}{if t > b then "  OVER" else ""}" else Unit);
+    _ = (if table then print "  {S.padRight 9 " " name}{S.padRight 18 " " (String.join " " (List.map (fn a -> "{a}") args))}{S.padLeft 8 " " "{t}"} of {S.padLeft 8 " " "{b}"}{if t > b then "  OVER" else ""}" else Unit);
     if t > b then 1 else 0);
   L.fold (fn a b -> a + b) 0 (L.indexedMap row cases).
 
@@ -162,9 +162,9 @@ check root hdl build work mhz march =
   L.length cases.
 
 >! root = H.root Unit; work = tempDir "fpr-wcet-board"; build = H.envOr "WCET_BUILD" "{root}/build/wcet";
-   hdl = (case H.envOr "HDL" "" of "" -> error "set HDL to a checkout of hyperswine/hdl at {pin}" | d -> Str.trim (run ["realpath",d] ""));
-   head = Str.trim (run ["git","-C",hdl,"rev-parse","HEAD"] ""); changed = run ["git","-C",hdl,"status","--porcelain","--untracked-files=no"] "";
-   _ = (if Str.startsWith pin head and changed == "" then Unit else error "{hdl} is at {head}{if changed == "" then "" else ", with changes"}; the manifests are from {pin}");
+   hdl = (case H.envOr "HDL" "" of "" -> error "set HDL to a checkout of hyperswine/hdl at {pin}" | d -> String.trim (run ["realpath",d] ""));
+   head = String.trim (run ["git","-C",hdl,"rev-parse","HEAD"] ""); changed = run ["git","-C",hdl,"status","--porcelain","--untracked-files=no"] "";
+   _ = (if String.startsWith pin head and changed == "" then Unit else error "{hdl} is at {head}{if changed == "" then "" else ", with changes"}; the manifests are from {pin}");
    _ = say "{work}/harness.S" harness;
    ran = L.fold (fn a (mhz, march) -> a + check root hdl build work mhz march) 0 [(27,"rv32im_zicsr"),(27,"rv32imc_zicsr"),(54,"rv32im_zicsr"),(54,"rv32imc_zicsr")];
    print "wcet-board: {ran} cases within their bounds: PASS".

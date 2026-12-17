@@ -173,7 +173,7 @@ dExpr = \case
     parts <- mapM segCore segs
     pure $ case parts of
       [] -> CStr ""
-      (p : ps) -> foldl' (\acc x -> CApp (CApp (CVar "strcat") acc) x) p ps
+      (p : ps) -> foldl' (\acc x -> CApp (CApp (CVar "String.cat") acc) x) p ps
     where
       segCore (SegStr s) = pure (CStr s)
       segCore (SegExpr e) = CApp (CVar "str") <$> dExpr e

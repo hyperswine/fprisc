@@ -69,7 +69,7 @@ Config = Record { root : MValue, space : Space }.
 
 # the byte at i, or 0 past the end, so comparisons simply fail
 atOr : String -> Int -> Int .
-atOr s i = if i >= strlen s then 0 else charAt s i.
+atOr s i = if i >= String.len s then 0 else String.at s i.
 
 isDigitAt c = c >= 48 and c <= 57.
 isLower c = c >= 97 and c <= 122.
@@ -79,7 +79,7 @@ isNameChar c = isNameStart c or isDigitAt c.
 
 # `#' to the end of the line, leaving the newline itself
 lineEnd : unsafe String -> Int -> Int .
-lineEnd s i = if i >= strlen s then i else lineStep s i (atOr s i).
+lineEnd s i = if i >= String.len s then i else lineStep s i (atOr s i).
 
 lineStep : unsafe String -> Int -> Int -> Int .
 lineStep s i c | c == 10 = i.
@@ -87,7 +87,7 @@ lineStep s i _ = lineEnd s (i + 1).
 
 # spaces, tabs, CRs and a trailing comment: everything but the newline
 skipInline : unsafe String -> Int -> Int .
-skipInline s i = if i >= strlen s then i else inlineStep s i (atOr s i).
+skipInline s i = if i >= String.len s then i else inlineStep s i (atOr s i).
 
 inlineStep : unsafe String -> Int -> Int -> Int .
 inlineStep s i c | c == 32 = skipInline s (i + 1).
@@ -98,7 +98,7 @@ inlineStep _ i _ = i.
 
 # and the newlines between declarations
 skipBlank : unsafe String -> Int -> Int .
-skipBlank s i = if i >= strlen s then i else blankStep s i (atOr s i).
+skipBlank s i = if i >= String.len s then i else blankStep s i (atOr s i).
 
 blankStep : unsafe String -> Int -> Int -> Int .
 blankStep s i c | c == 32 = skipBlank s (i + 1).
@@ -112,7 +112,7 @@ lineCol : unsafe String -> Int -> Int -> Int -> Int -> (Int, Int) .
 lineCol s i at l c = if i >= at
     then (l, c)
     else
-      next = if charAt s i == 10 then (l + 1, 1) else (l, c + 1);
+      next = if String.at s i == 10 then (l + 1, 1) else (l, c + 1);
       case next of (l2, c2) -> lineCol s (i + 1) at l2 c2.
 
 siteOf : unsafe String -> Int -> Site .
@@ -129,7 +129,7 @@ pathText : (ps : List String | measure ps) -> String .
 pathText ps = case ps of
     Nil -> ""
   | p :: Nil -> p
-  | p :: rest -> strcat p (strcat "." (pathText rest)).
+  | p :: rest -> String.cat p (String.cat "." (pathText rest)).
 
 # ---- strings ---------------------------------------------------------------
 # `i` is the opening quote; answers the decoded text and the position past the
@@ -140,16 +140,16 @@ stringLit : unsafe String -> Int -> Result (String, Int) (Int, String) .
 stringLit s i = stringGo s (i + 1) (i + 1) Nil.
 
 stringGo : unsafe String -> Int -> Int -> List String -> Result (String, Int) (Int, String) .
-stringGo s from i acc = if i >= strlen s
+stringGo s from i acc = if i >= String.len s
     then Err (i, "unterminated string")
-    else if charAt s i == 34
-        then Ok (strJoin "" (List.revOnto (substr s from (i - from) :: acc) Nil), i + 1)
-        else if charAt s i == 92 then escaped s i from acc else stringGo s from (i + 1) acc.
+    else if String.at s i == 34
+        then Ok (strJoin "" (List.revOnto (String.sub s from (i - from) :: acc) Nil), i + 1)
+        else if String.at s i == 92 then escaped s i from acc else stringGo s from (i + 1) acc.
 
 escaped : unsafe String -> Int -> Int -> List String -> Result (String, Int) (Int, String) .
 escaped s i from acc = case escapeOf (atOr s (i + 1)) of
     Option.None -> Err (i, "unknown escape in a string")
-  | Option.Some t -> stringGo s (i + 2) (i + 2) (t :: substr s from (i - from) :: acc).
+  | Option.Some t -> stringGo s (i + 2) (i + 2) (t :: String.sub s from (i - from) :: acc).
 
 escapeOf : Int -> Option.Option String .
 escapeOf c =
@@ -166,18 +166,18 @@ escapeOf c =
 nameRun : unsafe String -> Int -> Int -> Int .
 nameRun s i n = if i >= n
     then i
-    else if isNameChar (charAt s i) then nameRun s (i + 1) n else i.
+    else if isNameChar (String.at s i) then nameRun s (i + 1) n else i.
 
 # one dotted-path component: a bare name, or a quoted one ("a.b" is one field)
 component : unsafe String -> Int -> Result (String, Int) (Int, String) .
 component s i = if atOr s i == 34 then stringLit s i else bareComponent s i (atOr s i).
 
 bareComponent : unsafe String -> Int -> Int -> Result (String, Int) (Int, String) .
-bareComponent s i c | isNameStart c = namedRun s i (nameRun s i (strlen s)).
+bareComponent s i c | isNameStart c = namedRun s i (nameRun s i (String.len s)).
 bareComponent _ i _ = Err (i, "expected a field name").
 
 namedRun : String -> Int -> Int -> Result (String, Int) (Int, String) .
-namedRun s i k = Ok (substr s i (k - i), k).
+namedRun s i k = Ok (String.sub s i (k - i), k).
 
 # ---- parse (§2, §3) --------------------------------------------------------
 parseMconf : String -> Result (List Decl) String .
@@ -186,7 +186,7 @@ parseMconf s = case decls s (skipBlank s 0) Nil of
   | Ok ds -> Ok ds.
 
 decls : unsafe String -> Int -> List Decl -> Result (List Decl) (Int, String) .
-decls s i acc = if skipBlank s i >= strlen s
+decls s i acc = if skipBlank s i >= String.len s
     then Ok (List.revOnto acc Nil)
     else (case statement s (skipBlank s i) Nil of
         Err e -> Err e
@@ -221,7 +221,7 @@ typeDeclaration s i path site = case typeAt s (skipInline s i) of
 blockDecls : unsafe String -> Int -> List String -> List Decl -> Result (List Decl, Int) (Int, String) .
 blockDecls s i path acc =
   j = skipBlank s i;
-  if j >= strlen s then Err (j, "unterminated block")
+  if j >= String.len s then Err (j, "unterminated block")
   else if atOr s j == 125 then Ok (List.revOnto acc Nil, j + 1)
   else (case statement s j path of
       Err e -> Err e
@@ -256,7 +256,7 @@ stringExpr s i = case stringLit s i of
 objectExpr : unsafe String -> Int -> List (String, Expr) -> Result (Expr, Int) (Int, String) .
 objectExpr s i acc =
   j = skipBlank s i;
-  if j >= strlen s then Err (j, "unterminated object")
+  if j >= String.len s then Err (j, "unterminated object")
   else if atOr s j == 125 then Ok (EObject (List.revOnto acc Nil), j + 1)
   else (case component s j of
       Err e -> Err e
@@ -278,7 +278,7 @@ objectNext s i acc =
 arrayExpr : unsafe String -> Int -> List Expr -> Result (Expr, Int) (Int, String) .
 arrayExpr s i acc =
   j = skipBlank s i;
-  if j >= strlen s then Err (j, "unterminated list")
+  if j >= String.len s then Err (j, "unterminated list")
   else if atOr s j == 93 then Ok (EArray (List.revOnto acc Nil), j + 1)
   else (case exprAt s j of
       Err e -> Err e
@@ -306,7 +306,7 @@ numberTail s start k =
   f = if atOr s k == 46 then digitRun s (k + 1) else k;
   e = exponentEnd s f;
   u = unitEnd s e;
-  if u > e then Ok (ELiteral (VDuration (substr s start (u - start))), u)
+  if u > e then Ok (ELiteral (VDuration (String.sub s start (u - start))), u)
   else if f > k and e == k and f == k + 1 then Err (start, "expected digits after '.'")
   else numericAt s start k (if e > f then e else f).
 
@@ -336,12 +336,12 @@ unitOnly s k = if isNameChar (atOr s k) then 0 else k.
 numericAt : String -> Int -> Int -> Int -> Result (Expr, Int) (Int, String) .
 numericAt s start k end =
   if end == k then integralAt s start k
-  else Ok (ELiteral (VFloat (substr s start (end - start))), end).
+  else Ok (ELiteral (VFloat (String.sub s start (end - start))), end).
 
 integralAt : String -> Int -> Int -> Result (Expr, Int) (Int, String) .
-integralAt s start k = case String.toInt (substr s start (k - start)) of
+integralAt s start k = case String.toInt (String.sub s start (k - start)) of
     Ok n -> Ok (ELiteral (VInt n), k)
-  | Err _ -> Ok (ELiteral (VFloat (substr s start (k - start))), k).
+  | Err _ -> Ok (ELiteral (VFloat (String.sub s start (k - start))), k).
 
 # a bare name is a reference unless it is one of the three keywords
 referenceExpr : unsafe String -> Int -> Result (Expr, Int) (Int, String) .
@@ -398,7 +398,7 @@ typeAtom s i =
   c = atOr s i;
   if c == 123 then recordType s (skipInline s (i + 1)) Nil
   else if c == 40 then parenType s (skipInline s (i + 1))
-  else if isNameStart c then namedType s i (nameRun s i (strlen s))
+  else if isNameStart c then namedType s i (nameRun s i (String.len s))
   else Err (i, "expected a type").
 
 parenType : unsafe String -> Int -> Result (MType, Int) (Int, String) .
@@ -407,9 +407,9 @@ parenType s i = case typeAt s i of
   | Ok (t, next) -> if atOr s (skipInline s next) == 41 then Ok (t, skipInline s next + 1) else Err (skipInline s next, "expected ')'").
 
 namedType : unsafe String -> Int -> Int -> Result (MType, Int) (Int, String) .
-namedType s i k = case primitiveType (substr s i (k - i)) of
+namedType s i k = case primitiveType (String.sub s i (k - i)) of
     Option.Some t -> Ok (t, k)
-  | Option.None -> appliedType s i (substr s i (k - i)) k.
+  | Option.None -> appliedType s i (String.sub s i (k - i)) k.
 
 primitiveType : String -> Option.Option MType .
 primitiveType n =
@@ -425,10 +425,10 @@ primitiveType n =
 appliedType : unsafe String -> Int -> String -> Int -> Result (MType, Int) (Int, String) .
 appliedType s i name k =
   j = skipInline s k;
-  if atOr s j != 91 then Err (i, strcat "unknown type " name)
+  if atOr s j != 91 then Err (i, String.cat "unknown type " name)
   else if name == "List" then listType s (skipInline s (j + 1))
   else if name == "Map" then mapType s (skipInline s (j + 1))
-  else Err (i, strcat "unknown type " name).
+  else Err (i, String.cat "unknown type " name).
 
 listType : unsafe String -> Int -> Result (MType, Int) (Int, String) .
 listType s i = case typeAt s i of
@@ -453,7 +453,7 @@ mapValueType s i keyType =
 recordType : unsafe String -> Int -> List (String, MType) -> Result (MType, Int) (Int, String) .
 recordType s i acc =
   j = skipBlank s i;
-  if j >= strlen s then Err (j, "unterminated record type")
+  if j >= String.len s then Err (j, "unterminated record type")
   else if atOr s j == 125 then Ok (TRecord (List.revOnto acc Nil), j + 1)
   else case component s j of
       Err e -> Err e
@@ -515,9 +515,9 @@ valueClash (p, _, _) (q, _, site) = (case clashKind p q of
   | Option.Some why -> Option.Some (atSite site why)).
 
 clashKind : List String -> List String -> Option.Option String .
-clashKind p q | samePath p q = Option.Some (strcat "duplicate assignment to " (pathText p)).
-clashKind p q | prefixOf p q = Option.Some (strcat (strcat (pathText p) " is a value, but ") (strcat (pathText q) " is a path inside it")).
-clashKind p q | prefixOf q p = Option.Some (strcat (strcat (pathText q) " is a value, but ") (strcat (pathText p) " is a path inside it")).
+clashKind p q | samePath p q = Option.Some (String.cat "duplicate assignment to " (pathText p)).
+clashKind p q | prefixOf p q = Option.Some (String.cat (String.cat (pathText p) " is a value, but ") (String.cat (pathText q) " is a path inside it")).
+clashKind p q | prefixOf q p = Option.Some (String.cat (String.cat (pathText q) " is a value, but ") (String.cat (pathText p) " is a path inside it")).
 clashKind _ _ = Option.None.
 
 typeProblems : (ts : List (List String, MType, Site) | measure ts) -> List String .
@@ -532,7 +532,7 @@ typeEntry : List String -> MType -> Site -> (List String, MType, Site) -> Option
 typeEntry p t _ (q, u, later) = typeClash p t later q u.
 
 typeClash : List String -> MType -> Site -> List String -> MType -> Option.Option String .
-typeClash p t later q u | samePath p q = if sameType t u then Option.None else Option.Some (atSite later (strcat "conflicting type declarations for " (pathText p))).
+typeClash p t later q u | samePath p q = if sameType t u then Option.None else Option.Some (atSite later (String.cat "conflicting type declarations for " (pathText p))).
 typeClash _ _ _ _ _ = Option.None.
 
 # ---- paths -----------------------------------------------------------------
@@ -590,7 +590,7 @@ resolveNode sp stack blame path = case findValue sp.values path of
 
 resolveMissing : Space -> List (List String) -> Site -> List String -> Result MValue (List String) .
 resolveMissing sp stack blame path = case childrenOf sp.values path of
-    Nil -> Err (atSite blame (strcat "undefined reference: " (pathText path)) :: Nil)
+    Nil -> Err (atSite blame (String.cat "undefined reference: " (pathText path)) :: Nil)
   | cs -> (case objectOf sp stack blame path cs Map.strings Nil of
         Err problems -> Err problems
       | Ok m -> Ok (VObject m)).
@@ -616,7 +616,7 @@ evalMembers : unsafe Space -> List (List String) -> Site -> List (String, Expr) 
 evalMembers sp stack site kvs = case kvs of
     Nil -> Ok (VObject Map.strings)
   | (k, x) :: rest -> (if repeatedKey k rest
-        then Err (atSite site (strcat "duplicate key " (strcat k " in one object")) :: Nil)
+        then Err (atSite site (String.cat "duplicate key " (String.cat k " in one object")) :: Nil)
         else evalMembersRest sp stack site rest x k).
 
 evalMembersRest : Space -> List (List String) -> Site -> List (String, Expr) -> Expr -> String -> Result MValue (List String) .
@@ -638,7 +638,7 @@ memberPath q stack = case stack of
   | s :: rest -> if samePath q s then True else memberPath q rest.
 
 cycleText : List (List String) -> List String -> String .
-cycleText stack q = strcat "reference cycle: " (strcat (String.join " -> " (List.map pathText (List.revOnto stack Nil))) (strcat " -> " (pathText q))).
+cycleText stack q = String.cat "reference cycle: " (String.cat (String.join " -> " (List.map pathText (List.revOnto stack Nil))) (String.cat " -> " (pathText q))).
 
 findValue : (vs : List (List String, Expr, Site) | measure vs) -> List String -> Option.Option (Expr, Site) .
 findValue vs path = case vs of
@@ -671,7 +671,7 @@ oneTypeError root (p, t, site) = typeError root p t site.
 typeError : MValue -> List String -> MType -> Site -> List String .
 typeError root p t site = case valueAt p root of
     Option.Some v -> List.map (atSite site) (against (pathText p) t v)
-  | Option.None -> if isOptional t then Nil else (atSite site (strcat "missing required field: " (pathText p)) :: Nil).
+  | Option.None -> if isOptional t then Nil else (atSite site (String.cat "missing required field: " (pathText p)) :: Nil).
 
 against : String -> MType -> MValue -> List String .
 against at t v = case t of
@@ -686,18 +686,18 @@ against at t v = case t of
   | TMapOf k vt -> (case v of VObject m -> membersOf at k vt (Map.entries m) | _ -> mismatch at t v)
   | TRecord fields -> (case v of VObject m -> recordFields at fields m | _ -> mismatch at t v)
   | TOptional inner -> (case v of VNull -> Nil | _ -> against at inner v)
-  | TUnion ts -> if List.isEmpty (List.filter (fn u -> List.isEmpty (against at u v)) ts) then (strcat at (strcat ": expected " (strcat (unionText ts) (strcat ", found " (describe v)))) :: Nil) else Nil.
+  | TUnion ts -> if List.isEmpty (List.filter (fn u -> List.isEmpty (against at u v)) ts) then (String.cat at (String.cat ": expected " (String.cat (unionText ts) (String.cat ", found " (describe v)))) :: Nil) else Nil.
 
 okOr : Bool -> String -> MType -> MValue -> List String .
 okOr good at t v = if good then Nil else mismatch at t v.
 
 mismatch : String -> MType -> MValue -> List String .
-mismatch at t v = strcat at (strcat ": expected " (strcat (showType t) (strcat ", found " (describe v)))) :: Nil.
+mismatch at t v = String.cat at (String.cat ": expected " (String.cat (showType t) (String.cat ", found " (describe v)))) :: Nil.
 
 elements : unsafe String -> MType -> List MValue -> List String .
 elements at e xs = case xs of
     Nil -> Nil
-  | x :: rest -> List.append (against (strcat at "[]") e x) (elements at e rest).
+  | x :: rest -> List.append (against (String.cat at "[]") e x) (elements at e rest).
 
 membersOf : unsafe String -> MType -> MType -> List (String, MValue) -> List String .
 membersOf at k vt es = case es of
@@ -719,10 +719,10 @@ presentFields at fields m = case fields of
 missingFields : String -> (fields : List (String, MType) | measure fields) -> Map.SortedMap String MValue -> List String .
 missingFields at fields m = case fields of
     Nil -> Nil
-  | (name, t) :: rest -> if Map.member name m or isOptional t then missingFields at rest m else List.append (strcat "missing required field: " (child at name) :: Nil) (missingFields at rest m).
+  | (name, t) :: rest -> if Map.member name m or isOptional t then missingFields at rest m else List.append (String.cat "missing required field: " (child at name) :: Nil) (missingFields at rest m).
 
 unknownFields : String -> List (String, MType) -> Map.SortedMap String MValue -> List String .
-unknownFields at fields m = List.filterMap (fn name -> if fieldNamed name fields then Option.None else Option.Some (strcat "unknown field: " (child at name))) (Map.keys m).
+unknownFields at fields m = List.filterMap (fn name -> if fieldNamed name fields then Option.None else Option.Some (String.cat "unknown field: " (child at name))) (Map.keys m).
 
 fieldNamed : String -> (fields : List (String, MType) | measure fields) -> Bool .
 fieldNamed name fields = case fields of
@@ -730,7 +730,7 @@ fieldNamed name fields = case fields of
   | (n, _) :: rest -> if n == name then True else fieldNamed name rest.
 
 child : String -> String -> String .
-child at name = strcat at (strcat "." name).
+child at name = String.cat at (String.cat "." name).
 
 valueAt : unsafe List String -> MValue -> Option.Option MValue .
 valueAt p v = case p of
@@ -758,7 +758,7 @@ emptyPaths v path = case v of
 emptyProblem : Space -> List String -> Option.Option String .
 emptyProblem sp p | List.isEmpty p = Option.None.
 emptyProblem sp p | declaredUnder sp.types p = Option.None.
-emptyProblem sp p = Option.Some (atSite (siteFor sp.values p) (strcat "an empty collection needs a declared type: " (pathText p))).
+emptyProblem sp p = Option.Some (atSite (siteFor sp.values p) (String.cat "an empty collection needs a declared type: " (pathText p))).
 
 declaredUnder : (ts : List (List String, MType, Site) | measure ts) -> List String -> Bool .
 declaredUnder ts p = case ts of
@@ -772,13 +772,13 @@ siteFor vs p = case List.head (List.filterMap (fn entry -> siteUnder p entry) vs
 
 # ---- types as text ---------------------------------------------------------
 fieldTextOf : (String, MType) -> String .
-fieldTextOf (n, t) = strcat n (strcat ": " (showType t)).
+fieldTextOf (n, t) = String.cat n (String.cat ": " (showType t)).
 
 inferField : (String, MValue) -> (String, MType) .
 inferField (k, x) = (k, inferType x).
 
 memberText : Int -> (String, MValue) -> String .
-memberText depth (k, x) = strcat (pad (depth + 1)) (strcat (Json.quote k) (strcat ": " (renderValue (depth + 1) x))).
+memberText depth (k, x) = String.cat (pad (depth + 1)) (String.cat (Json.quote k) (String.cat ": " (renderValue (depth + 1) x))).
 
 siteUnder : List String -> (List String, Expr, Site) -> Option.Option Site .
 siteUnder p (q, _, site) = if covers q p then Option.Some site else Option.None.
@@ -799,9 +799,9 @@ showType t = case t of
   | TDuration -> "Duration"
   | TNull -> "Null"
   | TAnything -> "?"
-  | TListOf e -> strcat "List[" (strcat (showType e) "]")
-  | TMapOf k v -> strcat "Map[" (strcat (showType k) (strcat ", " (strcat (showType v) "]")))
-  | TOptional e -> strcat (showType e) "?"
+  | TListOf e -> String.cat "List[" (String.cat (showType e) "]")
+  | TMapOf k v -> String.cat "Map[" (String.cat (showType k) (String.cat ", " (String.cat (showType v) "]")))
+  | TOptional e -> String.cat (showType e) "?"
   | TUnion ts -> unionText ts
   | TRecord fields -> recordText fields.
 
@@ -809,7 +809,7 @@ unionText : List MType -> String .
 unionText ts = String.join " | " (List.map (fn t -> showType t) ts).
 
 recordText : unsafe List (String, MType) -> String .
-recordText fields = strcat "\{" (strcat (String.join ", " (List.map fieldTextOf fields)) "\}").
+recordText fields = String.cat "\{" (String.cat (String.join ", " (List.map fieldTextOf fields)) "\}").
 
 describe : MValue -> String .
 describe v = case v of
@@ -881,10 +881,10 @@ renderValue depth v = case v of
   | VObject m -> if Map.isEmpty m then "\{\}" else braced depth m.
 
 bracketed : Int -> List String -> String .
-bracketed depth pieces = strcat "[\n" (strcat (String.join ",\n" (List.map (fn piece -> strcat (pad (depth + 1)) piece) pieces)) (strcat "\n" (strcat (pad depth) "]"))).
+bracketed depth pieces = String.cat "[\n" (String.cat (String.join ",\n" (List.map (fn piece -> String.cat (pad (depth + 1)) piece) pieces)) (String.cat "\n" (String.cat (pad depth) "]"))).
 
 braced : Int -> Map.SortedMap String MValue -> String .
-braced depth m = strcat "\{\n" (strcat (String.join ",\n" (List.map (fn entry -> memberText depth entry) (Map.entries m))) (strcat "\n" (strcat (pad depth) "\}"))).
+braced depth m = String.cat "\{\n" (String.cat (String.join ",\n" (List.map (fn entry -> memberText depth entry) (Map.entries m))) (String.cat "\n" (String.cat (pad depth) "\}"))).
 
 # ---- the CLI (§8) ----------------------------------------------------------
 usage = String.join "\n" [
@@ -915,7 +915,7 @@ settled sp root =
   if List.isEmpty problems then Ok { root = root, space = sp } else Err problems.
 
 report : String -> List String -> Unit .
-report file problems = List.each (fn why -> Program.writeError (strcat file (strcat ":" why))) problems.
+report file problems = List.each (fn why -> Program.writeError (String.cat file (String.cat ":" why))) problems.
 
 rejected : String -> List String -> a .
 rejected file problems = _ = report file problems; Program.exit 1.
@@ -929,12 +929,12 @@ command "to-json" args = toJsonCmd args.
 command "get" args = getCmd args.
 command "type" args = typeCmd args.
 command "help" _ = print usage.
-command name _ = Program.fail 2 (strcat "mconf: unknown command " (strcat name (strcat "\n" usage))).
+command name _ = Program.fail 2 (String.cat "mconf: unknown command " (String.cat name (String.cat "\n" usage))).
 
 checkCmd : List String -> Unit .
 checkCmd args = case args of
     file :: _ -> (case load file of
-        Ok _ -> print (strcat file ": ok")
+        Ok _ -> print (String.cat file ": ok")
       | Err problems -> rejected file problems)
   | Nil -> Program.fail 2 usage.
 
@@ -947,9 +947,9 @@ toJsonCmd args = case args of
 
 writeOut : List String -> String -> Unit .
 writeOut rest text = case rest of
-    "-o" :: out :: _ -> (case File.writeText out (strcat text "\n") of
+    "-o" :: out :: _ -> (case File.writeText out (String.cat text "\n") of
         Ok _ -> Unit
-      | Err why -> Program.fail 1 (strcat "mconf: " why))
+      | Err why -> Program.fail 1 (String.cat "mconf: " why))
   | _ -> print text.
 
 getCmd : List String -> Unit .
@@ -957,10 +957,10 @@ getCmd args = case args of
     file :: pathArg :: _ -> (case load file of
         Err problems -> rejected file problems
       | Ok config -> (case pathOf pathArg of
-            Err why -> Program.fail 2 (strcat "mconf: " why)
+            Err why -> Program.fail 2 (String.cat "mconf: " why)
           | Ok path -> (case valueAt path config.root of
                 Option.Some v -> print (renderValue 0 v)
-              | Option.None -> Program.fail 1 (strcat "mconf: no such path: " pathArg))))
+              | Option.None -> Program.fail 1 (String.cat "mconf: no such path: " pathArg))))
   | _ -> Program.fail 2 usage.
 
 typeCmd : List String -> Unit .
@@ -968,7 +968,7 @@ typeCmd args = case args of
     file :: pathArg :: _ -> (case load file of
         Err problems -> rejected file problems
       | Ok config -> (case pathOf pathArg of
-            Err why -> Program.fail 2 (strcat "mconf: " why)
+            Err why -> Program.fail 2 (String.cat "mconf: " why)
           | Ok path -> typeOfPath config path pathArg))
   | _ -> Program.fail 2 usage.
 
@@ -977,7 +977,7 @@ typeOfPath config path label = case declaredType config.space.types path of
     Option.Some t -> print (showType t)
   | Option.None -> (case valueAt path config.root of
         Option.Some v -> print (showType (inferType v))
-      | Option.None -> Program.fail 1 (strcat "mconf: no such path: " label)).
+      | Option.None -> Program.fail 1 (String.cat "mconf: no such path: " label)).
 
 declaredType : (ts : List (List String, MType, Site) | measure ts) -> List String -> Option.Option MType .
 declaredType ts path = case ts of
@@ -988,4 +988,4 @@ declaredType ts path = case ts of
 pathOf : String -> Result (List String) String .
 pathOf text = case pathAt text 0 Nil of
     Err (at, why) -> Err (locatedAt text at why)
-  | Ok (path, next) -> if skipInline text next < strlen text then Err "a path, not an expression" else Ok path.
+  | Ok (path, next) -> if skipInline text next < String.len text then Err "a path, not an expression" else Ok path.

@@ -120,22 +120,22 @@ quickTags = ["electronics", "cables", "tools", "kitchen", "bathroom", "office", 
 
 # ---- little prelude -----------------------------------------------------------------
 
-num s = numGo s 0 (strlen s) 0.
+num s = numGo s 0 (String.len s) 0.
 numGo : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int .
 numGo s i n acc | i >= n = acc.
-numGo s i n acc | S.isDigit (charAt s i) = numGo s (i + 1) n (acc * 10 + charAt s i - 48).
+numGo s i n acc | S.isDigit (String.at s i) = numGo s (i + 1) n (acc * 10 + String.at s i - 48).
 numGo s i n acc = acc.
 # a member's name: lower-case letters and digits, 1..16 of them
-wordy s = strlen s >= 1 and strlen s <= 16 and wdGo s 0 (strlen s).
+wordy s = String.len s >= 1 and String.len s <= 16 and wdGo s 0 (String.len s).
 wdGo : String -> (i : Int | measure (n - i)) -> (n : Int) -> Bool .
 wdGo s i n | i >= n = True.
 wdGo s i n =
-  c = charAt s i;
+  c = String.at s i;
   case (c >= 48 and c <= 57) or (c >= 97 and c <= 122) of True -> wdGo s (i + 1) n | False -> False.
-place it | strlen it.sub == 0 = it.loc.
+place it | String.len it.sub == 0 = it.loc.
 place it = "{it.loc} / {it.sub}".
 # "USB, cables ,usb" -> ["usb", "cables"]
-tagsOf raw = List.unique (List.filter (fn t -> strlen t > 0) (List.map (fn t -> S.left 32 (S.toLower (S.trim t))) (S.split "," raw))).
+tagsOf raw = List.unique (List.filter (fn t -> String.len t > 0) (List.map (fn t -> S.left 32 (S.toLower (S.trim t))) (S.split "," raw))).
 
 memName (n, salt, hash) = n.
 memSalt (n, salt, hash) = salt.
@@ -154,7 +154,7 @@ strs k v = case Option.andThen Json.asList (Json.field k v) of
 # ---- the interpreter: one line into the model --------------------------------------
 # the whole meaning of the log, live and at boot alike
 
-apply m line | strlen (S.trim line) == 0 = m.
+apply m line | String.len (S.trim line) == 0 = m.
 apply m line = case Json.parse line of
     Err why -> { m | skipped = m.skipped + 1 }
   | Ok v -> applyOp m (txt "op" v) v.
@@ -359,7 +359,7 @@ mirror m sid c =
   s = { s0 | q = q, sort = c.sort, page = page, pane = c.pane,
              d = { name = c.name, loc = c.loc, sub = c.sub, desc = c.desc, tags = c.tags } };
   resume m sid s c.tok.
-resume m sid s tok | strlen s.user > 0 or strlen tok == 0 or (tok == s.tried) = (sPut m s, Nil).
+resume m sid s tok | String.len s.user > 0 or String.len tok == 0 or (tok == s.tried) = (sPut m s, Nil).
 resume m sid s tok = case deviceUser m.devices (Digest.sha256 tok) of
     Option.Some name -> (sPut m { s | user = name, tried = tok }, Nil)
   | Option.None -> (sPut m { s | tried = tok }, setLocals sid [G.assign @Client.tok ""] :: Nil).
@@ -381,7 +381,7 @@ withUser sid msg m s = case msg of
   | other -> refuse m sid "no such action".
 
 signOut m sid s =
-  m2 = (case strlen s.tried > 0 of True -> commit m (undeviceLine (Digest.sha256 s.tried) (Clock.now Unit)) | False -> m);
+  m2 = (case String.len s.tried > 0 of True -> commit m (undeviceLine (Digest.sha256 s.tried) (Clock.now Unit)) | False -> m);
   (forget m2 sid, setLocals sid [G.assign @Client.tok "", G.assign @Client.pane Items] :: Nil).
 
 # ---- items ---------------------------------------------------------------------------------
@@ -398,9 +398,9 @@ save m sid s =
   loc = S.left 60 (S.trim d.loc);
   isNew = s.editing <= 0;
   old = findItem m.items s.editing;
-  case strlen name == 0 of
+  case String.len name == 0 of
     True -> refuse m sid "give the item a name"
-  | False -> (case strlen loc == 0 of
+  | False -> (case String.len loc == 0 of
       True -> refuse m sid "where is it? a room or place is needed"
     | False -> (case not isNew and old == Option.None of
         True -> refuse (sPut m { s | editing = 0 - 1 }) sid "that item was deleted while you were editing it"
@@ -444,7 +444,7 @@ suggestJson user items =
                            :: List.map (fn l -> (S.toLower l, Json.strings (spots l))) locs))
     , ("tags", Json.strings (List.take 100 (List.unique (List.concatMap (fn it -> it.tags) recent)))) ]).
 # the first spelling of each value, ignoring case and the empty one
-uniqueCi xs = List.reverse (List.fold (fn seen x -> (case strlen x == 0 or List.any (fn y -> ((S.toLower y) == (S.toLower x))) seen of True -> seen | False -> x :: seen)) Nil xs).
+uniqueCi xs = List.reverse (List.fold (fn seen x -> (case String.len x == 0 or List.any (fn y -> ((S.toLower y) == (S.toLower x))) seen of True -> seen | False -> x :: seen)) Nil xs).
 
 # ---- the console: the data, live -------------------------------------------------------------------
 # A command and what it answered go on this tab's console (the newest 40
@@ -459,7 +459,7 @@ console m sid s cmd =
 
 run m s line = case S.words line of
     Nil -> (m, helpText)
-  | w :: r -> runW m s (S.toLower w) (S.trim (S.dropLeft (strlen w) line)).
+  | w :: r -> runW m s (S.toLower w) (S.trim (S.dropLeft (String.len w) line)).
 runW m s w rest | (w == "help") = (m, helpText).
 runW m s w rest | (w == "clear") = (m, "").
 runW m s w rest | (w == "stats") = (m, statsText m).
@@ -514,11 +514,11 @@ statsText m =
   S.join "\n"
     [ "{plural (List.length m.items) "item" "items"} in {plural places "place" "places"}, {plural tags "tag" "tags"}"
     , "{plural (List.length m.members) "member" "members"} ({S.join ", " (List.map memName m.members)}), {plural (List.length m.devices) "signed-in device" "signed-in devices"}"
-    , "signed in now: {S.join ", " (List.filter (fn u -> strlen u > 0) (List.map (fn x -> x.user) m.sess))}"
+    , "signed in now: {S.join ", " (List.filter (fn u -> String.len u > 0) (List.map (fn x -> x.user) m.sess))}"
     , "log {m.path}: {m.events} lines ({m.skipped} unreadable), next id {m.nextId}"
     , "up since {Clock.stamp m.booted}" ].
 
-findText m words | strlen words == 0 = "find WORDS".
+findText m words | String.len words == 0 = "find WORDS".
 findText m words =
   hits = List.filter (matches (S.toLower words)) m.items;
   case hits of
@@ -531,7 +531,7 @@ showText it = S.join "\n"
   :: "  tags   {S.join ", " it.tags}"
   :: "  added  {Clock.stamp it.created}, updated {Clock.stamp it.at} by {it.by}"
   :: List.map (fn mv -> "  moved from {mv.from} on {Clock.stamp mv.at}") it.moves
-  + (case strlen it.desc == 0 of True -> Nil | False -> ["  notes  " + S.replace "\n" "\n         " it.desc]) ).
+  + (case String.len it.desc == 0 of True -> Nil | False -> ["  notes  " + S.replace "\n" "\n         " it.desc]) ).
 
 # from the disk, not the model: every line that wrote this item, oldest first
 historyText m id = case File.lines m.path of
@@ -545,31 +545,31 @@ historyText m id = case File.lines m.path of
       | _ -> S.join "\n" (List.map histLine (List.drop (Int.max 0 (List.length evs - 30)) evs)).
 histLine v | ((txt "op" v) == "del") = "{Clock.stamp (int "at" v)}  {S.padRight 8 " " (txt "by" v)} deleted".
 histLine v =
-  where = (case strlen (txt "sub" v) == 0 of True -> txt "loc" v | False -> "{txt "loc" v} / {txt "sub" v}");
+  where = (case String.len (txt "sub" v) == 0 of True -> txt "loc" v | False -> "{txt "loc" v} / {txt "sub" v}");
   why = (case ((txt "why" v) == "rename") of True -> " (place renamed)" | False -> "");
   "{Clock.stamp (int "at" v)}  {S.padRight 8 " " (txt "by" v)} {txt "name" v} @ {where}  [{S.join ", " (strs "tags" v)}]{why}".
 
 countsText kcs | List.isEmpty kcs = "none yet".
 countsText kcs = S.join "\n" (List.map (fn kc -> (case kc of (k, c) -> "{S.padLeft 5 " " "{c}"}  {k}")) kcs).
 
-spotsText m p | strlen p == 0 = "spots PLACE".
+spotsText m p | String.len p == 0 = "spots PLACE".
 spotsText m p =
   here = List.filter (fn it -> ((S.toLower it.loc) == (S.toLower p))) m.items;
   case here of
     Nil -> "no items in {p}"
-  | _ -> countsText (ranked (List.map (fn it -> (case strlen it.sub == 0 of True -> "(no spot)" | False -> it.sub)) here)).
+  | _ -> countsText (ranked (List.map (fn it -> (case String.len it.sub == 0 of True -> "(no spot)" | False -> it.sub)) here)).
 
 moveCmd m s (l, r) = case findItem m.items (idOf l) of
     Option.None -> (m, "move ID -> PLACE [/ SPOT]")
   | Option.Some it ->
       (loc, sub) = splitSlash r;
-      (case strlen loc == 0 of
+      (case String.len loc == 0 of
         True -> (m, "move ID -> PLACE [/ SPOT]")
       | False ->
           new = { it | loc = S.left 60 loc, sub = S.left 60 sub };
           (commit m (itemLine new s.user (Clock.now Unit)), "#{it.id} {it.name}: {place it} -> {place new}")).
 
-renameCmd m s (old, new) | strlen old == 0 or strlen new == 0 = (m, "rename OLD -> NEW").
+renameCmd m s (old, new) | String.len old == 0 or String.len new == 0 = (m, "rename OLD -> NEW").
 renameCmd m s (old, new) =
   hits = List.filter (fn it -> ((S.toLower it.loc) == (S.toLower old))) m.items;
   now = Clock.now Unit;
@@ -592,7 +592,7 @@ deleteCmd m s id = case findItem m.items id of
 rebuildCmd m = case File.lines m.path of
     Err why -> (m, "cannot read the log: {why}")
   | Ok ls ->
-      d = replayed initModel (List.filter (fn l -> strlen l > 0) ls);
+      d = replayed initModel (List.filter (fn l -> String.len l > 0) ls);
       wrong = List.length (List.filter (fn it -> findItem m.items it.id != Option.Some it) d.items)
             + List.length (List.filter (fn it -> findItem d.items it.id == Option.None) m.items);
       case wrong == 0 of
@@ -607,14 +607,14 @@ addMember m sid s (name0, pw) =
     True -> refuse m sid "a name is 1 to 16 letters or digits"
   | False -> (case hasMember m name of
       True -> refuse m sid "{name} is already a member"
-    | False -> (case strlen pw < 8 of
+    | False -> (case String.len pw < 8 of
         True -> refuse m sid "a password is at least 8 characters"
       | False ->
           salt = randomHex Unit;
           m2 = commit m (memberLine name salt (pwHash salt pw) (Clock.now Unit));
           also (say m2 sid "{name} can sign in now") (setLocals sid [G.assign @Client.mname "", G.assign @Client.mpw ""] :: Nil))).
 
-password m sid s pw | strlen pw < 8 = refuse m sid "a password is at least 8 characters".
+password m sid s pw | String.len pw < 8 = refuse m sid "a password is at least 8 characters".
 password m sid s pw =
   salt = randomHex Unit;
   m2 = commit m (memberLine s.user salt (pwHash salt pw) (Clock.now Unit));
@@ -625,7 +625,7 @@ forgetDevices m sid s =
   now = Clock.now Unit;
   n = List.length (List.filter (fn d -> ((devName d) == s.user)) m.devices);
   m2 = commit m (revokeLine s.user now);
-  m3 = (case strlen s.tried > 0 of True -> commit m2 (deviceLine s.user (Digest.sha256 s.tried) now) | False -> m2);
+  m3 = (case String.len s.tried > 0 of True -> commit m2 (deviceLine s.user (Digest.sha256 s.tried) now) | False -> m2);
   say m3 sid "signed out {Int.max 0 (n - 1)} other devices".
 
 # every page mirrors its locals, a third of a second after they change
@@ -676,7 +676,7 @@ project size keep sid m =
         quick = List.take 18 (List.unique (tags + quickTags)),
         members = List.map memName m.members,
         devices = List.length (List.filter (fn d -> ((devName d) == s.user)) m.devices),
-        online = List.length (List.filter (fn x -> strlen x.user > 0) m.sess),
+        online = List.length (List.filter (fn x -> String.len x.user > 0) m.sess),
         events = m.events, booted = m.booted, con = s.con,
         nplaces = List.length places, ntags = List.length tags, ndevices = List.length m.devices, skipped = m.skipped,
         pageSize = size, keep = keep,
@@ -795,7 +795,7 @@ sortBtn key label = UI.button { chip | vary = [UI.onState @Client.sort key [UI.I
 countText v | v.shown == 0 = "".
 countText v =
   range = (case v.pages <= 1 of True -> "" | False -> "{v.first + 1}-{v.first + List.length v.items} of ");
-  case strlen v.q == 0 of
+  case String.len v.q == 0 of
     True -> (case v.pages <= 1 of True -> "" | False -> "{range}{v.total}")
   | False -> "{range}{v.shown} matching \"{v.q}\"".
 empty v | v.total == 0 = UI.card { UI.panel | pad = 5 } [UI.label { caption | size = UI.Body, align = UI.Center } "Nothing here yet. Add the first thing with + add."].
@@ -826,8 +826,8 @@ itemCard it =
         [ UI.label { UI.txt | size = UI.Heading, fill = UI.Grow } it.name
         , UI.button chip [G.send codec (Edit it.id)] "edit"
         , UI.button chip [G.setTo @Client.confirm it.id] "delete" ]
-    :: UI.hstack { UI.stack | gap = 2, align = UI.Center, wrap = True } (UI.badge UI.Success it.loc :: (case strlen it.sub == 0 of True -> Nil | False -> [UI.badge UI.Muted it.sub]))
-    :: (case strlen it.desc == 0 of True -> Nil | False -> [UI.label { UI.txt | size = UI.Caption, pre = True } it.desc])
+    :: UI.hstack { UI.stack | gap = 2, align = UI.Center, wrap = True } (UI.badge UI.Success it.loc :: (case String.len it.sub == 0 of True -> Nil | False -> [UI.badge UI.Muted it.sub]))
+    :: (case String.len it.desc == 0 of True -> Nil | False -> [UI.label { UI.txt | size = UI.Caption, pre = True } it.desc])
     + (case List.isEmpty it.tags of True -> Nil | False -> [UI.hstack { UI.stack | gap = 1, wrap = True } (List.map (fn t -> UI.button chip [G.setTo @Client.q t, now] "#{t}") it.tags)])
     + [ UI.label caption (metaText it)
       , UI.hstackWith { UI.stack | gap = 2, align = UI.Center, wrap = True } [G.showIf @Client.confirm it.id]
@@ -985,15 +985,15 @@ fsItem doc =
   name = S.trim (fsStr "name" doc);
   made = fsTime "createdAt" doc;
   upd = fsTime "updatedAt" doc;
-  case strlen name == 0 of
+  case String.len name == 0 of
     True -> Option.None
   | False -> Option.Some { id = 0, name = S.left 120 name, loc = S.left 60 (S.trim (fsStr "location" doc)), sub = S.left 60 (S.trim (fsStr "subLocation" doc)),
                            desc = S.left 2000 (S.trim (fsStr "description" doc)), tags = tagsOf (S.join "," (fsTags doc)),
                            created = made, at = (case upd == 0 of True -> made | False -> upd), by = "import", moves = Nil }.
 # "2025-06-01T12:34:56.789Z" -> epoch seconds (UTC)
-isoSecs s | strlen s < 19 = 0.
-isoSecs s = days (num (substr s 0 4)) (num (substr s 5 2)) (num (substr s 8 2)) * 86400
-          + num (substr s 11 2) * 3600 + num (substr s 14 2) * 60 + num (substr s 17 2).
+isoSecs s | String.len s < 19 = 0.
+isoSecs s = days (num (String.sub s 0 4)) (num (String.sub s 5 2)) (num (String.sub s 8 2)) * 86400
+          + num (String.sub s 11 2) * 3600 + num (String.sub s 14 2) * 60 + num (String.sub s 17 2).
 days y0 mo d =
   y = (case mo <= 2 of True -> y0 - 1 | False -> y0);
   era = y / 400;
@@ -1010,7 +1010,7 @@ addMemberCli store name0 pw =
   m = boot o store;
   case not (wordy name) of
     True -> Program.fail 2 "inventory: a member's name is 1 to 16 letters or digits"
-  | False -> (case strlen pw < 8 of
+  | False -> (case String.len pw < 8 of
       True -> Program.fail 2 "inventory: give a password of 8 or more characters (--password or INV_PASSWORD)"
     | False ->
         salt = randomHex Unit;
@@ -1034,9 +1034,9 @@ main = case Config.load { defaults = Json.object [("port", Json.Integer 6720), (
       store = setting Decode.string "store" v;
       member = setting Decode.string "member" v;
       from = setting Decode.string "import" v;
-      (case strlen member > 0 of
+      (case String.len member > 0 of
         True -> addMemberCli store member (setting Decode.string "password" v)
-      | False -> (case strlen from > 0 of
+      | False -> (case String.len from > 0 of
           True -> importFirestore from store
         | False ->
             port = setting Decode.int "port" v;

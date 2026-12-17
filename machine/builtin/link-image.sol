@@ -9,7 +9,7 @@ commands steps = case steps of
     | Err why -> Err why).
 link : unsafe String -> String -> String -> String -> String -> String -> String -> String -> String -> List String -> Unit .
 link image binary directory board cross manifest target entries assembly flags =
-  units = Str.lines (readPath "{assembly}.units");
+  units = String.lines (readPath "{assembly}.units");
   inputs = List.concat (List.map (fn arg -> if arg == "--fpr-units" then units else [arg]) flags);
   scratch = B.query ["mktemp","-d","{directory}.fpr-image.XXXXXX"];
   elf = "{scratch}/image.elf"; report = "{scratch}/image.json"; raw = "{scratch}/image.bin";

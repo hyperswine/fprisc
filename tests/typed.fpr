@@ -1,8 +1,8 @@
 # typed.fpr — the ML-style modules regression.
 #
 # Exercises, ON THE METAL (QEMU virt):
-#   1. operator dispatch: + on Int (prim opcode) and String (Str.+)
-#   2. structure methods as flat globals: Int.max / Int.mod / Str.len
+#   1. operator dispatch: + on Int (prim opcode) and String (String.+)
+#   2. structure methods as flat globals: Int.max / Int.mod / String.len
 #   3. a generic over a sig carrier, monomorphized at compile time:
 #      total (s : Add) resolves s.(+) / s.zero per structure
 #   4. SoA vector operations (mapSame/fold/free)
@@ -20,11 +20,11 @@ main =
   # -- 2. structure methods --
   m = Int.max 3 9;
   d = 17 % 5;
-  n = Str.len b;
+  n = String.len b;
 
-  # -- 3. monomorphized generics: Int sum and Str concat via ONE generic --
+  # -- 3. monomorphized generics: Int sum and String concat via ONE generic --
   si = total Int [1, 2, 3, 4];
-  ss = total Str ["a", "b", "c"];
+  ss = total String ["a", "b", "c"];
 
   # -- 4. SoA vector --
   v0 = Vector.Lin.fromList [1, 2, 3];
@@ -35,5 +35,5 @@ main =
 
   _ = print "ops: {a} {b}";
   _ = print "methods: max={m} mod={d} len={n}";
-  _ = print "generic: total Int={si} total Str={ss}";
+  _ = print "generic: total Int={si} total String={ss}";
   print "vec: fold={sm}".

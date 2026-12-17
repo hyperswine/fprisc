@@ -59,10 +59,10 @@ want = "(239818879180734464, 1049600)\n(239818879180736512, 1049600)\nTrue\nFals
   "[T 138540612583425 1, T 138542760067073 2]\n" +
   "[T 2147483649 1, T 4294967297 2, T 6442450945 3, T (-9223372036854775807) 0]\n" +
   "(239818879180736512, 1049600)\n".
-quad s = parseInt (Str.trim (Str.replace ".quad" "" s)).
+quad s = parseInt (String.trim (String.replace ".quad" "" s)).
 rawRows : unsafe List String -> List Int.
 rawRows ls = case ls of
-  l :: rest -> if Str.trim l == "fpr_layout_raw:" or Str.trim l == "_fpr_layout_raw:" then (case rest of
+  l :: rest -> if String.trim l == "fpr_layout_raw:" or String.trim l == "_fpr_layout_raw:" then (case rest of
       c :: more -> quad c :: List.map quad (List.take (5 * quad c) more)
     | [] -> []) else rawRows rest
 | [] -> [].
@@ -73,7 +73,7 @@ main u = root = H.root Unit; work = tempDir "fpr-layout-raw-i64";
   env = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")];
   ProcessResult code out err = H.call ["{root}/fpr","compile","--system=posix","--prelude={root}/core/prelude.fpr",src,asm] env 240000;
   _ = (if code == 0 then Unit else error "compile exit {code}\n{out}{err}");
-  rows = rawRows (Str.lines (readPath asm));
+  rows = rawRows (String.lines (readPath asm));
   _ = (if List.drop 3 rows == [1, 0, 1] and List.take 1 rows == [1] then Unit else error "fpr_layout_raw rows: want one row, T with raw mask 1 and I64 mask 1, got {rows}");
   ProcessResult bcode bout berr = H.call ["{root}/fpr","build","-o",exe,src] env 240000;
   _ = (if bcode == 0 then Unit else error "build exit {bcode}\n{bout}{berr}");

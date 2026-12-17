@@ -20,7 +20,7 @@ main =
   _ = check "command ack is not telemetry" (ignored.reports == 2 and ignored.wall == second.wall);
   _ = check "freshness is monotonic and last values survive loss" (PT.get "connection" (PT.snapshot 17000 True "" ignored) == J.Text "STALE" and PT.get "connection" (PT.snapshot 2001 False "" ignored) == J.Text "OFFLINE" and PT.get "nozzle" (PT.snapshot 17000 False "" ignored) == J.Real "215.5");
   _ = check "malformed, deep and oversized reports rejected" (case PT.accept 1 1 "bad" first of Err _ -> True | _ -> False);
-  _ = check "depth limit" (not (PT.bounded (strcat (S.repeat 33 "[") (S.repeat 33 "]"))) and PT.bounded (J.render (J.Text "[[[\"")));
+  _ = check "depth limit" (not (PT.bounded (String.cat (S.repeat 33 "[") (S.repeat 33 "]"))) and PT.bounded (J.render (J.Text "[[[\"")));
   _ = check "packet size limit" (not (PT.bounded (S.repeat 262145 "x")));
   weird = J.object [("print", J.object [("nozzle_temper", J.Real "1e9999"), ("mc_percent", J.Integer 999), ("bed_temper", J.Boolean True)])];
   third = need (PT.accept 3000 1720000002 (J.render weird) ignored);

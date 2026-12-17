@@ -75,7 +75,7 @@ firstGot [] = Nope.
 firstGot (v :: _) = Got v.
 
 padL : (w : Int | w >= 0) -> String -> String .
-padL w s = "{Str.repeat (w - Str.len s) " "}{s}".
+padL w s = "{String.repeat (w - String.len s) " "}{s}".
 
 # ---------- parsing ----------
 placeableKinds = [82, 67, 76, 68, 66].  # R C L D B
@@ -91,11 +91,11 @@ parseNetlist : List String -> List (Result Comp String) .
 parseNetlist ls = ls |> List.map parseLine |> List.concat.
 
 parseLine : String -> List (Result Comp String) .
-parseLine ln = parseWords (Str.words ln).
+parseLine ln = parseWords (String.words ln).
 
 parseWords : List String -> List (Result Comp String) .
 parseWords [] = [].
-parseWords ws = parseKind (upC (Str.at (ws ! 0) 0)) ws.
+parseWords ws = parseKind (upC (String.at (ws ! 0) 0)) ws.
 
 # NAME NODE_A NODE_B [VALUE]
 parseKind : Int -> List String -> List (Result Comp String) .
@@ -154,7 +154,7 @@ sRow k = k / 2.
 sSide k = k - (k / 2) * 2.
 
 holeLetter : (side : Int | side >= 0 and side <= 1) -> (col : Int | col >= 1 and col <= 5) -> String .
-holeLetter side col = Str.fromCode (97 + side * 5 + col - 1).
+holeLetter side col = String.fromCode (97 + side * 5 + col - 1).
 holeLabel k col = "{holeLetter (sSide k) col}{sRow k}".
 
 # ---------- placement state ----------
@@ -293,7 +293,7 @@ keyOf (k, v) = k.
 checkPlaced comps places =
   names = List.map placeName places;
   missing = comps |> List.filter (fn c -> not (List.has c.nm names)) |> List.map (fn c -> c.nm);
-  case missing of [] -> "all parts placed: OK" | _ -> "{List.len missing} part(s) NOT placed: {Str.join ", " missing}".
+  case missing of [] -> "all parts placed: OK" | _ -> "{List.len missing} part(s) NOT placed: {String.join ", " missing}".
 
 # every pin as (strip, net)
 pinNets comps places = byName = List.map (fn c -> (c.nm, c)) comps; places |> List.map (pinPair byName) |> List.concat.
@@ -351,16 +351,16 @@ cellMapOf places = places |> List.map pinCells |> List.concat.
 pinCells (nm, kd, sA, cA, cB) = [((sA, cA), "{nm}{pinName kd 0}"), ((sA + 4, cB), "{nm}{pinName kd 1}")].
 
 # a cell is one wider than the longest label (4 for the usual "R1a")
-cellW cm = 1 + List.fold (fn w p -> Numeric.max w (Str.len (valueOf p))) 3 cm.
+cellW cm = 1 + List.fold (fn w p -> Numeric.max w (String.len (valueOf p))) 3 cm.
 
 cellAt w cm k c = case lookupA (k, c) cm of Nope -> padL w "." | Got l -> padL w l.
-cells w cm k = List.range 1 5 |> List.map (cellAt w cm k) |> Str.join "".
+cells w cm k = List.range 1 5 |> List.map (cellAt w cm k) |> String.join "".
 
 railCell rails name row = case lookupA (name, row) rails of Nope -> "  |" | Got lbl -> padL 3 lbl.
 
 renderRow w cm rails r = "{padL 3 (str r)} {railCell rails "L-" r} {railCell rails "L+" r}  {cells w cm (sKey r 0)}  ||  {cells w cm (sKey r 1)}".
 
-letters w side = List.range 1 5 |> List.map (fn c -> padL w (holeLetter side c)) |> Str.join "".
+letters w side = List.range 1 5 |> List.map (fn c -> padL w (holeLetter side c)) |> String.join "".
 header w = "     L-  L+  {letters w 0}  ||  {letters w 1}".
 
 boardLines cm rails = w = cellW cm; [header w] + (List.range 1 30 |> List.map (renderRow w cm rails)).
@@ -371,7 +371,7 @@ compLine (nm, kd, sA, cA, cB) = "  {nm}  {holeLabel sA cA} -> {holeLabel (sA + 4
 sideName k | sSide k == 0 = "L".
 sideName k = "R".
 stripName s = "row {sRow s} {sideName s}".
-stripsStr ss = ss |> List.map stripName |> Str.join ", ".
+stripsStr ss = ss |> List.map stripName |> String.join ", ".
 netLine pwrs netstr n = "  {n}{netTag n pwrs}: {stripsStr (netStrips n netstr)}".
 
 wireLine (n, f, t, kd) = "  [{kd}] net {n}: {f} -> {t}".

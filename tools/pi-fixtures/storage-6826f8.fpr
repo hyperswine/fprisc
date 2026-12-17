@@ -26,7 +26,7 @@ sumOver xs acc = case xs of [] -> acc | h :: rest -> case h of Little x -> sumOv
 outOfRange n = xs = over n; sumOver xs 0.
 Heap = Type (Number Int | Message String).
 heap n = if n <= 0 then [] else Number n :: heap (n - 1).
-readHeap xs acc = case xs of [] -> acc | h :: rest -> case h of Number x -> readHeap rest (acc+x) | Message s -> readHeap rest (acc+strlen s).
+readHeap xs acc = case xs of [] -> acc | h :: rest -> case h of Number x -> readHeap rest (acc+x) | Message s -> readHeap rest (acc+String.len s).
 boxed n = xs = heap n; readHeap xs 0.
 child parent self = n = receive self; send parent (escape n).
 main = case Sys.args Unit of

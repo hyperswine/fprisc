@@ -8,7 +8,7 @@ fprCall root env args = ProcessResult code out err = H.call (["{root}/fpr"] + ar
 refused root work env name args needle =
   (code, out, err) = fprCall root env args;
   if code == 0 then _ = print "FAIL {name}: exit 0; the flag must be refused\n{out}{err}"; [name]
-  else if not (Str.contains needle err) then _ = print "FAIL {name}: stderr lacks {needle}\n{out}{err}"; [name]
+  else if not (String.contains needle err) then _ = print "FAIL {name}: stderr lacks {needle}\n{out}{err}"; [name]
   else _ = print "PASS {name}"; [].
 >! root = H.root Unit; work = tempDir "fpr-compile-options"; e = env root work;
   src = "{work}/hi.fpr"; out = "{work}/hi.s";

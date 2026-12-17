@@ -5,4 +5,4 @@ O = use "std/os".
 J = use "std/json".
 main =
   s = S.repeat 100000000 "x";
-  print "len={strlen s}".
+  print "len={String.len s}".

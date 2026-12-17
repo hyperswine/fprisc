@@ -4,7 +4,7 @@
 H = use "helpers".
 opensslDir key =
   ProcessResult code out err = H.call ["pkg-config","--variable={key}","openssl"] [] 10000;
-  if code == 0 and Str.trim out != "" then Str.trim out else error "OpenSSL {key}: {err}".
+  if code == 0 and String.trim out != "" then String.trim out else error "OpenSSL {key}: {err}".
 job root work native name =
   src = "{root}/examples/{name}";
   argv = if List.has name ["printer-host.fpr","printer-camera.fpr"]
@@ -17,7 +17,7 @@ main : unsafe Unit -> Unit.
 main u =
   root = H.root Unit;
   work = tempDir "host-examples";
-  files = List.filter (fn name -> Str.endsWith ".fpr" name and not (Str.startsWith "tangnano20k_" name)) (ls "{root}/examples");
+  files = List.filter (fn name -> String.endsWith ".fpr" name and not (String.startsWith "tangnano20k_" name)) (ls "{root}/examples");
   names = List.append files ["ideal/todo.fpr"];
   _ = if List.has "printer-host.fpr" files and List.has "printer-camera.fpr" files then Unit else error "missing printer examples";
   inc = opensslDir "includedir";

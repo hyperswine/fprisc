@@ -7,12 +7,12 @@
 # todo and service (files, terminal input, a live HTTP service).
 H = use "helpers".
 must what ok detail = if ok then Unit else error "{what}\n{detail}".
-judged out = Str.join "\n" (List.filter (fn l -> not (Str.contains "no result-size lemma; annotation is not used" l)) (Str.lines out)).
+judged out = String.join "\n" (List.filter (fn l -> not (String.contains "no result-size lemma; annotation is not used" l)) (String.lines out)).
 buildJob root work env name = (name, ["{root}/fpr","build","{root}/examples/ideal/{name}.fpr","-o","{work}/ideal-{name}","--cost"], root, env, 600000).
 checkBuild r = (name, code, out, err) = r;
   _ = must "ideal {name}: build exit {code}" (code == 0) (out + err);
   if List.has name ["measure","pipeline","todo","transitions"] then
-    must "ideal {name}: bounds not all PROVEN" (Str.contains "PROVEN" (judged out) and not (Str.contains "UNPROVED" (judged out))) out
+    must "ideal {name}: bounds not all PROVEN" (String.contains "PROVEN" (judged out) and not (String.contains "UNPROVED" (judged out))) out
   else Unit.
 writeSrc work name text = path = "{work}/{name}.fpr"; _ = H.writeFile path (unwrap (Utf8.encode text)); path.
 # (name, source text, needle that must appear when the build fails)
@@ -20,21 +20,21 @@ refusedBuild root work env spec = (name, text, needle) = spec;
   src = writeSrc work name text;
   (name, ["{root}/fpr","build",src,"-o","{work}/{name}"], root, env, 600000).
 mutated root module old new = source = readPath "{root}/examples/ideal/{module}.fpr";
-  _ = must "examples/ideal/{module}.fpr no longer contains {old}" (Str.contains old source) "";
-  Str.replace old new source.
+  _ = must "examples/ideal/{module}.fpr no longer contains {old}" (String.contains old source) "";
+  String.replace old new source.
 harness root ideal module expr = "profile extbase.\nM = use \"{ideal}/{module}.fpr\".\nmain = {expr}.\n".
 # z is 0, but not a literal: the precondition stays unproved (v1.0 semantics §7
 # rule 4: a run-time check that panics). The literal form is refused (rule 2).
 opaque root ideal module expr = "profile extbase.\nM = use \"{ideal}/{module}.fpr\".\nmain = z = List.len []; {expr}.\n".
 expectRefused specs r = (name, code, out, err) = r;
   needle = lookupNeedle specs name;
-  must "{name}: want a failed build mentioning '{needle}', got exit {code}" (code != 0 and List.all (fn n -> Str.contains n (out + err)) (Str.split 124 needle)) (out + err).
+  must "{name}: want a failed build mentioning '{needle}', got exit {code}" (code != 0 and List.all (fn n -> String.contains n (out + err)) (String.split 124 needle)) (out + err).
 expectPanic : String -> String -> List (String, String) -> (String, Int, String, String) -> Unit.
 expectPanic root work env r = (name, code, out, err) = r;
   _ = must "{name}: build exit {code}" (code == 0) (out + err);
   ProcessResult rc ro re = H.call ["{work}/{name}"] env 60000;
   want = if name == "bad-transition" then "precondition violated: addAmount" else "precondition violated:";
-  must "{name}: want a panic with '{want}', got exit {rc}" (rc != 0 and Str.contains want (ro + re)) (ro + re).
+  must "{name}: want a panic with '{want}', got exit {rc}" (rc != 0 and String.contains want (ro + re)) (ro + re).
 lookupNeedle : (specs : List (String, String, String) | measure specs) -> String -> String.
 lookupNeedle specs name = case specs of
   [] -> ""

@@ -23,7 +23,7 @@ Registry = use "registry".
 limit = 65536.
 get key value = O.withDefault J.Null (J.field key value).
 items value = O.withDefault Nil (J.asList value).
-word bound value = case value of J.Text s -> (if strlen s <= bound and not (S.contains (chr 0) s) then s else "") | _ -> "".
+word bound value = case value of J.Text s -> (if String.len s <= bound and not (S.contains (String.fromCode 0) s) then s else "") | _ -> "".
 # (ref, job, text) for one printer; three empty texts when the file has no entry for it.
 facts id ledger = case L.find (fn p -> word 32 (get "id" p) == id) (L.take 24 (items (get "printers" ledger))) of
     O.None -> ("", "", "")
@@ -32,7 +32,7 @@ facts id ledger = case L.find (fn p -> word 32 (get "id" p) == id) (L.take 24 (i
       (word 200 (get "ref" p), word 120 (get "job" p), S.left 900 (S.join " · " lines)).
 # Ok ledger, or why the file cannot be used.
 parse bytes =
-  if strlen bytes > limit or not (PT.bounded bytes) then Err "is malformed or exceeds the size or depth bound" else
+  if String.len bytes > limit or not (PT.bounded bytes) then Err "is malformed or exceeds the size or depth bound" else
   case J.parse bytes of
       Err _ -> Err "is not JSON"
     | Ok value -> if get "schema" value == J.Integer 1 then Ok value else Err "has an unknown schema".
@@ -49,7 +49,7 @@ watch registry path ids me = _ = Sys.loop ("", "") (fn state ->
                     Err why -> (seen, why)
                   | Ok ledger ->
                       _ = L.map (fn id -> (ref, job, text) = facts id ledger; Registry.put registry (Registry.JobCheck id ref job text)) ids;
-                      _ = note "read {path} ({strlen bytes} bytes)";
+                      _ = note "read {path} ({String.len bytes} bytes)";
                       (bytes, "");
     (_, now) = next;
     _ = if now != "" and now != problem then note "{path} {now}; keeping the last values" else Unit;

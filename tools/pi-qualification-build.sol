@@ -14,7 +14,7 @@ hashEntry entry = (key,path) = entry; (key,digest path).
 sourceHashes root names = J.JObj (List.map (fn name -> (name,digest (J.JStr "{root}/{name}"))) names).
 runtimeHashes root =
   ProcessResult status files err = unwrap (Proc.runNow (ProcessSpec ["find","-L","runtime","-mindepth","1","-maxdepth","1","-type","f","-print0"] root [] "" 0));
-  if status == 0 then sourceHashes root (List.filter (fn path -> path != "") (Str.split 0 files))
+  if status == 0 then sourceHashes root (List.filter (fn path -> path != "") (String.split 0 files))
   else error "listing runtime sources: {err}".
 builderSources = ["tools/pi-qualification-build.sol","tools/qualification-compile.sol","tools/qualification-symbols.sol",
   "tools/pi-hart-registers.sol","tools/pi-hart-registers.c","tools/pi-qualification-cases.sol",
@@ -50,7 +50,7 @@ buildBundle input output =
   compiler = unwrap (J.text (field plan "compiler"));
   ProcessResult status version err = unwrap (Proc.runNow (ProcessSpec [compiler,"--version"] "" [] "" 0));
   _ = (if status == 0 then Unit else error "{compiler} --version: {err}");
-  first = (case Str.lines version of line :: _ -> line | [] -> error "missing compiler version: {err}");
+  first = (case String.lines version of line :: _ -> line | [] -> error "missing compiler version: {err}");
   jobs = (case field plan "builds" of J.JArr xs -> xs | _ -> error "expected build list");
   out = unwrap (J.text (field plan "out"));
   cross = unwrap (J.text (field plan "mode"));

@@ -21,8 +21,8 @@ limit = 65536.
 untracked = "Not tracked".
 get key value = O.withDefault J.Null (J.field key value).
 items value = O.withDefault Nil (J.asList value).
-word bound value = case value of J.Text s -> (if strlen s <= bound and not (S.contains (chr 0) s) then s else "") | _ -> "".
-digits text = strlen text >= 1 and strlen text <= 6 and L.all (fn i -> charAt text i >= 48 and charAt text i <= 57) (L.range 0 (strlen text - 1)).
+word bound value = case value of J.Text s -> (if String.len s <= bound and not (S.contains (String.fromCode 0) s) then s else "") | _ -> "".
+digits text = String.len text >= 1 and String.len text <= 6 and L.all (fn i -> String.at text i >= 48 and String.at text i <= 57) (L.range 0 (String.len text - 1)).
 # Whole grams from a JSON number, rounded half up; None for anything that is
 # not a plain decimal below a million (a negative estimate keeps its sign).
 grams value = case value of
@@ -33,7 +33,7 @@ grams value = case value of
       (case S.split "." body of
           whole :: fraction :: Nil ->
             if digits whole and digits fraction then
-              n = parseInt whole + (if charAt fraction 0 >= 53 then 1 else 0);
+              n = parseInt whole + (if String.at fraction 0 >= 53 then 1 else 0);
               O.Some (if negative then 0 - n else n)
             else O.None
         | _ -> O.None)
@@ -46,8 +46,8 @@ colour value =
     | "00ae42ff" -> "green"
     | "0acc38ff" -> "green"
     | "f4ee2aff" -> "yellow"
-    | _ -> if strlen hex >= 6 and L.all (fn i -> c = charAt hex i; (c >= 48 and c <= 57) or (c >= 97 and c <= 102)) (L.range 0 5) then "#" + S.left 6 hex else "".
-day value = time = word 40 value; if strlen time >= 10 then S.left 10 time else "".
+    | _ -> if String.len hex >= 6 and L.all (fn i -> c = String.at hex i; (c >= 48 and c <= 57) or (c >= 97 and c <= 102)) (L.range 0 5) then "#" + S.left 6 hex else "".
+day value = time = word 40 value; if String.len time >= 10 then S.left 10 time else "".
 # One spool: "AMS 1 slot 1 white PLA: 958 g left".
 spool value =
   feed = word 40 (get "feed" value);
@@ -65,7 +65,7 @@ text id ledger =
   if spools == Nil then untracked else S.left 400 (S.join "; " spools).
 # Ok ledger, or why the file cannot be used.
 parse bytes =
-  if strlen bytes > limit or not (PT.bounded bytes) then Err "is malformed or exceeds the size or depth bound" else
+  if String.len bytes > limit or not (PT.bounded bytes) then Err "is malformed or exceeds the size or depth bound" else
   case J.parse bytes of
       Err _ -> Err "is not JSON"
     | Ok value -> if get "schema" value == J.Integer 1 then Ok value else Err "has an unknown schema".
@@ -84,7 +84,7 @@ watch registry path ids me = _ = Sys.loop ("", "") (fn state ->
                     Err why -> (seen, why)
                   | Ok ledger ->
                       _ = L.map (fn id -> Registry.put registry (Registry.Filament id (text id ledger))) ids;
-                      _ = note "read {path} ({strlen bytes} bytes)";
+                      _ = note "read {path} ({String.len bytes} bytes)";
                       (bytes, "");
     (_, now) = next;
     _ = if now != "" and now != problem then note "{path} {now}; keeping the last values" else Unit;

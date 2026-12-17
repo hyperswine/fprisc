@@ -746,9 +746,9 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       let body = if slicing == SliceAll then ptopsAll ++ libX else ptopsAll
           -- Library code sliced with the prelude reaches prelude code by
           -- name only, but its operators resolve to struct members after
-          -- slicing (`t + "y"` is Str.+): seed the operator structs, or a
-          -- library adding strings ran into "unknown symbol: Str.+"
-          seeds = if slicing == SliceAll then mentions userX <> S.fromList ["Str", "List", "Numeric", "Int"] else mentions utopsXP
+          -- slicing (`t + "y"` is String.+): seed the operator structs, or a
+          -- library adding strings ran into "unknown symbol: String.+"
+          seeds = if slicing == SliceAll then mentions userX <> S.fromList ["String", "List", "Numeric", "Int"] else mentions utopsXP
           ks = sliceIndices seeds (S.fromList (injectedNames ++ builtinNames)) body
           np = length ptopsAll
           pk = [t | (i, t) <- zip [0 ..] ptopsAll, S.member i ks]

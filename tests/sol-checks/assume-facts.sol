@@ -21,7 +21,7 @@ verdict results (i, file) =
   problems = List.concat [
     if aOut == oOut and aCode == oCode then [] else ["with and without assumptions the run differs (exit {aCode} and {oCode})"],
     if cOut == oOut and cCode == oCode then [] else ["the check mode's run differs (exit {cCode}, want {oCode}): {cErr}"],
-    if Str.contains "assumption violated" aErr or Str.contains "assumption violated" cErr or Str.contains "assumption violated" oErr
+    if String.contains "assumption violated" aErr or String.contains "assumption violated" cErr or String.contains "assumption violated" oErr
       then ["a run stopped on an assumption"] else []];
   if problems == [] then _ = print "PASS {file}"; [] else _ = print "FAIL {file}: {problems}"; [file].
 main : unsafe Unit -> Unit.

@@ -350,14 +350,14 @@ primCostOf g lens
   | g `elem` ["I64." ++ w | w <- ["+", "-", "*", "/", "mod", "quot", "rem", "divU", "remU", "<", ">", "<=", ">=", "==", "!=", "ltU", "gtU", "leU", "geU", "and", "or", "xor", "not", "neg", "shl", "shrU", "shr", "rotl", "rotr", "setBit", "clearBit", "testBit", "mask", "clz", "ctz", "popcnt", "truncN", "toInt"]] = unit
   | g `elem` ["error", "drop"] = unit
   | g == "keep" = Just (CN 0, CN 0)
-  | g `elem` ["strlen", "String.len", "charAt"] = unit
-  | g == "chr" = Just (CN 1, CN 17)
+  | g `elem` ["String.len", "String.at"] = unit
+  | g == "String.fromCode" = Just (CN 1, CN 17)
   -- a trie node by field number (std/map; runtime.c g_nodeGet): a read
   -- and a store are a word; nodeWith copies a sixteen-field cell
   | g `elem` ["nodeGet", "nodeSet"] = unit
   | g == "nodeWith" = Just (CN 18, CN 152)
-  | g == "strcat", [a, b] <- lens = Just (CAdd [CN 1, a, b], CAdd [CN 16, a, b])
-  | g == "substr", (a : _) <- lens = Just (CAdd [CN 1, a], CAdd [CN 16, a])
+  | g == "String.cat", [a, b] <- lens = Just (CAdd [CN 1, a, b], CAdd [CN 16, a, b])
+  | g == "String.sub", (a : _) <- lens = Just (CAdd [CN 1, a], CAdd [CN 16, a])
   | g == "parseInt", [a] <- lens = Just (CAdd [CN 1, a], CN 0)
   -- std/string's byte scans (runtime.c): one pass over at most the String's
   -- bytes, nothing allocated

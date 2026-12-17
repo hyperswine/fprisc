@@ -316,7 +316,7 @@ main=do
             IR.ControlParameter c | IR.controlId c==IR.controlId tick->IR.ControlParameter wrong
             _->p) (IR.functionParameters f)}
       _->Right f) receiveTyped))
-  let callNative=native "call-protocol" "build n = if n == 0 then \"done\" else strcat (str n) (build (n - 1)). client n = build n." (S.fromList ["build","client"])
+  let callNative=native "call-protocol" "build n = if n == 0 then \"done\" else String.cat (str n) (build (n - 1)). client n = build n." (S.fromList ["build","client"])
       callResult=place (right (R.prepare callNative))
       callTyped=maybe (error "missing typed call product") id (R.resultTyped callResult)
       calls=T.functionBody (IR.functionSource (Typed.programFunctions callTyped M.! "client"))
@@ -340,7 +340,7 @@ main=do
       && M.keysSet (R.resultProgram callSettled)==M.keysSet (R.resultProgram callResult)
       && length (filter (=="$callPend") (freeVars (snd (R.resultProgram callSettled M.! "client"))))==1
       && filter (isInfixOf "client:") (R.resultNotes callSettled)==["call-regions: client: 1 call(s) under a pending region"])
-  let loopNative=native "loop-plan" "go n acc = if n == 0 then acc else go (n - 1) (acc + strlen (str n)). run n = go n 0." (S.fromList ["go","run"])
+  let loopNative=native "loop-plan" "go n acc = if n == 0 then acc else go (n - 1) (acc + String.len (str n)). run n = go n 0." (S.fromList ["go","run"])
       loopInput=right (R.prepare loopNative)
       loopPlan=planOf loopInput
       loopSettled=right (R.settle loopPlan loopInput)

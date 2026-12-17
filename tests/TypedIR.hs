@@ -512,10 +512,10 @@ main = do
   let aggregates = M.fromList
         [("make", (["x"], CMk 2 1 [CStr "\NUL\255\256", var "x"])),
          ("field", (["x"], CProj 1 (var "x"))),
-         ("len", (["s"], app "strlen" [var "s"])),
-         ("at", (["s", "i"], app "charAt" [var "s", var "i"]))]
-      stringHal = M.fromList [("strlen", Prim 1 (Just "fpr_g_strlen_call1") Nothing),
-                             ("charAt", Prim 2 (Just "fpr_g_charAt_call2") Nothing)]
+         ("len", (["s"], app "String.len" [var "s"])),
+         ("at", (["s", "i"], app "String.at" [var "s", var "i"]))]
+      stringHal = M.fromList [("String.len", Prim 1 (Just "fpr_g_strlen_call1") Nothing),
+                             ("String.at", Prim 2 (Just "fpr_g_charAt_call2") Nothing)]
       (aggIR, aggFailures) = lowerProgram m2Policy aggregates aggregates M.empty stringHal
       bytes = RString [0,255,196,128]
       made = RObj 2 1 [bytes, RInt 17]
@@ -523,9 +523,9 @@ main = do
   check "constructor layout and literal bytes" (ocResult (evalProgram aggIR "make" [RInt 17]) == Right made)
   check "projection reads the typed field" (ocResult (evalProgram aggIR "field" [made]) == Right (RInt 17))
   check "length counts bytes including NUL" (ocResult (evalProgram aggIR "len" [bytes]) == Right (RInt 4))
-  check "charAt is an unsigned byte" (ocResult (evalProgram aggIR "at" [bytes, RInt 1]) == Right (RInt 255))
-  check "charAt reports the exact runtime range trap" (ocResult (evalProgram aggIR "at" [bytes, RInt (-1)]) == Left (Trap "charAt: index out of range (-1, length 4)"))
-  check "strlen reports the exact runtime type trap" (ocResult (evalProgram aggIR "len" [RInt 3]) == Left (Trap "strlen: not a string"))
+  check "String.at is an unsigned byte" (ocResult (evalProgram aggIR "at" [bytes, RInt 1]) == Right (RInt 255))
+  check "String.at reports the exact runtime range trap" (ocResult (evalProgram aggIR "at" [bytes, RInt (-1)]) == Left (Trap "charAt: index out of range (-1, length 4)"))
+  check "String.len reports the exact runtime type trap" (ocResult (evalProgram aggIR "len" [RInt 3]) == Left (Trap "strlen: not a string"))
   _ <- differential "aggregate and string effects" aggIR
     [("make", [RInt 17]), ("field", [made]), ("len", [bytes]),
      ("at", [bytes, RInt 1]), ("at", [bytes, RInt 4]), ("len", [RInt 3])]

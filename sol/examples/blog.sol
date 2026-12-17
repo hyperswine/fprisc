@@ -30,12 +30,12 @@ init tok = {tab = Persistent 0, comments = Persistent [], lucky = 0, ticks = 0, 
 
 update msg model =
   case msg of
-    ("tab", v) -> ({model | tab = Persistent (Str.parse v)}, Cmd.None)
+    ("tab", v) -> ({model | tab = Persistent (String.parse v)}, Cmd.None)
   | ("comment", v) ->
       ({model | comments = Persistent ((unwrapP model.tab, v) :: unwrapP model.comments)},
        Print "new comment: {v}")
   | ("luck", v) -> (model, Rng 1 100 "lucky")
-  | ("lucky", v) -> ({model | lucky = Str.parse v}, Cmd.None)
+  | ("lucky", v) -> ({model | lucky = String.parse v}, Cmd.None)
   | ("motd", v) -> (model, ReadFile "/tmp/motd.txt" "gotmotd")
   | ("gotmotd", v) -> ({model | motd = v}, Cmd.None)
   | ("tick", v) -> ({model | ticks = model.ticks + 1}, Cmd.None)

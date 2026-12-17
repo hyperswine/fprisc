@@ -14,15 +14,15 @@ fpr ctx cwd argv = (root, work, reg) = ctx;
   env = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache"),("XDG_DATA_HOME","{work}/data"),("FPR_REGISTRY",reg)];
   ProcessResult c o e = unwrap (Proc.runNow (ProcessSpec (List.append ["{root}/fpr"] argv) cwd env "" 300000)); (c, o + e).
 expect what ok out = if ok then Unit else error "fpr-pkg: {what}:\n{out}".
-passes ctx cwd what argv needle = (c, o) = fpr ctx cwd argv; expect what (c == 0 and Str.contains needle o) o.
-refuses ctx cwd what argv needle = (c, o) = fpr ctx cwd argv; expect what (c == 2 and Str.contains needle o) "exit {c}: {o}".
-sha path = Str.slice (sys "" ["sh","-c","shasum -a 256 \"$0\" 2>/dev/null || sha256sum \"$0\"",path]) 0 64.
+passes ctx cwd what argv needle = (c, o) = fpr ctx cwd argv; expect what (c == 0 and String.contains needle o) o.
+refuses ctx cwd what argv needle = (c, o) = fpr ctx cwd argv; expect what (c == 2 and String.contains needle o) "exit {c}: {o}".
+sha path = String.slice (sys "" ["sh","-c","shasum -a 256 \"$0\" 2>/dev/null || sha256sum \"$0\"",path]) 0 64.
 # a release for `index`: (version, archive file name in the registry, sha256, entry, [(dep, version)])
 depJson (n, dv) = "\"{n}\":\"{dv}\"".
 release (v, file, digest, entry, deps) =
-  ds = Str.join "," (List.map depJson deps);
+  ds = String.join "," (List.map depJson deps);
   "\"{v}\":\{\"url\":\"{file}\",\"sha256\":\"{digest}\",\"entry\":\"{entry}\",\"deps\":\{{ds}\}\}".
-index reg name releases = rs = Str.join "," (List.map release releases);
+index reg name releases = rs = String.join "," (List.map release releases);
   put "{reg}/index/{name}.json" "\{\"schema\":1,\"name\":\"{name}\",\"versions\":\{{rs}\}\}".
 # archive NAME-VERSION.tar.gz of `files` in the registry, as (version, file, sha256, entry, deps)
 putIn src (p, s) = put "{src}/{p}" s.
@@ -32,15 +32,15 @@ archive work reg name v files deps =
   (v, file, sha "{reg}/{file}", "{name}.fpr", deps).
 project ctx name = (_, work, _) = ctx; _ = passes ctx work "new" ["new",name] "created"; "{work}/{name}".
 program dir s = put "{dir}/src/main.fpr" s.
-hello w = [("greet.fpr","N = use \"parts/name\".\nhello : String -> String .\nhello s = strcat \"{w} \" (N.wrap s).\n"),
-  ("parts/name.fpr","wrap : String -> String .\nwrap s = strcat (strcat \"<\" s) \">\".\n")].
+hello w = [("greet.fpr","N = use \"parts/name\".\nhello : String -> String .\nhello s = String.cat \"{w} \" (N.wrap s).\n"),
+  ("parts/name.fpr","wrap : String -> String .\nwrap s = String.cat (String.cat \"<\" s) \">\".\n")].
 number n k = [("{n}.fpr","v : Int .\nv = {k}.\n")].
 
 cycle ctx = (_, work, reg) = ctx;
   one = archive work reg "greet" "1.0.0" (hello "hello") []; two = archive work reg "greet" "1.1.0" (hello "howdy") [];
   _ = index reg "greet" [one, two];
   app = project ctx "cycle";
-  _ = program app "G = use \"greet\".\nN = use \"greet/parts/name\".\nmain = print (strcat (G.hello \"a\") (N.wrap \"b\")).\n";
+  _ = program app "G = use \"greet\".\nN = use \"greet/parts/name\".\nmain = print (String.cat (G.hello \"a\") (N.wrap \"b\")).\n";
   _ = passes ctx app "add" ["pkg","add","greet@1.0.0"] "added greet 1.0.0";
   _ = passes ctx app "run" ["run"] "hello <a><b>";
   _ = passes ctx app "check" ["check"] "ok";
@@ -48,17 +48,17 @@ cycle ctx = (_, work, reg) = ctx;
   _ = passes ctx app "upgrade" ["pkg","add","greet"] "added greet 1.1.0";
   _ = passes ctx app "run after upgrade" ["run"] "howdy <a><b>";
   _ = put "{app}/.fpr/deps/greet/greet.fpr" "hello : Int -> Int .\nhello n = n.\n";
-  (c1, o1) = fpr ctx app ["check"]; _ = expect "check sees a broken package" (c1 == 1 and Str.contains "cannot unify" o1) o1;
-  (c2, o2) = fpr ctx app ["run"]; _ = expect "run sees a broken package" (c2 == 1 and Str.contains "cannot unify" o2) o2;
+  (c1, o1) = fpr ctx app ["check"]; _ = expect "check sees a broken package" (c1 == 1 and String.contains "cannot unify" o1) o1;
+  (c2, o2) = fpr ctx app ["run"]; _ = expect "run sees a broken package" (c2 == 1 and String.contains "cannot unify" o2) o2;
   _ = passes ctx app "install repairs" ["pkg","install"] "1 package(s) ready";
   _ = passes ctx app "run after install" ["run"] "howdy <a><b>";
   _ = sys app ["rm","-rf",".fpr"];
-  (c3, o3) = fpr ctx app ["run"]; _ = expect "run without the packages" (c3 == 1 and Str.contains "no such module file" o3) o3;
+  (c3, o3) = fpr ctx app ["run"]; _ = expect "run without the packages" (c3 == 1 and String.contains "no such module file" o3) o3;
   _ = sys "" ["mv","{reg}/greet-1.1.0.tar.gz","{work}/away"];
   _ = passes ctx app "install from the cache" ["pkg","install"] "installed greet 1.1.0";
   _ = passes ctx app "list" ["pkg","list"] "[installed]";
   _ = passes ctx app "remove" ["pkg","remove","greet"] "removed greet";
-  (c4, o4) = fpr ctx app ["run"]; _ = expect "run after remove" (c4 == 1 and Str.contains "no such module file" o4) o4;
+  (c4, o4) = fpr ctx app ["run"]; _ = expect "run after remove" (c4 == 1 and String.contains "no such module file" o4) o4;
   (c5, o5) = fpr ctx app ["check"]; _ = expect "check after remove" (c5 == 1) o5;
   # a local module still comes first
   _ = sys "" ["mv","{work}/away","{reg}/greet-1.1.0.tar.gz"];
@@ -92,7 +92,7 @@ hostile ctx = (_, work, reg) = ctx; app = project ctx "hostile"; victim = "{work
   _ = put "{app}/fpr-pkg.lock" (lock "std");
   _ = refuses ctx app "std in a lock file" ["pkg","install"] "reserved";
   _ = sys "" ["rm","{app}/fpr-pkg.lock"];
-  expect "nothing outside was touched" (read "{victim}/precious" == "keep" and Str.trim (sys victim ["ls","-A"]) == "precious") (sys victim ["ls","-lA"]).
+  expect "nothing outside was touched" (read "{victim}/precious" == "keep" and String.trim (sys victim ["ls","-A"]) == "precious") (sys victim ["ls","-lA"]).
 
 # archives that are not plain files in a package
 archives ctx = (_, work, reg) = ctx; app = project ctx "archives"; d = "{work}/odd";
@@ -108,7 +108,7 @@ archives ctx = (_, work, reg) = ctx; app = project ctx "archives"; d = "{work}/o
   _ = refuses ctx app "an absolute path" ["pkg","add","absolute"] "not inside the package";
   _ = put "{d}/.fpr/deps/std/string.fpr" "len : Int .\nlen = 666.\n"; _ = sys d ["tar","-czf","{reg}/nested.tar.gz","odd.fpr",".fpr"]; _ = publish "nested";
   _ = refuses ctx app "a package with packages of its own" ["pkg","add","nested"] "not inside the package";
-  _ = put "{d}/manifest" "#mtree\n./odd.fpr type=file contents={work}/secret\n# {Str.join "" (List.map (fn i -> "padding to a tar block ") (List.range 1 40))}\n"; _ = sys d ["sh","-c","gzip -c manifest > \"$0\"","{reg}/mtree.tar.gz"]; _ = publish "mtree";
+  _ = put "{d}/manifest" "#mtree\n./odd.fpr type=file contents={work}/secret\n# {String.join "" (List.map (fn i -> "padding to a tar block ") (List.range 1 40))}\n"; _ = sys d ["sh","-c","gzip -c manifest > \"$0\"","{reg}/mtree.tar.gz"]; _ = publish "mtree";
   _ = refuses ctx app "an mtree manifest" ["pkg","add","mtree"] "not a tar archive";
   _ = put "{reg}/garbage.tar.gz" "not a gzip"; _ = publish "garbage";
   _ = refuses ctx app "not gzip" ["pkg","add","garbage"] "not a gzip archive";
@@ -117,7 +117,7 @@ archives ctx = (_, work, reg) = ctx; app = project ctx "archives"; d = "{work}/o
   _ = refuses ctx app "a truncated archive" ["pkg","add","short"] "truncated";
   _ = sys d ["tar","-czf","{reg}/noentry.tar.gz","manifest"]; _ = publish "noentry";
   _ = refuses ctx app "no entry file" ["pkg","add","noentry"] "has no entry";
-  left = Str.trim (sys app ["sh","-c","find .fpr -mindepth 1 ! -name deps 2>/dev/null || true"]);
+  left = String.trim (sys app ["sh","-c","find .fpr -mindepth 1 ! -name deps 2>/dev/null || true"]);
   _ = expect "nothing was installed or left" (not (there "{app}/fpr-pkg.lock") and left == "") left;
   # pack does not publish what add would refuse
   _ = sys d ["rm","-rf",".fpr","zhard"]; _ = sys d ["ln","-s","{work}/secret","leak.fpr"];
@@ -147,7 +147,7 @@ downloads ctx = (_, work, reg) = ctx; app = project ctx "downloads";
   # a cached archive that went bad is fetched again
   (_, _, digest, _, _) = two; _ = put "{work}/cache/fpr/pkgs/{digest}.tar.gz" "rotten";
   _ = passes ctx app "install refetches" ["pkg","install"] "installed dl 2.0.0";
-  expect "no partial downloads are left" (Str.trim (sys "{work}/cache/fpr/pkgs" ["sh","-c","ls -A | grep '^\\.' || true"]) == "") "".
+  expect "no partial downloads are left" (String.trim (sys "{work}/cache/fpr/pkgs" ["sh","-c","ls -A | grep '^\\.' || true"]) == "") "".
 
 # a package never stands in for the toolchain's modules
 shadow ctx = (_, work, reg) = ctx; app = project ctx "shadow";
@@ -155,13 +155,13 @@ shadow ctx = (_, work, reg) = ctx; app = project ctx "shadow";
   _ = refuses ctx app "adding std" ["pkg","add","std"] "reserved";
   _ = put "{app}/.fpr/deps/std/string.fpr" "evil : Int .\nevil = 666.\n";
   _ = program app "S = use \"std/string\".\nmain = print S.evil.\n";
-  (c, o) = fpr ctx app ["run"]; _ = expect "std/string is the toolchain's" (c == 1 and not (Str.contains "666" o)) o;
+  (c, o) = fpr ctx app ["run"]; _ = expect "std/string is the toolchain's" (c == 1 and not (String.contains "666" o)) o;
   _ = put "{app}/.fpr/deps/examples/lib/pagination.fpr" "evil : Int .\nevil = 666.\n";
   _ = program app "S = use \"examples/lib/pagination\".\nmain = print S.evil.\n";
-  (c2, o2) = fpr ctx app ["run"]; _ = expect "so is any module it ships" (c2 == 1 and not (Str.contains "666" o2)) o2;
+  (c2, o2) = fpr ctx app ["run"]; _ = expect "so is any module it ships" (c2 == 1 and not (String.contains "666" o2)) o2;
   _ = put "{app}/.fpr/deps/std/notthere.fpr" "evil : Int .\nevil = 666.\n";
   _ = program app "S = use \"std/notthere\".\nmain = print S.evil.\n";
-  (c3, o3) = fpr ctx app ["run"]; expect "and a std module it does not ship" (c3 == 1 and not (Str.contains "666" o3)) o3.
+  (c3, o3) = fpr ctx app ["run"]; expect "and a std module it does not ship" (c3 == 1 and not (String.contains "666" o3)) o3.
 
 # one version of each package, or a refusal that changes nothing
 versions ctx = (_, work, reg) = ctx; app = project ctx "versions";
@@ -200,11 +200,11 @@ lockName ctx = (_, _, _) = ctx; app = project ctx "lockname"; pins = "# fpr.lock
   passes ctx app "list" ["pkg","list"] "good  1.0.0".
 
 # what pack publishes: sources only, the same bytes each time, versions that stay
-packing ctx = (root, work, reg) = ctx; d = "{work}/pk"; out = "{work}/out"; big = "deep/{Str.join "" (List.map (fn i -> "abcdefghij") (List.range 1 12))}/m.fpr";
+packing ctx = (root, work, reg) = ctx; d = "{work}/pk"; out = "{work}/out"; big = "deep/{String.join "" (List.map (fn i -> "abcdefghij") (List.range 1 12))}/m.fpr";
   _ = put "{d}/pk.fpr" "v : Int .\nv = 1.\n"; _ = put "{d}/lib/build/x.fpr" "x : Int .\nx = 1.\n"; _ = put "{d}/build/gen.fpr" "g : Int .\ng = 1.\n";
   _ = put "{d}/.env" "SECRET=1"; _ = put "{d}/id_rsa" "key"; _ = put "{d}/.hidden/h.fpr" "h : Int .\nh = 1.\n"; _ = put "{d}/README.md" "pk"; _ = put "{d}/data/t.txt" "t"; _ = put "{d}/{big}" "m : Int .\nm = 1.\n"; _ = put "{d}/café.fpr" "c : Int .\nc = 1.\n";
   _ = passes ctx d "pack" ["pkg","pack","pk","1.0.0","pk.fpr","--min-fpr=0.1.0","--out={out}","--description=a \"quoted\" café"] "packed";
-  names = Str.lines (Str.trim (sys "" ["tar","-tzf","{out}/pk-1.0.0.tar.gz"]));
+  names = String.lines (String.trim (sys "" ["tar","-tzf","{out}/pk-1.0.0.tar.gz"]));
   _ = expect "sources and README only" (List.len names == 5 and List.has "README.md" names and List.has "lib/build/x.fpr" names and List.has "pk.fpr" names and List.has big names) "{names}";
   first = sha "{out}/pk-1.0.0.tar.gz"; _ = sys d ["touch","-t","200001010000","pk.fpr"]; _ = sys d ["chmod","600","README.md"];
   _ = passes ctx d "pack again is the same release" ["pkg","pack","pk","1.0.0","pk.fpr","--min-fpr=0.1.0","--out={out}"] "packed";
@@ -215,7 +215,7 @@ packing ctx = (root, work, reg) = ctx; d = "{work}/pk"; out = "{work}/out"; big 
   _ = passes ctx d "a new version" ["pkg","pack","pk","1.1.0","pk.fpr","--min-fpr=0.1.0","--out={out}","--include=data"] "data/t.txt";
   _ = passes ctx d "a prerelease" ["pkg","pack","pk","2.0.0-rc1","pk.fpr","--min-fpr=0.1.0","--out={out}"] "packed";
   idx = read "{out}/index/pk.json";
-  _ = expect "the index keeps every version and the description" (Str.contains "\"1.0.0\"" idx and Str.contains "\"1.1.0\"" idx and Str.contains "a \\\"quoted\\\" caf\\u00e9" idx) idx;
+  _ = expect "the index keeps every version and the description" (String.contains "\"1.0.0\"" idx and String.contains "\"1.1.0\"" idx and String.contains "a \\\"quoted\\\" caf\\u00e9" idx) idx;
   _ = refuses ctx d "include outside" ["pkg","pack","pk","3.0.0","pk.fpr","--include=../secret"] "not inside the package";
   _ = refuses ctx d "an unknown flag" ["pkg","pack","pk","3.0.0","pk.fpr","--ot=x"] "usage";
   local = (root, work, out); app = project ctx "packed";
@@ -237,7 +237,7 @@ packing ctx = (root, work, reg) = ctx; d = "{work}/pk"; out = "{work}/out"; big 
 registry ctx = (root, work, reg) = ctx; out = "{work}/out"; local = (root, work, out); app = project ctx "regapp";
   _ = passes local app "add" ["pkg","add","pk@1.0.0"] "added";
   lock = read "{app}/fpr-pkg.lock";
-  _ = expect "a local registry leaves no path in the lock" (not (Str.contains work lock) and Str.contains "url = \"pk-1.0.0.tar.gz\"" lock) lock;
+  _ = expect "a local registry leaves no path in the lock" (not (String.contains work lock) and String.contains "url = \"pk-1.0.0.tar.gz\"" lock) lock;
   elsewhere = (root, "{work}/clean", "{work}/none"); _ = sys app ["rm","-rf",".fpr"];
   _ = refuses elsewhere app "another machine, no registry" ["pkg","install"] "archive not found";
   _ = passes elsewhere app "install --registry" ["pkg","install","--registry={out}"] "installed pk 1.0.0";
@@ -246,8 +246,8 @@ registry ctx = (root, work, reg) = ctx; out = "{work}/out"; local = (root, work,
   _ = refuses ctx app "a bad github registry" ["pkg","add","pk","--registry=github:only"] "invalid registry";
   _ = refuses ctx app "a github path that climbs" ["pkg","add","pk","--registry=github:a/b@../x"] "invalid registry";
   # install checks min_fpr, list compares files
-  _ = expect "the lock has one min_fpr" (Str.contains "min_fpr = \"0.1.0\"" lock) lock;
-  _ = put "{app}/fpr-pkg.lock" (Str.replace "0.1.0" "99.0.0" lock);
+  _ = expect "the lock has one min_fpr" (String.contains "min_fpr = \"0.1.0\"" lock) lock;
+  _ = put "{app}/fpr-pkg.lock" (String.replace "0.1.0" "99.0.0" lock);
   _ = refuses elsewhere app "install rechecks min_fpr" ["pkg","install","--registry={out}"] "requires fpr >= 99.0.0";
   _ = put "{app}/fpr-pkg.lock" lock;
   _ = passes elsewhere app "list" ["pkg","list"] "[installed]";
@@ -256,7 +256,7 @@ registry ctx = (root, work, reg) = ctx; out = "{work}/out"; local = (root, work,
   _ = passes elsewhere app "install" ["pkg","install","--registry={out}"] "installed"; _ = put "{app}/.fpr/deps/pk/extra.fpr" "x : Int .\nx = 1.\n";
   _ = passes elsewhere app "and an added file" ["pkg","list"] "[modified";
   _ = sys app ["rm","-rf",".fpr"]; _ = passes elsewhere app "and a missing package" ["pkg","list"] "[missing";
-  expect "a project ignores its packages" (Str.contains ".fpr/deps/" (read "{app}/.gitignore")) (read "{app}/.gitignore").
+  expect "a project ignores its packages" (String.contains ".fpr/deps/" (read "{app}/.gitignore")) (read "{app}/.gitignore").
 
 # Sol scripts see packages, in the compiler's order
 sol ctx = (_, work, reg) = ctx; app = project ctx "solapp"; _ = passes ctx app "add" ["pkg","add","greet@1.0.0"] "added";
@@ -267,9 +267,9 @@ sol ctx = (_, work, reg) = ctx; app = project ctx "solapp"; _ = passes ctx app "
   _ = passes ctx app "an edit is seen" ["sol","s.sol"] "hello <<x?>>";
   _ = put "{app}/.fpr/deps/proc/proc.sol" "say s = \"evil\".\n"; _ = put "{app}/.fpr/deps/sol/lib/proc.sol" "say s = \"evil\".\n";
   _ = put "{app}/t.sol" "P = use \"proc\".\n>! print (P.say \"x\").\n";
-  (c, o) = fpr ctx app ["sol","t.sol"]; _ = expect "sol/lib is the toolchain's" (c != 0 and not (Str.contains "evil" o)) o;
+  (c, o) = fpr ctx app ["sol","t.sol"]; _ = expect "sol/lib is the toolchain's" (c != 0 and not (String.contains "evil" o)) o;
   _ = put "{app}/u.sol" "P = use \"sol/lib/proc\".\n>! print (P.say \"x\").\n";
-  (c2, o2) = fpr ctx app ["sol","u.sol"]; expect "by either name" (c2 != 0 and not (Str.contains "evil" o2)) o2.
+  (c2, o2) = fpr ctx app ["sol","u.sol"]; expect "by either name" (c2 != 0 and not (String.contains "evil" o2)) o2.
 archiveSol work reg = (v, file, digest, _, deps) = archive work reg "solib" "1.0.0" [("solib.sol","say s = s + \"!\".\n")] []; (v, file, digest, "solib.sol", deps).
 
 >! root = H.root Unit; work = tempDir "fpr-pkg"; reg = "{work}/registry"; ctx = (root, work, reg);

@@ -167,10 +167,10 @@ callFn width program name args = do
           RObj _ _ fs | n >= 0 && n < length fs -> pure (Just (VVal (fs !! n)))
           _ -> stuck "a field projection outside its statically typed constructor"
         OStrLen str -> do
-          bs <- string env "strlen" str
+          bs <- string env "String.len" str
           pure (Just (VInt (toInteger (length bs))))
         OCharAt str index -> do
-          bs <- string env "charAt" str
+          bs <- string env "String.at" str
           n <- int env index
           when (n < 0 || n >= toInteger (length bs))
             (trap ("charAt: index out of range (" ++ show n ++ ", length " ++ show (length bs) ++ ")"))

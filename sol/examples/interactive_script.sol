@@ -12,8 +12,8 @@ isDigit c = and (c >= 48) (c <= 57).
 isNumberChar c = or (isDigit c) (c == 46).
 
 decimalText raw =
-  front = case Str.at raw 0 == 46 of True -> "0{raw}" | False -> raw;
-  case Str.at front (Str.len front - 1) == 46 of
+  front = case String.at raw 0 == 46 of True -> "0{raw}" | False -> raw;
+  case String.at front (String.len front - 1) == 46 of
     True -> "{front}0"
   | False -> front.
 
@@ -28,7 +28,7 @@ symbolToken c column = case c of
   | 47 -> Ok (CalcOp DivOp 2 column)
   | 40 -> Ok (CalcLeft column)
   | 41 -> Ok (CalcRight column)
-  | _ -> Err "unexpected character '{Str.fromCode c}' at column {column}".
+  | _ -> Err "unexpected character '{String.fromCode c}' at column {column}".
 
 # One measured character walk emits tokens in reverse, then flips them once.
 # i is the 0-based cursor; tokens carry the human column i + 1 for messages.
@@ -37,12 +37,12 @@ lexChars s i limit mode raw start acc | i >= limit = case mode of
   0 -> Ok (List.rev acc)
   | _ -> numberToken raw start |> mapOk (fn token -> List.rev (token :: acc)).
 lexChars s i limit mode raw start acc =
-  c = Str.at s i;
+  c = String.at s i;
   case isNumberChar c of
     True -> (case mode of
-      0 -> lexChars s (i + 1) limit 1 (Str.fromCode c) (i + 1) acc
-      | _ -> lexChars s (i + 1) limit 1 "{raw}{Str.fromCode c}" start acc)
-  | False -> (case Str.isSpace c of
+      0 -> lexChars s (i + 1) limit 1 (String.fromCode c) (i + 1) acc
+      | _ -> lexChars s (i + 1) limit 1 "{raw}{String.fromCode c}" start acc)
+  | False -> (case String.isSpace c of
       True -> (case mode of
         0 -> lexChars s (i + 1) limit 0 "" 0 acc
         | _ -> numberToken raw start
@@ -54,7 +54,7 @@ lexChars s i limit mode raw start acc =
             |>? (fn number -> symbolToken c (i + 1)
           |>? (fn symbol -> lexChars s (i + 1) limit 0 "" 0 (symbol :: number :: acc))))).
 
-tokenize source = lexChars source 0 (Str.len source) 0 "" 0 [].
+tokenize source = lexChars source 0 (String.len source) 0 "" 0 [].
 
 isUnary op = case op of NegOp -> True | PosOp -> True | _ -> False.
 isLeft op = case op of LeftOp -> True | _ -> False.
@@ -157,7 +157,7 @@ repl : (turns : Int | measure turns) -> Unit .
 repl turns | turns <= 0 = print "session limit reached".
 repl turns =
   prompt = print "> expr";
-  line = Str.trim (readLineNow Unit);
+  line = String.trim (readLineNow Unit);
   case or (line == "") (or (line == "quit") (line == "exit")) of
     True -> print "bye"
   | False -> shown = print (resultText (evaluate line));

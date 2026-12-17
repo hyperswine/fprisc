@@ -16,7 +16,7 @@ die code message = _ = IO.stderrText "{message}\n"; _ = Script.exit code; error 
 # a fixed-point decimal of value / 10^places, rounded half up (non-negative values)
 pow10 n = List.fold (fn a i -> a * 10) 1 (List.range 1 n).
 fixed places value = scale = pow10 places; whole = value / scale; frac = str (value % scale);
-  if places == 0 then str whole else "{whole}.{Str.repeat (places - Str.len frac) "0"}{frac}".
+  if places == 0 then str whole else "{whole}.{String.repeat (places - String.len frac) "0"}{frac}".
 # microseconds as seconds with 3 decimals and as milliseconds with 1 decimal
 seconds3 us = fixed 3 ((us + 500) / 1000).
 millis1 us = fixed 1 ((us + 50) / 100).
@@ -32,11 +32,11 @@ sendBytes bytes port = (w, p2) = Serial.write bytes port;
 openPort path = case Serial.open path 115200 of Ok p -> p | Err e -> error e.
 # Path.resolve(): the real path when it exists, else the absolute spelling
 resolvePath path = case Proc.runNow (ProcessSpec ["realpath", path] "" [] "" 0) of
-    Ok (ProcessResult 0 out err) -> Str.trim out
-  | _ -> if Str.startsWith "/" path then path else "{unwrap (IO.cwd Unit)}/{path}".
+    Ok (ProcessResult 0 out err) -> String.trim out
+  | _ -> if String.startsWith "/" path then path else "{unwrap (IO.cwd Unit)}/{path}".
 # an argparse type=int option
 intOption usageError name fallback parsed = text = CLI.valueOr "" name parsed;
-  if text == "" then fallback else case Try.parseInt (Str.trim text) of
+  if text == "" then fallback else case Try.parseInt (String.trim text) of
       Ok n -> n
     | Err e -> usageError "argument --{name}: invalid int value: '{text}'".
 
@@ -46,25 +46,25 @@ Part = Type (Lit String | Digits | Choice (List String)).
 Pattern = Record { text : String, parts : List Part }.
 partStep acc c = (parts, buf, group, inGroup) = acc;
   if inGroup then (if c == 41 then
-      (List.append parts [if group == "\\d+" then Digits else Choice (Str.split 124 group)], "", "", False)
-    else (parts, buf, group + chr c, True))
+      (List.append parts [if group == "\\d+" then Digits else Choice (String.split 124 group)], "", "", False)
+    else (parts, buf, group + String.fromCode c, True))
   else if c == 40 then (if buf == "" then parts else List.append parts [Lit buf], "", "", True)
-  else (parts, buf + chr c, group, False).
-pattern text = (parts, buf, group, inGroup) = List.fold partStep ([], "", "", False) (Str.codes text);
+  else (parts, buf + String.fromCode c, group, False).
+pattern text = (parts, buf, group, inGroup) = List.fold partStep ([], "", "", False) (String.codes text);
   { text = text, parts = if buf == "" then parts else List.append parts [Lit buf] }.
-shown p = "b'{Str.replace "\\" "\\\\" p.text}'".
+shown p = "b'{String.replace "\\" "\\\\" p.text}'".
 isDigit c = c >= 48 and c <= 57.
-digitEnd s i = List.fold (fn acc j -> if acc == j and j < Str.len s and isDigit (charAt s j) then j + 1 else acc) i (List.range i (Str.len s)).
+digitEnd s i = List.fold (fn acc j -> if acc == j and j < String.len s and isDigit (String.at s j) then j + 1 else acc) i (List.range i (String.len s)).
 matchParts : (parts : List Part | measure parts) -> String -> Int -> Result (List String) String .
 matchParts parts s i = case parts of
-    [] -> if i == Str.len s then Ok [] else Err "trailing text"
-  | Lit text :: rest -> if substr s i (Str.len text) == text then matchParts rest s (i + Str.len text) else Err "literal"
+    [] -> if i == String.len s then Ok [] else Err "trailing text"
+  | Lit text :: rest -> if String.sub s i (String.len text) == text then matchParts rest s (i + String.len text) else Err "literal"
   | Digits :: rest -> stop = digitEnd s i;
-      List.fold (fn acc e -> case acc of Ok r -> acc | Err x -> mapOk (fn gs -> Str.slice s i e :: gs) (matchParts rest s e))
+      List.fold (fn acc e -> case acc of Ok r -> acc | Err x -> mapOk (fn gs -> String.slice s i e :: gs) (matchParts rest s e))
         (Err "digits") (if stop > i then List.rev (List.range (i + 1) stop) else [])
   | Choice alternatives :: rest ->
       List.fold (fn acc alt -> case acc of Ok r -> acc | Err x ->
-          if substr s i (Str.len alt) == alt then mapOk (fn gs -> alt :: gs) (matchParts rest s (i + Str.len alt)) else acc)
+          if String.sub s i (String.len alt) == alt then mapOk (fn gs -> alt :: gs) (matchParts rest s (i + String.len alt)) else acc)
         (Err "choice") alternatives.
 # the groups of a whole-line match
 fullMatch p line = matchParts p.parts line 0.
@@ -77,9 +77,9 @@ echo = pattern "FPR WIFI ECHO (\\d+)".
 # ---- the console ---------------------------------------------------------------------------
 # A line without its trailing \r and \n, decoded with replacement.
 lineText bytes = text = Utf8.decodeReplace bytes;
-  n = List.fold (fn acc j -> if acc == j and j > 0 and (charAt text (j - 1) == 10 or charAt text (j - 1) == 13) then j - 1 else acc)
-        (Str.len text) (List.rev (List.range 0 (Str.len text)));
-  Str.slice text 0 n.
+  n = List.fold (fn acc j -> if acc == j and j > 0 and (String.at text (j - 1) == 10 or String.at text (j - 1) == 13) then j - 1 else acc)
+        (String.len text) (List.rev (List.range 0 (String.len text)));
+  String.slice text 0 n.
 # Read lines until one matches p, printing each. onLine sees every line first and
 # threads its state (check_coex's counters). Answers the groups, or Err: a firmware
 # failure, onLine's error, a serial error, or the timeout.
@@ -89,11 +89,11 @@ untilGo p deadline onLine st port =
   if remaining <= 0 then (Err "No C3 response matching {shown p}", st, port) else
   (r, p2) = Serial.expect "\n" remaining port;
   case r of
-      Err e -> if Str.contains ".expect: timed out" e then untilGo p deadline onLine st p2 else (Err e, st, p2)
+      Err e -> if String.contains ".expect: timed out" e then untilGo p deadline onLine st p2 else (Err e, st, p2)
     | Ok bytes ->
         line = lineText bytes;
         _ = print line;
-        if Str.contains "PANIC" line or Str.startsWith "C3 trap" line then (Err "C3 reported a firmware failure", st, p2) else
+        if String.contains "PANIC" line or String.startsWith "C3 trap" line then (Err "C3 reported a firmware failure", st, p2) else
         case onLine st line of
             Err e -> (Err e, st, p2)
           | Ok st2 -> (case fullMatch p line of
@@ -113,11 +113,11 @@ until quitting p seconds port = (r, u, p2) = untilWith p seconds ignore Unit por
 
 # ---- provisioning ----------------------------------------------------------------------------
 # Python's ipaddress.IPv4Address: four strict decimal octets
-octet text = codes = Str.codes text;
-  if text == "" or Str.len text > 3 or not (List.all isDigit codes) or (text != "0" and Str.startsWith "0" text) then Err text
+octet text = codes = String.codes text;
+  if text == "" or String.len text > 3 or not (List.all isDigit codes) or (text != "0" and String.startsWith "0" text) then Err text
   else if parseInt text > 255 then Err text else Ok (parseInt text).
-ipv4 text = parts = Str.split 46 text;
-  octets = List.map octet (if Str.endsWith "." text then List.append parts [""] else parts);
+ipv4 text = parts = String.split 46 text;
+  octets = List.map octet (if String.endsWith "." text then List.append parts [""] else parts);
   if List.len octets != 4 then Err "invalid IPv4Address value: '{text}'"
   else case collect octets of Ok xs -> Ok xs | Err e -> Err "invalid IPv4Address value: '{text}'".
 asInt xs = List.fold (fn acc x -> acc * 256 + x) 0 xs.
@@ -133,7 +133,7 @@ isPrivate ip = List.any (fn n -> (net, bits) = n; inNet ip net bits) privateNets
 isLoopback ip = inNet ip [127,0,0,0] 8.
 isUnspecified ip = asInt ip == 0.
 isMulticast ip = inNet ip [224,0,0,0] 4.
-dotted ip = Str.join "." (List.map str ip).
+dotted ip = String.join "." (List.map str ip).
 
 # The USB provisioning message: SSID and passphrase lengths, the address, then both.
 provisionMessage ip ssid password =
@@ -203,6 +203,6 @@ entry u = parsed = (case CLI.parse specs (args Unit) of Ok p -> p | Err e -> usa
     | [] -> usageError "the following arguments are required: port, ssid, address"
     | [a] -> usageError "the following arguments are required: ssid, address"
     | [a, b] -> usageError "the following arguments are required: address"
-    | more -> usageError "unrecognized arguments: {Str.join " " (List.drop 3 more)}".
+    | more -> usageError "unrecognized arguments: {String.join " " (List.drop 3 more)}".
 
 >! entry Unit.

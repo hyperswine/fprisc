@@ -36,7 +36,7 @@ random budget capacity count =
     | Ok (_, bytes) -> Ok bytes.
 
 verify budget capacity key message signature =
-  if strlen key != 32 or strlen signature != 64 or strlen message > 4096 then
+  if String.len key != 32 or String.len signature != 64 or String.len message > 4096 then
     Err "invalid Ed25519 input lengths"
   else
     case finish budget (CryptoHost.verifyBegin key message signature capacity) of

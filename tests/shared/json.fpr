@@ -17,9 +17,9 @@ main =
     | Ok v ->
         raw = textAt "z" v;
         esc = textAt "é" v;
-        _ = print "raw {raw} {strlen raw} bytes";
-        _ = print "escaped {esc} {strlen esc} bytes, same as written: {esc == "é€😀"}";
-        _ = print "first bytes {charAt esc 0} {charAt esc 1}";
+        _ = print "raw {raw} {String.len raw} bytes";
+        _ = print "escaped {esc} {String.len esc} bytes, same as written: {esc == "é€😀"}";
+        _ = print "first bytes {String.at esc 0} {String.at esc 1}";
         print "roundtrip {(case Json.parse (Json.render v) of Ok w -> Json.equal v w | Err _ -> False)}");
   _ = print (show (Json.parse "\"\\u00e9\""));
   # an error after a multi-byte character: the column counts bytes on both sides

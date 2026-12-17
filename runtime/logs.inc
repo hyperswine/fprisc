@@ -161,6 +161,12 @@ FPR_FN(fpr_g_Sys_x2elogStaged, g_logStaged, 1);
 FPR_FN(fpr_g_Sys_x2elogInstall, g_logInstall, 1);
 FPR_FN(fpr_g_Sys_x2elogger, g_logger, 1);
 
+/* Shared Base policy uses the same implementation without the QOS interface. */
+FPR_FN(fpr_g_BaseHost_x2elogStage, g_logStage, 2);
+FPR_FN(fpr_g_BaseHost_x2elogStaged, g_logStaged, 1);
+FPR_FN(fpr_g_BaseHost_x2elogInstall, g_logInstall, 1);
+FPR_FN(fpr_g_BaseHost_x2elogger, g_logger, 1);
+
 /* Sys.memStats () -> (grows, mib): the arena growth ledger */
 static V g_memstats(V u) {
   (void)u;

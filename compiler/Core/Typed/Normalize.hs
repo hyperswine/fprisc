@@ -115,7 +115,7 @@ normalize input=(input {functionBody=body},changed)
       Left (old,tick)->generated old acc (Sequence tick acc)
       Right (old,tb,tick)->binding old tb tick acc) out ticks
     rewrite e=case exprNode e of
-      Apply f b | Apply g a<-exprNode (unNote f), Var (Global "strcat" _)<-exprNode (unNote g),
+      Apply f b | Apply g a<-exprNode (unNote f), Var (Global "String.cat" _)<-exprNode (unNote g),
         (ticksA,coreA)<-stripEntryTicks a, StringValue sa<-exprNode (unNote coreA),
         (ticksB,coreB)<-stripEntryTicks b, StringValue sb<-exprNode (unNote coreB)->
           tell (Any True) >> pure (wrapTicks (ticksA++ticksB) (generated e e (StringValue (sa++sb))))

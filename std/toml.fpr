@@ -18,34 +18,34 @@ R = use "result".
 S = use "string".
 
 parse : String -> Result J.Value String .
-parse s = doc s 0 (strlen s * 2 + 2) Nil (J.Object (M.empty S.compare)) Nil.
+parse s = doc s 0 (String.len s * 2 + 2) Nil (J.Object (M.empty S.compare)) Nil.
 
 lineOf s i = lineGo s 0 i 1.
 lineGo : String -> Int -> (rem : Int | measure rem) -> Int -> Int .
 lineGo s k rem n =
   if rem <= 0 then n
-  else lineGo s (k + 1) (rem - 1) (if charAt s k == 10 then n + 1 else n).
+  else lineGo s (k + 1) (rem - 1) (if String.at s k == 10 then n + 1 else n).
 
 fail s i why = Err "line {lineOf s i}: {why}".
-at s i = if i >= strlen s then 0 else charAt s i.
+at s i = if i >= String.len s then 0 else String.at s i.
 
 # spaces and tabs
-blank s i = blankGo s i (strlen s - i).
+blank s i = blankGo s i (String.len s - i).
 blankGo : String -> Int -> (rem : Int | measure rem) -> Int .
 blankGo s i rem =
   if rem <= 0 then i
-  else if charAt s i == 32 or charAt s i == 9 then blankGo s (i + 1) (rem - 1)
+  else if String.at s i == 32 or String.at s i == 9 then blankGo s (i + 1) (rem - 1)
   else i.
 
-toEol s i = toEolGo s i (strlen s - i).
+toEol s i = toEolGo s i (String.len s - i).
 toEolGo : String -> Int -> (rem : Int | measure rem) -> Int .
 toEolGo s i rem =
   if rem <= 0 then i
-  else if charAt s i == 10 then i
+  else if String.at s i == 10 then i
   else toEolGo s (i + 1) (rem - 1).
 
 # blank lines and comment lines
-gap s i = gapGo s i (strlen s - i + 1).
+gap s i = gapGo s i (String.len s - i + 1).
 gapGo : String -> Int -> (fuel : Int | measure fuel) -> Int .
 gapGo s i fuel =
   if fuel <= 0 then i
@@ -60,9 +60,9 @@ gapGo s i fuel =
 lineEnd s i =
   j = blank s i;
   k = if at s j == 35 then toEol s j else j;
-  if k >= strlen s then Ok k
-  else if charAt s k == 10 then Ok (k + 1)
-  else if charAt s k == 13 and at s (k + 1) == 10 then Ok (k + 2)
+  if k >= String.len s then Ok k
+  else if String.at s k == 10 then Ok (k + 1)
+  else if String.at s k == 13 and at s (k + 1) == 10 then Ok (k + 2)
   else fail s k "expected the end of the line".
 
 # ---- the document ---------------------------------------------------------------
@@ -72,8 +72,8 @@ doc s i fuel path root defined =
   if fuel <= 0 then fail s i "document too complex"
   else
     j = gap s i;
-    if j >= strlen s then Ok root
-    else if charAt s j == 91 then header s j (fuel - 1) root defined
+    if j >= String.len s then Ok root
+    else if String.at s j == 91 then header s j (fuel - 1) root defined
     else pair s j (fuel - 1) path root defined.
 
 header : String -> Int -> (fuel : Int | measure fuel) -> J.Value -> List String -> Result J.Value String .
@@ -155,7 +155,7 @@ lastSplit xs = case xs of
 
 # ---- keys -------------------------------------------------------------------------
 keyPath : String -> Int -> List String -> Result (List String, Int) String .
-keyPath s i acc = keyPathGo s i (strlen s - i + 1) acc.
+keyPath s i acc = keyPathGo s i (String.len s - i + 1) acc.
 
 keyPathGo : String -> Int -> (fuel : Int | measure fuel) -> List String -> Result (List String, Int) String .
 keyPathGo s i fuel acc =
@@ -172,20 +172,20 @@ keyPart s i = case at s i of
     34 -> basicString s (i + 1) Nil
   | 39 -> literalString s (i + 1)
   | _ ->
-      j = bareEnd s i (strlen s - i);
-      if j == i then fail s i "expected a key" else Ok (substr s i (j - i), j).
+      j = bareEnd s i (String.len s - i);
+      if j == i then fail s i "expected a key" else Ok (String.sub s i (j - i), j).
 
 bareEnd : String -> Int -> (rem : Int | measure rem) -> Int .
 bareEnd s i rem =
   if rem <= 0 then i
-  else if bareChar (charAt s i) then bareEnd s (i + 1) (rem - 1)
+  else if bareChar (String.at s i) then bareEnd s (i + 1) (rem - 1)
   else i.
 
 bareChar c = (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or S.isDigit c or c == 95 or c == 45.
 
 # ---- values -----------------------------------------------------------------------
 value : String -> Int -> Result (J.Value, Int) String .
-value s i = valueGo s i (strlen s * 2 + 2).
+value s i = valueGo s i (String.len s * 2 + 2).
 
 valueGo : String -> Int -> (fuel : Int | measure fuel) -> Result (J.Value, Int) String .
 valueGo s i fuel =
@@ -205,7 +205,7 @@ items : String -> Int -> (fuel : Int | measure fuel) -> List J.Value -> Result (
 items s i fuel acc =
   if fuel <= 0 then fail s i "array too complex"
   else if at s i == 93 then Ok (J.Sequence (L.reverse acc), i + 1)
-  else if i >= strlen s then fail s i "unterminated array"
+  else if i >= String.len s then fail s i "unterminated array"
   else valueGo s i (fuel - 1) |> R.andThen (fn vj ->
     (v, j) = vj;
     k = gap s j;
@@ -235,37 +235,37 @@ inline s i fuel t first =
 
 # after the opening quote
 basicString : String -> Int -> List String -> Result (String, Int) String .
-basicString s i acc = basicStringGo s i (strlen s - i + 1) acc.
+basicString s i acc = basicStringGo s i (String.len s - i + 1) acc.
 
 basicStringGo : String -> Int -> (fuel : Int | measure fuel) -> List String -> Result (String, Int) String .
 basicStringGo s i fuel acc =
   if fuel <= 0 then fail s i "string too long"
-  else if i >= strlen s then fail s i "unterminated string"
-  else case charAt s i of
+  else if i >= String.len s then fail s i "unterminated string"
+  else case String.at s i of
       34 -> Ok (acc |> L.reverse |> S.concat, i + 1)
     | 10 -> fail s i "unterminated string"
     | 92 -> escape s (i + 1) |> R.andThen (fn tj -> (t, j) = tj; basicStringGo s j (fuel - 1) (t :: acc))
     | c ->
         if c < 32 and c != 9 then fail s i "control character in a string"
         else
-          j = plainEnd s i (strlen s - i);
-          basicStringGo s j (fuel - 1) (substr s i (j - i) :: acc).
+          j = plainEnd s i (String.len s - i);
+          basicStringGo s j (fuel - 1) (String.sub s i (j - i) :: acc).
 
 plainEnd : String -> Int -> (rem : Int | measure rem) -> Int .
 plainEnd s i rem =
   if rem <= 0 then i
   else
-    c = charAt s i;
+    c = String.at s i;
     if c == 34 or c == 92 or (c < 32 and c != 9) then i
     else plainEnd s (i + 1) (rem - 1).
 
 escape s i = case at s i of
-    98  -> Ok (chr 8, i + 1)
-  | 116 -> Ok (chr 9, i + 1)
-  | 110 -> Ok (chr 10, i + 1)
-  | 102 -> Ok (chr 12, i + 1)
-  | 114 -> Ok (chr 13, i + 1)
-  | 101 -> Ok (chr 27, i + 1)
+    98  -> Ok (String.fromCode 8, i + 1)
+  | 116 -> Ok (String.fromCode 9, i + 1)
+  | 110 -> Ok (String.fromCode 10, i + 1)
+  | 102 -> Ok (String.fromCode 12, i + 1)
+  | 114 -> Ok (String.fromCode 13, i + 1)
+  | 101 -> Ok (String.fromCode 27, i + 1)
   | 34  -> Ok ("\"", i + 1)
   | 92  -> Ok ("\\", i + 1)
   | 117 -> unicode s (i + 1) 4
@@ -290,17 +290,17 @@ hexDigit c | c >= 97 and c <= 102 = O.Some (c - 87).
 hexDigit c | c >= 65 and c <= 70 = O.Some (c - 55).
 hexDigit _ = O.None.
 
-literalString s i = litGo s i i (strlen s - i).
+literalString s i = litGo s i i (String.len s - i).
 litGo : String -> Int -> Int -> (rem : Int | measure rem) -> Result (String, Int) String .
 litGo s start i rem =
   if rem <= 0 then fail s i "unterminated string"
-  else if charAt s i == 39 then Ok (substr s start (i - start), i + 1)
-  else if charAt s i == 10 then fail s i "unterminated string"
+  else if String.at s i == 39 then Ok (String.sub s start (i - start), i + 1)
+  else if String.at s i == 10 then fail s i "unterminated string"
   else litGo s start (i + 1) (rem - 1).
 
 scalar s i =
-  j = tokenEnd s i (strlen s - i);
-  t = substr s i (j - i);
+  j = tokenEnd s i (String.len s - i);
+  t = String.sub s i (j - i);
   case t of
       "true"  -> Ok (J.Boolean True, j)
     | "false" -> Ok (J.Boolean False, j)
@@ -312,34 +312,34 @@ scalar s i =
 tokenEnd : String -> Int -> (rem : Int | measure rem) -> Int .
 tokenEnd s i rem =
   if rem <= 0 then i
-  else if tokenChar (charAt s i) then tokenEnd s (i + 1) (rem - 1)
+  else if tokenChar (String.at s i) then tokenEnd s (i + 1) (rem - 1)
   else i.
 tokenChar c = bareChar c or c == 43 or c == 46 or c == 58.
 
 # TOML integers: [+-]digits with single underscores between digits and no
 # leading zero; 0x 0o 0b unsigned forms
 integer "" = O.None.
-integer t | S.startsWith "0x" t = radix (substr t 2 (strlen t - 2)) 16.
-integer t | S.startsWith "0o" t = radix (substr t 2 (strlen t - 2)) 8.
-integer t | S.startsWith "0b" t = radix (substr t 2 (strlen t - 2)) 2.
-integer t | charAt t 0 == 45 = decimal (substr t 1 (strlen t - 1)) |> O.map (fn n -> 0 - n).
-integer t | charAt t 0 == 43 = decimal (substr t 1 (strlen t - 1)).
+integer t | S.startsWith "0x" t = radix (String.sub t 2 (String.len t - 2)) 16.
+integer t | S.startsWith "0o" t = radix (String.sub t 2 (String.len t - 2)) 8.
+integer t | S.startsWith "0b" t = radix (String.sub t 2 (String.len t - 2)) 2.
+integer t | String.at t 0 == 45 = decimal (String.sub t 1 (String.len t - 1)) |> O.map (fn n -> 0 - n).
+integer t | String.at t 0 == 43 = decimal (String.sub t 1 (String.len t - 1)).
 integer t = decimal t.
 
 decimal "" = O.None.
-decimal t | strlen t > 1 and charAt t 0 == 48 = O.None.
+decimal t | String.len t > 1 and String.at t 0 == 48 = O.None.
 decimal t = radix t 10.
 
 radix "" _ = O.None.
-radix t _ | charAt t 0 == 95 or charAt t (strlen t - 1) == 95 = O.None.
-radix t base = radixGo t 0 (strlen t) base 0 False.
+radix t _ | String.at t 0 == 95 or String.at t (String.len t - 1) == 95 = O.None.
+radix t base = radixGo t 0 (String.len t) base 0 False.
 
 radixGo : String -> Int -> (rem : Int | measure rem) -> Int -> Int -> Bool -> O.Option Int .
 radixGo t i rem base acc under =
   if rem <= 0 then O.Some acc
-  else if charAt t i == 95 then
+  else if String.at t i == 95 then
     if under then O.None else radixGo t (i + 1) (rem - 1) base acc True
-  else case hexDigit (charAt t i) of
+  else case hexDigit (String.at t i) of
       O.None -> O.None
     | O.Some d ->
         if d >= base or acc > 230584300921369395 then O.None

@@ -7,7 +7,7 @@ copyPreserving source destination =
   mapOk (fn _ -> Unit) (run ["cp","-p","--",source,destination]).
 symlink target link = mapOk (fn _ -> Unit) (run ["ln","-s","--",target,link]).
 # Strip only readlink's terminating newline. A target can contain whitespace.
-readLink path = mapOk (fn out -> Str.slice out 0 (Str.len out - 1)) (run ["readlink","--",path]).
+readLink path = mapOk (fn out -> String.slice out 0 (String.len out - 1)) (run ["readlink","--",path]).
 removeIfExists path = mapOk (fn _ -> Unit) (run ["rm","-f","--",path]).
 # Fresh observations of files changed by children outside the Sol transaction.
 testNow flag path = case Proc.runNow (P.spec ["test",flag,path]) of

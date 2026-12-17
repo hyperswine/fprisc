@@ -77,7 +77,7 @@ showHead label n m =
 
   # column means: Numeric.div of two Ints is an F64
   (means, t5) = M.colMeans t4;
-  u9 = print "col means of tweaked a: {Str.join ", " (List.map F64.str means)}";
+  u9 = print "col means of tweaked a: {String.join ", " (List.map F64.str means)}";
   u10 = M.free t5;
   u11 = M.free b;
 

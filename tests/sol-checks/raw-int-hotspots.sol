@@ -48,30 +48,30 @@ floatProg =
   "  print (whole (sumTo 0.0 (b + 5) 10 * 0.0625) / 1000000000).\n".
 floatWant = "3\n9955\n2882303761\n".
 marker = "typed-ir: | fn ".
-fnName l = rest = Str.slice l (Str.len marker) (Str.len l); i = Str.find 32 rest;
-  if i < 0 then rest else Str.slice rest 0 i.
+fnName l = rest = String.slice l (String.len marker) (String.len l); i = String.find 32 rest;
+  if i < 0 then rest else String.slice rest 0 i.
 # the dump's functions as (name, body)
-sections : unsafe List Str -> Str -> Str -> List (Str, Str) -> List (Str, Str).
+sections : unsafe List String -> String -> String -> List (String, String) -> List (String, String).
 sections ls name body acc = case ls of
     Nil -> (name, body) :: acc
   | l :: rest ->
-      if Str.startsWith marker l then sections rest (fnName l) "" ((name, body) :: acc)
-      else if Str.startsWith "typed-ir: |" l then sections rest name "{body}\n{l}" acc
+      if String.startsWith marker l then sections rest (fnName l) "" ((name, body) :: acc)
+      else if String.startsWith "typed-ir: |" l then sections rest name "{body}\n{l}" acc
       else sections rest name body acc.
-count : Str -> List Str -> Int.
-count needle ls = List.len (List.filter (fn l -> Str.contains needle l) ls).
-check : unsafe Str -> Str -> Str -> Str -> Str -> List (Str, Int) -> Int.
+count : String -> List String -> Int.
+count needle ls = List.len (List.filter (fn l -> String.contains needle l) ls).
+check : unsafe String -> String -> String -> String -> String -> List (String, Int) -> Int.
 check root work label prog want needles =
   src = "{work}/{label}.fpr"; asm = "{work}/{label}.s"; exe = "{work}/{label}";
   _ = H.writeFile src (unwrap (Utf8.encode prog));
   env = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache-{label}")];
   ProcessResult code out err = H.call ["{root}/fpr","compile","--system=posix",src,asm] (List.append env [("FPR_TYPED_IR","dump")]) 240000;
   _ = (if code == 0 then Unit else error "{label}: compile exit {code}\n{out}{err}");
-  loops = List.filter (fn s -> (n, body) = s; n == "loop") (sections (Str.lines "{out}\n{err}") "" "" []);
+  loops = List.filter (fn s -> (n, body) = s; n == "loop") (sections (String.lines "{out}\n{err}") "" "" []);
   body = (case loops of (n, b) :: _ -> b | Nil -> error "{label}: no `loop` in the typed-IR dump");
-  lines = Str.lines body;
+  lines = String.lines body;
   short = List.filter (fn nd -> (needle, least) = nd; count needle lines < least) needles;
-  _ = (if short == [] then Unit else error "{label}: `loop` lacks {Str.join ", " (List.map (fn nd -> (needle, least) = nd; "{least} x `{needle}`") short)}:\n{body}");
+  _ = (if short == [] then Unit else error "{label}: `loop` lacks {String.join ", " (List.map (fn nd -> (needle, least) = nd; "{least} x `{needle}`") short)}:\n{body}");
   ProcessResult bcode bout berr = H.call ["{root}/fpr","build","-o",exe,src] env 240000;
   _ = (if bcode == 0 then Unit else error "{label}: build exit {bcode}\n{bout}{berr}");
   ProcessResult rcode rout rerr = H.call [exe] [] 60000;

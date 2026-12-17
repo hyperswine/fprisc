@@ -17,7 +17,7 @@ blocks (Card _ count _ _ _) = count.
 ocr (Card _ _ value _ _) = value.
 csd (Card _ _ _ text _) = text.
 cid (Card _ _ _ _ text) = text.
-product card = substr (cid card) 3 5.
+product card = String.sub (cid card) 3 5.
 
 bind f r = case r of Ok value -> f value | Err why -> Err why.
 finish r = _ = SdSpi.select False; _ = SdSpi.transfer 255; r.
@@ -34,7 +34,7 @@ response tries = if tries <= 0 then Err "SD command response timeout" else
   byte = SdSpi.transfer 255;
   if byte < 0 then Err "SD SPI timeout" else if byte < 128 then Ok byte else response (tries - 1).
 octet : I32 -> (shift : Int | 0 <= shift and shift < 32) -> Int .
-octet value shift = case I32.toIntU (I32.and (I32.shrU value shift) (I32.truncN 255)) of Ok n -> n | Err _ -> 0.
+octet value shift = I32.toIntU (I32.and (I32.shrU value shift) (I32.truncN 255)).
 crc7Bits : Int -> Int -> (count : Int | measure count) -> Int .
 crc7Bits crc byte count = if count <= 0 then crc else
   feedback = band (bxor (crc / 64) (byte / 128)) 1;
@@ -93,14 +93,14 @@ start version2 tries = if tries <= 0 then Err "SD ACMD41 initialization timeout"
       (command 41 (if version2 then I32.shl (I32.truncN 1) 30 else I32.truncN 0) 1)) (command 55 (I32.truncN 0) 1).
 
 capacity text =
-  first = charAt text 0 / 64;
+  first = String.at text 0 / 64;
   maxBlocks = 1073741823;
   if first == 1 then
-    size = band (charAt text 7) 63 * 65536 + charAt text 8 * 256 + charAt text 9 + 1;
+    size = band (String.at text 7) 63 * 65536 + String.at text 8 * 256 + String.at text 9 + 1;
     if size > maxBlocks / 1024 then Err "SD capacity exceeds this target's Int block range" else Ok (size * 1024)
   else if first == 0 then
-    size = band (charAt text 6) 3 * 1024 + charAt text 7 * 4 + charAt text 8 / 64 + 1;
-    exponent = band (charAt text 9) 3 * 2 + charAt text 10 / 128 + 2 + band (charAt text 5) 15 - 9;
+    size = band (String.at text 6) 3 * 1024 + String.at text 7 * 4 + String.at text 8 / 64 + 1;
+    exponent = band (String.at text 9) 3 * 2 + String.at text 10 / 128 + 2 + band (String.at text 5) 15 - 9;
     if exponent < 0 or exponent > 29 then Err "SD unsupported CSD v1 block size" else
     multiplier = BITSHIFTL 1 exponent;
     if size > maxBlocks / multiplier then Err "SD capacity exceeds this target's Int block range" else Ok (size * multiplier)
@@ -108,7 +108,7 @@ capacity text =
 
 register index = bind (fn unit -> dataBlock 16) (expect index (I32.truncN 0) 1 0).
 identified high value divider =
-  bind (fn csdText -> if (charAt csdText 0 / 64 == 1) != high then Err "SD OCR/CSD addressing mode mismatch" else bind (fn count ->
+  bind (fn csdText -> if (String.at csdText 0 / 64 == 1) != high then Err "SD OCR/CSD addressing mode mismatch" else bind (fn count ->
     if high == False and count > 8388608 then Err "SD byte-addressed card capacity exceeds 32-bit address range" else bind (fn cidText ->
     _ = SdSpi.divider divider;
     Ok (Card high count value csdText cidText)) (register 10)) (capacity csdText)) (register 9).
@@ -155,12 +155,12 @@ programmed crc =
     if status == 0 then Ok Unit else Err "SD write status {status}; write outcome uncertain") (command 13 (I32.truncN 0) 1).
 write : Card -> Int -> String -> Result Unit String .
 write card block text = if inRange card block == False then Err "SD block out of range" else
-  if strlen text != 512 then Err "SD write requires exactly 512 bytes" else
+  if String.len text != 512 then Err "SD write requires exactly 512 bytes" else
   if SdSpi.bufferLoad text == False then Err "SD scratch buffer unavailable" else
   _ = SdSpi.select True;
   finish (bind (fn unit -> if send 255 and send 254 then bind programmed (transmit 0 0) else Err "SD SPI timeout starting write") (expect 24 (address card block) 1 0)).
 
 # Little-endian sector fields stay full width until checked for target Int fit.
-u16 at text = charAt text at + charAt text (at + 1) * 256.
+u16 at text = String.at text at + String.at text (at + 1) * 256.
 u32 at text = I32.or (I32.or (I32.truncN (u16 at text)) (I32.shl (I32.truncN (u16 (at + 2) text)) 16)) (I32.truncN 0).
-int32 at text = case I32.toIntU (u32 at text) of Ok n -> Ok n | Err _ -> Err "SD sector field exceeds this target's Int range".
+int32 at text = Ok (I32.toIntU (u32 at text)).

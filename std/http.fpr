@@ -154,7 +154,7 @@ renderResponse : { status : Int, headers : List (String, String), body : String 
 renderResponse resp = strJoin "" (
      "HTTP/1.1 " :: str resp.status :: " " :: reason resp.status :: "\r\n"
   :: renderHeaders resp.headers
-  :: "content-length: " :: str (strlen resp.body) :: "\r\nconnection: close\r\n\r\n"
+  :: "content-length: " :: str (String.len resp.body) :: "\r\nconnection: close\r\n\r\n"
   :: resp.body :: Nil).
 
 # a whole reply: status line, headers, blank line, body (chunked or not)
@@ -173,7 +173,7 @@ responseFrom ls body = case ls of
 finish status hs body = case headerGo "transfer-encoding" hs of
     O.Some enc ->
       if S.contains "chunked" (S.toLower enc) then
-        case dechunk (strlen body + 1) body 0 Nil of Ok b -> Ok { status = status, headers = hs, body = b } | Err e -> Err e
+        case dechunk (String.len body + 1) body 0 Nil of Ok b -> Ok { status = status, headers = hs, body = b } | Err e -> Err e
       else Ok { status = status, headers = hs, body = body }
   | O.None -> Ok { status = status, headers = hs, body = body }.
 
@@ -187,12 +187,12 @@ dechunk fuel s i acc =
         O.None -> Err "malformed chunk size"
       | O.Some n ->
           if n == 0 then Ok (strJoin "" (L.reverse acc))
-          else dechunk (fuel - 1) s (eol + 2 + n + 2) (substr s (eol + 2) n :: acc).
+          else dechunk (fuel - 1) s (eol + 2 + n + 2) (String.sub s (eol + 2) n :: acc).
 hexSize : String -> Int -> (rem : Int | measure rem) -> Int -> O.Option Int .
 hexSize s i rem acc =
   if rem <= 0 then O.Some acc
-  else if charAt s i == 59 then O.Some acc
-  else case hexVal (charAt s i) of
+  else if String.at s i == 59 then O.Some acc
+  else case hexVal (String.at s i) of
       O.None -> O.None
     | O.Some d -> hexSize s (i + 1) (rem - 1) (acc * 16 + d).
 hexVal : Int -> O.Option Int .
@@ -212,26 +212,26 @@ controls text at = not (S.allChars (fn c -> c >= 32 and c != 127) (if at <= 0 th
 isTokenChar : Int -> Bool .
 isTokenChar c =
   (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or
-  strIndexOf (chr c) "!#$%&'*+-.^_`|~" >= 0.
+  strIndexOf (String.fromCode c) "!#$%&'*+-.^_`|~" >= 0.
 token : String -> Bool .
-token s = strlen s > 0 and S.allChars isTokenChar s.
+token s = String.len s > 0 and S.allChars isTokenChar s.
 fieldValue : String -> Int -> Bool .
 fieldValue s i = S.allChars (fn c -> c == 9 or (c >= 32 and c != 127)) (if i <= 0 then s else S.dropLeft i s).
-decimal text = if strlen text == 0 then invalid "empty content-length" else digits text 0 (strlen text) 0 (2 ^ 62 - 1).
+decimal text = if String.len text == 0 then invalid "empty content-length" else digits text 0 (String.len text) 0 (2 ^ 62 - 1).
 digits : String -> Int -> (rem : Int | measure rem) -> Int -> Int -> Result Int T.Failure .
 digits text i rem n hi =
   if rem <= 0 then Ok n
   else
-    d = charAt text i - 48;
+    d = String.at text i - 48;
     if d < 0 or d > 9 or n > (hi - d) / 10 then invalid "invalid content-length"
     else digits text (i + 1) (rem - 1) (n * 10 + d) hi.
 firstDelimiter : String -> Int .
-firstDelimiter s = firstDelimiterGo s 0 (strlen s).
+firstDelimiter s = firstDelimiterGo s 0 (String.len s).
 firstDelimiterGo : String -> Int -> (rem : Int | measure rem) -> Int .
 firstDelimiterGo s i rem =
   if rem <= 0 then i
   else
-    c = charAt s i;
+    c = String.at s i;
     if c == 47 or c == 63 or c == 35 then i else firstDelimiterGo s (i + 1) (rem - 1).
 parseUrl url =
   at = strIndexOf "://" url;
@@ -243,17 +243,17 @@ parseUrl url =
   suffix = S.dropLeft cut rest;
   target = if suffix == "" then "/" else if S.startsWith "?" suffix then "/{suffix}" else suffix;
   if scheme != "http" and scheme != "https" then Err "unsupported scheme: {scheme}" else
-  if strlen authority == 0 or controls url 0 or strIndexOf " " url >= 0 or strIndexOf "#" url >= 0 or strIndexOf "@" authority >= 0 then Err "invalid HTTP URL" else
+  if String.len authority == 0 or controls url 0 or strIndexOf " " url >= 0 or strIndexOf "#" url >= 0 or strIndexOf "@" authority >= 0 then Err "invalid HTTP URL" else
   parts = if S.startsWith "[" authority then
       end = strIndexOf "]" authority;
       if end < 2 then Err "invalid bracketed host" else
       tail = S.dropLeft (end + 1) authority;
       if tail == ":" or (tail != "" and not (S.startsWith ":" tail)) then Err "invalid host suffix" else
-      Ok (substr authority 1 (end - 1), if tail == "" then "" else S.dropLeft 1 tail)
+      Ok (String.sub authority 1 (end - 1), if tail == "" then "" else S.dropLeft 1 tail)
     else
       colon = strIndexOf ":" authority;
       if colon < 0 then Ok (authority, "") else
-      if colon == strlen authority - 1 then Err "empty port" else Ok (S.left colon authority, S.dropLeft (colon + 1) authority);
+      if colon == String.len authority - 1 then Err "empty port" else Ok (S.left colon authority, S.dropLeft (colon + 1) authority);
   case parts of Err why -> Err why | Ok (host, portText) ->
     port = if portText == "" then Ok (if scheme == "https" then 443 else 80) else decimal portText;
     case port of Err _ -> Err "bad port in the URL" | Ok p ->
@@ -263,7 +263,7 @@ validHeaders hs = L.all (fn pair -> case pair of (key, value) -> token key and f
 requestHead q u =
   host = if strIndexOf ":" u.host >= 0 then "[{u.host}]" else u.host;
   authority = if (u.scheme == "http" and u.port == 80) or (u.scheme == "https" and u.port == 443) then host else "{host}:{u.port}";
-  "{q.method} {u.target} HTTP/1.1\r\nhost: {authority}\r\n{renderHeaders q.headers}content-length: {strlen q.body}\r\nconnection: close\r\naccept-encoding: identity\r\n\r\n".
+  "{q.method} {u.target} HTTP/1.1\r\nhost: {authority}\r\n{renderHeaders q.headers}content-length: {String.len q.body}\r\nconnection: close\r\naccept-encoding: identity\r\n\r\n".
 clientRequest options q = case T.forMs options.timeoutMs of Err why -> Err why | Ok budget ->
   case T.resolverCreate 1 of Err why -> Err why | Ok pool ->
     result = requestOn T.timerWait budget pool options q;
@@ -271,10 +271,10 @@ clientRequest options q = case T.forMs options.timeoutMs of Err why -> Err why |
     case cleanup of Ok _ -> result | Err why -> case result of Ok _ -> Err why | Err before -> Err (T.CleanupFailed before why).
 requestOn wait budget pool options q = if options.headerBytes < 4 or options.bodyBytes < 0 then invalid "invalid HTTP limits" else
   if not (token q.method) or not (validHeaders q.headers) then invalid "invalid or reserved HTTP request header/method" else
-  if strlen q.body > options.bodyBytes then invalid "HTTP request body exceeds limit" else
+  if String.len q.body > options.bodyBytes then invalid "HTTP request body exceeds limit" else
   case parseUrl q.url of Err why -> invalid why | Ok u ->
     head = requestHead q u;
-    if strlen head > options.headerBytes then invalid "HTTP request header exceeds limit" else
+    if String.len head > options.headerBytes then invalid "HTTP request header exceeds limit" else
     case T.connectWith wait budget pool u.host u.port 16384 of
       Err why -> Err why
     | Ok tcp -> if u.scheme == "https" then
@@ -294,8 +294,8 @@ line budget limit pending conn =
     if at >= 0 then
       if at + 2 > limit then (False, (invalid "HTTP line exceeds limit", cur, c0))
       else (False, (Ok (S.left at cur), S.dropLeft (at + 2) cur, c0))
-    else if strlen cur >= limit then (False, (invalid "HTTP line exceeds limit", cur, c0)) else
-      room = limit - strlen cur;
+    else if String.len cur >= limit then (False, (invalid "HTTP line exceeds limit", cur, c0)) else
+      room = limit - String.len cur;
       case T.readSome budget (if room < 4096 then room else 4096) c0 of
         (Err (why, _), c) -> (False, (Err why, cur, c))
       | (Ok bytes, c) -> if bytes == "" then (False, (Err T.EndOfStream, cur, c)) else (True, (Err T.EndOfStream, cur + bytes, c))).
@@ -308,17 +308,17 @@ headers budget left count acc pending conn = if count > 100 then (invalid "too m
       key = if at < 1 then "" else S.left at raw;
       value = if at < 0 then "" else S.dropLeft (at + 1) raw;
       if at < 1 or not (token key) or not (fieldValue value 0) then (invalid "malformed HTTP header", rest, c) else
-      headers budget (left - strlen raw - 2) (count + 1) ((S.toLower key, S.trim value) :: acc) rest c.
+      headers budget (left - String.len raw - 2) (count + 1) ((S.toLower key, S.trim value) :: acc) rest c.
 readResponse : T.Budget -> Options -> String -> (interim : Int | measure (8 - interim)) -> String -> T.Connection s -> (Result {status : Int, headers : List (String, String), body : String} T.Failure, T.Connection s) .
 readResponse budget options method interim pending conn = case line budget options.headerBytes pending conn of
     (Err why, _, c) -> (Err why, c)
   | (Ok statusLine, rest, c) ->
       status = case S.split " " statusLine of version :: code :: _ ->
-          if (version != "HTTP/1.1" and version != "HTTP/1.0") or strlen code != 3 then invalid "malformed HTTP status" else decimal code
+          if (version != "HTTP/1.1" and version != "HTTP/1.0") or String.len code != 3 then invalid "malformed HTTP status" else decimal code
         | _ -> invalid "malformed HTTP status";
       case status of Err why -> (Err why, c) | Ok code ->
         if code < 100 or code > 599 or controls statusLine 0 then (invalid "malformed HTTP status", c) else
-        case headers budget (options.headerBytes - strlen statusLine - 2) 0 Nil rest c of
+        case headers budget (options.headerBytes - String.len statusLine - 2) 0 Nil rest c of
           (Err why, _, c2) -> (Err why, c2)
         | (Ok hs, body, c2) -> if code >= 100 and code < 200 then
             if code == 101 then (invalid "unsupported HTTP upgrade or excessive interim responses", c2)
@@ -337,9 +337,9 @@ readBody budget options hs pending conn =
       [(_, value)] -> (case decimal value of Err why -> (Err why, conn) | Ok n ->
         if n > options.bodyBytes then (invalid "HTTP body exceeds limit", conn) else
         case exact budget n pending conn of (result, _, c) -> (result, c))
-    | _ -> untilEnd budget options.bodyBytes (strlen pending) [pending] conn.
-exact budget n pending conn = if strlen pending >= n then (Ok (S.left n pending), S.dropLeft n pending, conn) else
-  case T.readExactly budget (n - strlen pending) conn of
+    | _ -> untilEnd budget options.bodyBytes (String.len pending) [pending] conn.
+exact budget n pending conn = if String.len pending >= n then (Ok (S.left n pending), S.dropLeft n pending, conn) else
+  case T.readExactly budget (n - String.len pending) conn of
     (Err (why, _), c) -> (Err why, "", c)
   | (Ok bytes, c) -> (Ok (pending + bytes), "", c).
 untilEnd : T.Budget -> Int -> Int -> List String -> T.Connection s -> (Result String T.Failure, T.Connection s) .
@@ -350,17 +350,17 @@ untilEnd budget limit count0 acc0 conn0 =
       case T.readSome budget (if room < 4096 then room + 1 else 4096) conn of
         (Err (why, _), c) -> (False, (Err why, count, acc, c))
       | (Ok bytes, c) -> if bytes == "" then (False, (Ok (strJoin "" (L.reverse acc)), count, acc, c))
-          else (True, (Err T.EndOfStream, count + strlen bytes, bytes :: acc, c))) of
+          else (True, (Err T.EndOfStream, count + String.len bytes, bytes :: acc, c))) of
     (res, _, _, c) -> (res, c).
 chunkSize text =
   semicolon = strIndexOf ";" text;
   digits = if semicolon < 0 then text else S.left semicolon text;
-  if strlen digits == 0 or not (fieldValue text 0) then invalid "invalid HTTP chunk size" else hexGo digits 0 (strlen digits) 0 (2 ^ 62 - 1).
+  if String.len digits == 0 or not (fieldValue text 0) then invalid "invalid HTTP chunk size" else hexGo digits 0 (String.len digits) 0 (2 ^ 62 - 1).
 hexGo : String -> Int -> (rem : Int | measure rem) -> Int -> Int -> Result Int T.Failure .
 hexGo text i rem n hi =
   if rem <= 0 then Ok n
   else
-    d = E.hexVal (charAt text i);
+    d = E.hexVal (String.at text i);
     if d < 0 or n > (hi - d) / 16 then invalid "invalid HTTP chunk size"
     else hexGo text (i + 1) (rem - 1) (n * 16 + d) hi.
 chunked : T.Budget -> Options -> Int -> (chunks : Int | measure (65536 - chunks)) -> List String -> String -> T.Connection s -> (Result String T.Failure, T.Connection s) .

@@ -499,7 +499,7 @@ selectInstr cfg facts (Instr d op) = case op of
     emitI (plain (O.X64 O.LoadField) [any' rd] [any' (vreg obj), OI (8 + 8 * fromIntegral index)])
   OStrLen str -> x64Def d op $ \rd -> do
     tagged <- freshV True
-    emitCall (CodeSymbol (halCallSymbol "strlen" 1)) Calling.RuntimeCall [vreg str] (Just tagged)
+    emitCall (CodeSymbol (halCallSymbol "String.len" 1)) Calling.RuntimeCall [vreg str] (Just tagged)
     emitI (rri O.ShiftRightArithmeticImmediate rd tagged 1)
   OCharAt str index -> x64Def d op $ \rd -> do
     shifted <- freshV False
@@ -507,7 +507,7 @@ selectInstr cfg facts (Instr d op) = case op of
     taggedResult <- freshV True
     emitI (rri O.ShiftLeftImmediate shifted (vreg index) 1)
     emitI (rri O.OrImmediate taggedIndex shifted 1)
-    emitCall (CodeSymbol (halCallSymbol "charAt" 2)) Calling.RuntimeCall [vreg str, taggedIndex] (Just taggedResult)
+    emitCall (CodeSymbol (halCallSymbol "String.at" 2)) Calling.RuntimeCall [vreg str, taggedIndex] (Just taggedResult)
     emitI (rri O.ShiftRightArithmeticImmediate rd taggedResult 1)
   OSymbol sym -> x64Def d op (\r' -> emitI (la r' (ExternalAddress sym)))
   OFunValue n -> x64Def d op (\r' -> emitI (la r' (StaticObject ("fpr_obj_" ++ mangleName n))))

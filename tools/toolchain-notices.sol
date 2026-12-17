@@ -5,9 +5,9 @@ J = use "std/jsondoc".
 F = use "toolchain-files".
 verifyFile root pair =
   (name,value) = pair;
-  candidate = if Str.startsWith "/" name then name else "{root}/{name}";
+  candidate = if String.startsWith "/" name then name else "{root}/{name}";
   path = F.canonical candidate;
-  if not (Str.startsWith (if root == "/" then "/" else "{root}/") path) then error "compiler notice outside inventory: {name}" else
+  if not (String.startsWith (if root == "/" then "/" else "{root}/") path) then error "compiler notice outside inventory: {name}" else
     if unwrap (D.sha256File path) != unwrap (J.text value) then error "compiler notice inventory mismatch: {name}" else Unit.
 verifyFiles : unsafe String -> List (String,J.Json) -> Unit .
 verifyFiles root files = case files of

@@ -7,10 +7,10 @@
 # build uses --cost --harts 4 with regions off.
 H = use "helpers".
 J = use "std/jsondoc".
-strings size bound = "make : Int -> String | size make <= {size}.\nmake n = substr \"abcdefgh\" 0 n.\ncombine : Int -> String{bound}.\ncombine n = strcat (make n) (make n).\nmain = print (strlen (combine 8)).\n".
+strings size bound = "make : Int -> String | size make <= {size}.\nmake n = String.sub \"abcdefgh\" 0 n.\ncombine : Int -> String{bound}.\ncombine n = String.cat (make n) (make n).\nmain = print (String.len (combine 8)).\n".
 duplicate = "duplicate : (xs : List Int | measure xs) -> List Int | size duplicate <= len xs.\nduplicate xs = case xs of [] -> [] | x :: r -> x :: x :: duplicate r.\ncopy : (xs : List Int | measure xs) -> List Int.\ncopy xs = case xs of [] -> [] | x :: r -> x :: copy r.\ncombine : (xs : List Int) -> List Int | alloc combine <= 72 * len xs + 72.\ncombine xs = copy (duplicate xs).\nmain = combine [1,2,3].\n".
 library = "L = use \"std/list\".\nmain =\n  _ = print (L.length (L.repeat (-3) 7));\n  _ = print (L.length (L.range 4 2));\n  _ = print (L.length (L.range 4611686018427387903 4611686018427387903));\n  _ = print (L.length (L.map (fn x -> x + 1) [1,2,3]));\n  _ = print (L.length (L.zip [1,2,3] [4,5]));\n  _ = print (L.length (L.unique [1,2,1,3,2]));\n  print (L.length (L.append [1,2] [3,4,5])).\n".
-byteString = "literal = \"éλ🙂\\x00\\xff\".\nmain = print (strlen literal).\n".
+byteString = "literal = \"éλ🙂\\x00\\xff\".\nmain = print (String.len literal).\n".
 # The range ends at the smallest tagged Int: exact Int (v1.0) must answer 1, where
 # it used to overflow; a size lemma must not turn that into a trap or a wrong count.
 minTrap = "L = use \"std/list\".\nmain = _ = print \"before\"; print (L.length (L.range (0 - 4611686018427387903 - 1) (0 - 4611686018427387903 - 1))).\n".
@@ -18,8 +18,8 @@ minTrap = "L = use \"std/list\".\nmain = _ = print \"before\"; print (L.length (
 # analysis follows paths one by one, so it must give up on this function (its
 # size is unknown) instead of following them; it once ran a compile past 40 GiB.
 branchy = steps = List.map (fn i -> "  c{i} = (if n > {i} then 1 else 2);\n") (List.range 1 40);
-  total = Str.join " + " (List.map (fn i -> "c{i}") (List.range 1 40));
-  "report : Int -> String.\nreport n =\n" + Str.join "" steps + "  if {total} > 0 then \"branchy: HOLDS\" else \"branchy: FAILED\".\nmain = print (report (strlen \"abcdef\")).\n".
+  total = String.join " + " (List.map (fn i -> "c{i}") (List.range 1 40));
+  "report : Int -> String.\nreport n =\n" + String.join "" steps + "  if {total} > 0 then \"branchy: HOLDS\" else \"branchy: FAILED\".\nmain = print (report (String.len \"abcdef\")).\n".
 must what ok detail = if ok then Unit else error "{what}\n{detail}".
 envFor root work probe = List.append [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache"),("FPR_NO_CALL_REGIONS","1"),("FPR_NO_LOOP_REGIONS","1")]
   (if probe then [("FPR_COST_PROBE","1"),("FPR_COST_REPORT","1")] else []).
@@ -27,8 +27,8 @@ build root work name source probe = src = "{work}/{name}.fpr"; exe = "{work}/{na
   _ = H.writeFile src (unwrap (Utf8.encode source));
   ProcessResult code out err = H.call ["{root}/fpr","build","--cost",src,"--harts","4","-o",exe] (envFor root work probe) 240000;
   (code, out, err, exe).
-costProbe err = case List.filter (fn l -> Str.contains "[fpr cost] " l) (Str.lines err) of
-  l :: _ -> i = Str.indexOf "[fpr cost] " l; obj = unwrap (J.parse (Str.slice l (i + 11) (Str.len l)));
+costProbe err = case List.filter (fn l -> String.contains "[fpr cost] " l) (String.lines err) of
+  l :: _ -> i = String.indexOf "[fpr cost] " l; obj = unwrap (J.parse (String.slice l (i + 11) (String.len l)));
     (unwrap (J.get "alloc_requests" obj |>? J.num), unwrap (J.get "alloc_bytes" obj |>? J.num))
 | [] -> (0 - 1, 0 - 1).
 # Returns the failed item "allocation-counters" when the probe counters differ.
@@ -41,20 +41,20 @@ counters probe name h err = if not probe then [] else
   if r == 1 and b == 48 then [] else
     _ = print "FAIL allocation-counters: {name} on {h} harts: {r} requests / {b} bytes, want 1 / 48"; ["allocation-counters"].
 # "  name@...: declared size ... PROVEN"
-sizeProven out name = List.any (fn l -> Str.startsWith "  {name}@" l and Str.contains ": declared size" l and Str.endsWith "PROVEN" l) (Str.lines out).
+sizeProven out name = List.any (fn l -> String.startsWith "  {name}@" l and String.contains ": declared size" l and String.endsWith "PROVEN" l) (String.lines out).
 # "combine: declared alloc <= 80   derived 80   PROVEN", whitespace-insensitive
-squash l = Str.join " " (Str.words l).
+squash l = String.join " " (String.words l).
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-result-sizes";
   _ = List.map (fn c -> (name, source) = c; (code, out, err, exe) = build root work name source False;
-      must "{name} must be refused with COST: ERRORS (exit {code})" (code != 0 and Str.contains "COST: ERRORS" out) (out + err))
+      must "{name} must be refused with COST: ERRORS (exit {code})" (code != 0 and String.contains "COST: ERRORS" out) (out + err))
     [("forged-string-size", strings 0 " | alloc combine <= 64"), ("false-recursive-invariant", duplicate)];
   _ = print "Forged size annotation and false recursive size invariant refused PASS";
   failed = List.concat (List.map (fn c -> (label, size) = c; (code, out, err, exe) = build root work label (strings size " | alloc combine <= 80") True;
       _ = must "{label}: build exit {code}" (code == 0) (out + err);
-      lines = List.map squash (Str.lines out);
-      _ = must "{label}: combine alloc <= 80 not derived 80 PROVEN" (List.any (fn l -> Str.contains "combine: declared alloc <= 80 derived 80 PROVEN" l) lines) out;
-      _ = must "{label}: make size <= {size} not verified size <= 8" (List.any (fn l -> Str.contains "make: declared size <= {size} verified size <= 8" l) lines) out;
+      lines = List.map squash (String.lines out);
+      _ = must "{label}: combine alloc <= 80 not derived 80 PROVEN" (List.any (fn l -> String.contains "combine: declared alloc <= 80 derived 80 PROVEN" l) lines) out;
+      _ = must "{label}: make size <= {size} not verified size <= 8" (List.any (fn l -> String.contains "make: declared size <= {size} verified size <= 8" l) lines) out;
       execute root work label exe True "16\n") [("false-annotation", 0), ("correct-annotation", 8)]);
   _ = print "Actual substring upper bounds compose independently of annotation text on 1/4 harts{if failed == [] then " PASS" else " (allocation counters differ)"}";
   (lc, lout, lerr, lexe) = build root work "library" library False;

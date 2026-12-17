@@ -31,7 +31,7 @@ quoteByte 9 = "\\t".
 quoteByte 13 = "\\r".
 quoteByte 34 = "\\\"".
 quoteByte 92 = "\\\\".
-quoteByte c = chr c.
+quoteByte c = String.fromCode c.
 quoted s = strJoin "" ["\"", String.codes s |> List.map quoteByte |> strJoin "", "\""].
 
 rightsName R = "R".
@@ -100,11 +100,11 @@ written w a n (Ok text) = Done w a [i32v n] ["[{a.name} stdout] {quoted text}"].
 written w a _ (Err _) = Done w a failed Nil.
 
 # the next n bytes of the file behind a descriptor: (path, offset, bytes)
-chunkBehind w (O.Some (FdFile path off)) n = Map.get path w.files |> O.map (fn body -> (path, off, substr body off n)).
+chunkBehind w (O.Some (FdFile path off)) n = Map.get path w.files |> O.map (fn body -> (path, off, String.sub body off n)).
 chunkBehind _ _ _ = O.None.
 
 delivered w a _ _ _ O.None = Done w a failed Nil.
-delivered w a vm fd p (O.Some (path, off, chunk)) = V.memWriteString (V.memoryOf vm) p chunk |> advanced w a fd path (off + strlen chunk) (strlen chunk).
+delivered w a vm fd p (O.Some (path, off, chunk)) = V.memWriteString (V.memoryOf vm) p chunk |> advanced w a fd path (off + String.len chunk) (String.len chunk).
 
 advanced w a fd path off count (Ok mem) = Done w ({a | fds = Map.insert fd (FdFile path off) a.fds} |> withVM (V.withMemory mem)) [i32v count] Nil.
 advanced w a _ _ _ _ (Err _) = Done w a failed Nil.

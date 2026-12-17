@@ -31,10 +31,10 @@ publish id =
 
 verifyRunner bundle =
   ProcessResult status out err = unwrap (perform Ops.Process.run (ProcessSpec ["{bundle}/fpr","sol","--version"] "" [] "" 30000));
-  version = Str.trim out;
+  version = String.trim out;
   if status != 0 then error "runner version check failed: {err}"
   # Bundles depend on the scripting API, not on one release of it.
-  else if not (Str.startsWith "Sol " version and Str.endsWith " (scripting API 1)" version) then error "unexpected runner version {version}"
+  else if not (String.startsWith "Sol " version and String.endsWith " (scripting API 1)" version) then error "unexpected runner version {version}"
   else version.
 
 hashBundle bundle paths digests =
@@ -58,7 +58,7 @@ hashAndIdentify version =
 
 publishBundle result =
   cfg = get BundleEnv;
-  case Str.split 10 result of
+  case String.split 10 result of
     [id,digest] ->
       _ = Ops.runCommand ["mv","{cfg.work}/bundle","{cfg.work}/{id}"];
       _ = publish id;

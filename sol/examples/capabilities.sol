@@ -15,7 +15,7 @@ Scratch = Coeffect Cap.Fs.
 
 say : String -> Result String String | coeffect Echo .
 say text = case Proc.runWith (get Echo) (ProcessSpec ["echo", text] "" [] "" 5000) of
-    Ok (ProcessResult _ out _) -> Ok (Str.trim out)
+    Ok (ProcessResult _ out _) -> Ok (String.trim out)
   | Err why -> Err why.
 
 # `greet` calls `say`, so it declares the capability too: a capability is

@@ -18,7 +18,7 @@ scans : unsafe Int -> Int .
 scans n = if n == 0 then 0 else
   t0 = Esp.ms Unit;
   heard = need (Esp.bleScan 5000);
-  named = List.filter (fn d -> strlen d.name > 0) heard;
+  named = List.filter (fn d -> String.len d.name > 0) heard;
   _ = print "[{Esp.ms Unit / 1000} s] scan: {List.length heard} device(s) in {Esp.ms Unit - t0} ms, {List.length named} named";
   _ = List.each (fn d -> print "  {d.address} | {d.rssi} | {d.name}") (List.take 12 heard);
   scans (n - 1).

@@ -4,7 +4,7 @@
 #   main = Test.run [
 #     Test.that "two is even" (2 % 2 == 0),
 #     Test.equal "sum" 6 (1 + 2 + 3),
-#     Test.equal "greeting" "hi" (strcat "h" "i")].
+#     Test.equal "greeting" "hi" (String.cat "h" "i")].
 #
 # A test file is an ordinary program (docs/2026-10-31-PROJECT-WORKFLOW.md):
 # `fpr test` passes it when it exits 0.  `run` prints one line per check,

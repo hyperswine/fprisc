@@ -36,14 +36,14 @@ setting name fallback = case unwrap (Env.get name) of
 sortStrings xs = L.sortWith Ord.string xs.
 # a path in Python's pathlib spelling: no empty or "." components, no trailing slash
 normPath p =
-  parts = List.filter (fn s -> s != "" and s != ".") (Str.split 47 p);
-  body = Str.join "/" parts;
-  if Str.startsWith "/" p then "/" + body else if body == "" then "." else body.
+  parts = List.filter (fn s -> s != "" and s != ".") (String.split 47 p);
+  body = String.join "/" parts;
+  if String.startsWith "/" p then "/" + body else if body == "" then "." else body.
 joinPath a b = normPath "{a}/{b}".
-absolute p = if Str.startsWith "/" p then normPath p else joinPath (unwrap (IO.cwd Unit)) p.
-parentDir p = parts = Str.split 47 (normPath p);
-  q = Str.join "/" (List.take (List.len parts - 1) parts);
-  if List.len parts <= 1 then (if Str.startsWith "/" p then "/" else ".")
+absolute p = if String.startsWith "/" p then normPath p else joinPath (unwrap (IO.cwd Unit)) p.
+parentDir p = parts = String.split 47 (normPath p);
+  q = String.join "/" (List.take (List.len parts - 1) parts);
+  if List.len parts <= 1 then (if String.startsWith "/" p then "/" else ".")
   else if q == "" then "/" else q.
 
 # The repository root: $FPRISC_ROOT, else the nearest ancestor of the current
@@ -66,11 +66,11 @@ isBlank c = c == 32 or c == 9 or c == 10 or c == 13 or c == 11 or c == 12.
 # (each walk carries fuel from the text's length: every step advances at least one byte)
 runGo : (Int -> Bool) -> String -> (fuel : Int | measure fuel) -> Int -> Int .
 runGo p s fuel i | fuel <= 0 = i.
-runGo p s fuel i = if i < Str.len s and p (charAt s i) then runGo p s (fuel - 1) (i + 1) else i.
-runEnd p s i = runGo p s (Str.len s - i + 1) i.
-textAt lit s i = i >= 0 and substr s i (Str.len lit) == lit.
-lineStart s i = i == 0 or charAt s (i - 1) == 10.
-afterNonWord s i = i == 0 or not (isWord (charAt s (i - 1))).
+runGo p s fuel i = if i < String.len s and p (String.at s i) then runGo p s (fuel - 1) (i + 1) else i.
+runEnd p s i = runGo p s (String.len s - i + 1) i.
+textAt lit s i = i >= 0 and String.sub s i (String.len lit) == lit.
+lineStart s i = i == 0 or String.at s (i - 1) == 10.
+afterNonWord s i = i == 0 or not (isWord (String.at s (i - 1))).
 anyPlace s i = True.
 # Python's re.findall: try m at each place `anchor` occurs and `valid` holds,
 # left to right; a match resumes the scan at its end.
@@ -82,9 +82,9 @@ scanGo valid m anchor s fuel from acc = i = strIndexFrom anchor s from;
   else case m i of
       Ok (x, stop) -> scanGo valid m anchor s (fuel - 1) (if stop > i then stop else i + 1) (x :: acc)
     | Err e -> scanGo valid m anchor s (fuel - 1) (i + 1) acc.
-findAll valid anchor m s = scanGo valid m anchor s (Str.len s + 1) 0 [].
+findAll valid anchor m s = scanGo valid m anchor s (String.len s + 1) 0 [].
 # the first match, as re.search
-search valid anchor m s = case findFirst valid m anchor s (Str.len s + 1) 0 of Ok x -> Ok x | Err e -> Err "no match for {anchor}".
+search valid anchor m s = case findFirst valid m anchor s (String.len s + 1) 0 of Ok x -> Ok x | Err e -> Err "no match for {anchor}".
 findFirst : (String -> Int -> Bool) -> (Int -> Result (a, Int) String) -> String -> String -> (fuel : Int | measure fuel) -> Int -> Result a String .
 findFirst valid m anchor s fuel from | fuel <= 0 = Err "none".
 findFirst valid m anchor s fuel from = i = strIndexFrom anchor s from;
@@ -95,19 +95,19 @@ findFirst valid m anchor s fuel from = i = strIndexFrom anchor s from;
 # whole string on every call, which is slow on a large file)
 indexGo : String -> String -> (fuel : Int | measure fuel) -> Int -> Int .
 indexGo lit s fuel i | fuel <= 0 = 0 - 1.
-indexGo lit s fuel i = if i + Str.len lit > Str.len s then 0 - 1
-  else if charAt s i == charAt lit 0 and textAt lit s i then i else indexGo lit s (fuel - 1) (i + 1).
-indexFrom lit s i = if lit == "" then i else indexGo lit s (Str.len s - i + 1) (if i < 0 then 0 else i).
+indexGo lit s fuel i = if i + String.len lit > String.len s then 0 - 1
+  else if String.at s i == String.at lit 0 and textAt lit s i then i else indexGo lit s (fuel - 1) (i + 1).
+indexFrom lit s i = if lit == "" then i else indexGo lit s (String.len s - i + 1) (if i < 0 then 0 else i).
 # the text from i up to the first `stop` (non-greedy .*? with re.S), and the index after `stop`
-upTo stop s i = j = indexFrom stop s i; if j < 0 then Err "unterminated" else Ok (Str.slice s i j, j + Str.len stop).
+upTo stop s i = j = indexFrom stop s i; if j < 0 then Err "unterminated" else Ok (String.slice s i j, j + String.len stop).
 # the offsets of the lines of s that start with `prefix`
 linesStarting prefix s = (offsets, end) = List.fold (fn acc line -> (found, at) = acc;
-    (if Str.startsWith prefix line then at :: found else found, at + Str.len line + 1)) ([], 0) (Str.split 10 s);
+    (if String.startsWith prefix line then at :: found else found, at + String.len line + 1)) ([], 0) (String.split 10 s);
   List.rev offsets.
 # a run of word characters at i (\w+)
-wordFrom s i = j = runEnd isWord s i; if j > i then Ok (Str.slice s i j, j) else Err "word".
-digitsFrom s i = j = runEnd isDigit s i; if j > i then Ok (Str.slice s i j, j) else Err "digits".
-expectText lit s i = if textAt lit s i then Ok (i + Str.len lit) else Err "expected {lit}".
+wordFrom s i = j = runEnd isWord s i; if j > i then Ok (String.slice s i j, j) else Err "word".
+digitsFrom s i = j = runEnd isDigit s i; if j > i then Ok (String.slice s i j, j) else Err "digits".
+expectText lit s i = if textAt lit s i then Ok (i + String.len lit) else Err "expected {lit}".
 # dict(pairs): the last value of each key, keys in first-seen order
 dictOf pairs = keys = List.fold (fn acc kv -> (k, v) = kv; if List.has k acc then acc else List.append acc [k]) [] pairs;
   List.map (fn k -> (k, lookup k pairs)) keys.
@@ -115,12 +115,12 @@ lookupLast key pairs = List.fold (fn acc kv -> (k, v) = kv; if k == key then Ok 
 lookup key pairs = unwrap (lookupLast key pairs).
 
 # hexadecimal: Python's f"{n:x}" for n >= 0, and int(text, 16)
-hexDigitOf d = substr "0123456789abcdef" d 1.
+hexDigitOf d = String.sub "0123456789abcdef" d 1.
 hexGo : (fuel : Int | measure fuel) -> Int -> String -> String .
 hexGo fuel n acc | fuel <= 0 = acc.
 hexGo fuel n acc = if n == 0 and acc != "" then acc else hexGo (fuel - 1) (n / 16) (hexDigitOf (n % 16) + acc).
 lowerHex n = hexGo 64 n "".
-hexValue text = List.fold (fn acc c -> acc * 16 + (if c >= 48 and c <= 57 then c - 48 else if c >= 97 and c <= 102 then c - 87 else if c >= 65 and c <= 70 then c - 55 else 0)) 0 (Str.codes text).
+hexValue text = List.fold (fn acc c -> acc * 16 + (if c >= 48 and c <= 57 then c - 48 else if c >= 97 and c <= 102 then c - 87 else if c >= 65 and c <= 70 then c - 55 else 0)) 0 (String.codes text).
 
 # ---- the lock --------------------------------------------------------------------
 fileSha256 path = unwrap (D.sha256File path).
@@ -138,25 +138,25 @@ lockText key lock = unwrap (J.text (unwrap (J.get key lock))).
 # text without its /* ... */ comments (an unterminated one stays)
 stripGo : (fuel : Int | measure fuel) -> String -> String .
 stripGo fuel s | fuel <= 0 = s.
-stripGo fuel s = start = Str.indexOf "/*" s;
+stripGo fuel s = start = String.indexOf "/*" s;
   stop = strIndexFrom "*/" s (start + 2);
-  if start < 0 or stop < 0 then s else Str.slice s 0 start + stripGo (fuel - 1) (Str.slice s (stop + 2) (Str.len s)).
-stripComments s = stripGo (Str.len s + 1) s.
+  if start < 0 or stop < 0 then s else String.slice s 0 start + stripGo (fuel - 1) (String.slice s (stop + 2) (String.len s)).
+stripComments s = stripGo (String.len s + 1) s.
 # the names of lines of the form INCLUDE "name"
-includeName line = if not (Str.startsWith "INCLUDE \"" line) then [] else
-  rest = Str.slice line 9 (Str.len line);
-  close = Str.indexOf "\"" rest;
-  if close <= 0 then [] else [Str.slice rest 0 close].
+includeName line = if not (String.startsWith "INCLUDE \"" line) then [] else
+  rest = String.slice line 9 (String.len line);
+  close = String.indexOf "\"" rest;
+  if close <= 0 then [] else [String.slice rest 0 close].
 
 # The ROM scripts named by rom-functions.x at the pinned esp-hal revision,
 # without the software fallbacks in rom/additional.ld.
 romScripts reference revision =
   ProcessResult code out err = unwrap (Proc.runNow (ProcessSpec ["git","-C",reference,"rev-parse","HEAD"] "" [] "" 0));
-  actual = (if code == 0 then Str.trim out else error "git -C {reference} rev-parse HEAD exited {code}: {err}");
+  actual = (if code == 0 then String.trim out else error "git -C {reference} rev-parse HEAD exited {code}: {err}");
   _ = (if actual != revision then error "ROM reference revision mismatch: {actual}" else Unit);
   directory = joinPath reference "esp-rom-sys/ld/esp32c3";
   includes = stripComments (readPath "{directory}/rom-functions.x");
-  names = List.concat (List.map includeName (Str.lines includes));
+  names = List.concat (List.map includeName (String.lines includes));
   List.map (fn name -> joinPath directory name) (List.filter (fn name -> name != "rom/additional.ld") names).
 
 # ---- the audit ---------------------------------------------------------------------
@@ -179,15 +179,15 @@ audit radio source mode prefix romReference =
   obj = "{work}/radio.o";
   _ = runChecked (List.concat [["{prefix}ld","-r","--gc-sections","-o",obj], symbols, rom, ["--start-group"], inputs, ["--end-group"]]);
   output = queryChecked ["{prefix}nm","-g","-P",obj];
-  entries = List.map Str.words (List.filter (fn line -> Str.trim line != "") (Str.lines output));
+  entries = List.map String.words (List.filter (fn line -> String.trim line != "") (String.lines output));
   kind e = if List.len e > 1 then e ! 1 else "";
   defined = List.map (fn e -> e ! 0) (List.filter (fn e -> List.has (kind e) ["T","W"]) entries);
   missing = dedupSorted (sortStrings (diffList roots defined));
-  _ = (if missing != [] then error "Missing expected API exports: {Str.join ", " missing}" else Unit);
+  _ = (if missing != [] then error "Missing expected API exports: {String.join ", " missing}" else Unit);
   imports = sortStrings (List.map (fn e -> e ! 0) (List.filter (fn e -> List.has (kind e) ["U","v","w"]) entries));
   target = (if rom != [] then " after C3 ROM resolution" else "");
   _ = print "{mode} {lockText "revision" lock}: {List.len imports} external symbols{target}";
-  print (Str.join "\n" imports).
+  print (String.join "\n" imports).
 
 # ---- command line -------------------------------------------------------------------
 usage = "usage: audit.sol [-h] [--prefix PREFIX] [--rom-reference ROM_REFERENCE] source \{ble,wifi}".
@@ -204,6 +204,6 @@ entry u = parsed = (case CLI.parse specs (args Unit) of Ok p -> p | Err e -> usa
         else audit (radioDir (findRoot Unit)) source mode (CLI.valueOr "riscv32-esp-elf-" "prefix" parsed) (CLI.valueOr "" "rom-reference" parsed)
     | [] -> usageError "the following arguments are required: source, mode"
     | [source] -> usageError "the following arguments are required: mode"
-    | more -> usageError "unrecognized arguments: {Str.join " " (List.drop 2 more)}".
+    | more -> usageError "unrecognized arguments: {String.join " " (List.drop 2 more)}".
 
 >! entry Unit.

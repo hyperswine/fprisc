@@ -6,11 +6,11 @@ S = use "std/string".
 L = use "std/list".
 check why yes = if yes then Unit else error "httpclient: {why}".
 readScript n s =
-  left = strlen s.bytes;
+  left = String.len s.bytes;
   count = if n < s.fragment then n else s.fragment;
   take = if count < left then count else left;
-  (if take == 0 then T.End else T.Data (substr s.bytes 0 take), {s | bytes = S.dropLeft take s.bytes, calls = s.calls + 1, now = s.now + s.tick}).
-writeScript bytes s = (T.Wrote (strlen bytes), s).
+  (if take == 0 then T.End else T.Data (String.sub s.bytes 0 take), {s | bytes = S.dropLeft take s.bytes, calls = s.calls + 1, now = s.now + s.tick}).
+writeScript bytes s = (T.Wrote (String.len bytes), s).
 close s = (Ok Unit, {s | closed = s.closed + 1}).
 driver = T.Backend readScript writeScript (fn interest budget s -> (Err T.TimedOut, s)) (fn s -> s.now) close (fn s -> Ok Unit) (fn why s -> (why, s)).
 connection fragment bytes = case T.open 4096 driver {bytes = bytes, fragment = fragment, calls = 0, now = 0, tick = 0, closed = 0} of Ok c -> c | Err _ -> error "fixture".
@@ -40,7 +40,7 @@ main =
      "HTTP/1.1 200 OK\r\nMalformed\r\n\r\n",
      "HTTP/1.1 200 OK\r\n Bad: folded\r\n\r\n",
      "HTTP/1.1 200 OK\r\nBad Header: x\r\n\r\n",
-     "HTTP/1.1 200 OK\r\nX: {chr 0}\r\n\r\n",
+     "HTTP/1.1 200 OK\r\nX: {String.fromCode 0}\r\n\r\n",
      "HTTP/1.1 200 OK\r\nX: {S.repeat 512 "x"}\r\n\r\n",
      "HTTP/1.1 200 OK\r\n\r\n{S.repeat 33 "x"}",
      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n21\r\n",

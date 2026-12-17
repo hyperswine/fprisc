@@ -26,7 +26,7 @@ joinSegs : unsafe List String -> String -> String .
 joinSegs l acc = case l of
     Nil -> acc
   | s :: r -> joinSegs r (joinOne acc s).
-joinOne acc s = case strlen acc == 0 of True -> s | False -> "{acc}.{s}".
+joinOne acc s = case String.len acc == 0 of True -> s | False -> "{acc}.{s}".
 
 main =
   m0 = {hp = 10, name = "ada", ui = {fg = 2, tag = "boot"}, ks = 1 :: Nil};

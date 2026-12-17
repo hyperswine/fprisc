@@ -115,14 +115,14 @@ offset k s =
 
 # fixed notation with 9 decimals
 digits9 : (n : Int | measure n) -> Int -> String -> String .
-digits9 n f acc = if n <= 0 then acc else digits9 (n - 1) (f / 10) (strcat (chr (48 + f % 10)) acc).
+digits9 n f acc = if n <= 0 then acc else digits9 (n - 1) (f / 10) (String.cat (String.fromCode (48 + f % 10)) acc).
 
 fmt9 : F64 -> String .
 fmt9 x =
   neg = x < 0.0;
   a = case F64.toInt ((if neg then 0.0 - x else x) * 1000000000.0 + 0.5) of Some v -> v | None -> 0;
   body = "{a / 1000000000}.{digits9 9 (a % 1000000000) ""}";
-  if neg and a > 0 then strcat "-" body else body.
+  if neg and a > 0 then String.cat "-" body else body.
 
 main =
   n = case Sys.args Unit of a :: _ -> (case String.toInt a of Ok v -> v | Err _ -> 5000000) | Nil -> 5000000;

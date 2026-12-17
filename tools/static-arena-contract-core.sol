@@ -22,6 +22,6 @@ verifySources root hashes remaining = case remaining of
     [] -> Unit
   | name :: rest ->
     expected = unwrap (J.get name hashes |>? J.text);
-    _ = if Str.len expected != 64 or not (List.all (fn c -> Str.find c "0123456789abcdef" >= 0) (Str.codes expected)) then error "invalid audited source hash: {name}" else Unit;
+    _ = if String.len expected != 64 or not (List.all (fn c -> String.find c "0123456789abcdef" >= 0) (String.codes expected)) then error "invalid audited source hash: {name}" else Unit;
     _ = if unwrap (D.sha256File (F.canonical "{root}/{name}")) != expected then error "audited runtime/heap contract changed: {name}" else Unit;
     verifySources root hashes rest.

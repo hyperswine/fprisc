@@ -11,7 +11,7 @@ identity = "fpr-release".
 defaultPlatform = "macos-arm64".
 # fprmeta's `platform`: uname -s lowercased (Darwin -> macos), aarch64 -> arm64
 platforms = ["macos-arm64", "linux-x86_64", "linux-arm64"].
-isLinux platform = Str.startsWith "linux-" platform.
+isLinux platform = String.startsWith "linux-" platform.
 maxArchive = 268435456.
 brewPackages = ["libgit2", "libarchive", "glfw"].
 userAgent = "fprisc-publish-release-index".
@@ -48,11 +48,11 @@ usage = "usage: fpr sol tools/publish-release-index.sol [options] SPEC...\n\n" +
   "  --allow-unsigned    Allow appending to an index that does not yet have a valid signature\n" +
   "  --dry-run           Build and validate entries, print them, write no entry files, indexes or signatures".
 
-digits text = text != "" and List.all (fn c -> c >= 48 and c <= 57) (Str.codes text).
+digits text = text != "" and List.all (fn c -> c >= 48 and c <= 57) (String.codes text).
 
 parseVersion : String -> Result (List Int) String.
 parseVersion text =
-  parts = Str.split 46 text;
+  parts = String.split 46 text;
   if parts == [] or List.any (fn p -> not (digits p)) parts then Err "invalid version {text}"
   else Ok (List.map parseInt parts).
 
@@ -70,7 +70,7 @@ compareParts as bs = compareFrom 0 as bs.
 compareVersions : unsafe String -> String -> Result Int String.
 compareVersions a b = parseVersion a |>? (fn as -> parseVersion b |>? (fn bs -> Ok (compareParts as bs))).
 
-validSha h = Str.len h == 64 and List.all (fn c -> (c >= 48 and c <= 57) or (c >= 97 and c <= 102)) (Str.codes (Str.lower h)).
+validSha h = String.len h == 64 and List.all (fn c -> (c >= 48 and c <= 57) or (c >= 97 and c <= 102)) (String.codes (String.lower h)).
 
 normalizeComponent name =
   if name == "fprisc" then Ok "fprisc"
@@ -80,8 +80,8 @@ normalizeComponent name =
 parseSpec : String -> Result (String, String) String.
 parseSpec token =
   if token == "" then Err "empty release spec" else
-  if Str.contains ":" token then
-    case Str.split 58 token of
+  if String.contains ":" token then
+    case String.split 58 token of
       [name, version] -> normalizeComponent name |>? (fn component ->
         parseVersion version |>? (fn ignored -> Ok (component, version)))
     | _ -> Err "expected COMPONENT:VERSION, got {token}"
@@ -106,11 +106,11 @@ apiUrl component version = "https://api.github.com/repos/{repoOf component}/rele
 # First 64 hex digits, then whitespace, then the filename. GNU coreutils uses two spaces.
 parseSha256Sums : String -> String -> Result String String.
 parseSha256Sums text name =
-  rows = List.filter (fn line -> Str.trim line != "" and not (Str.startsWith "#" (Str.trim line))) (Str.lines text);
+  rows = List.filter (fn line -> String.trim line != "" and not (String.startsWith "#" (String.trim line))) (String.lines text);
   match = List.fold (fn acc line ->
     if acc != "" then acc else
-      hash = Str.lower (Str.trim (Str.sub line 0 64));
-      rest = Str.trim (Str.sub line 64 (Str.len line - 64));
+      hash = String.lower (String.trim (String.sub line 0 64));
+      rest = String.trim (String.sub line 64 (String.len line - 64));
       if validSha hash and rest == name then hash else "") "" rows;
   if match == "" then Err "SHA256SUMS has no hash for {name}" else Ok match.
 
@@ -119,7 +119,7 @@ payloadRelease meta =
   case J.get "release" meta of
     Ok value -> J.text value
   | Err _ -> J.get "version" meta |>? J.text |>? (fn reported ->
-      case Str.split 32 reported of
+      case String.split 32 reported of
         ["fpr", version] -> Ok version
       | [version] -> Ok version
       | _ -> Err "release.json version is not a release version: {reported}").
@@ -137,7 +137,7 @@ payloadPlatform meta =
   J.get "host" meta |>? (fn host ->
     J.get "system" host |>? J.text |>? (fn system ->
       J.get "machine" host |>? J.text |>? (fn machine ->
-        os = Str.lower system;
+        os = String.lower system;
         Ok "{if os == "darwin" then "macos" else os}-{if machine == "aarch64" then "arm64" else machine}"))).
 
 checkPayloadPlatform : String -> J.Json -> String -> Result Unit String .
@@ -152,23 +152,23 @@ checkPayloadPlatform component meta platform =
       Ok found -> if found == platform then Ok Unit else Err "release manifest host is {found}, not {platform}"
     | Err why -> if isLinux platform then Err "release manifest has no host: {why}" else Ok Unit.
 
-glibcVersion text = case Str.split 46 text of
+glibcVersion text = case String.split 46 text of
     [a, b] -> digits a and digits b
   | [a, b, c] -> digits a and digits b and digits c
   | _ -> False.
 
 brewOf line = List.fold (fn acc pkg ->
   if acc != "" then acc else
-    if Str.contains "/opt/homebrew/opt/{pkg}/" line then "homebrew:{pkg}" else "") "" brewPackages.
+    if String.contains "/opt/homebrew/opt/{pkg}/" line then "homebrew:{pkg}" else "") "" brewPackages.
 
-homebrewLine line = Str.contains "/opt/homebrew/" line or Str.contains "homebrew:" line.
+homebrewLine line = String.contains "/opt/homebrew/" line or String.contains "homebrew:" line.
 
 collectRequires acc line =
   acc |>? (fn found ->
     pkg = brewOf line;
     if pkg != "" then
       if List.has pkg found then Ok found else Ok (List.append found [pkg])
-    else if homebrewLine line then Err "unsupported Homebrew library in nativeLibraries: {Str.trim line}"
+    else if homebrewLine line then Err "unsupported Homebrew library in nativeLibraries: {String.trim line}"
     else Ok found).
 
 walkRequires : unsafe Result (List String) String -> J.Json -> Result (List String) String .
@@ -181,7 +181,7 @@ walkRequires acc json =
 
 inferRequires : unsafe J.Json -> String -> Result (List String) String .
 inferRequires meta platform =
-  if not (Str.startsWith "macos-" platform) then Ok [] else
+  if not (String.startsWith "macos-" platform) then Ok [] else
     libs = case J.get "nativeLibraries" meta of Ok value -> value | Err _ -> J.JArr [];
     walkRequires (Ok []) libs |>? (fn brew -> Ok (List.append ["xcode-clt"] brew)).
 
@@ -226,7 +226,7 @@ sameIdentity a b =
 samePayload a b =
   (ac, av, ap, au, asha, az, amin, ar, ay) = a;
   (bc, bv, bp, bu, bsha, bz, bmin, br, by) = b;
-  au == bu and Str.lower asha == Str.lower bsha and az == bz.
+  au == bu and String.lower asha == String.lower bsha and az == bz.
 
 sameEntry a b =
   (ac, av, ap, au, asha, az, amin, ar, ay) = a;
@@ -241,7 +241,7 @@ entryObject component version platform url sha size minimum requires yanked =
      ("version", J.JStr version),
      ("platform", J.JStr platform),
      ("url", J.JStr url),
-     ("sha256", J.JStr (Str.lower sha))],
+     ("sha256", J.JStr (String.lower sha))],
     sizeField,
     [("minimumOS", J.JStr minimum),
      ("requires", J.JArr (List.map J.JStr requires)),
@@ -268,13 +268,13 @@ validateEntry platform f =
   (component, version, plat, url, sha, size, minimum, requires, yanked) = f;
   if plat != platform then Err "{version}: platform {plat} is not {platform}"
   else if not (validSha sha) then Err "{version}: invalid SHA-256"
-  else if not (Str.startsWith "https://" url) then Err "{version}: URL must use HTTPS"
+  else if not (String.startsWith "https://" url) then Err "{version}: URL must use HTTPS"
   else if size <= 0 or size > maxArchive then Err "{version}: invalid size {size}"
   else if minimum == "" then Err "{version}: missing minimumOS"
   else if isLinux platform and not (glibcVersion minimum) then Err "{version}: minimumOS {minimum} is not a glibc version"
   else if isLinux platform and requires != [] then Err "{version}: Linux entries take no requires (fprmeta accepts only xcode-clt and homebrew:*)"
   else if List.any (fn r -> not (allowedRequire r)) requires then Err "{version}: unsupported requires {requires}"
-  else if not (List.has "xcode-clt" requires) and Str.startsWith "macos-" platform then Err "{version}: macOS entries need xcode-clt"
+  else if not (List.has "xcode-clt" requires) and String.startsWith "macos-" platform then Err "{version}: macOS entries need xcode-clt"
   else Ok f.
 
 insertOne : unsafe J.Json -> List J.Json -> Result (List J.Json, Bool) String .
@@ -346,7 +346,7 @@ ensureDir path = B.command ["mkdir", "-p", path].
 
 writeText : String -> String -> Unit .
 writeText path text =
-  _ = ensureDir (Str.trim (B.query ["dirname", path]));
+  _ = ensureDir (String.trim (B.query ["dirname", path]));
   tmp = "{path}.tmp";
   _ = B.command ["rm", "-f", tmp];
   bytes = unwrap (Utf8.encode text);
@@ -371,9 +371,9 @@ sha256Of path = D.sha256File path.
 statSize : String -> Int .
 statSize path =
   ProcessResult code out err = unwrap (Proc.runNow (ProcessSpec ["stat", "-c", "%s", path] "" [] "" 0));
-  if code == 0 then parseInt (Str.trim out) else
+  if code == 0 then parseInt (String.trim out) else
     ProcessResult c2 o2 e2 = unwrap (Proc.runNow (ProcessSpec ["stat", "-f", "%z", path] "" [] "" 0));
-    if c2 == 0 then parseInt (Str.trim o2) else error "stat failed for {path}: {err}{e2}".
+    if c2 == 0 then parseInt (String.trim o2) else error "stat failed for {path}: {err}{e2}".
 
 tmpdir u = case unwrap (Env.get "TMPDIR") of EnvText value -> if value == "" then "/tmp" else value | EnvMissing -> "/tmp".
 
@@ -385,8 +385,8 @@ sshKeygen u = if existsFile "/usr/bin/ssh-keygen" then "/usr/bin/ssh-keygen" els
 publicKeyLine : String -> Result String String .
 publicKeyLine path =
   readText path |>? (fn text ->
-    line = Str.trim (List.fold (fn acc row -> if acc != "" then acc else if Str.startsWith "ssh-" (Str.trim row) then Str.trim row else acc) "" (Str.lines text));
-    case Str.split 32 line of
+    line = String.trim (List.fold (fn acc row -> if acc != "" then acc else if String.startsWith "ssh-" (String.trim row) then String.trim row else acc) "" (String.lines text));
+    case String.split 32 line of
       typ :: key :: _ -> if typ == "" or key == "" then Err "public key {path} is not an OpenSSH key line" else Ok "{typ} {key}"
     | _ -> Err "public key {path} is not an OpenSSH key line").
 
@@ -399,7 +399,7 @@ writeAllowed path pub =
 runKeygen : String -> List String -> Result String String .
 runKeygen stdin argv =
   ProcessResult code out err = unwrap (Proc.runNow (ProcessSpec argv "" [] stdin 30000));
-  if code == 0 then Ok out else Err "ssh-keygen failed: {Str.trim err}".
+  if code == 0 then Ok out else Err "ssh-keygen failed: {String.trim err}".
 
 signBytes : String -> String -> Result String String .
 signBytes key text =
@@ -412,11 +412,11 @@ verifyBytes allowed signaturePath text =
 signIndex : String -> String -> String -> String -> Result String String .
 signIndex key pub indexPath signaturePath =
   readText indexPath |>? (fn text ->
-    work = Str.trim (B.query ["mktemp", "-d"]);
+    work = String.trim (B.query ["mktemp", "-d"]);
     allowed = "{work}/allowed_signers";
     writeAllowed allowed pub |>? (fn ignored ->
       signBytes key text |>? (fn sig ->
-        if Str.trim sig == "" then Err "ssh-keygen produced an empty signature" else
+        if String.trim sig == "" then Err "ssh-keygen produced an empty signature" else
           written = writeText signaturePath sig;
           verifyBytes allowed signaturePath text |>? (fn ignored ->
             _ = B.command ["rm", "-rf", work];
@@ -426,7 +426,7 @@ verifyIndex : String -> String -> String -> Result Unit String .
 verifyIndex pub indexPath signaturePath =
   if not (existsFile signaturePath) then Err "missing signature {signaturePath}" else
     readText indexPath |>? (fn text ->
-      work = Str.trim (B.query ["mktemp", "-d"]);
+      work = String.trim (B.query ["mktemp", "-d"]);
       allowed = "{work}/allowed_signers";
       writeAllowed allowed pub |>? (fn ignored ->
         result = verifyBytes allowed signaturePath text;
@@ -480,7 +480,7 @@ finishEntry component version platform sha minimum requires archivePath givenSiz
   size = if givenSize > 0 then givenSize else statSize archivePath;
   checked = if givenSize > 0 then Ok sha else
     sha256Of archivePath |>? (fn got ->
-      if Str.lower got != Str.lower sha then Err "{archivePath} SHA-256 {got} does not match SHA256SUMS {sha}" else Ok sha);
+      if String.lower got != String.lower sha then Err "{archivePath} SHA-256 {got} does not match SHA256SUMS {sha}" else Ok sha);
   checked |>? (fn okSha ->
     fields = (component, version, platform, archiveUrl component version platform, okSha, size, minimum, requires, False);
     validateEntry platform fields).
@@ -498,15 +498,15 @@ ensureMeta work component version platform fetchMissing assets =
 ensureArchive : String -> String -> String -> Bool -> Unit .
 ensureArchive path url sha fetchMissing =
   present = existsFile path;
-  current = if present then Str.lower (unwrap (sha256Of path)) else "";
-  if present and current == Str.lower sha then Unit
+  current = if present then String.lower (unwrap (sha256Of path)) else "";
+  if present and current == String.lower sha then Unit
   else if not fetchMissing then
     if not present then error "missing archive {path}"
     else error "{path} SHA-256 {current} does not match SHA256SUMS {sha}"
   else
     _ = unwrap (downloadFile url path True);
-    again = Str.lower (unwrap (sha256Of path));
-    if again == Str.lower sha then Unit else error "{path} SHA-256 {again} does not match SHA256SUMS {sha}".
+    again = String.lower (unwrap (sha256Of path));
+    if again == String.lower sha then Unit else error "{path} SHA-256 {again} does not match SHA256SUMS {sha}".
 
 buildEntry : unsafe String -> String -> String -> String -> String -> Bool -> Bool -> Result (String, String, String, String, String, Int, String, List String, Bool) String .
 buildEntry component version platform assets cache skip fetchMissing =
@@ -531,7 +531,7 @@ defaultTap u =
   case unwrap (Env.get "FPR_TAP") of
     EnvText value -> value
   | EnvMissing ->
-      root = Str.trim (B.query ["git", "rev-parse", "--show-toplevel"]);
+      root = String.trim (B.query ["git", "rev-parse", "--show-toplevel"]);
       sibling = "{root}/../homebrew-tap";
       if existsDir "{sibling}/toolchains" then sibling
       else if existsDir "toolchains" and existsFile "toolchains/fprisc.json" then "."
@@ -539,7 +539,7 @@ defaultTap u =
 
 defaultEntries : Unit -> String .
 defaultEntries u =
-  root = Str.trim (B.query ["git", "rev-parse", "--show-toplevel"]);
+  root = String.trim (B.query ["git", "rev-parse", "--show-toplevel"]);
   if existsDir "{root}/docs/release-indexes" then "{root}/docs/release-indexes" else "docs/release-indexes".
 
 groupByComponent specs =
@@ -553,7 +553,7 @@ groupByComponent specs =
     if found then out else List.append acc [(component, [fields])]) [] specs.
 
 gitCommands tap files versions =
-  quoted = Str.join " " files;
+  quoted = String.join " " files;
   message = "Offer {versions} in the signed indexes";
   "To publish, in the tap checkout ({tap}):\n\n" +
     "  git add {quoted}\n" +
@@ -564,7 +564,7 @@ announce : (String, String, String, String, String, Int, String, List String, Bo
 announce fields dest dryRun =
   (component, version, platform, url, sha, size, minimum, requires, yanked) = fields;
   prefix = if dryRun then "would write" else "wrote";
-  print "{prefix} {dest}: {component} {version} {Str.lower sha} ({size} bytes)".
+  print "{prefix} {dest}: {component} {version} {String.lower sha} ({size} bytes)".
 
 versionOf fields = (component, version, platform, url, sha, size, minimum, requires, yanked) = fields; version.
 
@@ -605,7 +605,7 @@ updateIndex tap pub key allowUnsigned dryRun component items =
   existing = unwrap (J.items (unwrap (J.get "entries" current)));
   added = List.map fromFields items;
   (next, replaced) = unwrap (insertEntries existing added);
-  versions = Str.join ", " (List.map versionOf items);
+  versions = String.join ", " (List.map versionOf items);
   body = indexText component next;
   if dryRun then
     _ = print "would update {indexPath} ({versions})";
@@ -617,7 +617,7 @@ updateIndex tap pub key allowUnsigned dryRun component items =
 writeEntry : String -> (String, String, String, String, String, Int, String, List String, Bool) -> Bool -> Unit .
 writeEntry dest fields dryRun =
   text = entryText fields;
-  _ = if dryRun then print (Str.trim text) else writeText dest text;
+  _ = if dryRun then print (String.trim text) else writeText dest text;
   announce fields dest dryRun.
 
 run : unsafe CLI.Parsed -> Unit .
@@ -626,7 +626,7 @@ run parsed =
     specs = CLI.operands parsed;
     if specs == [] then error usage else
       platform = CLI.valueOr defaultPlatform "platform" parsed;
-      _ = if List.has platform platforms then Unit else error "unknown --platform {platform}; use {Str.join ", " platforms}";
+      _ = if List.has platform platforms then Unit else error "unknown --platform {platform}; use {String.join ", " platforms}";
       entryOnly = CLI.flag "entry-only" parsed;
       skipArchive = CLI.flag "skip-archive" parsed;
       allowUnsigned = CLI.flag "allow-unsigned" parsed;
@@ -657,7 +657,7 @@ run parsed =
         files = List.concat (List.map (fn group ->
           (component, items) = group;
           updateIndex tap pub key allowUnsigned dryRun component items) groups);
-        offered = Str.join ", " (List.map (fn spec ->
+        offered = String.join ", " (List.map (fn spec ->
           (component, version) = spec;
           "{component} {version}") parsedSpecs);
         if dryRun then print "Dry run; no signatures written."

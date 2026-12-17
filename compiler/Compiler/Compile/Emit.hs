@@ -650,7 +650,8 @@ findImageTableReaders nativeGraph nativeReach =
   where
     -- a lambda lifted out of f is named $typed_lifted_<i>.<j>.f
     liftedOwner n = if "$typed_lifted_" `isPrefixOf` n then reverse (takeWhile (/= '.') (reverse n)) else n
-    modRowReaders = ["Mod.rows", "Mod.rowName", "Mod.rowHash", "Mod.rowIface", "Mod.rowFn", "Mod.rowArity"]
+    modRowReaders = [prefix ++ field | prefix <- ["Mod.", "BaseHost."],
+                     field <- ["rows", "rowName", "rowHash", "rowIface", "rowFn", "rowArity"]]
     attachedTableHelpers = S.fromList ["modMiss", "modRow", "modRowIn", "modHit", "modFindAt", "modFind", "modFindDown", "modCompatAt", "modCompatRows", "modCompatRow", "modCompatMatch", "modResolveFrom", "modHasFrom"]
 
 -- Conservative source edges: every name spelled anywhere in a checked

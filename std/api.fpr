@@ -75,9 +75,9 @@ reference routes = "<!doctype html><meta charset=utf-8><title>Read API v1</title
   strJoin "" (L.map (fn r -> "<h2>GET " + G.esc (template r.path) + "</h2><p>" + G.esc r.title + "</p><ul>" + strJoin "" (L.map describe r.params) + "</ul><p>Returns " + G.esc r.answer + "</p>") routes).
 dispatch routes snapshot req =
   if req.method != "GET" then {(problem 405 "GET only" "") | headers = [("allow","GET"),("content-type","application/json")]} else
-  if req.body != "" or strlen req.query > 4096 then problem 400 "unexpected body or oversized query" "" else
+  if req.body != "" or String.len req.query > 4096 then problem 400 "unexpected body or oversized query" "" else
   if not (S.startsWith base req.path) then problem 404 "unknown route" "" else
-  path = S.dropLeft (strlen base) req.path;
+  path = S.dropLeft (String.len base) req.path;
   case path of
     "" -> H.html 200 (reference routes)
   | "scheme.json" -> H.json 200 (J.render (J.fromWire (scheme routes)))

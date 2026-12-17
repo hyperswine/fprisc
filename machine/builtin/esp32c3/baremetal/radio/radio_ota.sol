@@ -106,7 +106,7 @@ captured argv = case Proc.runNow (ProcessSpec argv "" [] "" 0) of
     Ok (ProcessResult code out err) -> _ = IO.stdoutText out; _ = IO.stderrText err; (code, out + err)
   | Err e -> (0 - 1, e).
 streamed argv = unwrap (Proc.streamNow (ProcessSpec argv "" [] "" 0)).
-mustRun argv = status = streamed argv; if status == 0 then Unit else error "{Str.join " " argv} exited {status}".
+mustRun argv = status = streamed argv; if status == 0 then Unit else error "{String.join " " argv} exited {status}".
 solCommand root = case unwrap (Env.get "SOL") of
     EnvText path -> if path == "" then ["{root}/fpr", "sol"] else [path]
   | EnvMissing -> ["{root}/fpr", "sol"].
@@ -124,36 +124,36 @@ saveBytes path bytes = case Stream.openWrite path (if Bytes.len bytes > 0 then B
 
 # the board identity: chip, MAC, no flash encryption or secure boot; answers the chip revision
 revisionOf output = marker = "(revision v";
-  at = Str.indexOf marker output;
+  at = String.indexOf marker output;
   if at < 0 then 0 - 1 else
-  rest = Str.slice output (at + Str.len marker) (Str.len output);
-  close = Str.indexOf ")" rest;
-  parts = Str.split 46 (Str.slice rest 0 (if close < 0 then 0 else close));
+  rest = String.slice output (at + String.len marker) (String.len output);
+  close = String.indexOf ")" rest;
+  parts = String.split 46 (String.slice rest 0 (if close < 0 then 0 else close));
   if List.len parts != 2 then 0 - 1 else
   case collect [Try.parseInt (parts ! 0), Try.parseInt (parts ! 1)] of Ok [major, minor] -> major * 100 + minor | _ -> 0 - 1.
-macOf output = lines = List.filter (fn l -> Str.startsWith "MAC: " l) (Str.lines output);
-  case lines of l :: rest -> Str.lower (Str.replace ":" "" (Str.trim (Str.slice l 5 (Str.len l)))) | [] -> "".
+macOf output = lines = List.filter (fn l -> String.startsWith "MAC: " l) (String.lines output);
+  case lines of l :: rest -> String.lower (String.replace ":" "" (String.trim (String.slice l 5 (String.len l)))) | [] -> "".
 identity port mac =
   (s1, macOut) = captured (esptool port "no_reset" ["read_mac"]);
   (s2, security) = captured (esptool port "no_reset" ["get_security_info"]);
   revision = revisionOf macOut;
-  if s1 != 0 or s2 != 0 or not (Str.contains "Chip is ESP32-C3" macOut) or macOf macOut != mac or revision < 0
-     or not (Str.contains "Flash Encryption: Disabled" security) or not (Str.contains "Secure Boot: Disabled" security)
+  if s1 != 0 or s2 != 0 or not (String.contains "Chip is ESP32-C3" macOut) or macOf macOut != mac or revision < 0
+     or not (String.contains "Flash Encryption: Disabled" security) or not (String.contains "Secure Boot: Disabled" security)
   then error "Unexpected device, encryption, or secure boot" else revision.
 
 # Device-side digests of (start, bytes) regions in one esptool run; answers the
 # starts whose flash differs.
 verifyLines lines = (failed, current) = List.fold (fn acc line -> (bad, at) = acc;
-    if Str.startsWith "Verifying " line then (bad, verifyAddress line)
-    else if Str.startsWith "-- verify FAILED" line then (List.append bad [at], at) else acc) ([], 0 - 1) lines;
+    if String.startsWith "Verifying " line then (bad, verifyAddress line)
+    else if String.startsWith "-- verify FAILED" line then (List.append bad [at], at) else acc) ([], 0 - 1) lines;
   failed.
-verifyAddress line = at = Str.indexOf " @ 0x" line;
-  if at < 0 then 0 - 1 else A.hexValue (Str.slice line (at + 5) (at + 13)).
+verifyAddress line = at = String.indexOf " @ 0x" line;
+  if at < 0 then 0 - 1 else A.hexValue (String.slice line (at + 5) (at + 13)).
 verifyRegions port after regions =
   work = tempDir "fpr-c3-verify-";
   pairs = List.map (fn r -> (start, bytes) = r; path = "{work}/verify-{hex start}.bin"; _ = saveBytes path bytes; ["0x{hex start}", path]) regions;
   (status, output) = captured (esptool port after (List.append ["verify_flash"] (List.concat pairs)));
-  failed = verifyLines (Str.lines output);
+  failed = verifyLines (String.lines output);
   if status != 0 and failed == [] then error "esptool verify_flash failed (exit {status})" else failed.
 # the first region, in the given order, whose flash differs
 firstFailed order failed = List.filter (fn s -> List.has s failed) order.
@@ -268,10 +268,10 @@ isHex c = (c >= 48 and c <= 57) or (c >= 97 and c <= 102).
 isFile path = ProcessResult code _ _ = unwrap (Proc.runNow (ProcessSpec ["test", "-f", path] "" [] "" 0)); code == 0.
 
 options parsed port profile image =
-  mac = Str.lower (CLI.valueOr "" "mac" parsed);
+  mac = String.lower (CLI.valueOr "" "mac" parsed);
   reference = CLI.valueOr "" "reference" parsed;
   missing = List.filter (fn n -> CLI.values n parsed == []) ["mac", "reference"];
-  _ = (if missing != [] then usageError "the following arguments are required: {Str.join ", " (List.map (fn n -> "--{n}") missing)}" else Unit);
+  _ = (if missing != [] then usageError "the following arguments are required: {String.join ", " (List.map (fn n -> "--{n}") missing)}" else Unit);
   _ = (if not (List.has profile ["ble","wifi","wifi-sta","coex"]) then usageError "argument profile: invalid choice: '{profile}' (choose from ble, wifi, wifi-sta, coex)" else Unit);
   addressText = CLI.valueOr "" "address" parsed;
   address = (if addressText == "" then "" else case S.ipv4 addressText of Ok ip -> S.dotted ip | Err e -> usageError "argument --address: {e}");
@@ -280,12 +280,12 @@ options parsed port profile image =
   bleSeconds = S.intOption usageError "ble-seconds" 0 parsed;
   ssid = CLI.valueOr "" "ssid" parsed;
   observerArg = CLI.valueOr "" "observer" parsed;
-  _ = (if Str.len mac != 12 or not (List.all isHex (Str.codes mac)) then usageError "Expected a 12-digit MAC" else Unit);
+  _ = (if String.len mac != 12 or not (List.all isHex (String.codes mac)) then usageError "Expected a 12-digit MAC" else Unit);
   _ = (if (profile == "ble" or profile == "coex") and observerArg == "" then usageError "--observer is required for BLE and coex" else Unit);
   observer = (if observerArg == "" then "" else S.resolvePath observerArg);
   _ = (if observer != "" and not (isFile observer) then usageError "--observer must be a file" else Unit);
   _ = (if (profile == "wifi-sta" or profile == "coex") and (ssid == "" or address == "") then usageError "--ssid and --address are required for station and coex" else Unit);
-  _ = (if Bytes.len (S.bytesOf ssid) > 32 or Str.contains (chr 0) ssid then usageError "The SSID must have at most 32 bytes with no NUL" else Unit);
+  _ = (if Bytes.len (S.bytesOf ssid) > 32 or String.contains (String.fromCode 0) ssid then usageError "The SSID must have at most 32 bytes with no NUL" else Unit);
   _ = (if restarts < 0 then usageError "--restarts must be nonnegative" else Unit);
   _ = (if bleSeconds < 0 then usageError "--ble-seconds must be nonnegative" else Unit);
   _ = (if seconds <= 0 then usageError "--seconds must be positive" else Unit);
@@ -301,7 +301,7 @@ entry u = case args Unit of
       if CLI.flag "help" parsed then print help else
       case CLI.operands parsed of
           [port, profile, image] -> runOta (options parsed port profile image)
-        | more -> if List.len more > 3 then usageError "unrecognized arguments: {Str.join " " (List.drop 3 more)}"
-                  else usageError "the following arguments are required: {Str.join ", " (List.drop (List.len more) ["port","profile","image"])}".
+        | more -> if List.len more > 3 then usageError "unrecognized arguments: {String.join " " (List.drop 3 more)}"
+                  else usageError "the following arguments are required: {String.join ", " (List.drop (List.len more) ["port","profile","image"])}".
 
 >! entry Unit.

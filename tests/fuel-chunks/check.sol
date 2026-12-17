@@ -4,14 +4,14 @@ trial exe chunk steps start weight trace =
   args = List.concat [["env","-u","CHUNK","-u","TRACE","FPR_HARTS=1","STEPS={steps}","INITIAL={start}","WEIGHT={weight}"],
     if chunk then ["CHUNK=1"] else [],if trace then ["TRACE=1"] else [],[exe]];
   ProcessResult code out err = H.call args [] 10000;
-  i = Str.indexOf "ns=" out;
+  i = String.indexOf "ns=" out;
   if code != 0 or i < 0 then error "probe {code}: {err}" else
-    (Str.slice out 0 i, parseInt (Str.trim (Str.slice out (i + 3) (Str.len out)))).
+    (String.slice out 0 i, parseInt (String.trim (String.slice out (i + 3) (String.len out)))).
 pair exe cost steps start =
   (a,_) = trial exe False steps start cost True;
   (b,_) = trial exe True steps start cost True;
-  i = Str.indexOf "switches=" b;
-  switches = if i < 0 then 0 else case Str.words (Str.slice b (i + 9) (Str.len b)) of x :: _ -> parseInt x | _ -> 0;
+  i = String.indexOf "switches=" b;
+  switches = if i < 0 then 0 else case String.words (String.slice b (i + 9) (String.len b)) of x :: _ -> parseInt x | _ -> 0;
   if a == b and (steps != 240007 or switches > 2) then Unit else error "fuel mismatch: {steps} {start} {cost}".
 sample exe cost i =
   first = i % 2 == 1;

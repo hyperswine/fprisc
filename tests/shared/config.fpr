@@ -13,7 +13,7 @@ dir = "{root}/tests/shared".
 # the root differs between machines, never between the two runs
 clean s = S.replace root "<root>" s.
 showRead r = case r of
-    Ok (O.Some t) -> "Some, {strlen t} bytes"
+    Ok (O.Some t) -> "Some, {String.len t} bytes"
   | Ok O.None -> "None"
   | Err _ -> "Err".
 showEnv o = case o of O.Some v -> "Some {v}" | O.None -> "None".

@@ -70,10 +70,10 @@ AS = Record { section : String, curName : O.Option String, curLines : List Src,
        data : List Region, blocks : List Region }.
 
 # ---- text building -------------------------------------------------------
-# Strings concatenate with `strcat`; these name the shapes the report and the
+# Strings concatenate with `String.cat`; these name the shapes the report and the
 # diagnostics use.
 cat : String -> String -> String .
-cat a b = strcat a b.
+cat a b = String.cat a b.
 
 msg : String -> String -> String -> String .
 msg prefix middle suffix = cat prefix (cat middle suffix).
@@ -104,64 +104,64 @@ isTerminator : String -> Bool .
 isTerminator w = w == "return" or w == "ret" or w == "jmp" or w == "jump" or w == "branch" or w == "br".
 
 isIdentText : unsafe String -> Bool .
-isIdentText t = strlen t > 0 and isIdentStart (charAt t 0) and identRest t 1.
+isIdentText t = String.len t > 0 and isIdentStart (String.at t 0) and identRest t 1.
 
 identRest : unsafe String -> Int -> Bool .
-identRest t i = if i >= strlen t then True else isIdentChar (charAt t i) and identRest t (i + 1).
+identRest t i = if i >= String.len t then True else isIdentChar (String.at t i) and identRest t (i + 1).
 
 # ---- comments and normalization -----------------------------------------
 # `#` starts a comment only outside a double-quoted string; an unterminated
 # string is an error, as in the original.
 uncomment : unsafe String -> Result String String .
-uncomment s = uncGo s 0 (strlen s) False False.
+uncomment s = uncGo s 0 (String.len s) False False.
 
 uncGo : unsafe String -> Int -> Int -> Bool -> Bool -> Result String String .
 uncGo s i n quoted escaped =
   if i >= n then (if quoted then Err "unterminated string" else Ok (S.trim s))
-  else c = charAt s i;
+  else c = String.at s i;
        if escaped then uncGo s (i + 1) n quoted False
        else if quoted and c == 92 then uncGo s (i + 1) n quoted True
        else if c == 34 then uncGo s (i + 1) n (not quoted) False
-       else if c == 35 and not quoted then Ok (S.trim (substr s 0 i))
+       else if c == 35 and not quoted then Ok (S.trim (String.sub s 0 i))
        else uncGo s (i + 1) n quoted False.
 
 # The original's TOKENS regexp, left to right: quoted string, $ident, <-, ->,
 # ident, number, then any single non-space character. Joining the tokens with
 # one space is its `normalize`.
 tokenize : unsafe String -> List String .
-tokenize s = tokGo s 0 (strlen s) Nil.
+tokenize s = tokGo s 0 (String.len s) Nil.
 
 tokGo : unsafe String -> Int -> Int -> List String -> List String .
 tokGo s i n acc =
   if i >= n then L.reverse acc
-  else c = charAt s i;
+  else c = String.at s i;
        if isSpaceCode c then tokGo s (i + 1) n acc
        else if c == 34 then quotedTok s i n acc
-       else if c == 36 and i + 1 < n and isIdentStart (charAt s (i + 1)) then dollarTok s i n acc
-       else if c == 60 and i + 1 < n and charAt s (i + 1) == 45 then tokGo s (i + 2) n ("<-" :: acc)
-       else if c == 45 and i + 1 < n and charAt s (i + 1) == 62 then tokGo s (i + 2) n ("->" :: acc)
+       else if c == 36 and i + 1 < n and isIdentStart (String.at s (i + 1)) then dollarTok s i n acc
+       else if c == 60 and i + 1 < n and String.at s (i + 1) == 45 then tokGo s (i + 2) n ("<-" :: acc)
+       else if c == 45 and i + 1 < n and String.at s (i + 1) == 62 then tokGo s (i + 2) n ("->" :: acc)
        else if isIdentStart c then identTok s i n acc
        else if isDigitCode c then digitTok s i n acc
-       else tokGo s (i + 1) n (substr s i 1 :: acc).
+       else tokGo s (i + 1) n (String.sub s i 1 :: acc).
 
 normalize : unsafe String -> String .
 normalize s = S.join " " (tokenize s).
 
 quotedTok : unsafe String -> Int -> Int -> List String -> List String .
 quotedTok s i n acc = e = quoteEnd s i n;
-  tokGo s e n (substr s i (e - i) :: acc).
+  tokGo s e n (String.sub s i (e - i) :: acc).
 
 dollarTok : unsafe String -> Int -> Int -> List String -> List String .
 dollarTok s i n acc = e = identEnd s (i + 1) n;
-  tokGo s e n (substr s i (e - i) :: acc).
+  tokGo s e n (String.sub s i (e - i) :: acc).
 
 identTok : unsafe String -> Int -> Int -> List String -> List String .
 identTok s i n acc = e = identEnd s i n;
-  tokGo s e n (substr s i (e - i) :: acc).
+  tokGo s e n (String.sub s i (e - i) :: acc).
 
 digitTok : unsafe String -> Int -> Int -> List String -> List String .
 digitTok s i n acc = e = digitEnd s i n;
-  tokGo s e n (substr s i (e - i) :: acc).
+  tokGo s e n (String.sub s i (e - i) :: acc).
 
 # index just past a quoted string, escapes included; n when unterminated
 quoteEnd : unsafe String -> Int -> Int -> Int .
@@ -170,17 +170,17 @@ quoteEnd s i n = qGo s (i + 1) n False.
 qGo : unsafe String -> Int -> Int -> Bool -> Int .
 qGo s j n escaped =
   if j >= n then n
-  else c = charAt s j;
+  else c = String.at s j;
        if escaped then qGo s (j + 1) n False
        else if c == 92 then qGo s (j + 1) n True
        else if c == 34 then j + 1
        else qGo s (j + 1) n False.
 
 identEnd : unsafe String -> Int -> Int -> Int .
-identEnd s i n = if i < n and isIdentChar (charAt s i) then identEnd s (i + 1) n else i.
+identEnd s i n = if i < n and isIdentChar (String.at s i) then identEnd s (i + 1) n else i.
 
 digitEnd : unsafe String -> Int -> Int -> Int .
-digitEnd s i n = if i < n and isDigitCode (charAt s i) then digitEnd s (i + 1) n else i.
+digitEnd s i n = if i < n and isDigitCode (String.at s i) then digitEnd s (i + 1) n else i.
 
 # ---- weights: integer millionths ----------------------------------------
 pow10 : unsafe Int -> Int .
@@ -201,12 +201,12 @@ percentMicro micro = roundHalfEven micro 10000.
 
 # float()'s grammar: [sign] digits [. digits] [e [sign] digits]
 isNumberText : unsafe String -> Bool .
-isNumberText t = numScan t 0 (strlen t) False False.
+isNumberText t = numScan t 0 (String.len t) False False.
 
 numScan : unsafe String -> Int -> Int -> Bool -> Bool -> Bool .
 numScan t i n seenDigit seenDot =
   if i >= n then seenDigit
-  else c = charAt t i;
+  else c = String.at t i;
        if (c == 43 or c == 45) and i == 0 then numScan t (i + 1) n seenDigit seenDot
        else if isDigitCode c then numScan t (i + 1) n True seenDot
        else if c == 46 and not seenDot then numScan t (i + 1) n seenDigit True
@@ -215,33 +215,33 @@ numScan t i n seenDigit seenDot =
 
 expPart : unsafe String -> Int -> Int -> Bool .
 expPart t i n =
-  if i < n and (charAt t i == 43 or charAt t i == 45) then expDigits t (i + 1) n else expDigits t i n.
+  if i < n and (String.at t i == 43 or String.at t i == 45) then expDigits t (i + 1) n else expDigits t i n.
 
 expDigits : unsafe String -> Int -> Int -> Bool .
 expDigits t i n = if i >= n then False else digitsOnly t i n.
 
 digitsOnly : unsafe String -> Int -> Int -> Bool .
-digitsOnly t i n = if i >= n then True else if isDigitCode (charAt t i) then digitsOnly t (i + 1) n else False.
+digitsOnly t i n = if i >= n then True else if isDigitCode (String.at t i) then digitsOnly t (i + 1) n else False.
 
 # digits of the mantissa, the number of fraction digits, then D * 10^(E+6)
 mantissaDigits : unsafe String -> Int -> Int -> Int -> Int -> Bool -> (Int, Int) .
 mantissaDigits t i n digits frac seenDot =
   if i >= n then (digits, frac)
-  else c = charAt t i;
+  else c = String.at t i;
        if isDigitCode c then mantissaDigits t (i + 1) n (digits * 10 + (c - 48)) (if seenDot then frac + 1 else frac) seenDot
        else mantissaDigits t (i + 1) n digits frac (seenDot or c == 46).
 
 exponentAt : unsafe String -> Int -> Int -> Int .
 exponentAt t i n =
   if i >= n then n
-  else c = charAt t i;
+  else c = String.at t i;
        if c == 101 or c == 69 then i + 1
        else exponentAt t (i + 1) n.
 
 signedDigits : unsafe String -> Int -> Int -> Int -> Int -> Int .
 signedDigits t i n sign acc =
   if i >= n then sign * acc
-  else c = charAt t i;
+  else c = String.at t i;
        if c == 45 then signedDigits t (i + 1) n (0 - 1) acc
        else if c == 43 then signedDigits t (i + 1) n sign acc
        else if isDigitCode c then signedDigits t (i + 1) n sign (acc * 10 + (c - 48))
@@ -249,10 +249,10 @@ signedDigits t i n sign acc =
 
 numberMicro : unsafe String -> Int .
 numberMicro t =
-  e = exponentAt t 0 (strlen t);
-  expn = if e < strlen t then signedDigits t e (strlen t) 1 0 else 0;
-  mant = if e < strlen t then substr t 0 (e - 1) else t;
-  parts = mantissaDigits mant 0 (strlen mant) 0 0 False;
+  e = exponentAt t 0 (String.len t);
+  expn = if e < String.len t then signedDigits t e (String.len t) 1 0 else 0;
+  mant = if e < String.len t then String.sub t 0 (e - 1) else t;
+  parts = mantissaDigits mant 0 (String.len mant) 0 0 False;
   case parts of (digits, frac) -> microScale digits (expn - frac).
 
 microScale : unsafe Int -> Int -> Int .
@@ -263,7 +263,7 @@ toMicro t =
   if isNanOrInf t then Err "weight must be finite and nonnegative"
   else if not (isNumberText t) then Err (msg "could not convert string to float: \x27" t "\x27")
   else micro = numberMicro t;
-       if strlen t > 0 and charAt t 0 == 45 and micro > 0 then Err "weight must be finite and nonnegative" else Ok micro.
+       if String.len t > 0 and String.at t 0 == 45 and micro > 0 then Err "weight must be finite and nonnegative" else Ok micro.
 
 isNanOrInf : String -> Bool .
 isNanOrInf t = l = low t;
@@ -277,47 +277,47 @@ parseHeader : unsafe String -> O.Option (Int, String) .
 parseHeader line = if S.startsWith "PATTERN " line then headerAt line 8 else O.None.
 
 headerAt : unsafe String -> Int -> O.Option (Int, String) .
-headerAt line j0 = j = digitEnd line j0 (strlen line);
+headerAt line j0 = j = digitEnd line j0 (String.len line);
   if j == j0 then O.None
-  else if not (j + 1 < strlen line and charAt line j == 32 and charAt line (j + 1) == 91) then O.None
-  else close = indexOfCode line 93 (j + 2) (strlen line);
+  else if not (j + 1 < String.len line and String.at line j == 32 and String.at line (j + 1) == 91) then O.None
+  else close = indexOfCode line 93 (j + 2) (String.len line);
        if close < 0 then O.None
-       else name = substr line (j + 2) (close - (j + 2));
-            if strlen name == 0 then O.None
-            else if substr line close (strlen line - close) == "]:" then headerNumber (substr line j0 (j - j0)) name
+       else name = String.sub line (j + 2) (close - (j + 2));
+            if String.len name == 0 then O.None
+            else if String.sub line close (String.len line - close) == "]:" then headerNumber (String.sub line j0 (j - j0)) name
             else O.None.
 
 headerNumber : String -> String -> O.Option (Int, String) .
 headerNumber digits name = case S.toInt digits of Ok n -> O.Some (n, name) | Err _ -> O.None.
 
 indexOfCode : unsafe String -> Int -> Int -> Int -> Int .
-indexOfCode s c i n = if i >= n then 0 - 1 else if charAt s i == c then i else indexOfCode s c (i + 1) n.
+indexOfCode s c i n = if i >= n then 0 - 1 else if String.at s i == c then i else indexOfCode s c (i + 1) n.
 
 # `(.+?)\s+WEIGHT\s+(\S+)`: the leftmost WEIGHT whose remainder is one token
 splitWeight : unsafe String -> O.Option (String, String) .
-splitWeight line = scanWord line 0 (strlen line).
+splitWeight line = scanWord line 0 (String.len line).
 
 scanWord : unsafe String -> Int -> Int -> O.Option (String, String) .
 scanWord line i n =
   if i + 6 > n then O.None
-  else if substr line i 6 == "WEIGHT" and i > 0 and isSpaceCode (charAt line (i - 1)) then
+  else if String.sub line i 6 == "WEIGHT" and i > 0 and isSpaceCode (String.at line (i - 1)) then
     (case oneWord line (i + 6) n of
-       O.Some w -> O.Some (S.trimRight (substr line 0 i), w)
+       O.Some w -> O.Some (S.trimRight (String.sub line 0 i), w)
      | O.None -> scanWord line (i + 1) n)
   else scanWord line (i + 1) n.
 
 # whitespace, then one nonempty whitespace-free word to the end
 oneWord : unsafe String -> Int -> Int -> O.Option String .
-oneWord line i n = if i >= n then O.None else if not (isSpaceCode (charAt line i)) then O.None else wordAt line i n.
+oneWord line i n = if i >= n then O.None else if not (isSpaceCode (String.at line i)) then O.None else wordAt line i n.
 
 wordAt : unsafe String -> Int -> Int -> O.Option String .
-wordAt line i n = if i >= n then O.None else if isSpaceCode (charAt line i) then wordAt line (i + 1) n else singleWord line i n.
+wordAt line i n = if i >= n then O.None else if isSpaceCode (String.at line i) then wordAt line (i + 1) n else singleWord line i n.
 
 singleWord : unsafe String -> Int -> Int -> O.Option String .
-singleWord line i n = if hasSpace line i n then O.None else O.Some (substr line i (n - i)).
+singleWord line i n = if hasSpace line i n then O.None else O.Some (String.sub line i (n - i)).
 
 hasSpace : unsafe String -> Int -> Int -> Bool .
-hasSpace s i n = if i >= n then False else isSpaceCode (charAt s i) or hasSpace s (i + 1) n.
+hasSpace s i n = if i >= n then False else isSpaceCode (String.at s i) or hasSpace s (i + 1) n.
 
 parseRules : unsafe String -> Result (List Rule) String .
 parseRules source = rulesFold (L.indexed (S.lines source)) { lang = False, sigs = Nil, cur = O.None, open = False }.
@@ -327,7 +327,7 @@ rulesFold lines st = case lines of
     Nil -> finishRules st
   | (idx, raw) :: rest -> case uncomment raw of
         Err why -> Err (msg4 "rule line " (S.fromInt (idx + 1)) ": " why)
-      | Ok line -> if strlen line == 0 then rulesFold rest st else stepOrFail (idx + 1) line st rest.
+      | Ok line -> if String.len line == 0 then rulesFold rest st else stepOrFail (idx + 1) line st rest.
 
 stepOrFail : unsafe Int -> String -> RS -> List (Int, String) -> Result (List Rule) String .
 stepOrFail n line st rest = case ruleStep n line st of Err why -> Err why | Ok st2 -> rulesFold rest st2.
@@ -455,7 +455,7 @@ asmFold lines st = case lines of
     Nil -> Ok (finishAsm st)
   | (idx, raw) :: rest -> case uncomment raw of
         Err why -> Err (msg4 "assembly line " (S.fromInt (idx + 1)) ": " why)
-      | Ok line -> if strlen line == 0 then asmFold rest st else asmLineOrFail (idx + 1) line st rest.
+      | Ok line -> if String.len line == 0 then asmFold rest st else asmLineOrFail (idx + 1) line st rest.
 
 finishAsm : AS -> Prog .
 finishAsm st = done = flushAsm st;
@@ -490,10 +490,10 @@ addLine n line st = name = case st.curName of
   if st.section == "text" and endsBlock line then flushAsm st2 else st2.
 
 isLabel : unsafe String -> Bool .
-isLabel line = strlen line > 1 and charAt line (strlen line - 1) == 58 and isIdentText (substr line 0 (strlen line - 1)).
+isLabel line = String.len line > 1 and String.at line (String.len line - 1) == 58 and isIdentText (String.sub line 0 (String.len line - 1)).
 
 labelName : String -> String .
-labelName line = substr line 0 (strlen line - 1).
+labelName line = String.sub line 0 (String.len line - 1).
 
 endsBlock : String -> Bool .
 endsBlock line = case S.words line of Nil -> False | w :: rest -> isTerminator w.
@@ -517,7 +517,7 @@ matchTokens pat toks env = case pat of
     Nil -> if L.isEmpty toks then O.Some env else O.None
   | p :: rest ->
       if p == "_" then gapTry rest toks env 1
-      else if strlen p > 1 and charAt p 0 == 36 then varMatch (substr p 1 (strlen p - 1)) rest toks env
+      else if String.len p > 1 and String.at p 0 == 36 then varMatch (String.sub p 1 (String.len p - 1)) rest toks env
       else case toks of Nil -> O.None | t :: ts -> if t == p then matchTokens rest ts env else O.None.
 
 gapTry : unsafe List String -> List String -> List (String, String) -> Int -> O.Option (List (String, String)) .
@@ -701,14 +701,14 @@ renderText results =
 
 # ---- JSON (the original's --json document) -------------------------------
 jsonText : unsafe String -> String .
-jsonText s = cat "\"" (cat (jsonChars s 0 (strlen s)) "\"").
+jsonText s = cat "\"" (cat (jsonChars s 0 (String.len s)) "\"").
 
 jsonChars : unsafe String -> Int -> Int -> String .
 jsonChars s i n =
   if i >= n then ""
-  else c = charAt s i;
-       esc = if c == 34 then "\\\"" else if c == 92 then "\\\\" else if c == 10 then "\\n" else if c == 9 then "\\t" else if c == 13 then "\\r" else substr s i 1;
-       strcat esc (jsonChars s (i + 1) n).
+  else c = String.at s i;
+       esc = if c == 34 then "\\\"" else if c == 92 then "\\\\" else if c == 10 then "\\n" else if c == 9 then "\\t" else if c == 13 then "\\r" else String.sub s i 1;
+       String.cat esc (jsonChars s (i + 1) n).
 
 # the original sums an empty generator to the int 0, and a float otherwise
 jsonScore : unsafe Int -> String .
@@ -723,7 +723,7 @@ microText micro =
   else cat (S.fromInt whole) (cat "." (trimZeros (S.padLeft 6 "0" (S.fromInt frac)))).
 
 trimZeros : unsafe String -> String .
-trimZeros s = if strlen s > 0 and charAt s (strlen s - 1) == 48 then trimZeros (substr s 0 (strlen s - 1)) else s.
+trimZeros s = if String.len s > 0 and String.at s (String.len s - 1) == 48 then trimZeros (String.sub s 0 (String.len s - 1)) else s.
 
 jsonEvidence : unsafe Ev -> List String .
 jsonEvidence e =

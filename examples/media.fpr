@@ -171,7 +171,7 @@ reason status = case status of
 respond : ST.Stream -> Bool -> Int -> String -> List (String, String) -> String -> Unit .
 respond conn head status kind extra body =
   fields = strJoin "" (L.map (fn h -> case h of (k, v) -> "{k}: {v}\r\n") extra);
-  _ = ST.write (strJoin "" ["HTTP/1.1 {status} {reason status}\r\ncontent-type: {kind}\r\ncontent-length: {strlen body}\r\n",
+  _ = ST.write (strJoin "" ["HTTP/1.1 {status} {reason status}\r\ncontent-type: {kind}\r\ncontent-length: {String.len body}\r\n",
         fields, "\r\n", (if head then "" else body)]) conn;
   Unit.
 
@@ -214,7 +214,7 @@ object dir index conn req =
     | O.Some kind -> (case F.readBytes "{dir}/o/{hash}" of
           Err why -> respond conn head 500 "text/plain" Nil "cannot read the object: {why}\n"
         | Ok bytes ->
-            size = strlen bytes;
+            size = String.len bytes;
             always = [("accept-ranges", "bytes"), ("cache-control", "public, max-age=31536000, immutable")];
             (case H.header "range" req of
                 O.None -> respond conn head 200 kind always bytes
@@ -239,7 +239,7 @@ reports file conn req =
 
 setting : String -> String -> String .
 setting name fallback = case L.find (fn a -> S.startsWith "--{name}=" a) (Program.args Unit) of
-    O.Some a -> S.dropLeft (strlen name + 3) a
+    O.Some a -> S.dropLeft (String.len name + 3) a
   | O.None -> fallback.
 
 serveFilm : Int -> String -> J.Value -> Int .
@@ -247,7 +247,7 @@ serveFilm port dir index =
   v = filmOf index;
   sheet = sheetOf index;
   liveConfig = { Live.routedDefaults | port = port, store = setting "store" "media.kvlog", title = "Media", journal = False,
-      script = strcat (LJ.src Unit) (Media.script engine), body = UI.body,
+      script = String.cat (LJ.src Unit) (Media.script engine), body = UI.body,
       handlers = [("/o/", handler (object dir index)), ("/media/reports", handler (reports (setting "reports" "media-reports.jsonl")))] };
   liveSpec = { init = { seen = Nil }, update = update, fields = Nil, codec = codec, subs = (fn m -> Nil),
       css = (fn p -> ""), cache = Unit, view = (fn sid seen cache -> (G.renderStyled (tree v sheet seen), Unit)),

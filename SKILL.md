@@ -59,7 +59,7 @@ main =
   4611686018427387903 does not parse. `I32`/`I64` wrap. `F64` never mixes with
   `Int`: convert with `F64.ofInt`.
 - Every statement in a block binds: discard with `_ = e;`, or chain with `>>`.
-- Strings are UTF-8 bytes (`strlen`, `charAt` count bytes); `"{e}"` interpolates, `\{` is a brace.
+- Strings are UTF-8 bytes (`String.len`, `String.at` count bytes); `"{e}"` interpolates, `\{` is a brace.
 - Cases and clauses must be exhaustive. Constructors are declared `Type (A | B Int)`;
   `Type (Tok Int)` on `Tok 1 = ...` is linear.
 - `List`, `Result` (`Ok`/`Err`) are in the prelude. std modules have their own
@@ -67,7 +67,7 @@ main =
   `std/option` (`Some`/`None`), `std/map`, `std/file` (`F.readText`), `std/program`
   (`P.args`, `P.fail 2 "msg"`), `std/actor`, `std/jsondoc`, `std/test`, `std/ui`,
   `std/live`. Read the module's header comment in `std/` before using it: names
-  from other languages (`Str.slice`, `List.range`) are Sol's, not native's.
+  from other languages (`String.slice`, `List.range`) are Sol's, not native's.
 
 ## Safety: what the checker asks for
 

@@ -28,29 +28,29 @@ specs = [CLI.Option "help" "h" CLI.Switch, CLI.Option "build-dir" "" CLI.One, CL
          CLI.Option "files" "" CLI.One, CLI.Option "journal" "" CLI.Switch, CLI.Option "stats" "" CLI.Switch].
 
 # [A-Za-z0-9_.-]{1,16}
-labelOk t = Str.len t >= 1 and Str.len t <= 16 and List.all (fn c ->
-  (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 95 or c == 46 or c == 45) (Str.codes t).
+labelOk t = String.len t >= 1 and String.len t <= 16 and List.all (fn c ->
+  (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 95 or c == 46 or c == 45) (String.codes t).
 
-lastSlash t = List.fold (fn acc i -> if charAt t i == 47 then i else acc) (0 - 1) (CB.upto (Str.len t)).
-parentOf t = i = lastSlash t; if i < 0 then "." else if i == 0 then "/" else Str.slice t 0 i.
-nameOf t = Str.slice t (lastSlash t + 1) (Str.len t).
+lastSlash t = List.fold (fn acc i -> if String.at t i == 47 then i else acc) (0 - 1) (CB.upto (String.len t)).
+parentOf t = i = lastSlash t; if i < 0 then "." else if i == 0 then "/" else String.slice t 0 i.
+nameOf t = String.slice t (lastSlash t + 1) (String.len t).
 # Path.stem: the name without its last suffix (a leading dot is not one)
 stemOf t =
   n = nameOf t;
-  dot = List.fold (fn acc i -> if charAt n i == 46 then i else acc) (0 - 1) (CB.upto (Str.len n));
-  if dot <= 0 then n else Str.slice n 0 dot.
+  dot = List.fold (fn acc i -> if String.at n i == 46 then i else acc) (0 - 1) (CB.upto (String.len n));
+  if dot <= 0 then n else String.slice n 0 dot.
 
 # an absolute path with "." and ".." resolved lexically
 normalize path =
   parts = List.fold (fn acc part -> if part == "" or part == "." then acc
-    else if part == ".." then (case acc of [] -> [] | p :: ps -> ps) else part :: acc) [] (Str.split 47 path);
+    else if part == ".." then (case acc of [] -> [] | p :: ps -> ps) else part :: acc) [] (String.split 47 path);
   "/" + strJoin "/" (List.rev parts).
-absolute cwd path = normalize (if Str.startsWith "/" path then path else "{cwd}/{path}").
+absolute cwd path = normalize (if String.startsWith "/" path then path else "{cwd}/{path}").
 # Path.resolve(): symlinks followed, the last one too, where the path exists
 resolve cwd path =
   abs = absolute cwd path;
   ProcessResult code out err = unwrap (Proc.runNow (ProcessSpec ["sh","-c","realpath \"$1\" 2>/dev/null || \{ cd \"$(dirname \"$1\")\" 2>/dev/null && printf '%s/%s' \"$(pwd -P)\" \"$(basename \"$1\")\"; }","resolve",abs] "" [] "" 0));
-  if code == 0 and Str.trim out != "" then normalize (Str.trim out) else abs.
+  if code == 0 and String.trim out != "" then normalize (String.trim out) else abs.
 
 onOff b = if b then "ON" else "OFF".
 
@@ -64,7 +64,7 @@ main argv =
   files = CLI.values "files" parsed;
   buildDir = CLI.valueOr "" "build-dir" parsed;
   ProcessResult c0 cwdOut e0 = unwrap (Proc.runNow (ProcessSpec ["pwd","-P"] "" [] "" 0));
-  cwd = Str.trim cwdOut;
+  cwd = String.trim cwdOut;
   source = resolve cwd sourceArg;
   _ = (case Try.statKind source of Ok KFile -> Unit | _ -> bad "missing FP-RISC source {source}");
   _ = (case files of [label] -> (if labelOk label then Unit else bad "use a SPIFFS partition label of 1 to 16 letters, digits, dots, underscores or hyphens") | _ -> Unit);

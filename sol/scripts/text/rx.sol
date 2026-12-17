@@ -1,6 +1,6 @@
 # rx.sol -- a regex the size of a coffee break: literals . * + ? ^ $ [a-z]
 # [^..] \d \w \s, backtracking over the subject as a LIST OF CODES
-# (Str.codes: one pass; indexing a string is O(i) in this VM).  Enough
+# (String.codes: one pass; indexing a string is O(i) in this VM).  Enough
 # for the grep/sed patterns one actually types.
 #   rx.sol PATTERN FILE          lines matching (grep -E)
 #   rx.sol -o PATTERN FILE       the first match of each matching line (grep -o)
@@ -16,20 +16,20 @@ boolInt b = case b of True -> 1 | False -> 0.
 rev xs = List.fold (fn acc x -> x :: acc) [] xs.
 
 parseRx s = parseAt s 0 [] [].
-parseAt s i atoms classes | i >= Str.len s = (rev atoms, rev classes).
+parseAt s i atoms classes | i >= String.len s = (rev atoms, rev classes).
 parseAt s i atoms classes =
-  c = charAt s i;
+  c = String.at s i;
   case c == 94 of
     True -> parseAt s (i + 1) (Atom 7 0 0 0 0 :: atoms) classes
   | False -> (case c == 36 of
         True -> parseAt s (i + 1) (Atom 8 0 0 0 0 :: atoms) classes
       | False -> parseAtom s i atoms classes).
 parseAtom s i atoms classes =
-  c = charAt s i;
+  c = String.at s i;
   (atom, j, classes2) = (case c == 46 of
         True -> (Atom 2 0 0 0 0, i + 1, classes)
       | False -> (case c == 92 of
-            True -> (escAtom (charAt s (i + 1)), i + 2, classes)
+            True -> (escAtom (String.at s (i + 1)), i + 2, classes)
           | False -> (case c == 91 of
                 True -> parseClass s (i + 1) classes
               | False -> (Atom 1 c 0 0 0, i + 1, classes))));
@@ -40,22 +40,22 @@ escAtom c = case c == 100 of True -> Atom 4 0 0 0 0
   | False -> (case c == 115 of True -> Atom 6 0 0 0 0
   | False -> Atom 1 c 0 0 0)).
 withQuant (Atom k c n r _) q = Atom k c n r q.
-quantAt s j | j >= Str.len s = (0, j).
-quantAt s j = c = charAt s j;
+quantAt s j | j >= String.len s = (0, j).
+quantAt s j = c = String.at s j;
   case c == 42 of True -> (1, j + 1)
   | False -> (case c == 43 of True -> (2, j + 1)
   | False -> (case c == 63 of True -> (3, j + 1) | False -> (0, j))).
 parseClass s i classes =
-  neg = boolInt (charAt s i == 94);
+  neg = boolInt (String.at s i == 94);
   (pairs, j) = classPairs s (i + neg) [];
   (Atom 3 0 neg (List.len classes) 0, j, Cls neg pairs :: classes).
 # lookahead past the end reads 0 (`and` is strict: both sides evaluate)
-peekC s i = case i >= Str.len s of True -> 0 | False -> charAt s i.
-classPairs s i acc | charAt s i == 93 = (rev acc, i + 1).
+peekC s i = case i >= String.len s of True -> 0 | False -> String.at s i.
+classPairs s i acc | String.at s i == 93 = (rev acc, i + 1).
 classPairs s i acc =
-  c = charAt s i;
+  c = String.at s i;
   case and (peekC s (i + 1) == 45) (peekC s (i + 2) != 93) of
-    True -> classPairs s (i + 3) ((c, charAt s (i + 2)) :: acc)
+    True -> classPairs s (i + 3) ((c, String.at s (i + 2)) :: acc)
   | False -> classPairs s (i + 1) ((c, c) :: acc).
 
 # ---- one code against one atom ------------------------------------------------
@@ -70,7 +70,7 @@ one (Atom k code neg id _) classes c = case k of
   | 3 -> classHit (classes ! id) c
   | 4 -> isDigit c
   | 5 -> isWord c
-  | 6 -> Str.isSpace c
+  | 6 -> String.isSpace c
   | _ -> False.
 quantOf (Atom _ _ _ _ q) = q.
 
@@ -105,12 +105,12 @@ search (atoms, classes) cs = searchAt atoms classes cs True.
 searchAt atoms classes cs bol = case m atoms classes cs bol of
     Hit rest -> Hit rest
   | Miss -> (case cs of [] -> Miss | c :: t -> searchAt atoms classes t False).
-matches rx line = case search rx (Str.codes line) of Miss -> False | _ -> True.
+matches rx line = case search rx (String.codes line) of Miss -> False | _ -> True.
 firstMatch rx line =
-  cs = Str.codes line;
+  cs = String.codes line;
   case searchSpan rx cs of
     (0, _) -> ""
-  | (n, from) -> Str.join "" (List.map chr (List.take n from)).
+  | (n, from) -> String.join "" (List.map String.fromCode (List.take n from)).
 # the span: walk suffixes until one matches; n = consumed = len suffix - len rest
 searchSpan (atoms, classes) cs = spanAt atoms classes cs True.
 spanAt atoms classes cs bol = case m atoms classes cs bol of
@@ -119,8 +119,8 @@ spanAt atoms classes cs bol = case m atoms classes cs bol of
 
 execute argv = case argv of
     "-o" :: pat :: path :: [] -> rx = parseRx pat;
-        u = map (fn l -> print (firstMatch rx l)) (List.filter (matches rx) (Str.lines (readPath path))); Unit
+        u = map (fn l -> print (firstMatch rx l)) (List.filter (matches rx) (String.lines (readPath path))); Unit
   | pat :: path :: [] -> rx = parseRx pat;
-        u = map print (List.filter (matches rx) (Str.lines (readPath path))); Unit
+        u = map print (List.filter (matches rx) (String.lines (readPath path))); Unit
   | _ -> error "usage: rx.sol [-o] PATTERN FILE".
 > execute (args Unit).

@@ -15,10 +15,10 @@ programs root = [
   ("std-live", "profile extbase.\nLive = use \"std/live\".\nmain = print 42.\n", ""),
   ("pos1", "", "{root}/examples/pos1.fpr")].
 # value of ("key", "value") in GHC's Haskell-show statistics / --info output
-field key text = lead = "(\"{key}\", \""; i = Str.indexOf lead text;
+field key text = lead = "(\"{key}\", \""; i = String.indexOf lead text;
   if i < 0 then error "no {key} in RTS output" else
-    rest = Str.slice text (i + Str.len lead) (Str.len text);
-    Str.slice rest 0 (Str.find 34 rest).
+    rest = String.slice text (i + String.len lead) (String.len text);
+    String.slice rest 0 (String.find 34 rest).
 environment root = ProcessResult code out err = H.call ["{root}/fpr","+RTS","--info","-RTS"] [] 60000;
   if code != 0 then error "fpr +RTS --info: {err}" else "ghc-{field "GHC version" out} {field "Host platform" out}".
 inline work name text = p = "{work}/{name}.fpr"; _ = H.writeFile p (unwrap (Utf8.encode text)); p.
@@ -43,7 +43,7 @@ judge root work budget key (name, code, out, err) =
     over = if alloc * 10 > wantAlloc * 11 then ["{name}: allocation {pct alloc wantAlloc} is over the 10% margin"] else [];
     ([], over).
 noBaseline key missing = if missing == [] then Unit else
-  msg = "compile budget: no baseline for {Str.join ", " missing} on {key}";
+  msg = "compile budget: no baseline for {String.join ", " missing} on {key}";
   if H.envOr "FPR_REQUIRE_BASELINE" "0" == "1" then error msg else print "{msg} (measured above)".
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-compile-budget";

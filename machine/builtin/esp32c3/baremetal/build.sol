@@ -20,14 +20,14 @@ WIFI = use "radio/generate_wifi".
 usageFail message = A.die 2 message.
 
 # an absolute path with "." and ".." resolved lexically, as `cd DIR && pwd` spells it
-logical path = parts = Str.split 47 (A.absolute path);
+logical path = parts = String.split 47 (A.absolute path);
   kept = List.fold (fn acc part -> if part == "" or part == "." then acc
       else if part == ".." then (case acc of [] -> [] | p :: rest -> rest) else part :: acc) [] parts;
-  "/" + Str.join "/" (List.rev kept).
+  "/" + String.join "/" (List.rev kept).
 isDirectory path = ProcessResult code _ _ = unwrap (Proc.runNow (ProcessSpec ["test","-d",path] "" [] "" 0)); code == 0.
 directory path = if isDirectory path then logical path else usageFail "cd: {path}: No such file or directory".
 # a file argument: its directory must exist; the file is named in it
-fileIn path = parent = A.parentDir path; base = List.last (Str.split 47 path);
+fileIn path = parent = A.parentDir path; base = List.last (String.split 47 path);
   "{directory parent}/{base}".
 required name message = case unwrap (Env.get name) of
     EnvText value -> if value == "" then A.die 1 "{name}: {message}" else value

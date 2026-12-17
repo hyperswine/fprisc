@@ -43,15 +43,15 @@ isIdent c = isDigit c.
 
 # strip comment: cut line at first '#'
 stripC ln =
-  k = Str.find 35 ln;
-  if k < 0 then ln else Str.slice ln 0 k.
+  k = String.find 35 ln;
+  if k < 0 then ln else String.slice ln 0 k.
 
 tokLine : unsafe String -> List (Int, String, Int) .
 tokLine ln = toks (stripC ln) 0.
 
 toks : unsafe String -> Int -> List (Int, String, Int) .
-toks ln i | i >= Str.len ln = [].
-toks ln i = tok1 ln i (Str.at ln i).
+toks ln i | i >= String.len ln = [].
+toks ln i = tok1 ln i (String.at ln i).
 
 tok1 : unsafe String -> Int -> Int -> List (Int, String, Int) .
 tok1 ln i 32 = toks ln (i + 1).
@@ -62,25 +62,25 @@ tok1 ln i c | isUpper c = lexIdent ln i i tVar.
 tok1 ln i c = lexPunct ln i c.
 
 lexInt : unsafe String -> Int -> Int -> List (Int, String, Int) .
-lexInt ln i acc | i < Str.len ln, isDigit (Str.at ln i) =
-  lexInt ln (i + 1) (acc * 10 + (Str.at ln i - 48)).
+lexInt ln i acc | i < String.len ln, isDigit (String.at ln i) =
+  lexInt ln (i + 1) (acc * 10 + (String.at ln i - 48)).
 lexInt ln i acc = tInt acc :: toks ln i.
 
 lexIdent : unsafe String -> Int -> Int -> (String -> (Int, String, Int)) -> List (Int, String, Int) .
-lexIdent ln s i mk | i < Str.len ln, isIdent (Str.at ln i) = lexIdent ln s (i + 1) mk.
-lexIdent ln s i mk = mk (Str.slice ln s i) :: toks ln i.
+lexIdent ln s i mk | i < String.len ln, isIdent (String.at ln i) = lexIdent ln s (i + 1) mk.
+lexIdent ln s i mk = mk (String.slice ln s i) :: toks ln i.
 
 # multi-char puncts: <-  >=  <=  !=  (literal-pattern dispatch on (c, next))
 lexPunct : unsafe String -> Int -> Int -> List (Int, String, Int) .
 lexPunct ln i c = lexP2 c (punNxt ln i) ln i.
-punNxt ln i | i + 1 < Str.len ln = Str.at ln (i + 1).
+punNxt ln i | i + 1 < String.len ln = String.at ln (i + 1).
 punNxt _ _ = 0.
 lexP2 : unsafe Int -> Int -> String -> Int -> List (Int, String, Int) .
 lexP2 60 45 ln i = tP "<-" :: toks ln (i + 2).
 lexP2 62 61 ln i = tP ">=" :: toks ln (i + 2).
 lexP2 60 61 ln i = tP "<=" :: toks ln (i + 2).
 lexP2 33 61 ln i = tP "!=" :: toks ln (i + 2).
-lexP2 c _ ln i = tP (Str.fromCode c) :: toks ln (i + 1).
+lexP2 c _ ln i = tP (String.fromCode c) :: toks ln (i + 1).
 
 tokAll : unsafe List String -> List (Int, String, Int) .
 tokAll [] = [].

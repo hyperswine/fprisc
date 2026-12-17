@@ -12,21 +12,21 @@ F = use "toolchain-files".
 P = use "toolchain-plan".
 I = use "toolchain-inventory".
 S = use "toolchain-sources".
-absolute path = if Str.startsWith "/" path then path else unwrap (IO.cwd Unit) + "/" + path.
+absolute path = if String.startsWith "/" path then path else unwrap (IO.cwd Unit) + "/" + path.
 version binary =
   ProcessResult status env err = unwrap (Proc.runNow (ProcessSpec ["env","-0"] "" [] "" 0));
   if status != 0 then error "listing compiler environment failed: {err}" else
-    owned = List.filter (fn entry -> Str.startsWith "FPR_" entry or Str.startsWith "SOL_" entry) (Str.split 0 env);
-    remove = List.concat (List.map (fn entry -> ["-u",substr entry 0 (Str.find 61 entry)]) owned);
+    owned = List.filter (fn entry -> String.startsWith "FPR_" entry or String.startsWith "SOL_" entry) (String.split 0 env);
+    remove = List.concat (List.map (fn entry -> ["-u",String.sub entry 0 (String.find 61 entry)]) owned);
     B.query (List.concat [["env"],remove,[binary,"--version"]]).
 darwinInfo : unsafe String -> String -> J.Json -> List (String,J.Json) .
 darwinInfo prefix exe bundled =
   _ = Link.verify prefix exe;
-  lines = Str.lines (B.query ["vtool","-show-build",exe]);
-  values = List.concat (List.map (fn line -> case Str.words (Str.trim line) of
+  lines = String.lines (B.query ["vtool","-show-build",exe]);
+  values = List.concat (List.map (fn line -> case String.words (String.trim line) of
     ["minos",v] -> [v] | _ -> []) lines);
   minimum = case values of v :: _ -> v | [] -> error "missing macOS deployment target in {exe}";
-  deps = List.drop 1 (Str.lines (B.query ["otool","-L",exe]));
+  deps = List.drop 1 (String.lines (B.query ["otool","-L",exe]));
   [("minimumMacOS",J.JStr minimum),("nativeLibraries",J.JArr (List.map J.JStr deps)),("bundledLibraries",bundled)].
 linuxInfo prefix exe bundled =
   _ = Elf.verify prefix exe;

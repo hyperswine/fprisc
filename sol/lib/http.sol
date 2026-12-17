@@ -16,7 +16,7 @@ withCA path options = case options of HttpOptions ms body headers redirects _ ro
   HttpOptions ms body headers redirects path routes.
 withRoute host port address options = case options of HttpOptions ms body headers redirects ca routes ->
   remaining = List.filter (fn route -> case route of HttpRoute name number target ->
-    not (and (Str.lower name == Str.lower host) (number == port))) routes;
+    not (and (String.lower name == String.lower host) (number == port))) routes;
   HttpOptions ms body headers redirects ca (HttpRoute host port address :: remaining).
 header name pairs = List.map (fn pair -> (key,value) = pair; value)
-  (List.filter (fn pair -> (key,value) = pair; key == Str.lower name) pairs).
+  (List.filter (fn pair -> (key,value) = pair; key == String.lower name) pairs).

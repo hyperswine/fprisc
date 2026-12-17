@@ -51,7 +51,7 @@ pushNow remote branchName r = case r of Repo path _ _ ->
 # Working-tree queries use git's configured path discovery and abbreviation.
 cliQuery args (Repo path _ _) = Proc.query (ProcessSpec (["git","-C",path] + args) "" [] "" 30000).
 queryLine args r = case cliQuery args r of
-  Ok (ProcessResult 0 out _) -> Ok (Str.slice out 0 (Str.len out - 1))
+  Ok (ProcessResult 0 out _) -> Ok (String.slice out 0 (String.len out - 1))
 | Ok (ProcessResult code _ err) -> Err "git {args} exited {code}: {err}"
 | Err why -> Err why.
 worktreeRoot r = queryLine ["rev-parse","--show-toplevel"] r.

@@ -1,7 +1,7 @@
 # structs.sol — the stdlib sigs/structs and row-dispatched operators.
 #
 # `+` is resolved by OPERAND TYPE at compile time: Int -> primitive opcode,
-# String -> Str.+, List -> List.+, sig-carrier -> s.(+) (then monomorphized
+# String -> String.+, List -> List.+, sig-carrier -> s.(+) (then monomorphized
 # per struct by the specializer). No ++: one `+`, row polymorphism does it.
 
 # ---- operator dispatch on concrete types ------------------------------------
@@ -12,7 +12,7 @@
 
 # ---- <structure>.<symbol> utilities -----------------------------------------
 
-> n = Str.len "hello"; print "Str.len = {n}".
+> n = String.len "hello"; print "String.len = {n}".
 > print "List.len = {List.len [10,20,30]}".
 > print "List.rev = {str (List.rev [1,2,3])}".
 > print "List.map = {str (List.map (fn x -> x * x) [1,2,3])}".
@@ -23,11 +23,11 @@
 # ---- generics over the sigs -------------------------------------------------
 
 # `a + b` at the CARRIER type resolves to s.(+); one definition serves
-# Numeric, Str, and List (all satisfy Add — Numeric via Arith, structurally)
+# Numeric, String, and List (all satisfy Add — Numeric via Arith, structurally)
 total (s : Add) xs = List.fold (fn a b -> a + b) s.zero xs.
 
 > print "total Numeric = {total Numeric [1,2,3,4]}".
-> t = total Str ["so", "l", "!"]; print "total Str = {t}".
+> t = total String ["so", "l", "!"]; print "total String = {t}".
 > print "total List = {str (total List [[1],[2,3],[4]])}".
 
 # Arith generic: `k * x` at the carrier type resolves to s.(*) — the

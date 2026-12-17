@@ -60,8 +60,8 @@ count xs = case xs of [] -> 0 | x :: rest -> 1 + count rest.
 - Local functions with block bodies do not parse on one line: lift them to
   top level.
 - `List.range a b` includes `b`.
-- Strings are UTF-8 bytes on both sides: `strlen`, `charAt`, `substr`,
-  `Str.indexOf` and `Str.slice` count bytes; `chr` makes one byte.
+- Strings are UTF-8 bytes on both sides: `String.len`, `String.at`, `String.sub`,
+  `String.indexOf` and `String.slice` count bytes; `String.fromCode` makes one byte.
 - Floats are `F64`, as native (since 27 Nov 2026): `Int` and `F64` do not mix,
   and mixing is a type error; convert with `F64.ofInt n`, `F64.toInt x`,
   `Num.floor`/`Num.round x`. An unannotated `a + b` or `<` (also on a record

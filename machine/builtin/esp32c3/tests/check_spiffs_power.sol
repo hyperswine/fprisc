@@ -22,7 +22,7 @@ check config rest =
   _ = unwrap (CB.createFileNow "{tmp}/esp_log.h" (Bytes.empty Unit));
   _ = unwrap (CB.createFileNow "{tmp}/esp_assert.h" (CB.bytesOf "#define ESP_STATIC_ASSERT _Static_assert\n"));
   sources = (case Try.ls "{src}/spiffs/src" of
-      Ok names -> List.map (fn n -> "{src}/spiffs/src/{n}") (L.sortWith Ord.string (List.filter (Str.endsWith ".c") names))
+      Ok names -> List.map (fn n -> "{src}/spiffs/src/{n}") (L.sortWith Ord.string (List.filter (String.endsWith ".c") names))
     | Err e -> CB.die 1 "{src}/spiffs/src: {str e}");
   cc = (case Env.get "CC" of Ok (EnvText v) -> (if v == "" then "cc" else v) | _ -> "cc");
   argv = List.concat [[cc, "-std=c11", "-O2", "-I{tmp}", "-I{config}/config", "-I{src}/include", "-I{src}/spiffs/src",

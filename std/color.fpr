@@ -73,12 +73,12 @@ lighten amount c = blend amount c (rgba 255 255 255 (alpha c)).
 # ---- hex formatting & parsing -----------------------------------------------------
 
 hexDigit : Int -> String .
-hexDigit d = substr "0123456789abcdef" (band d 15) 1.
+hexDigit d = String.sub "0123456789abcdef" (band d 15) 1.
 
 hexByte : Int -> String .
 hexByte n =
   b = clampByte n;
-  strcat (hexDigit (b / 16)) (hexDigit (b - (b / 16) * 16)).
+  String.cat (hexDigit (b / 16)) (hexDigit (b - (b / 16) * 16)).
 
 toHex : Int -> String .
 toHex c = S.concat ["#", hexByte (red c), hexByte (green c), hexByte (blue c)].

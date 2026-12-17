@@ -23,19 +23,19 @@ Statement = Type (Const String Expr | Let String Expr | Assign Expr Expr
   | Try (List Statement) String (List Statement) (List Statement)
   | AsyncDefine String (List String) (List Statement) | Strict | Scope (List Statement)).
 identifier text = if validName text then text else error "JavaScript: invalid identifier".
-validName text = strlen text > 0 and initial (charAt text 0) and nameTail text 1 (strlen text) and
+validName text = String.len text > 0 and initial (String.at text 0) and nameTail text 1 (String.len text) and
   not (L.member text ["break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof", "let", "new", "null", "return", "super", "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with", "yield", "await", "implements", "interface", "package", "private", "protected", "public", "static"]).
 initial c = (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 or c == 36.
 nameTail : String -> (i : Int | measure (n - i)) -> (n : Int) -> Bool .
 nameTail text i n | i >= n = True.
 nameTail text i n =
-  c = charAt text i;
+  c = String.at text i;
   (initial c or (c >= 48 and c <= 57)) and nameTail text (i + 1) n.
 quote text = J.quote text |> S.replace "<" "\\u003c" |> S.replace ">" "\\u003e" |> S.replace "&" "\\u0026"
-  |> S.replace (chr 226 + chr 128 + chr 168) "\\u2028" |> S.replace (chr 226 + chr 128 + chr 169) "\\u2029".
+  |> S.replace (String.fromCode 226 + String.fromCode 128 + String.fromCode 168) "\\u2028" |> S.replace (String.fromCode 226 + String.fromCode 128 + String.fromCode 169) "\\u2029".
 flagChars : String -> (i : Int | measure (n - i)) -> (n : Int) -> List String .
 flagChars text i n | i >= n = Nil.
-flagChars text i n = chr (charAt text i) :: flagChars text (i + 1) n.
+flagChars text i n = String.fromCode (String.at text i) :: flagChars text (i + 1) n.
 operator op = case op of Equal -> "===" | NotEqual -> "!==" | And -> "&&" | Or -> "||" | Add -> "+" | Less -> "<" | Greater -> ">"
   | LessEqual -> "<=" | GreaterEqual -> ">=" | Multiply -> "*" | Divide -> "/" | Subtract -> "-" | Modulo -> "%"
   | In -> " in " | InstanceOf -> " instanceof " | Nullish -> "??".
@@ -48,7 +48,7 @@ expr e = case e of
   | BigInteger value -> "({value}n)"
   | OptionalField target name -> "({expr target})?.[{quote name}]"
   | Real value -> (case J.parse value of Ok (J.Real _) -> value | Ok (J.Integer _) -> value | _ -> error "JavaScript: invalid number literal")
-  | Pattern value flags -> if L.all (fn c -> S.contains c "dgimsuvy") (flagChars flags 0 (strlen flags)) then "new RegExp({quote value},{quote flags})" else error "JavaScript: invalid pattern flags"
+  | Pattern value flags -> if L.all (fn c -> S.contains c "dgimsuvy") (flagChars flags 0 (String.len flags)) then "new RegExp({quote value},{quote flags})" else error "JavaScript: invalid pattern flags"
   | Boolean value -> if value then "true" else "false"
   | Null -> "null"
   | Array values -> "[{strJoin "," (exprList values)}]"

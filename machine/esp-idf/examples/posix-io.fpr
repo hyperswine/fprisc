@@ -16,12 +16,12 @@ Probe.tls : Unit -> Int .
 need result = case result of Ok x -> x | Err why -> error why.
 check yes why = if yes then Unit else error why.
 wait fd = if Os.ready fd then Unit else _ = Sys.sleepUs 1000; wait fd.
-readN fd n acc = if strlen acc >= n then acc else
+readN fd n acc = if String.len acc >= n then acc else
   _ = wait fd;
-  s = need (Os.read fd (n - strlen acc));
-  _ = check (strlen s > 0) "unexpected EOF";
+  s = need (Os.read fd (n - String.len acc));
+  _ = check (String.len s > 0) "unexpected EOF";
   readN fd n (acc + s).
-writeOne fd s = _ = check (need (Os.write fd s) == strlen s) "short write"; Unit.
+writeOne fd s = _ = check (need (Os.write fd s) == String.len s) "short write"; Unit.
 server listener boss me =
   _ = check (Probe.tls Unit == 0) "server hart";
   _ = wait listener;

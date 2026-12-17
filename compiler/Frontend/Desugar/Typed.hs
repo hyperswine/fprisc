@@ -443,7 +443,7 @@ planExpr pEnv e = case E.expressionSource e of
           (Right (r, x) :) <$> parts rest xs choices
         parts _ _ _ = corrupt "interpolation derivation"
     ps <- parts segs cs rs
-    _ <- planGlobal pEnv "strcat" (TFn (TC "String") (TFn (TC "String") (TC "String")))
+    _ <- planGlobal pEnv "String.cat" (TFn (TC "String") (TFn (TC "String") (TC "String")))
     make (Interpolation ps)
   SMark _ _ -> planChildren pEnv e >>= \case [a] -> make (Note a); _ -> corrupt "source mark derivation"
   SApp (SVar "Path") (SStrI [SegStr s]) | sameType (eraseInfType (E.expressionType e)) (TC "String") -> make (LitString s)
@@ -669,7 +669,7 @@ planGlobals (Plan _ cls _) = S.unions [S.unions (eplanGlobals b : map guardGloba
             Call1 g _ -> S.singleton g
             RenderApplication _ g _ -> S.fromList [g, "str"]
             KeyedTable ctor _ -> S.singleton ctor
-            Interpolation ps -> S.insert "strcat" (S.insert "str" (S.fromList [g | Right (Just g, _) <- ps]))
+            Interpolation ps -> S.insert "String.cat" (S.insert "str" (S.fromList [g | Right (Just g, _) <- ps]))
             _ -> S.empty
        in S.unions (own : map eplanGlobals (planKids n))
 
@@ -848,4 +848,4 @@ lowerPlan checked name (Plan hidden cls _) =
                               in render "str" a
         render name x = let ft = TFn (T.exprType x) (TC "String") in gen (TC "String") (T.Apply (gen ft (call name ft)) x)
         concatString a b = let st = TC "String"; ft = TFn st (TFn st st)
-                           in gen st (apply2 (gen ft (call "strcat" ft)) a b st)
+                           in gen st (apply2 (gen ft (call "String.cat" ft)) a b st)

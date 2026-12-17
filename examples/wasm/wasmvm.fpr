@@ -485,8 +485,8 @@ above False S64 x = x >= fTwo64.
 
 # x is in range here (truncFloat checked below/above first), so the I64
 # conversions answer Ok; the zero is only what the types ask for
-inRange (Ok v) = v.
-inRange (Err _) = zero64.
+inRange (Some v) = v.
+inRange None = zero64.
 
 intOfFloat : Bool -> ISz -> F64 -> Val .
 intOfFloat _ S32 x = VI32 (m32 (case F64.toInt x of Some n -> n | None -> 0)).

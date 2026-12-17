@@ -53,7 +53,7 @@ put sid v m = { m | seen = (sid, v) :: L.filter (fn e -> case e of (s, _) -> s !
 # 32 bytes from the system, as hex ("" when they cannot be read)
 nonce : Unit -> String .
 nonce u = case F.withOpen "/dev/urandom" "r" (fn s -> ST.read 32 s) of
-    Ok bytes -> if strlen bytes == 32 then E.hex bytes else ""
+    Ok bytes -> if String.len bytes == 32 then E.hex bytes else ""
   | Err _ -> "".
 
 said : Int -> String -> Model -> Model .
@@ -108,13 +108,13 @@ tree seen = UI.page UI.day { UI.stack | gap = 4, pad = 4, fill = UI.Reading } [
 
 setting : String -> String -> String .
 setting name fallback = case L.find (fn a -> S.startsWith "--{name}=" a) (Program.args Unit) of
-    O.Some a -> S.dropLeft (strlen name + 3) a
+    O.Some a -> S.dropLeft (String.len name + 3) a
   | O.None -> fallback.
 
 servePage : Int -> Int .
 servePage port =
   liveConfig = { Live.routedDefaults | port = port, store = setting "store" "signkey.kvlog", title = "Sign in with a key", journal = False,
-      script = strcat (LJ.src Unit) (Keys.script keys), body = UI.body };
+      script = String.cat (LJ.src Unit) (Keys.script keys), body = UI.body };
   liveSpec = { init = { seen = Nil }, update = update, fields = Nil, codec = codec, subs = (fn m -> Nil),
       css = (fn p -> ""), cache = Unit, view = (fn sid seen cache -> (G.renderStyled (tree seen), Unit)),
       project = seenOf, same = (fn a b -> a == b), route = Arrive, title = (fn v -> "Sign in with a key") };

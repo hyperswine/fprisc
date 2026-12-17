@@ -10,7 +10,7 @@ build root work name =
   check (code == 0) "{name}: {out}{err}".
 terminal work =
   capture = "{work}/screen";
-  argv = if Str.trim (runIn work ["uname"]) == "Darwin" then ["script","-q",capture,"{work}/terminal"]
+  argv = if String.trim (runIn work ["uname"]) == "Darwin" then ["script","-q",capture,"{work}/terminal"]
          else ["script","-q","-e","-c","{work}/terminal",capture];
   # Leave the input pipe open until the application quits of its own accord.
   proc = unwrap (Child.open argv);
@@ -19,16 +19,16 @@ terminal work =
   _ = unwrap last;
   screen = readPath capture;
   _ = check (status == 0) "terminal exit {status}";
-  List.map (fn n -> check (Str.contains "count {n}" screen) "missing count {n}") [0,1,2,3,4].
+  List.map (fn n -> check (String.contains "count {n}" screen) "missing count {n}") [0,1,2,3,4].
 >! root = H.root Unit;
   work = tempDir "fpr-mvu";
   _ = List.map (build root work) ["terminal","game","live"];
   _ = terminal work;
   game = runIn work ["{work}/game"];
-  _ = check (Str.contains "game over [mvu:" game and Str.contains "1 statics builds" game) game;
+  _ = check (String.contains "game over [mvu:" game and String.contains "1 statics builds" game) game;
   live = runIn work ["{work}/live"];
-  _ = check (Str.contains "stopped" live) live;
-  events = Str.lines (Str.trim (readPath "{work}/live.kvlog"));
-  labels = List.map (fn row -> if Str.contains "\"Begin\"" row then 1 else if Str.contains "\"Pulse\"" row then 2 else 0) events;
+  _ = check (String.contains "stopped" live) live;
+  events = String.lines (String.trim (readPath "{work}/live.kvlog"));
+  labels = List.map (fn row -> if String.contains "\"Begin\"" row then 1 else if String.contains "\"Pulse\"" row then 2 else 0) events;
   _ = check (labels == [1,2,2,2]) "unexpected timer journal {events}";
   print "MVU counter: play, terminal, game and Live passed".

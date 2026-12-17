@@ -13,8 +13,8 @@ gitChecks dir =
   sub = "{dir}/nested directory";
   _ = unwrap (Unix.mkdirParents sub);
   repo = Git.repo sub;
-  _ = C.check "root from a subdirectory" (unwrap (Git.worktreeRoot repo) == Str.trim (git dir ["rev-parse","--show-toplevel"]));
-  _ = C.check "Git configured abbreviation" (unwrap (Git.shortHead repo) == Str.trim (git dir ["rev-parse","--short","HEAD"]));
+  _ = C.check "root from a subdirectory" (unwrap (Git.worktreeRoot repo) == String.trim (git dir ["rev-parse","--show-toplevel"]));
+  _ = C.check "Git configured abbreviation" (unwrap (Git.shortHead repo) == String.trim (git dir ["rev-parse","--short","HEAD"]));
   _ = C.writeText "{dir}/untracked" "ignored by tracked query";
   _ = C.check "untracked file" (Git.hasTrackedChanges repo == Ok False);
   _ = C.writeText "{dir}/tracked" "modified";

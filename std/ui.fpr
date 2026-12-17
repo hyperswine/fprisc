@@ -289,9 +289,9 @@ input f attrs = if f.rows > 1
   else G.Inp (G.utilities [G.BoxSizing G.BorderBox, G.Margin (G.Px 0)] :: L.append (fieldAttrs f) attrs).
 fieldAttrs : Field -> List G.Attr .
 fieldAttrs f = L.concat [[G.utilities (fieldDecls f), G.focus [G.BorderColour (G.ThemeColour (G.NamedToken "ac"))]],
-  (if strlen f.placeholder == 0 then Nil else [G.Att "placeholder" f.placeholder]),
+  (if String.len f.placeholder == 0 then Nil else [G.Att "placeholder" f.placeholder]),
   (case f.kind of TextField -> Nil | Password -> [G.Att "type" "password"] | Search -> [G.Att "type" "search"] | HiddenField -> [G.Att "type" "hidden"]),
-  (if strlen f.suggest == 0 then Nil else [G.Att "autocomplete" f.suggest]),
+  (if String.len f.suggest == 0 then Nil else [G.Att "autocomplete" f.suggest]),
   (if f.maxLength <= 0 then Nil else [G.Att "maxlength" (str f.maxLength)]),
   (if f.caps then Nil else [G.Att "autocapitalize" "none"]),
   (if f.spell then Nil else [G.Att "spellcheck" "false"]),
@@ -323,7 +323,7 @@ slider : Slider -> { segs : List String, get : c -> Int | r } -> List G.Attr -> 
 slider s path attrs = G.Inp (L.concat [
   [G.utilities (L.append [G.BoxSizing G.BorderBox, G.Margin (G.Px 0), G.MinWidth (G.Px 0), G.Cursor G.PointerCursor] (fillDecls s.fill)),
    G.Att "type" "range", G.Att "min" (str s.min), G.Att "max" (str s.max), G.Att "step" (str s.step), G.bindInt path],
-  (if strlen s.label == 0 then Nil else [G.Att "aria-label" s.label]),
+  (if String.len s.label == 0 then Nil else [G.Att "aria-label" s.label]),
   variants s.vary, attrs]).
 
 # the icons std draws: on a 24-unit square, in the colour of the text around

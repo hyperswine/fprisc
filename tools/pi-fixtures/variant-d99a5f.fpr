@@ -14,7 +14,7 @@ beyond n = if n < 0 then beyond (0 - n) else if n==0 then Short 1 else Tall n n 
 readBeyond n = case beyond n of Short x -> x | Tall x _ _ _ _ _ _ y -> x+y.
 Mixed = Type (Small Int | Textual String).
 mixed n = if n < 0 then mixed (0 - n) else if n==0 then Small n else Textual "world".
-readMixed n = case mixed n of Small x -> x | Textual s -> strlen s.
+readMixed n = case mixed n of Small x -> x | Textual s -> String.len s.
 Edge = Type (Solo Int | Many Int Int Int).
 edge n d = if d < 0 then edge n (0 - d) else if n == 0 then Solo n
   else Many (mark n) (mark (n+1)) (mark (10/d)).

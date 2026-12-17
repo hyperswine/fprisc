@@ -10,7 +10,7 @@ constant block i = A.expectText "pub const " block i |>? (fn j -> A.wordFrom blo
   A.expectText ";" block k3 |>? (fn k4 -> Ok ((name, number), k4)))))).
 binding text i = A.expectText "est_PHY_" text i |>? (fn j -> A.wordFrom text j |>? (fn w -> (rest, k) = w;
   A.expectText " = values::" text k |>? (fn k2 -> A.wordFrom text k2 |>? (fn v -> (key, k3) = v;
-  A.expectText ";" text k3 |>? (fn k4 -> Ok ((Str.cat "est_PHY_" rest, key), k4)))))).
+  A.expectText ";" text k3 |>? (fn k4 -> Ok ((String.cat "est_PHY_" rest, key), k4)))))).
 
 # the C source, without its final newline
 ftm reference =
@@ -18,7 +18,7 @@ ftm reference =
   block = unwrap (A.search A.anyPlace "#[cfg(esp32c3)]" (valuesBlock text) text);
   values = A.dictOf (A.findAll A.anyPlace "pub const " (constant block) block);
   symbols = A.dictOf (A.findAll A.afterNonWord "est_PHY_" (binding text) text);
-  Str.join "\n" ("#include <stdint.h>" :: List.map (fn kv -> (symbol, key) = kv; "const uint16_t {symbol} = {A.lookup key values};") symbols).
+  String.join "\n" ("#include <stdint.h>" :: List.map (fn kv -> (symbol, key) = kv; "const uint16_t {symbol} = {A.lookup key values};") symbols).
 
 entry u = case args Unit of
     reference :: rest -> print (ftm reference)

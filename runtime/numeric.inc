@@ -800,18 +800,20 @@ static V i64_fromI32s(V hi, V lo) {
  * and refuses NaN and values outside the range */
 static V i64_toF64(V a) { return bitsd((double)i64(a)); }
 static V i64_toF64U(V a) { return bitsd((double)u64(a)); }
-static V i64_ofF64(V a) {
-  double d = dbits(a);
-  if (d != d) return err_c("I64.ofF64: NaN");
-  if (!(d >= -9223372036854775808.0 && d < 9223372036854775808.0)) return err_c("I64.ofF64: out of range");
-  return ok_v(vi64((int64_t)d));
+static V i64_ofFloat(double d) {
+  if (d != d) return V_NONE;
+  if (!(d >= -9223372036854775808.0 && d < 9223372036854775808.0)) return V_NONE;
+  return some_v(vi64((int64_t)d));
 }
-static V i64_ofF64U(V a) {
-  double d = dbits(a);
-  if (d != d) return err_c("I64.ofF64U: NaN");
-  if (!(d > -1.0 && d < 18446744073709551616.0)) return err_c("I64.ofF64U: out of range");
-  return ok_v(vu64((uint64_t)d));
+static V i64_ofFloatU(double d) {
+  if (d != d) return V_NONE;
+  if (!(d > -1.0 && d < 18446744073709551616.0)) return V_NONE;
+  return some_v(vu64((uint64_t)d));
 }
+static V i64_ofF32(V a) { return i64_ofFloat(fbits(a)); }
+static V i64_ofF32U(V a) { return i64_ofFloatU(fbits(a)); }
+static V i64_ofF64(V a) { return i64_ofFloat(dbits(a)); }
+static V i64_ofF64U(V a) { return i64_ofFloatU(dbits(a)); }
 /* the IEEE bits of a double, and back: what reinterpret means in wasm */
 static V i64_ofF64Bits(V a) {
   union { uint64_t u; double d; } c; c.d = dbits(a);
@@ -910,6 +912,8 @@ FPR_FN(fpr_g_I64_x2elo32, i64_lo32, 1);
 FPR_FN(fpr_g_I64_x2efromI32s, i64_fromI32s, 2);
 FPR_FN(fpr_g_I64_x2etoF64, i64_toF64, 1);
 FPR_FN(fpr_g_I64_x2etoF64U, i64_toF64U, 1);
+FPR_FN(fpr_g_I64_x2eofF32, i64_ofF32, 1);
+FPR_FN(fpr_g_I64_x2eofF32U, i64_ofF32U, 1);
 FPR_FN(fpr_g_I64_x2eofF64, i64_ofF64, 1);
 FPR_FN(fpr_g_I64_x2eofF64U, i64_ofF64U, 1);
 FPR_FN(fpr_g_I64_x2eofF64Bits, i64_ofF64Bits, 1);
@@ -928,26 +932,25 @@ static V i32_toF64(V a) { return bitsd((double)(int32_t)fpr_i32_bits(a)); }
 static V i32_toF64U(V a) { return bitsd((double)fpr_i32_bits(a)); }
 static V i32_toF32(V a) { return bitsf((float)(int32_t)fpr_i32_bits(a)); }
 static V i32_toF32U(V a) { return bitsf((float)fpr_i32_bits(a)); }
-static V i32_ofFloat(double d,int unsign,const char *nan,const char *range) {
-  if (d!=d) return err_c(nan);
+static V i32_ofFloat(double d,int unsign) {
   /* Bounds apply to the integer after truncation toward zero. Both
    * endpoint+fraction cases have defined int64_t casts and preserve wasm
    * truncation semantics: -0.5 -> 0 unsigned, -2147483648.5 -> INT32_MIN. */
   if (unsign ? !(d>-1.0 && d<4294967296.0)
-             : !(d>-2147483649.0 && d<2147483648.0)) return err_c(range);
-  return ok_v(fpr_i32_pack((uint32_t)(int64_t)d));
+             : !(d>-2147483649.0 && d<2147483648.0)) return V_NONE;
+  return some_v(fpr_i32_pack((uint32_t)(int64_t)d));
 }
 static V i32_ofF64(V a) {
-  return i32_ofFloat(dbits(a),0,"I32.ofF64: NaN","I32.ofF64: out of range");
+  return i32_ofFloat(dbits(a),0);
 }
 static V i32_ofF64U(V a) {
-  return i32_ofFloat(dbits(a),1,"I32.ofF64U: NaN","I32.ofF64U: out of range");
+  return i32_ofFloat(dbits(a),1);
 }
 static V i32_ofF32(V a) {
-  return i32_ofFloat((double)fbits(a),0,"I32.ofF32: NaN","I32.ofF32: out of range");
+  return i32_ofFloat((double)fbits(a),0);
 }
 static V i32_ofF32U(V a) {
-  return i32_ofFloat((double)fbits(a),1,"I32.ofF32U: NaN","I32.ofF32U: out of range");
+  return i32_ofFloat((double)fbits(a),1);
 }
 static V i32_ofF32Bits(V a) {
   union { float f;uint32_t u; } c;c.f=fbits(a);

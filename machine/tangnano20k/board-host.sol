@@ -36,15 +36,15 @@ eprint message =
 nowUs u = Sys.mtime Unit / 10.
 
 # bytes as the string of those bytes, and back (strings are UTF-8 bytes)
-textOf bytes = strJoin "" (List.map chr (Bytes.toList bytes)).
+textOf bytes = strJoin "" (List.map String.fromCode (Bytes.toList bytes)).
 bytesOf text = unwrap (Utf8.encode text).
 bytesFrom xs = unwrap (Bytes.fromList xs).
 # 0, 1, ..., n - 1 (List.range includes its end)
 upto n = if n <= 0 then [] else List.range 0 (n - 1).
 repeat n x = List.map (fn i -> x) (upto n).
-lastIndexOf c s = List.fold (fn acc i -> if charAt s i == c then i else acc) (0 - 1) (upto (Str.len s)).
+lastIndexOf c s = List.fold (fn acc i -> if String.at s i == c then i else acc) (0 - 1) (upto (String.len s)).
 pow16 k = List.fold (fn a i -> a * 16) 1 (upto k).
-padHex w n = strJoin "" (List.map (fn i -> substr "0123456789abcdef" ((n / pow16 (w - 1 - i)) % 16) 1) (upto w)).
+padHex w n = strJoin "" (List.map (fn i -> String.sub "0123456789abcdef" ((n / pow16 (w - 1 - i)) % 16) 1) (upto w)).
 # a whole file's bytes, now
 readFileBytes path = case Stream.openRead path 65536 of
     Err why -> Err why
@@ -64,12 +64,12 @@ defaults = { image = "", port = "", root = ".", isa = "", buildId = "", mhz = 0,
 # a finite non-negative number; MHz and seconds may carry a fraction, kept
 # here in thousandths
 milli flag s =
-  parts = Str.split 46 s;
+  parts = String.split 46 s;
   whole = parts ! 0;
   frac = (if List.len parts > 1 then parts ! 1 else "");
-  digitsOnly t = List.all (fn c -> c >= 48 and c <= 57) (Str.codes t);
+  digitsOnly t = List.all (fn c -> c >= 48 and c <= 57) (String.codes t);
   if List.len parts > 2 or whole == "" or not (digitsOnly whole) or not (digitsOnly frac) then die 2 "{flag} needs a finite non-negative number, got '{s}'"
-  else parseInt whole * 1000 + parseInt (Str.slice (frac + "000") 0 3).
+  else parseInt whole * 1000 + parseInt (String.slice (frac + "000") 0 3).
 
 option o flag v =
   if flag == "--port" then { o | port = v }
@@ -83,7 +83,7 @@ option o flag v =
   else if flag == "--xlen" then { o | xlen = milli flag v / 1000 }
   else if flag == "--arg" then (if List.len o.args == 256 then die 2 "at most 256 program arguments" else { o | args = List.append o.args [v] })
   else if flag == "--input" then { o | inputs = List.append o.inputs [v] }
-  else if flag == "--env" then (if Str.indexOf "=" v <= 0 then die 2 "--env requires a nonempty NAME=VALUE" else { o | env = List.append o.env [v] })
+  else if flag == "--env" then (if String.indexOf "=" v <= 0 then die 2 "--env requires a nonempty NAME=VALUE" else { o | env = List.append o.env [v] })
   else die 2 "unknown option {flag}".
 
 parseOpts : unsafe Opts -> List String -> Opts .
@@ -93,9 +93,9 @@ parseOpts o argv = case argv of
           else if o.xlen != 32 and o.xlen != 64 then die 2 "--xlen must be 32 or 64"
           else o
   | a :: rest ->
-      if Str.startsWith "--" a then
-        eq = Str.indexOf "=" a;
-        (if eq > 0 then parseOpts (option o (Str.slice a 0 eq) (Str.slice a (eq + 1) (Str.len a))) rest
+      if String.startsWith "--" a then
+        eq = String.indexOf "=" a;
+        (if eq > 0 then parseOpts (option o (String.slice a 0 eq) (String.slice a (eq + 1) (String.len a))) rest
          else case rest of
              v :: more -> parseOpts (option o a v) more
            | [] -> die 2 "{a} needs a value")
@@ -111,9 +111,9 @@ encodedArgs u =
 
 realpath path =
   ProcessResult status out err = unwrap (perform Ops.Process.run (ProcessSpec ["realpath",path] "" [] "" 0));
-  if status == 0 then Ok (Str.trim out) else Err (Str.trim err).
-parentOf path = i = lastIndexOf 47 path; if i <= 0 then "" else Str.slice path 0 i.
-under root real = real == root or Str.startsWith "{root}/" real.
+  if status == 0 then Ok (String.trim out) else Err (String.trim err).
+parentOf path = i = lastIndexOf 47 path; if i <= 0 then "" else String.slice path 0 i.
+under root real = real == root or String.startsWith "{root}/" real.
 # the deepest existing ancestor of `probe` must resolve inside the root
 staysInside : unsafe String -> String -> Bool .
 staysInside root probe = if probe == "" or probe == root then True else
@@ -129,14 +129,14 @@ devicePath rel =
   case realpath o.root of
     Err _ -> Err "virtual root is missing"
   | Ok root ->
-      if rel == "" or Str.indexOf (chr 0) rel >= 0 or Str.startsWith "/" rel then Err "virtual path must be relative"
+      if rel == "" or String.indexOf (String.fromCode 0) rel >= 0 or String.startsWith "/" rel then Err "virtual path must be relative"
       else
         step acc part = case acc of
             Err e -> Err e
           | Ok parts -> if part == "" or part == "." then Ok parts
                         else if part == ".." then (case parts of [] -> Err "virtual path escapes root" | p :: ps -> Ok ps)
                         else Ok (part :: parts);
-        case List.fold step (Ok []) (Str.split 47 rel) of
+        case List.fold step (Ok []) (String.split 47 rel) of
           Err e -> Err e
         | Ok parts ->
             path = root + strJoin "" (List.map (fn p -> "/" + p) (List.rev parts));
@@ -156,8 +156,8 @@ dispatch op data =
   | 3 -> deviceWrite True data
   | 4 -> deviceWrite False data
   | 5 -> name = textOf data;
-         (case List.filter (fn kv -> Str.startsWith "{name}=" kv) o.env of
-             kv :: _ -> (0, bytesOf (Str.slice kv (Str.len name + 1) (Str.len kv)))
+         (case List.filter (fn kv -> String.startsWith "{name}=" kv) o.env of
+             kv :: _ -> (0, bytesOf (String.slice kv (String.len name + 1) (String.len kv)))
            | [] -> (1, bytesOf "unset"))
   | 6 -> if Bytes.len data != 0 then (1, bytesOf "clock payload must be empty") else (0, bytesOf "{nowUs Unit}")
   | 9 -> if Bytes.len data != 0 then (1, bytesOf "arguments payload must be empty") else (0, encodedArgs Unit)
@@ -166,12 +166,12 @@ dispatch op data =
 deviceWrite : unsafe Bool -> Bytes -> (Int, Bytes) .
 deviceWrite replace data =
   text = textOf data;
-  sep = Str.indexOf (chr 0) text;
+  sep = String.indexOf (String.fromCode 0) text;
   if sep < 0 then (1, bytesOf "write request has no path separator") else
-    case devicePath (Str.slice text 0 sep) of
+    case devicePath (String.slice text 0 sep) of
       Err why -> (1, bytesOf why)
     | Ok path ->
-        body = Str.slice text (sep + 1) (Str.len text);
+        body = String.slice text (sep + 1) (String.len text);
         _ = (if replace then writeNow path body else appendNow path body);
         (0, Bytes.empty Unit).
 
@@ -182,22 +182,22 @@ nextInput served = o = get RunOpts; if served >= List.len o.inputs then (1, byte
 hex8 n = padHex 8 n.
 hex2 n = padHex 2 n.
 xorAll b = List.fold bxor 0 (Bytes.toList b).
-hexValue t = if t == "" or not (List.all (fn c -> (c >= 48 and c <= 57) or (c >= 97 and c <= 102)) (Str.codes t)) then -1
-  else List.fold (fn acc c -> acc * 16 + (if c <= 57 then c - 48 else c - 87)) 0 (Str.codes t).
+hexValue t = if t == "" or not (List.all (fn c -> (c >= 48 and c <= 57) or (c >= 97 and c <= 102)) (String.codes t)) then -1
+  else List.fold (fn acc c -> acc * 16 + (if c <= 57 then c - 48 else c - 87)) 0 (String.codes t).
 
 # "@FPR1 SSSSSSSS OO NNNNNNNN HEX CC" without the newline: (seq, op, payload)
 parseFrame line =
-  n = Str.len line;
-  ok = n >= 30 and Str.startsWith "@FPR1 " line and charAt line 14 == 32 and charAt line 17 == 32 and charAt line 26 == 32;
+  n = String.len line;
+  ok = n >= 30 and String.startsWith "@FPR1 " line and String.at line 14 == 32 and String.at line 17 == 32 and String.at line 26 == 32;
   if not ok then Err "malformed RPC header" else
-    seq = hexValue (Str.slice line 6 14);
-    op = hexValue (Str.slice line 15 17);
-    len = hexValue (Str.slice line 18 26);
+    seq = hexValue (String.slice line 6 14);
+    op = hexValue (String.slice line 15 17);
+    len = hexValue (String.slice line 18 26);
     if seq < 0 or op < 0 or len < 0 then Err "RPC hex"
-    else if len > maxPayload or n != 27 + 2 * len + 3 or charAt line (27 + 2 * len) != 32 then Err "RPC length"
+    else if len > maxPayload or n != 27 + 2 * len + 3 or String.at line (27 + 2 * len) != 32 then Err "RPC length"
     else
-      sum = hexValue (Str.slice line (28 + 2 * len) (30 + 2 * len));
-      case Hex.decode (Str.slice line 27 (27 + 2 * len)) of
+      sum = hexValue (String.slice line (28 + 2 * len) (30 + 2 * len));
+      case Hex.decode (String.slice line 27 (27 + 2 * len)) of
         Err _ -> Err "RPC hex"
       | Ok payload ->
           if sum < 0 then Err "RPC hex"
@@ -206,7 +206,7 @@ parseFrame line =
           else Ok (seq, op, payload).
 
 makeFrame seq code payload =
-  bytesOf "@FPR1 {hex8 seq} {hex2 code} {hex8 (Bytes.len payload)} {Str.lower (Hex.encode payload)} {hex2 (xorAll payload)}\n".
+  bytesOf "@FPR1 {hex8 seq} {hex2 code} {hex8 (Bytes.len payload)} {String.lower (Hex.encode payload)} {hex2 (xorAll payload)}\n".
 
 # ---- the link: a board's UART or QEMU's console, the same operations -----------------
 Link 1 = Type (OnBoard Serial | InQemu Child).
@@ -221,7 +221,7 @@ linkRead n ms l = case l of
 # (it stops a running guest and returns the ROM to its prompt), QEMU is ended.
 fail l code message = _ = closeLink True l; die code message.
 closeLink abort l = case l of
-    OnBoard s -> (if abort then (r, s2) = Serial.write (bytesOf (chr 3)) s; _ = Sys.sleepUs 200000; Serial.close s2 else Serial.close s)
+    OnBoard s -> (if abort then (r, s2) = Serial.write (bytesOf (String.fromCode 3)) s; _ = Sys.sleepUs 200000; Serial.close s2 else Serial.close s)
   | InQemu c -> Child.kill c.
 
 sendAll b l = (r, l2) = linkWrite b l; case r of Ok _ -> l2 | Err why -> fail l2 1 why.
@@ -243,11 +243,11 @@ Serve = Record { pending : String, sequence : Int, served : Int, exits : Int }.
 # for a pass, 1 for a failure, 3 for a timeout.
 serve : unsafe Bool -> Int -> Serve -> Link -> (Int, Option Link) .
 serve board deadline st l =
-  nl = Str.indexOf "\n" st.pending;
+  nl = String.indexOf "\n" st.pending;
   if nl >= 0 then
-    line = Str.slice st.pending 0 nl;
-    rest = Str.slice st.pending (nl + 1) (Str.len st.pending);
-    (if Str.startsWith "@FPR1 " line then
+    line = String.slice st.pending 0 nl;
+    rest = String.slice st.pending (nl + 1) (String.len st.pending);
+    (if String.startsWith "@FPR1 " line then
       (seq, op, payload) = (case parseFrame line of Ok f -> f | Err why -> (0, 0 - 1, bytesOf why));
       (status, reply) = (if op < 0 then (1, payload) else if op == 8 then (if Bytes.len payload != 0 then (1, bytesOf "input payload must be empty") else nextInput st.served) else dispatch op payload);
       served = (if op == 8 and status == 0 then st.served + 1 else st.served);
@@ -258,13 +258,13 @@ serve board deadline st l =
     else
       _ = print line;
       serve board deadline { st | pending = rest, exits = st.exits + (if line == "FPR EXIT 0" then 1 else 0) } l)
-  else if board and Str.endsWith "DONE" st.pending then
+  else if board and String.endsWith "DONE" st.pending then
     _ = print st.pending;
     _ = closeLink (st.exits == 0) l;
     (if st.exits == 0 then _ = eprint "board-host: CPU halted without a successful runtime exit"; (1, None) else (0, None))
-  else if Str.len st.pending > 2 * maxPayload + 128 then fail l 1 "oversized guest frame"
+  else if String.len st.pending > 2 * maxPayload + 128 then fail l 1 "oversized guest frame"
   else if nowUs Unit >= deadline then
-    _ = eprint "board-host: timeout; no successful exit (pending {Str.slice st.pending 0 80})";
+    _ = eprint "board-host: timeout; no successful exit (pending {String.slice st.pending 0 80})";
     _ = closeLink True l;
     (3, None)
   else
@@ -282,8 +282,8 @@ readLine : unsafe Int -> Link -> (String, Link) .
 readLine ms l = readLineGo (nowUs Unit + ms * 1000) "" l.
 readLineGo : unsafe Int -> String -> Link -> (String, Link) .
 readLineGo deadline acc l =
-  if Str.indexOf "\n" acc >= 0 or nowUs Unit >= deadline then
-    lines = List.filter (fn t -> t != "") (List.concat (List.map (Str.split 13) (Str.split 10 acc)));
+  if String.indexOf "\n" acc >= 0 or nowUs Unit >= deadline then
+    lines = List.filter (fn t -> t != "") (List.concat (List.map (String.split 13) (String.split 10 acc)));
     (if lines == [] then "" else List.last lines, l)
   else
     (r, l2) = linkRead 256 50 l;
@@ -293,17 +293,17 @@ drain : unsafe Int -> Link -> Link .
 drain ms l = (r, l2) = linkRead 65536 ms l; case r of Ok b -> (if Bytes.len b == 0 then l2 else drain ms l2) | Err why -> fail l2 1 why.
 
 Identity = Record { isa : String, cpu : Int, mem : Int, ram : Int, max : Int, cap : String, id : String, line : String }.
-fieldOf words key = case List.filter (fn w -> Str.startsWith "{key}=" w) words of
-    w :: _ -> Str.slice w (Str.len key + 1) (Str.len w)
+fieldOf words key = case List.filter (fn w -> String.startsWith "{key}=" w) words of
+    w :: _ -> String.slice w (String.len key + 1) (String.len w)
   | [] -> "".
 parseIdentity srid =
-  words = Str.words srid;
+  words = String.words srid;
   id = { isa = fieldOf words "isa", cpu = hexValue (fieldOf words "cpu"), mem = hexValue (fieldOf words "mem"),
          ram = hexValue (fieldOf words "ram"), max = hexValue (fieldOf words "max"), cap = fieldOf words "cap",
          id = fieldOf words "id", line = srid };
   if List.len words >= 8 and words ! 0 == "SRID1" and id.isa != "" and id.cpu >= 0 and id.mem >= 0 and id.ram >= 0 and id.max >= 0
-     and id.cap != "" and Str.len id.id == 16 and hexValue id.id >= 0 then Ok id
-  else if not (Str.startsWith "SRID1 " srid) then Err "unsupported ROM identity protocol: {srid}"
+     and id.cap != "" and String.len id.id == 16 and hexValue id.id >= 0 then Ok id
+  else if not (String.startsWith "SRID1 " srid) then Err "unsupported ROM identity protocol: {srid}"
   else Err "malformed ROM identity reply: {srid}".
 
 queryIdentity : unsafe Int -> Link -> (Identity, Link) .
@@ -312,13 +312,13 @@ queryIdentity attempt l =
     l2 = sendAll (bytesOf "I") l;
     (line, l3) = readLine 1000 l2;
     if line == "" then
-      l4 = sendAll (bytesOf (chr 3)) l3;
+      l4 = sendAll (bytesOf (String.fromCode 3)) l3;
       _ = Sys.sleepUs 150000;
       queryIdentity (attempt + 1) (drain 10 l4)
     else
-      at = Str.indexOf "SRID" line;
+      at = String.indexOf "SRID" line;
       if at < 0 then queryIdentity (attempt + 1) l3 else
-        case parseIdentity (Str.slice line at (Str.len line)) of
+        case parseIdentity (String.slice line at (String.len line)) of
           Ok id -> (id, l3)
         | Err why -> fail l3 1 why.
 
@@ -329,8 +329,8 @@ checkIdentity id imageBytes =
   else if o.isa != "" and id.isa != o.isa then "board ISA mismatch: board reports {id.isa}, expected {o.isa}"
   else if id.cpu != (o.mhz + 500) / 1000 then "CPU clock mismatch: board reports {id.cpu} MHz, expected {(o.mhz + 500) / 1000} MHz"
   else if o.memMhz != 0 and id.mem != o.memMhz then "memory clock mismatch: board reports {id.mem} MHz, expected {o.memMhz} MHz"
-  else if o.buildId != "" and Str.lower id.id != Str.lower o.buildId then "bitstream build id mismatch: board reports {id.id}, expected {o.buildId}"
-  else if not (List.all (fn c -> Str.contains c id.cap) ["U","I","C","G"]) then "board loader lacks a capability of UICG (cap={id.cap})"
+  else if o.buildId != "" and String.lower id.id != String.lower o.buildId then "bitstream build id mismatch: board reports {id.id}, expected {o.buildId}"
+  else if not (List.all (fn c -> String.contains c id.cap) ["U","I","C","G"]) then "board loader lacks a capability of UICG (cap={id.cap})"
   else if padded == 0 or padded > id.max then "program image is {padded} bytes; the loader takes 1..{id.max}"
   else "".
 
@@ -374,7 +374,7 @@ cmdBoard argv =
         # 'G' answers ERR NOIMG at once when no verified image is held
         (first, l5) = linkRead 256 20 l4;
         start = (case first of Ok b -> textOf b | Err why -> "");
-        l6 = (if Str.startsWith "ERR NOIMG" start then fail l5 1 "ROM refused guarded execution ('G'): ERR NOIMG" else l5);
+        l6 = (if String.startsWith "ERR NOIMG" start then fail l5 1 "ROM refused guarded execution ('G'): ERR NOIMG" else l5);
         (code, rest) = serve True (nowUs Unit + o.timeout * 1000000) { pending = start, sequence = 0, served = 0, exits = 0 } l6;
         case rest of None -> code | Some l -> _ = closeLink False l; code
       }.
@@ -466,15 +466,15 @@ score t d =
   ps = List.map (fn r -> (x, z, y) = r; predict t x z) d;
   hits = List.sum (List.map (fn p -> (pv, r) = p; (x, z, y) = r; if pv == y then 1 else 0) (List.zip ps d));
   digest = List.fold (fn acc p -> (acc * 257 + p + 1) % 1000003) 0 ps;
-  (hits, digest, Str.lower (Hex.encode (Sha256.bytes (bytesFrom ps)))).
+  (hits, digest, String.lower (Hex.encode (Sha256.bytes (bytesFrom ps)))).
 
 # Every "DTREE BEGIN" run in the log must carry the reference lines exactly
 # once, the root split, and an elapsed time.
 checkRuns logText repeats want tree =
-  lines = Str.split 10 logText;
+  lines = String.split 10 logText;
   # each run is its BEGIN line and the lines up to the next BEGIN (one pass)
   grouped = List.fold (fn acc l -> (done, cur) = acc;
-      if Str.startsWith "DTREE BEGIN " l then (case cur of None -> (done, Some [l]) | Some ls -> (List.rev ls :: done, Some [l]))
+      if String.startsWith "DTREE BEGIN " l then (case cur of None -> (done, Some [l]) | Some ls -> (List.rev ls :: done, Some [l]))
       else (case cur of None -> (done, None) | Some ls -> (done, Some (l :: ls)))) ([], None) lines;
   runs = (case grouped of (done, None) -> List.rev done | (done, Some ls) -> List.rev (List.rev ls :: done));
   _ = (if List.len runs > repeats then die 1 "classifier: more than {repeats} runs in the log" else Unit);
@@ -482,16 +482,16 @@ checkRuns logText repeats want tree =
       _ = List.each (fn w -> if List.len (List.filter (fn l -> l == w) run) != 1 then die 1 "classifier run {k + 1}: expected exactly one '{w}'" else Unit) want;
       _ = (case tree of
           Leaf _ -> if List.has "root: leaf" run then Unit else die 1 "classifier run {k + 1}: expected a leaf root"
-        | Split col thr _ _ -> (case List.filter (Str.startsWith "root split: col ") run of
-              l :: _ -> ws = Str.words l;
+        | Split col thr _ _ -> (case List.filter (String.startsWith "root split: col ") run of
+              l :: _ -> ws = String.words l;
                 (if List.len ws >= 6 and parseInt (ws ! 3) == col and closeTo (unwrap (Try.parseF64 (ws ! 5))) thr then Unit
                  else die 1 "classifier run {k + 1}: root split differs from the reference")
             | [] -> die 1 "classifier run {k + 1}: root split differs from the reference"));
-      (case List.filter (Str.startsWith "DTREE elapsed_us=") run of
-          l :: _ -> parseInt (Str.slice l 17 (Str.len l))
+      (case List.filter (String.startsWith "DTREE elapsed_us=") run of
+          l :: _ -> parseInt (String.slice l 17 (String.len l))
         | [] -> die 1 "classifier run {k + 1}: no elapsed time")) (upto (List.len runs));
   _ = (if List.len runs != repeats then die 1 "classifier: {List.len runs} runs in the log, expected {repeats}" else Unit);
-  heap = List.map heapSample (List.filter (fn l -> Str.startsWith "HEAP " l or Str.startsWith "GC HEAP " l) lines);
+  heap = List.map heapSample (List.filter (fn l -> String.startsWith "HEAP " l or String.startsWith "GC HEAP " l) lines);
   (elapsed, heap).
 closeTo a b = d = (if a > b then a - b else b - a); m = (if a > b then a else b); d <= (if 0.000000000001 * m > 0.000000000001 then 0.000000000001 * m else 0.000000000001).
 leadingDigits cs = List.rev ((List.fold (fn acc c -> (ds, stopped) = acc;
@@ -499,10 +499,10 @@ leadingDigits cs = List.rev ((List.fold (fn acc c -> (ds, stopped) = acc;
 keyChar c = c == 95 or (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57).
 # key=value integers of one heap line, in order
 heapSample line = "\{" + strJoin "," (List.concat (List.map (fn w ->
-    eq = Str.indexOf "=" w;
-    key = (if eq > 0 then Str.slice w 0 eq else "");
-    value = (if eq > 0 then leadingDigits (Str.codes (Str.slice w (eq + 1) (Str.len w))) else []);
-    if key != "" and List.all keyChar (Str.codes key) and value != [] then ["\"{key}\":{strJoin "" (List.map chr value)}"] else []) (Str.words line))) + "\}".
+    eq = String.indexOf "=" w;
+    key = (if eq > 0 then String.slice w 0 eq else "");
+    value = (if eq > 0 then leadingDigits (String.codes (String.slice w (eq + 1) (String.len w))) else []);
+    if key != "" and List.all keyChar (String.codes key) and value != [] then ["\"{key}\":{strJoin "" (List.map String.fromCode value)}"] else []) (String.words line))) + "\}".
 
 # a column's low end, bin width and bin codes
 colStats bins vs =

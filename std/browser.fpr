@@ -340,7 +340,7 @@ showPendingVisuals u = [
   JS.Do (JS.AssignValue (n "faded") (method (n "root") "querySelector" [t "[data-lv-key=\"items\"]"])),
   JS.If (n "faded") [
     JS.Do (JS.AssignValue (f (f (n "faded") "style") "transition")
-      (t (G.declCss (G.TransitionOpacity 150) |> (fn css -> substr css 11 (strlen css - 11))))),
+      (t (G.declCss (G.TransitionOpacity 150) |> (fn css -> String.sub css 11 (String.len css - 11))))),
     JS.Do (JS.AssignValue (f (f (n "faded") "style") "opacity") (t ".55"))
   ] Nil
 ].

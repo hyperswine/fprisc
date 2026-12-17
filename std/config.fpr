@@ -53,7 +53,7 @@ envLayer prefix keys m = envGo prefix keys m.
 envGo : String -> (keys : List String | measure keys) -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
 envGo prefix keys m = case keys of
     Nil -> m
-  | k :: r -> (case H.envGet (strcat prefix (envName k)) of
+  | k :: r -> (case H.envGet (String.cat prefix (envName k)) of
         O.Some v -> envGo prefix r (M.insert k (D.infer v) m)
       | O.None -> envGo prefix r m).
 envName : String -> String .
@@ -65,7 +65,7 @@ argGo : (args : List String | measure args) -> M.SortedMap String J.Value -> M.S
 argGo args m = case args of
     Nil -> m
   | a :: r ->
-      if not (S.startsWith "--" a and strlen a > 2) then argGo r m
+      if not (S.startsWith "--" a and String.len a > 2) then argGo r m
       else
         body = S.dropLeft 2 a;
         at = strIndexOf "=" body;

@@ -1,4 +1,4 @@
-# strings.sol -- the builtin vocabulary, as an executable spec.  Str.*,
+# strings.sol -- the builtin vocabulary, as an executable spec.  String.*,
 # List.*, the booleans and Numeric are PRELUDE: scripts should reach for
 # these before writing a helper.  Every line asserts one builtin.
 #
@@ -8,34 +8,34 @@ expect what got want = case got == want of
     True -> print "ok  {what}"
   | False -> error "FAIL {what}: got {got}, wanted {want}".
 
-# ---- Str ----
-> expect "Str.len"        (Str.len "hello") 5.
+# ---- String ----
+> expect "String.len"        (String.len "hello") 5.
 # positions are 0-based, -1 = not found, slices are half-open [i, j)
-> expect "Str.at"         (Str.at "abc" 0) 97.
-> expect "Str.slice"      (Str.slice "abcdef" 1 4) "bcd".
-> expect "Str.sub"        (Str.sub "abcdef" 2 2) "cd".
-> expect "Str.find"       (Str.find 98 "abc") 1.
-> expect "Str.find miss"  (Str.find 122 "abc") (0 - 1).
-> expect "Str.findFrom"   (Str.findFrom 97 "abab" 1) 2.
-> expect "Str.indexOf"    (Str.indexOf "cd" "abcdef") 2.
-> expect "Str.indexOf miss" (Str.indexOf "zz" "abcdef") (0 - 1).
-> expect "Str.indexFrom"  (Str.indexFrom "ab" "abab" 1) 2.
-> expect "Str.contains"   (Str.contains "cd" "abcdef", Str.contains "dc" "abcdef") (True, False).
-> expect "Str.startsWith" (Str.startsWith "ab" "abc", Str.startsWith "bc" "abc") (True, False).
-> expect "Str.endsWith"   (Str.endsWith "bc" "abc", Str.endsWith "ab" "abc") (True, False).
-> expect "Str.split"      (Str.split 44 "a,b,,c") ["a", "b", "", "c"].
-> expect "Str.lines"      (Str.lines "x\ny\n") ["x", "y"].
-> expect "Str.words"      (Str.words "  hi   there ") ["hi", "there"].
-> expect "Str.join"       (Str.join ", " ["a", "b", "c"]) "a, b, c".
-> expect "Str.join empty" (Str.join ", " []) "".
-> expect "Str.trim"       (Str.trim "  pad  ") "pad".
-> expect "Str.trimL/R"    (Str.trimL "  x ", Str.trimR " x  ") ("x ", " x").
-> expect "Str.replace"    (Str.replace "o" "0" "foo boo") "f00 b00".
-> expect "Str.upper"      (Str.upper "MiXed 1") "MIXED 1".
-> expect "Str.lower"      (Str.lower "MiXed 1") "mixed 1".
-> expect "Str.repeat"     (Str.repeat 3 "ab") "ababab".
-> expect "Str.parse"      (Str.parse "42") 42.
-> expect "Str.isSpace"    (Str.isSpace 32, Str.isSpace 97) (True, False).
+> expect "String.at"         (String.at "abc" 0) 97.
+> expect "String.slice"      (String.slice "abcdef" 1 4) "bcd".
+> expect "String.sub"        (String.sub "abcdef" 2 2) "cd".
+> expect "String.find"       (String.find 98 "abc") 1.
+> expect "String.find miss"  (String.find 122 "abc") (0 - 1).
+> expect "String.findFrom"   (String.findFrom 97 "abab" 1) 2.
+> expect "String.indexOf"    (String.indexOf "cd" "abcdef") 2.
+> expect "String.indexOf miss" (String.indexOf "zz" "abcdef") (0 - 1).
+> expect "String.indexFrom"  (String.indexFrom "ab" "abab" 1) 2.
+> expect "String.contains"   (String.contains "cd" "abcdef", String.contains "dc" "abcdef") (True, False).
+> expect "String.startsWith" (String.startsWith "ab" "abc", String.startsWith "bc" "abc") (True, False).
+> expect "String.endsWith"   (String.endsWith "bc" "abc", String.endsWith "ab" "abc") (True, False).
+> expect "String.split"      (String.split 44 "a,b,,c") ["a", "b", "", "c"].
+> expect "String.lines"      (String.lines "x\ny\n") ["x", "y"].
+> expect "String.words"      (String.words "  hi   there ") ["hi", "there"].
+> expect "String.join"       (String.join ", " ["a", "b", "c"]) "a, b, c".
+> expect "String.join empty" (String.join ", " []) "".
+> expect "String.trim"       (String.trim "  pad  ") "pad".
+> expect "String.trimL/R"    (String.trimL "  x ", String.trimR " x  ") ("x ", " x").
+> expect "String.replace"    (String.replace "o" "0" "foo boo") "f00 b00".
+> expect "String.upper"      (String.upper "MiXed 1") "MIXED 1".
+> expect "String.lower"      (String.lower "MiXed 1") "mixed 1".
+> expect "String.repeat"     (String.repeat 3 "ab") "ababab".
+> expect "String.parse"      (String.parse "42") 42.
+> expect "String.isSpace"    (String.isSpace 32, String.isSpace 97) (True, False).
 # floats compare by their text here: == does not reach a float inside a structure
 > expect "Try.parseF64"    (List.map (fn r -> mapOk F64.str r) [Try.parseF64 "2.5", Try.parseF64 "-1e3"], Try.parseNum "7") ([Ok "2.5", Ok "-1000"], Ok 7).
 > expect "Try.parseNum refuses" (isOk (Try.parseNum "1.2.3"), isOk (Try.parseNum "")) (False, False).

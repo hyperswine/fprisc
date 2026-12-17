@@ -431,8 +431,8 @@ dispatch config updateFn subsFn env ev w =
 
 deliverTask config updateFn env tag arg w =
   colon = strIndexOf ":" tag;
-  id = parseInt (substr tag 0 colon);
-  kind = substr tag (colon + 1) (strlen tag - colon - 1);
+  id = parseInt (String.sub tag 0 colon);
+  kind = String.sub tag (colon + 1) (String.len tag - colon - 1);
   res = if kind == "ok" then Ok arg else Err arg;
   case takeTask id w.tasks Nil of
       (Nil, tasks2) -> stepPendingJobs config updateFn env { w | tasks = tasks2 }

@@ -59,8 +59,8 @@ emit : Tok -> Lexer -> Lexer .
 emit tok st = {st | toks = tok :: st.toks}.
 word st = st.text |> List.reverse |> strJoin "".
 refused why st = {st | err = why}.
-kept c st = {st | text = chr c :: st.text}.
-inQuote c st = {st | mode = InQuote, text = chr c :: st.text}.
+kept c st = {st | text = String.fromCode c :: st.text}.
+inQuote c st = {st | mode = InQuote, text = String.fromCode c :: st.text}.
 
 feed : Lexer -> Int -> Lexer .
 feed st _ | st.err != "" = st.
@@ -95,7 +95,7 @@ idle 40 st = {st | mode = OpenSeen}.
 idle 41 st = emit TClose {st | mode = Idle}.
 idle 34 st = {st | mode = InQuote, text = Nil}.
 idle 59 st = {st | mode = SemiSeen}.
-idle c st = {st | mode = InAtom, text = [chr c]}.
+idle c st = {st | mode = InAtom, text = [String.fromCode c]}.
 
 # the byte after a backslash
 escaped : Int -> Lexer -> Lexer .
@@ -158,10 +158,10 @@ tokenize src = tokens src |> R.andThen tree.
 
 # ---- small helpers ---------------------------------------------------------------
 
-isDollar a = strlen a > 0 and charAt a 0 == 36.
+isDollar a = String.len a > 0 and String.at a 0 == 36.
 isName (Atom a) = isDollar a.
 isName _ = False.
-allDigits a = strlen a > 0 and List.all isDigit (String.codes a).
+allDigits a = String.len a > 0 and List.all isDigit (String.codes a).
 unnamed a = not (isDollar a).
 
 # the rest of every (kind ...) field
@@ -191,7 +191,7 @@ byName pairs = Map.fromList strOrder pairs.
 
 # ---- numbers --------------------------------------------------------------------
 
-signOf text = charAt (strcat text " ") 0.
+signOf text = String.at (String.cat text " ") 0.
 unsigned text = String.dropLeft 1 text.
 
 # an integer literal as an i64: sign, 0x, and _ separators (I64.parse; a
@@ -263,8 +263,8 @@ decimal text = String.codes text
 
 positive : String -> Result F64 String .
 positive text | text == "inf" = Ok (1.0 / 0.0).
-positive text | substr text 0 3 == "nan" = Ok (0.0 / 0.0).
-positive text | substr text 0 2 == "0x" = I64.parse text |> R.mapError (badInteger text) |> R.map I64.toF64U.
+positive text | String.sub text 0 3 == "nan" = Ok (0.0 / 0.0).
+positive text | String.sub text 0 2 == "0x" = I64.parse text |> R.mapError (badInteger text) |> R.map I64.toF64U.
 positive text = decimal text.
 
 negated : F64 -> F64 .
@@ -571,9 +571,9 @@ opcode _ rest (O.Some (Stores ty bytes)) = Ok ([V.Store ty bytes (offsetIn rest)
 opcode a _ O.None = Err "unknown instruction: {a}".
 
 # offset=N and align=N, in any order, after a load or store
-isMemarg (Atom a) = substr a 0 7 == "offset=" or substr a 0 6 == "align=".
+isMemarg (Atom a) = String.sub a 0 7 == "offset=" or String.sub a 0 6 == "align=".
 isMemarg _ = False.
-offsetOf (Atom a) | substr a 0 7 == "offset=" = readInt (String.dropLeft 7 a) |> R.withDefault 0.
+offsetOf (Atom a) | String.sub a 0 7 == "offset=" = readInt (String.dropLeft 7 a) |> R.withDefault 0.
 offsetOf _ = 0.
 offsetIn rest = List.takeWhile isMemarg rest |> List.map offsetOf |> List.sum.
 pastMemarg rest = List.dropWhile isMemarg rest.

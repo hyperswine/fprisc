@@ -16,7 +16,7 @@ integerTokens text =
   (_,_,ok) = List.fold (fn state c ->
     (quoted,escaped,valid) = state;
     if escaped then (True,False,valid) else if quoted and c == 92 then (True,True,valid)
-    else if c == 34 then (not quoted,False,valid) else (quoted,False,valid and (quoted or not (List.has c [46,69,101])))) (False,False,True) (Str.codes text);
+    else if c == 34 then (not quoted,False,valid) else (quoted,False,valid and (quoted or not (List.has c [46,69,101])))) (False,False,True) (String.codes text);
   ok.
 keysMatch : unsafe List String -> List String -> Bool .
 keysMatch keys names = case keys of [] -> True | key :: rest -> List.has key names and keysMatch rest names.

@@ -33,7 +33,7 @@ H = use "helpers".
 refuse root pair =
   (mode, why) = pair;
   ProcessResult code out err = H.call ["{root}/fpr","sol","{root}/tests/sol-checks/fixtures/tensor-invalid.sol",mode] [("FPR_HOME",root)] 30000;
-  if code != 0 and Str.contains "tensor: {why}" (out + err) then Unit else error "unexpected {mode} result: {out}{err}".
+  if code != 0 and String.contains "tensor: {why}" (out + err) then Unit else error "unexpected {mode} result: {out}{err}".
 >! _ = List.map (refuse (H.root Unit)) [("extent","negative dimension"),("count","wrong number of cells"),
      ("reshape","reshape changes cell count"),("axis","axis out of range"),("broadcast","incompatible dimensions"),
      ("inner","matmul inner dimensions differ")];

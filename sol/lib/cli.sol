@@ -17,9 +17,9 @@ validate specs names aliases = case specs of
     else if and (short != "") (List.has short aliases) then Err "cli: duplicate alias -{short}"
     else validate rest (name :: names) (short :: aliases).
 letter c = or (and (c >= 65) (c <= 90)) (and (c >= 97) (c <= 122)).
-validShort s = if s == "" then True else if Str.len s == 1 then letter (Str.at s 0) else False.
-validName s = if Str.len s == 0 then False
-  else and (letter (Str.at s 0)) (List.all (fn c -> or (letter c) (or (and (c >= 48) (c <= 57)) (c == 45))) (Str.codes s)).
+validShort s = if s == "" then True else if String.len s == 1 then letter (String.at s 0) else False.
+validName s = if String.len s == 0 then False
+  else and (letter (String.at s 0)) (List.all (fn c -> or (letter c) (or (and (c >= 48) (c <= 57)) (c == 45))) (String.codes s)).
 findLong : String -> (specs : List Option | measure specs) -> Result Option String.
 findLong name specs = case specs of
   [] -> Err "cli: unknown option --{name}"
@@ -29,19 +29,19 @@ findShort alias specs = case specs of
   [] -> Err "cli: unknown option -{alias}"
 | option :: rest -> (case option of Option key short kind -> if short == alias then Ok option else findShort alias rest).
 decode specs token =
-  if Str.startsWith "--" token then
-    text = Str.sub token 2 (Str.len token - 2);
-    equal = Str.find 61 text;
-    name = if equal < 0 then text else Str.sub text 0 equal;
-    findLong name specs |> mapOk (fn option -> (option,equal >= 0,if equal < 0 then "" else Str.sub text (equal + 1) (Str.len text - equal - 1)))
-  else if Str.len token != 2 then Err "cli: short options cannot be bundled: {token}"
-  else findShort (Str.sub token 1 1) specs |> mapOk (fn option -> (option,False,"")).
+  if String.startsWith "--" token then
+    text = String.sub token 2 (String.len token - 2);
+    equal = String.find 61 text;
+    name = if equal < 0 then text else String.sub text 0 equal;
+    findLong name specs |> mapOk (fn option -> (option,equal >= 0,if equal < 0 then "" else String.sub text (equal + 1) (String.len text - equal - 1)))
+  else if String.len token != 2 then Err "cli: short options cannot be bundled: {token}"
+  else findShort (String.sub token 1 1) specs |> mapOk (fn option -> (option,False,"")).
 walk : List Option -> (argv : List String | measure argv) -> M.SortedMap String (List String) -> List String -> Result Parsed String.
 walk specs argv values operands = case argv of
   [] -> Ok (Parsed (ordered values) (List.rev operands))
 | "--" :: rest -> Ok (Parsed (ordered values) (List.append (List.rev operands) rest))
 | token :: rest ->
-    if and (Str.startsWith "-" token) (token != "-") then
+    if and (String.startsWith "-" token) (token != "-") then
       decode specs token |>? (fn decoded -> (option,inline,value) = decoded;
         case option of Option name short kind ->
           if inline then inlineValue option value values |>? (fn next -> walk specs rest next operands)

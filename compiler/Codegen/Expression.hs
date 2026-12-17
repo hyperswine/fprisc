@@ -473,7 +473,7 @@ foreignName h = not (any (`isPrefixOf` h) expanded) && h `notElem` inlined
     -- is a direct C entry
     expanded = ["$arc.", "$mem.", linkerSymbolPrefix, "$trmc.", entryTickName]
     -- the plain names lowered in place (arithOps, cmpOps, bitOps, shiftOps, the string primitives, deprecated int bounds)
-    inlined = ["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!=", "charAt", "strlen", "band", "bor", "bxor", "BITSHIFTL", "BITSHIFTR"]
+    inlined = ["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!=", "String.at", "String.len", "band", "bor", "bxor", "BITSHIFTL", "BITSHIFTR"]
 
 -- a head is a primitive only when nothing shadows it
 isPrim :: Cx -> Env -> Name -> Bool
@@ -507,7 +507,7 @@ fusedSend cx env "send" [target,payload]
   | polProfile (cxPolicy cx) == HostedBase, isPrim cx env "send",
     declared "send" 2 =
       case form env payload of
-        Apply hd [left,right] | GlobalName "strcat" <- form env hd, isPrim cx env "strcat" ->
+        Apply hd [left,right] | GlobalName "String.cat" <- form env hd, isPrim cx env "String.cat" ->
           combine "Sys.sendConcat" left right
         Construct 4 0 [left,right] ->
           combine "Sys.sendIntPair" left right
@@ -1081,7 +1081,7 @@ applicationValue cx env headExpr arguments = case form env headExpr of
           y <- value b >>= asVal
           p <- emit TPred (OFloat32Cmp o x y)
           pure (p, TPred)
-      | isPrim cx env h, h == "strlen", [a] <- arguments, Just (Prim 1 (Just sym) _) <- M.lookup h (cxHal cx) -> do
+      | isPrim cx env h, h == "String.len", [a] <- arguments, Just (Prim 1 (Just sym) _) <- M.lookup h (cxHal cx) -> do
           str <- value a >>= asVal
           -- strlen is refused by calleeOf (it is in foreignName's inlined
           -- list): the convention comes from the HAL declaration directly.
@@ -1094,7 +1094,7 @@ applicationValue cx env headExpr arguments = case form env headExpr of
             Nothing -> do
               v <- emit TInt (OStrLen str)
               pure (v, TInt)
-      | isPrim cx env h, h == "charAt", [a, b] <- arguments, Just (Prim 2 (Just sym) _) <- M.lookup h (cxHal cx) -> do
+      | isPrim cx env h, h == "String.at", [a, b] <- arguments, Just (Prim 2 (Just sym) _) <- M.lookup h (cxHal cx) -> do
           str <- value a >>= asVal
           index <- value b >>= asInt
           let c = Callee h (Foreign sym) [TVal, TVal] TVal

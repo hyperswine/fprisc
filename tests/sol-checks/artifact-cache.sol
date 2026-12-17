@@ -25,7 +25,7 @@ keys work =
   _ = put lib (dependency 1);
   ProcessResult code out err = H.call ["{root}/fpr","run",src]
     [("FPR_HOME",root),("XDG_CACHE_HOME","{work}/cache")] 120000;
-  _ = (if code != 0 and Str.contains "PRECONDITION" (out + err) then Unit else error "stale contract: {out}{err}");
+  _ = (if code != 0 and String.contains "PRECONDITION" (out + err) then Unit else error "stale contract: {out}{err}");
   _ = invoke root work ["cache","doctor"];
   _ = invoke root work ["cache","gc","--max-mib=0","--dry-run"];
   _ = (if keys work == before then Unit else error "dry run removed units");

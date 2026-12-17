@@ -15,12 +15,12 @@ refuses root work env name body why =
   src = "{work}/{name}.fpr";
   _ = H.writeFile src (unwrap (Utf8.encode ("profile builtin.\n" + body)));
   ProcessResult code out err = H.call ["{root}/fpr","compile","--system=bare-metal","--profile=builtin","--raw","--lib","--export=f",src,"{work}/{name}.s"] env 120000;
-  if code != 0 and Str.contains why (out + err) then Unit else error "raw {name}: want a refusal naming {why}, got exit {code}\n{out}{err}".
+  if code != 0 and String.contains why (out + err) then Unit else error "raw {name}: want a refusal naming {why}, got exit {code}\n{out}{err}".
 exports = ["signed","unsigned","register","store","truncated","add","sub","mul","andBits","orBits","xorBits","notBits","negate",
   "eq","ne","lt","gt","le","ge","ltU","gtU","leU","geU","shl","shr","sar","testBit"].
 # what the unit may still call: everything else is selected in place
 outOfLine = ["I32truncN","I32mul","I32shl","I32shrU","I32shr","I32testBit","memread32","memwrite32"].
-called line = case Str.split 32 (Str.trim (Str.replace "\t" " " line)) of
+called line = case String.split 32 (String.trim (String.replace "\t" " " line)) of
   "call" :: rest -> (case List.rev rest of sym :: _ -> [sym] | [] -> [])
 | "tail" :: rest -> (case List.rev rest of sym :: _ -> [sym] | [] -> [])
 | _ -> [].
@@ -34,7 +34,7 @@ checkIndexed root work env arch =
   _ = ok "manual {arch} boxed sieve" (H.call (args control) ([("FPR_NO_INDEXED_MEMORY","1")] + env) 120000);
   boxed = readPath control;
   adapters = ["_x24mem_x2eread8at","_x24mem_x2ewrite8at"];
-  if Str.contains "typed-ir {arch} " enabled and List.all (fn n -> Str.contains n enabled and not (Str.contains n boxed)) adapters
+  if String.contains "typed-ir {arch} " enabled and List.all (fn n -> String.contains n enabled and not (String.contains n boxed)) adapters
     then Unit else error "manual {arch} sieve did not select indexed byte reads and writes".
 check u = root = H.root Unit; work = tempDir "fpr-bare-metal";
   sol = H.envOr "FPR_CHECK_SOL" "sol";
@@ -43,18 +43,18 @@ check u = root = H.root Unit; work = tempDir "fpr-bare-metal";
   _ = checkIndexed root work env "rv64";
   raw = "{work}/raw_i32.s";
   _ = ok "raw I32 unit" (H.call ["{root}/fpr","compile","--system=bare-metal","--profile=builtin","--raw","--lib",
-    "--export=" + Str.join "," (List.map (fn n -> "{n}:ri_{n}") exports),"{root}/tests/baremetal/raw_i32.fpr",raw] env 240000);
-  adapters = List.filter (fn s -> Str.contains "x24arc" s) (List.concat (List.map called (Str.lines (readPath raw))));
-  extra = List.filter (fn s -> not (List.any (fn n -> Str.endsWith ("x2e" + n) s) outOfLine)) adapters;
+    "--export=" + String.join "," (List.map (fn n -> "{n}:ri_{n}") exports),"{root}/tests/baremetal/raw_i32.fpr",raw] env 240000);
+  adapters = List.filter (fn s -> String.contains "x24arc" s) (List.concat (List.map called (String.lines (readPath raw))));
+  extra = List.filter (fn s -> not (List.any (fn n -> String.endsWith ("x2e" + n) s) outOfLine)) adapters;
   _ = (if adapters != [] and extra == [] then Unit else error "raw I32 unit: adapter calls {extra} are not inline (of {adapters})");
-  _ = refuses root work env "toIntU" "f : I64 -> Int .\nf x = case I32.toIntU (I32.truncNI64 x) of Ok n -> n | Err _ -> 0.\n" "I32.toIntU";
+  _ = refuses root work env "toIntU" "f : I64 -> Int .\nf x = I32.toIntU (I32.truncNI64 x).\n" "I32.toIntU";
   _ = refuses root work env "toF64" "f : I64 -> F64 .\nf x = I32.toF64 (I32.truncNI64 x).\n" "F32/F64";
   make target prog tag more = H.call (["make","-C",root,target,"FPRC={root}/fpr","SOL={sol}","HARTS=2","PROG={prog}","BUILD={work}/{tag}","IMAGE={work}/{tag}.elf"] + more) env 600000;
   hello = ok "make bare-metal-run" (make "bare-metal-run" "tests/baremetal/hello.fpr" "hello" []);
-  _ = (if Str.contains "BARE METAL BOOTS" hello then Unit else error "the image did not print its line:\n{hello}");
+  _ = (if String.contains "BARE METAL BOOTS" hello then Unit else error "the image did not print its line:\n{hello}");
   probed = ok "raw I32 image" (make "bare-metal-run" "tests/baremetal/hello.fpr" "probe"
     ["EXTRA_RT={raw} tests/baremetal/raw_i32_probe.c","EXTRA_LDFLAGS=-Wl,--wrap=fpr_fn_main"]);
-  if Str.contains "RAW I32 HOLDS" probed and Str.contains "BARE METAL BOOTS" probed
+  if String.contains "RAW I32 HOLDS" probed and String.contains "BARE METAL BOOTS" probed
     then print "bare metal: image links and boots, raw I32 agrees with C, conversions inline PASS"
   else error "raw I32 image:\n{probed}".
 main : unsafe Unit -> Unit.

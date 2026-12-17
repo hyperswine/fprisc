@@ -64,7 +64,7 @@ field key j = unwrap (J.get key j).
 presetMhz preset = unwrap (J.num (field "cpu_mhz" (config preset))).
 presetMemMhz preset = unwrap (J.num (field "memory_mhz" (config preset))).
 presetCompressed preset = unwrap (J.bool (field "compressed" (config preset))).
-arty preset = Str.startsWith "arty-s7-" preset.
+arty preset = String.startsWith "arty-s7-" preset.
 # (openFPGALoader board, bitstream, timing evidence, default port, settle seconds)
 boardOf preset = if arty preset
   then ("arty_s7_50","top.bit","nextpnr.log","/dev/cu.usbserial-210352B840A31","1")
@@ -80,27 +80,27 @@ defaultSettle (_,_,_,_,s) = s.
 # devices whose UART is /dev/cu.usbserial-<serial><interface>, so with two
 # boards attached the loader is pointed at this board's serial, not the first.
 ftdiSerial port =
-  at = Str.indexOf "usbserial-" port;
+  at = String.indexOf "usbserial-" port;
   if at < 0 then [] else
-    rest = Str.slice port (at + 10) (Str.len port);
-    if Str.len rest < 2 then [] else ["--ftdi-serial",Str.slice rest 0 (Str.len rest - 1)].
+    rest = String.slice port (at + 10) (String.len port);
+    if String.len rest < 2 then [] else ["--ftdi-serial",String.slice rest 0 (String.len rest - 1)].
 # lands now and replaces what was there (the report is rewritten as cases finish)
 writeStreamed path content = writeNow path content.
-tailOf n s = Str.slice s (Numeric.max 0 (Str.len s - n)) (Str.len s).
+tailOf n s = String.slice s (Numeric.max 0 (String.len s - n)) (String.len s).
 decode bytes = case Utf8.decode bytes of Ok s -> s | Err _ -> "<output is not UTF-8>".
 count line lines = List.len (List.filter (fn l -> l == line) lines).
 insert : unsafe String -> List String -> List String.
-insert x xs = case xs of [] -> [x] | y :: rest -> if Str.cmp x y <= 0 then x :: xs else y :: insert x rest.
+insert x xs = case xs of [] -> [x] | y :: rest -> if String.cmp x y <= 0 then x :: xs else y :: insert x rest.
 sorted xs = List.fold (fn acc x -> insert x acc) [] xs.
 # A configuration compared independently of key order.
 canon j = case j of
-    J.JObj kvs -> Str.join "," (sorted (List.map (fn kv -> (k,v) = kv; "{k}={J.render v}") kvs))
+    J.JObj kvs -> String.join "," (sorted (List.map (fn kv -> (k,v) = kv; "{k}={J.render v}") kvs))
   | _ -> J.render j.
-dirOf path = parts = Str.split 47 path; Str.join "/" (List.take (List.len parts - 1) parts).
+dirOf path = parts = String.split 47 path; String.join "/" (List.take (List.len parts - 1) parts).
 hexDigit c = if c >= 48 and c <= 57 then c - 48 else if c >= 97 and c <= 102 then c - 87 else error "bad hex digit".
-hex s = List.fold (fn acc c -> acc * 16 + hexDigit c) 0 (Str.codes s).
+hex s = List.fold (fn acc c -> acc * 16 + hexDigit c) 0 (String.codes s).
 padLeft : unsafe Int -> String -> String.
-padLeft w s = if Str.len s >= w then s else padLeft w " {s}".
+padLeft w s = if String.len s >= w then s else padLeft w " {s}".
 seconds u = parseInt (B.query ["date","+%s"]).
 solCommand u = case unwrap (Env.get "SOL") of
     EnvText path -> if path == "" then ["./fpr","sol"] else [path]
@@ -132,7 +132,7 @@ legacyGeometry preset c = case c of
     J.JObj kvs -> if preset == "fprisc-48" and not (List.any (fn kv -> (k,_) = kv; k == "cache_ways" or k == "cache_line_bits") kvs)
       then J.JObj (List.append kvs [("cache_ways",num 1),("cache_line_bits",num 12)]) else c
   | _ -> c.
-safeName name = name != "" and not (Str.startsWith "/" name) and not (List.has ".." (Str.split 47 name)).
+safeName name = name != "" and not (String.startsWith "/" name) and not (List.has ".." (String.split 47 name)).
 checkArtifact out rep dir pair = (name, digest) = pair;
   _ = (if safeName name then Unit else fail out rep "FPGA artifact escapes the build directory: {name}");
   want = unwrap (J.text digest);
@@ -173,21 +173,21 @@ executeGuest o out rep dir files arguments inputs env =
       "--isa",(if o.compressed then "rv32imc" else "rv32im"),"--mem-mhz","{o.memMhz}"];
     identity = if o.buildId == "" then [] else ["--build-id",o.buildId];
     output = must out rep (runLogged [] (List.concat [board,identity,guestOptions o files arguments inputs env]) log (o.timeout + 60 + upload));
-    if Str.endsWith "DONE" (Str.trim output) then output else fail out rep "board did not return to the loader".
+    if String.endsWith "DONE" (String.trim output) then output else fail out rep "board did not return to the loader".
 
 checkCase out rep name output files =
-  lines = Str.lines output;
+  lines = String.lines output;
   _ = (if count "FPR EXIT 0" lines == 1 and count "FPR EXIT 1" lines == 0 then Unit
        else fail out rep "{name}: expected exactly one successful runtime exit");
   want = expectedLine name;
   _ = (if want == "" or count want lines == 1 then Unit else fail out rep "{name}: missing or duplicated expected output");
   _ = (if name != "host" or readPath "{files}/output.txt" == "RV32 UART + append" then Unit
        else fail out rep "host file content mismatch");
-  argLines = List.filter (Str.startsWith "ARG ") lines;
+  argLines = List.filter (String.startsWith "ARG ") lines;
   wantArgs = List.map (fn a -> "ARG {Bytes.len (unwrap (Utf8.encode a))}:{a}") programArguments;
   _ = (if name != "args" or (argLines == wantArgs and count "ARGS count=5" lines == 1) then Unit
        else fail out rep "argument content, order or count mismatch");
-  wc = List.filter (fn l -> Str.endsWith " words.txt" l or Str.endsWith " two words.txt" l) lines;
+  wc = List.filter (fn l -> String.endsWith " words.txt" l or String.endsWith " two words.txt" l) lines;
   wantWc = ["{padLeft 8 "2"}{padLeft 8 "3"}{padLeft 9 "17"} words.txt","{padLeft 8 "1"}{padLeft 8 "2"}{padLeft 9 "11"} two words.txt"];
   if name != "wc" or wc == wantWc then Unit else fail out rep "wc result mismatch: {wc}".
 
@@ -219,11 +219,11 @@ runCase o out rep name =
   rep2.
 
 # ---- the decision-tree classifier ---------------------------------------------
-symbolAt lines name = case List.filter (fn l -> Str.endsWith " {name}" l) lines of
-    l :: _ -> hex (Str.slice l 0 (Str.find 32 l))
+symbolAt lines name = case List.filter (fn l -> String.endsWith " {name}" l) lines of
+    l :: _ -> hex (String.slice l 0 (String.find 32 l))
   | [] -> error "symbol {name} missing from the classifier image".
 heapBudget dir =
-  lines = Str.lines (B.query ["riscv64-unknown-elf-nm","{dir}/base.elf"]);
+  lines = String.lines (B.query ["riscv64-unknown-elf-nm","{dir}/base.elf"]);
   low = (symbolAt lines "_heap_start" + 15) / 16 * 16;
   high = symbolAt lines "_heap_end" / 16 * 16;
   bitmap = (((high - low) / 16 + 7) / 8 + 15) / 16 * 16;
@@ -232,10 +232,10 @@ heapBudget dir =
    ("stack_bytes",num (symbolAt lines "_stack_top" - symbolAt lines "_heap_end"))].
 classifierCall = "run 512 128 16 6 5".
 fixture root = text = readPath "tests/tangnano20k_dtree.fpr";
-  _ = (if Str.contains "D = use \"dtree\"." text and Str.contains "main = {classifierCall}." text then Unit
+  _ = (if String.contains "D = use \"dtree\"." text and String.contains "main = {classifierCall}." text then Unit
        else error "tests/tangnano20k_dtree.fpr no longer has the expected `D = use` and `main = {classifierCall}.` lines");
   repeated = "main = repeatRuns 10.\nrepeatRuns : unsafe Int -> Unit .\nrepeatRuns 0 = Unit.\nrepeatRuns n = _ = {classifierCall}; repeatRuns (n - 1).";
-  Str.replace "main = {classifierCall}." repeated (Str.replace "D = use \"dtree\"." "D = use \"{root}/tests/dtree\"." text).
+  String.replace "main = {classifierCall}." repeated (String.replace "D = use \"dtree\"." "D = use \"{root}/tests/dtree\"." text).
 sampleOk limit s = List.all (fn k -> case J.get k s of Ok (J.JNum n) -> n >= 0 | _ -> False) ["live","peak","regions","reclaimed"]
   and (case (J.get "live" s, J.get "peak" s) of (Ok (J.JNum live), Ok (J.JNum peak)) -> live <= peak and peak <= limit | _ -> False).
 classifier o out rep dir =
@@ -267,8 +267,8 @@ specs = [CLI.Option "target" "" CLI.One, CLI.Option "preset" "" CLI.One, CLI.Opt
   CLI.Option "env" "" CLI.Many, CLI.Option "root" "" CLI.One, CLI.Option "timeout" "" CLI.One,
   CLI.Option "out" "" CLI.One, CLI.Option "fpga-manifest" "" CLI.One, CLI.Option "loader" "" CLI.One,
   CLI.Option "port" "" CLI.One, CLI.Option "settle" "" CLI.One, CLI.Option "skip-compiler-build" "" CLI.Switch].
-splitEnv entry = k = Str.find 61 entry;
-  if k <= 0 then error "--env requires a nonempty NAME=VALUE" else (Str.slice entry 0 k, Str.slice entry (k + 1) (Str.len entry)).
+splitEnv entry = k = String.find 61 entry;
+  if k <= 0 then error "--env requires a nonempty NAME=VALUE" else (String.slice entry 0 k, String.slice entry (k + 1) (String.len entry)).
 
 main : unsafe Unit -> Unit .
 main u =
@@ -287,7 +287,7 @@ main u =
   programPath = CLI.valueOr "" "program" parsed;
   chosenArg = CLI.valueOr "" "cases" parsed;
   _ = (if programPath != "" and chosenArg != "" then error "--cases and --program exclude each other" else Unit);
-  chosen = if chosenArg == "" then suite else Str.split 44 chosenArg;
+  chosen = if chosenArg == "" then suite else String.split 44 chosenArg;
   _ = (if List.all (fn c -> List.has c suite) chosen then Unit else error "unknown case in --cases (choose from {suite})");
   _ = (if List.len (sorted chosen) == List.len chosen and List.all (fn c -> count c chosen == 1) chosen then Unit else error "duplicate cases");
   timeout = parseInt (CLI.valueOr "120" "timeout" parsed);
@@ -306,7 +306,7 @@ main u =
   _ = save out2 rep0;
   sol = solCommand Unit;
   repository = case runLogged [] (List.append sol ["machine/tangnano20k/artifact.sol","repository",root]) "{out2}/repository.log" 120 of
-      Ok text -> (case J.parse (Str.trim text) of Ok j -> j | Err e -> J.JObj [("error",J.JStr e)])
+      Ok text -> (case J.parse (String.trim text) of Ok j -> j | Err e -> J.JObj [("error",J.JStr e)])
     | Err e -> J.JObj [("revision",J.JNull),("diff_sha256",J.JNull),("error",J.JStr (tailOf 400 e))];
   rep1 = J.set "repository" repository rep0;
   _ = save out2 rep1;

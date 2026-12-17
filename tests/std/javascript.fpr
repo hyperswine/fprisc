@@ -3,7 +3,7 @@ JS = use "std/javascript".
 P = use "std/program".
 S = use "std/string".
 check why yes = if yes then Unit else error "javascript: {why}".
-value = "</script><script>window.injected=true</script>{chr 226}{chr 128}{chr 168}".
+value = "</script><script>window.injected=true</script>{String.fromCode 226}{String.fromCode 128}{String.fromCode 168}".
 fixture = JS.program [JS.Do (JS.Call (JS.Function Nil
   [JS.Let "sum" (JS.Number 0), JS.ForOf "n" (JS.Array [JS.Number 1, JS.Number 2, JS.Number 3])
     [JS.Assign (JS.Name "sum") (JS.Binary JS.Add (JS.Name "sum") (JS.Name "n"))],

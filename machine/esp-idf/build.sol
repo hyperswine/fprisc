@@ -9,8 +9,8 @@ BuildEnv = Coeffect EspConfig.
 idfVersion : String -> String | effect Ops.Process.
 idfVersion dir =
   ProcessResult status tag _ = unwrap (perform Ops.Process.run (ProcessSpec ["git","describe","--tags"] dir [] "" 0));
-  case (status,Str.split 46 (Str.trim tag)) of
-    (0,major :: minor :: _) -> if Str.startsWith "v" major then "{substr major 1 (Str.len major)}.{minor}" else Str.trim tag
+  case (status,String.split 46 (String.trim tag)) of
+    (0,major :: minor :: _) -> if String.startsWith "v" major then "{String.sub major 1 (String.len major)}.{minor}" else String.trim tag
   | _ -> "5.3".
 
 compileFailure : String -> Int -> Unit | effect Ops.Process.
@@ -38,7 +38,7 @@ cleanGen _ =
 copyUnits : Unit -> Unit | coeffect BuildEnv | effect Ops.Process, IO.
 copyUnits _ =
   cfg = get BuildEnv;
-  units = List.filter (fn path -> path != "") (Str.lines (readPath "{cfg.gen}/prog.s.units"));
+  units = List.filter (fn path -> path != "") (String.lines (readPath "{cfg.gen}/prog.s.units"));
   List.each (fn path -> Ops.runCommand ["cp",path,cfg.gen]) units.
 
 buildIdf : String -> Unit | coeffect BuildEnv | effect Ops.Process, IO.

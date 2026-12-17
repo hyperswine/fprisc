@@ -9,10 +9,10 @@ OS = use "std/os".
 
 hex : String -> (i : Int | measure i) -> Bool .
 hex s i = if i < 0 then True else
-  c = charAt s i;
+  c = String.at s i;
   if (c >= 48 and c <= 57) or (c >= 97 and c <= 102) then hex s (i - 1) else False.
 objectId : String -> O.Option String .
-objectId s = if (strlen s == 40 or strlen s == 64) and hex s (strlen s - 1) then O.Some s else O.None.
+objectId s = if (String.len s == 40 or String.len s == 64) and hex s (String.len s - 1) then O.Some s else O.None.
 read : String -> O.Option String .
 read p = case F.readText p of Ok s -> O.Some (S.trim s) | Err _ -> O.None.
 

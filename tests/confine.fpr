@@ -30,7 +30,7 @@ crowd me n = if n <= 0 then sleeper me else _ = spawn sleeper; crowd me (n - 1).
 # a value of the wrong type reaching a primitive (only a message sent through a
 # cast handle can make one): the actor's failure, not the machine's
 confused : Self String -> Unit .
-confused me = x = receive me; n = strlen x; _ = drop x; _ = print "{n}"; Unit.
+confused me = x = receive me; n = String.len x; _ = drop x; _ = print "{n}"; Unit.
 
 # start `body` as a confined process of its own, let it go, and hear how it ended
 confined budget body = T.withMailbox (fn self ->

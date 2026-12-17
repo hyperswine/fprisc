@@ -12,27 +12,27 @@ O = use "option".
 
 # ---- reading ---------------------------------------------------------------------
 u8 : Int -> String -> O.Option Int .
-u8 at s | at >= 0 and at < strlen s = O.Some (charAt s at).
+u8 at s | at >= 0 and at < String.len s = O.Some (String.at s at).
 u8 _ _ = O.None.
 
 u16le : Int -> String -> O.Option Int .
-u16le at s | at >= 0 and at + 1 < strlen s =
-  O.Some (charAt s at + charAt s (at + 1) * 256).
+u16le at s | at >= 0 and at + 1 < String.len s =
+  O.Some (String.at s at + String.at s (at + 1) * 256).
 u16le _ _ = O.None.
 
 u16be : Int -> String -> O.Option Int .
-u16be at s | at >= 0 and at + 1 < strlen s =
-  O.Some (charAt s at * 256 + charAt s (at + 1)).
+u16be at s | at >= 0 and at + 1 < String.len s =
+  O.Some (String.at s at * 256 + String.at s (at + 1)).
 u16be _ _ = O.None.
 
 u32le : Int -> String -> O.Option Int .
-u32le at s | at >= 0 and at + 3 < strlen s =
-  O.Some (charAt s at + charAt s (at + 1) * 256 + charAt s (at + 2) * 65536 + charAt s (at + 3) * 16777216).
+u32le at s | at >= 0 and at + 3 < String.len s =
+  O.Some (String.at s at + String.at s (at + 1) * 256 + String.at s (at + 2) * 65536 + String.at s (at + 3) * 16777216).
 u32le _ _ = O.None.
 
 u32be : Int -> String -> O.Option Int .
-u32be at s | at >= 0 and at + 3 < strlen s =
-  O.Some (charAt s at * 16777216 + charAt s (at + 1) * 65536 + charAt s (at + 2) * 256 + charAt s (at + 3)).
+u32be at s | at >= 0 and at + 3 < String.len s =
+  O.Some (String.at s at * 16777216 + String.at s (at + 1) * 65536 + String.at s (at + 2) * 256 + String.at s (at + 3)).
 u32be _ _ = O.None.
 
 # two's complement views of what was read
@@ -50,19 +50,19 @@ i32be at s = O.map (fn v -> if v >= 2147483648 then v - 4294967296 else v) (u32b
 
 # ---- writing (the low bits of the Int; negatives wrap as two's complement) ------------
 putU8 : Int -> String .
-putU8 v = chr (band v 255).
+putU8 v = String.fromCode (band v 255).
 
 putU16le : Int -> String .
-putU16le v = strcat (chr (band v 255)) (chr (band (BITSHIFTR v 8) 255)).
+putU16le v = String.cat (String.fromCode (band v 255)) (String.fromCode (band (BITSHIFTR v 8) 255)).
 
 putU16be : Int -> String .
-putU16be v = strcat (chr (band (BITSHIFTR v 8) 255)) (chr (band v 255)).
+putU16be v = String.cat (String.fromCode (band (BITSHIFTR v 8) 255)) (String.fromCode (band v 255)).
 
 putU32le : Int -> String .
-putU32le v = strcat (putU16le (band v 65535)) (putU16le (band (BITSHIFTR v 16) 65535)).
+putU32le v = String.cat (putU16le (band v 65535)) (putU16le (band (BITSHIFTR v 16) 65535)).
 
 putU32be : Int -> String .
-putU32be v = strcat (putU16be (band (BITSHIFTR v 16) 65535)) (putU16be (band v 65535)).
+putU32be v = String.cat (putU16be (band (BITSHIFTR v 16) 65535)) (putU16be (band v 65535)).
 
 # ---- Mutable linear byte buffer (formerly std/bytes.fpr) -----------------------
 # std/bytes.fpr -- a byte buffer: bytes written in place, packed into a String once.

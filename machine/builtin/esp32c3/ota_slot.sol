@@ -31,7 +31,7 @@ flashSize = 4194304.
 u8At i b = case Bytes.u8 i b of Some v -> v | None -> 0 - 1.
 u16At i b = case Bytes.u16le i b of Some v -> v | None -> 0 - 1.
 u32At i b = case Bytes.u32le i b of Some v -> v | None -> 0 - 1.
-hexOf n = if n < 16 then substr "0123456789abcdef" n 1 else hexOf (n / 16) + substr "0123456789abcdef" (n % 16) 1.
+hexOf n = if n < 16 then String.sub "0123456789abcdef" n 1 else hexOf (n / 16) + String.sub "0123456789abcdef" (n % 16) 1.
 
 # ---- pure parts -----------------------------------------------------------------
 # zlib.crc32(data, start): CRC-32 continued from `start`
@@ -130,14 +130,14 @@ nextSequence seq target = n = seq + 1; if (n - 1) % 2 != target then n + 1 else 
 # the bytes before the first NUL
 takeUntilNul xs = case xs of [] -> [] | c :: rest -> if c == 0 then [] else c :: takeUntilNul rest.
 # text without its trailing newlines
-chomp t = if Str.endsWith "\n" t then chomp (Str.slice t 0 (Str.len t - 1)) else t.
+chomp t = if String.endsWith "\n" t then chomp (String.slice t 0 (String.len t - 1)) else t.
 
 # A binary partition table: (name, offset, size) for each entry
 partitions table = List.concat (List.map (fn i ->
     base = i * 32;
     if u8At base table != 170 or u8At (base + 1) table != 80 then [] else
       raw = Bytes.toList (CB.sliceB (base + 12) 16 table);
-      name = strJoin "" (List.map chr (takeUntilNul raw));
+      name = strJoin "" (List.map String.fromCode (takeUntilNul raw));
       [(name, u32At (base + 4) table, u32At (base + 8) table)]) (CB.upto (Bytes.len table / 32))).
 partition name parts = case List.filter (fn p -> (n, o, s) = p; n == name) parts of
     p :: _ -> p
@@ -171,7 +171,7 @@ stage ses data = path = tmpName ses "data"; case CB.createFileNow path data of O
 matches ses offset data =
   (code, out) = espRun ses ["verify_flash", "0x{hexOf offset}", stage ses data];
   if code == 0 then True
-  else if Str.contains "digest mismatch" out then False
+  else if String.contains "digest mismatch" out then False
   else failOta ses "esptool verify_flash exited {code}".
 # write_flash erases the sectors covering the data and checks its MD5
 program ses offset data = _ = espMust ses ["write_flash", "0x{hexOf offset}", stage ses data]; Unit.
@@ -274,13 +274,13 @@ reselect ses ota index target next =
   print "Selected OTA slot {target}, sequence {next}".
 
 # "Chip is ESP32-C3 (QFN32) (revision v0.4)" -> 4 (major * 100 + minor)
-revisionOf out = case List.filter (Str.startsWith "Chip is ") (Str.lines out) of
+revisionOf out = case List.filter (String.startsWith "Chip is ") (String.lines out) of
     line :: _ ->
-      at = Str.indexOf "(revision v" line;
+      at = String.indexOf "(revision v" line;
       if at < 0 then None else
-        rest = Str.slice line (at + 11) (Str.len line);
-        close = Str.indexOf ")" rest;
-        parts = Str.split 46 (if close < 0 then "" else Str.slice rest 0 close);
+        rest = String.slice line (at + 11) (String.len line);
+        close = String.indexOf ")" rest;
+        parts = String.split 46 (if close < 0 then "" else String.slice rest 0 close);
         (case parts of
           [major, minor] -> (case (Try.parseInt major, Try.parseInt minor) of (Ok a, Ok b) -> Some (a * 100 + b) | _ -> None)
         | _ -> None)
@@ -295,7 +295,7 @@ runOta port req =
       Ok (ProcessResult c o e) -> _ = print (chomp (o + e)); (c, o + e)
     | Err why -> CB.die 1 "esptool did not run ({strJoin " " argv}): {why}");
   _ = (if code != 0 then CB.die 1 "esptool exited {code}: get_security_info" else Unit);
-  lines = Str.lines out;
+  lines = String.lines out;
   revision = (case revisionOf out of Some r -> r | None -> CB.die 1 "esptool reported no chip revision");
   _ = (if not (List.has "Secure Boot: Disabled" lines) or not (List.has "Flash Encryption: Disabled" lines) then
          CB.die 1 "Expected an unencrypted development C3 with secure boot disabled" else Unit);
@@ -325,7 +325,7 @@ splitOptions argv name acc = case argv of
     [] -> (List.rev acc, "")
   | a :: rest ->
       if a == name then (case rest of v :: more -> (List.append (List.rev acc) more, v) | [] -> bad "argument {name}: expected one argument")
-      else if Str.startsWith "{name}=" a then (List.append (List.rev acc) rest, Str.slice a (Str.len name + 1) (Str.len a))
+      else if String.startsWith "{name}=" a then (List.append (List.rev acc) rest, String.slice a (String.len name + 1) (String.len a))
       else splitOptions rest name (a :: acc).
 
 main argv =
@@ -334,9 +334,9 @@ main argv =
   head = (if firstCommand < 0 then argv else List.take firstCommand argv);
   tail = (if firstCommand < 0 then [] else List.drop firstCommand argv);
   (mainArgs, reference) = splitOptions head "--reference" [];
-  port = (case mainArgs of [p] -> (if Str.startsWith "-" p then bad "unrecognized arguments: {p}" else p) | [] -> bad "the following arguments are required: port, command" | more -> bad "argument command: invalid choice: '{more ! 1}' (choose from 'status', 'provision-journal', 'backup', 'install', 'select')");
+  port = (case mainArgs of [p] -> (if String.startsWith "-" p then bad "unrecognized arguments: {p}" else p) | [] -> bad "the following arguments are required: port, command" | more -> bad "argument command: invalid choice: '{more ! 1}' (choose from 'status', 'provision-journal', 'backup', 'install', 'select')");
   (commandArgs, replaceBackup) = (case tail of "install" :: rest -> splitOptions rest "--replace-backup" [] | _ :: rest -> (rest, "") | [] -> bad "the following arguments are required: command");
-  _ = (case List.filter (Str.startsWith "-") commandArgs of [] -> Unit | f :: _ -> bad "unrecognized arguments: {f}");
+  _ = (case List.filter (String.startsWith "-") commandArgs of [] -> Unit | f :: _ -> bad "unrecognized arguments: {f}");
   command = tail ! 0;
   req = { command = command, slot = 0, path = "", replaceBackup = replaceBackup, reference = reference };
   second = (if command == "backup" then "output" else "image");

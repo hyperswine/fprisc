@@ -51,7 +51,7 @@ upgradeWith capacity budget peer trust minimum tcp = case tcp of
       result = case T.resolverGate budget of
         Err why -> Err why
       | Ok _ ->
-          roots = case trust of DefaultRoots -> Ok "" | CaFile path -> if strlen path == 0 then Err (T.Invalid "empty CA file") else Ok path;
+          roots = case trust of DefaultRoots -> Ok "" | CaFile path -> if String.len path == 0 then Err (T.Invalid "empty CA file") else Ok path;
           case roots of Err why -> Err why | Ok path ->
             case TlsHost.start (T.socketHandle socket) peer path (case minimum of TLS12 -> 771 | TLS13 -> 772) capacity of
               Err why -> Err (if why == "native TLS backend unavailable" then T.Unsupported why else T.socketFailure why)

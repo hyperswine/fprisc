@@ -9,5 +9,5 @@ sessOf sid xs = case List.find (fn s -> s.sid == sid) xs of
   | Option.None -> {sid = sid, q = ""}.
 project sid xs =
   s = sessOf sid xs;
-  strlen s.q + s.sid.
+  String.len s.q + s.sid.
 main = print (project 2 ({sid = 1, q = "a"} :: {sid = 2, q = "bcd"} :: Nil)).

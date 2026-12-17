@@ -13,12 +13,12 @@ metadata (Library install real name pkg version notices) =
 notices keg =
   ProcessResult status out err = unwrap (Proc.runNow (ProcessSpec ["find",".","-mindepth","1","-maxdepth","1","-print0"] keg [] "" 0));
   if status != 0 then error "listing license notices in {keg}: {err}" else
-    names = List.map (fn p -> M.base p) (List.filter (fn p -> p != "") (Str.split 0 out));
-    F.ordered (List.filter (fn n -> List.any (fn pre -> Str.startsWith pre (Str.upper n)) ["LICENSE","LICENCE","COPYING","NOTICE"]
+    names = List.map (fn p -> M.base p) (List.filter (fn p -> p != "") (String.split 0 out));
+    F.ordered (List.filter (fn n -> List.any (fn pre -> String.startsWith pre (String.upper n)) ["LICENSE","LICENCE","COPYING","NOTICE"]
                                and B.testPath "-f" "{keg}/{n}") names).
 collectDependency sdk image state dep = case state of State queue aliases libraries ->
   if M.systemLibrary dep or List.any (fn pair -> (path,_) = pair; path == dep) aliases then state else
-    if not (Str.startsWith "/" dep) then error "{image} loads {dep}; build with absolute install names" else
+    if not (String.startsWith "/" dep) then error "{image} loads {dep}; build with absolute install names" else
       real = F.canonical dep;
       name = M.base dep;
       case List.filter (fn lib -> libSource lib == real) libraries of

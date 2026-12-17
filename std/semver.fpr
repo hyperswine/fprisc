@@ -23,7 +23,7 @@ isTagChar c = S.isDigit c or S.isAlpha c or c == 45 or c == 46.
 
 validTag : String -> Bool .
 validTag "" = True.
-validTag t = S.allChars isTagChar t and (t |> S.split "." |> L.all (fn p -> strlen p > 0)).
+validTag t = S.allChars isTagChar t and (t |> S.split "." |> L.all (fn p -> String.len p > 0)).
 
 versionParser : String -> P.Parser Version .
 versionParser text =
@@ -55,7 +55,7 @@ numbers : (xs : List String | measure xs) -> List Int -> Result (List Int) Strin
 numbers xs acc = case xs of
     Nil -> Ok (L.reverse acc)
   | x :: rest ->
-      if strlen x > 0 and S.allChars S.isDigit x and (strlen x == 1 or not (S.startsWith "0" x))
+      if String.len x > 0 and S.allChars S.isDigit x and (String.len x == 1 or not (S.startsWith "0" x))
         then S.toInt x |> R.andThen (fn n -> numbers rest (n :: acc))
         else Err "not a number".
 
@@ -81,24 +81,24 @@ compare a b = case listCompare a.parts b.parts of
 
 # Numeric prerelease identifiers sort numerically, not lexically (rc.10 > rc.2).
 trimZero : String -> String .
-trimZero s = trimZeroGo s (strlen s).
+trimZero s = trimZeroGo s (String.len s).
 
 trimZeroGo : String -> (rem : Int | measure rem) -> String .
 trimZeroGo s rem =
   if rem <= 1 then s
-  else if strlen s > 1 and S.startsWith "0" s then trimZeroGo (S.dropLeft 1 s) (rem - 1)
+  else if String.len s > 1 and S.startsWith "0" s then trimZeroGo (S.dropLeft 1 s) (rem - 1)
   else s.
 
 numericTag : String -> String -> Ord.Ordering .
 numericTag x y =
   a = trimZero x;
   b = trimZero y;
-  if strlen a < strlen b then Ord.Less
-  else if strlen a > strlen b then Ord.Greater
+  if String.len a < String.len b then Ord.Less
+  else if String.len a > String.len b then Ord.Greater
   else Ord.string a b.
 
 allDigits : String -> Bool .
-allDigits s = strlen s > 0 and S.allChars S.isDigit s.
+allDigits s = String.len s > 0 and S.allChars S.isDigit s.
 
 tagPartCompare : String -> String -> Ord.Ordering .
 tagPartCompare x y | allDigits x and allDigits y = numericTag x y.

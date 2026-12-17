@@ -104,7 +104,7 @@ readFileText path = case Utf8.decode (readFileBytes path) of Ok t -> t | Err why
 backupImage path digestPath =
   data = readFileBytes path;
   _ = (if Bytes.len data != flashBytes then fail "Expected the original 32 MiB flash backup" else Unit);
-  _ = (if Hex.encode (Sha256.bytes data) != Str.trim (readFileText digestPath) then fail "Backup SHA-256 mismatch" else Unit);
+  _ = (if Hex.encode (Sha256.bytes data) != String.trim (readFileText digestPath) then fail "Backup SHA-256 mismatch" else Unit);
   _ = (if C.sliceB slot (testEnd - slot) data != ffBytes (testEnd - slot) then fail "The proposed test allocation is occupied" else Unit);
   data.
 
@@ -195,7 +195,7 @@ otaSelector = Bytes.concat [Bytes.putU32le 1, zeros 20, Bytes.putU32le erasedWor
 # ---- the device -------------------------------------------------------------------------
 Session = Record { port : String, tmp : String }.
 
-chomp t = if Str.endsWith "\n" t then chomp (Str.slice t 0 (Str.len t - 1)) else t.
+chomp t = if String.endsWith "\n" t then chomp (String.slice t 0 (String.len t - 1)) else t.
 # an esptool run on the downloader the previous run left: (status, output);
 # the output is printed unless quiet
 espRun ses quiet rest =
@@ -215,15 +215,15 @@ stage ses data = path = "{ses.tmp}/data-{Sys.nextId Unit}.bin";
 
 # verify_flash of each (offset, staged file), at most 100 files a run (each
 # run holds its files open): True where the device's MD5 matched
-verdicts out = lines = Str.lines out;
+verdicts out = lines = String.lines out;
   List.concat (List.map (fn i ->
       line = lines ! i;
-      if not (Str.startsWith "Verifying " line) then [] else
-      at = Str.indexOf " against " line;
-      file = Str.slice line (at + 9) (Str.len line - 3);
+      if not (String.startsWith "Verifying " line) then [] else
+      at = String.indexOf " against " line;
+      file = String.slice line (at + 9) (String.len line - 3);
       next = (if i + 1 < List.len lines then lines ! (i + 1) else "");
-      if Str.startsWith "-- verify OK" next then [(file, True)]
-      else if Str.startsWith "-- verify FAILED" next then [(file, False)] else []) (C.upto (List.len lines))).
+      if String.startsWith "-- verify OK" next then [(file, True)]
+      else if String.startsWith "-- verify FAILED" next then [(file, False)] else []) (C.upto (List.len lines))).
 verifyBatch ses pairs =
   (code, out) = espRun ses True (List.append ["verify_flash"] (List.concat (List.map (fn p -> (o, f) = p; [C.hex0x o, f]) pairs)));
   found = verdicts out;
@@ -251,7 +251,7 @@ readFlash ses offset size =
 program ses offset data =
   (code, out) = espRun ses False ["write_flash", C.hex0x offset, stage ses data];
   if code == 0 then Unit
-  else if Str.contains "MD5 of file does not match" out then fail "Flash readback mismatch at {C.hex0x offset}"
+  else if String.contains "MD5 of file does not match" out then fail "Flash readback mismatch at {C.hex0x offset}"
   else fail "esptool exited {code}: write_flash {C.hex0x offset}".
 
 # The flash outside the test ranges in 64 KiB pieces, with the bytes each held
@@ -312,8 +312,8 @@ verifyFactoryBoot port tool =
   else print "UART confirmed the original factory app loaded at 0x10000.".
 
 # the value after "LABEL: " on the first line that starts with it
-field label out = case List.filter (Str.startsWith "{label}: ") (Str.lines out) of
-    line :: rest -> Str.trim (Str.slice line (Str.len label + 2) (Str.len line))
+field label out = case List.filter (String.startsWith "{label}: ") (String.lines out) of
+    line :: rest -> String.trim (String.slice line (String.len label + 2) (String.len line))
   | [] -> "".
 
 operate command port mac backup old bench app previous =
@@ -325,12 +325,12 @@ operate command port mac backup old bench app previous =
       Ok (ProcessResult c o e) -> _ = print (chomp (o + e)); (c, o + e)
     | Err why -> fail "esptool did not run ({strJoin " " argv}): {why}");
   _ = (if code != 0 then fail "esptool exited {code}: get_security_info" else Unit);
-  lines = Str.lines out;
-  _ = (if Str.replace ":" "" (field "MAC" out) != Str.lower mac or not (List.has "Secure Boot: Disabled" lines)
+  lines = String.lines out;
+  _ = (if String.replace ":" "" (field "MAC" out) != String.lower mac or not (List.has "Secure Boot: Disabled" lines)
          or not (List.has "Flash Encryption: Disabled" lines) then
          fail "Expected the original P4 with secure boot and flash encryption off" else Unit);
   device = field "Device" (espMust ses ["flash_id"]);
-  _ = (if Str.len device != 4 or Str.slice device 2 4 != "19" then fail "Expected 32 MiB flash" else Unit);
+  _ = (if String.len device != 4 or String.slice device 2 4 != "19" then fail "Expected 32 MiB flash" else Unit);
   if command == "install" then install ses backup old bench app
   else if command == "replace" then replaceApp ses backup bench previous app
   else _ = restore ses backup old bench; verifyFactoryBoot port tool.

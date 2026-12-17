@@ -214,9 +214,9 @@ main = do
       sa = binder 30 "a" tStr
       sb = binder 31 "b" tInt
       lit = ex tStr . StringValue
-      cat x y = call tStr "strcat" [x, y]
+      cat x y = call tStr "String.cat" [x, y]
       say = Function "say" [sa, sb] (cat (cat (cat (lit "<") (local sa)) (call tStr "str" [local sb])) (cat (lit ">") (lit "!")))
-      sayErased = app "strcat" [app "strcat" [app "strcat" [CStr "<", CVar "a"], app "str" [CVar "b"]], app "strcat" [CStr ">", CStr "!"]]
+      sayErased = app "String.cat" [app "String.cat" [app "String.cat" [CStr "<", CVar "a"], app "str" [CVar "b"]], app "String.cat" [CStr ">", CStr "!"]]
       sayBuilt = app "$strcat4" [CStr "<", CVar "a", CVar "b", CStr ">!"]
       sameSay (ps, a) b = canonical (ps, a) == canonical (["a", "b"], b)
   check "the plan builds a string chain as the optimizer does"

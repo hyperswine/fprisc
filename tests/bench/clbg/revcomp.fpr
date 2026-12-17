@@ -16,7 +16,7 @@ comp c = case (if c >= 97 and c <= 122 then c - 32 else c) of
 # bytes 0..k-1 of the buffer: sequence positions from, from-1, ..., complemented
 lineInto : String -> String -> Int -> (k : Int) -> (j : Int | measure (k - j)) -> Vector 1 Int -> Vector 1 Int .
 lineInto t seq from k j b = if j >= k then b else
-  lineInto t seq from k (j + 1) (Bytes.put j (charAt t (charAt seq (from - j))) b).
+  lineInto t seq from k (j + 1) (Bytes.put j (String.at t (String.at seq (from - j))) b).
 
 # output line i of nl covers sequence positions len-1-60i down to max(0, len-60(i+1))
 emit : String -> String -> Int -> (nl : Int) -> (i : Int | measure (nl - i)) -> Vector 1 Int -> Vector 1 Int .
@@ -30,7 +30,7 @@ emit t seq len nl i b = if i >= nl then b else
 flush : String -> List String -> Vector 1 Int -> Vector 1 Int .
 flush t body b = case body of
     Nil -> b
-  | _ -> (case strJoin "" (List.reverse body) of seq -> emit t seq (strlen seq) ((strlen seq + 59) / 60) 0 b).
+  | _ -> (case strJoin "" (List.reverse body) of seq -> emit t seq (String.len seq) ((String.len seq + 59) / 60) 0 b).
 
 walk : String -> (ls : List String | measure ls) -> List String -> Vector 1 Int -> Vector 1 Int .
 walk t ls body b = case ls of

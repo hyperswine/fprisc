@@ -9,7 +9,7 @@ options = List.map (fn name -> CLI.Option name "" CLI.One) ["root","output","run
 field value name = unwrap (J.get name value).
 replace : unsafe String -> String -> J.Json -> J.Json .
 replace root out value = case value of
-    J.JStr s -> J.JStr (Str.replace "@OUT@" out (Str.replace "@ROOT@" root s))
+    J.JStr s -> J.JStr (String.replace "@OUT@" out (String.replace "@ROOT@" root s))
   | J.JArr xs -> J.JArr (List.map (replace root out) xs)
   | J.JObj xs -> J.JObj (List.map (fn pair -> (k,v) = pair; (k,replace root out v)) xs)
   | _ -> value.
@@ -28,8 +28,8 @@ main _ =
   _ = B.command ["mkdir","-p",B.query ["dirname",requestedOut]];
   out = F.canonical (B.query ["dirname",requestedOut]) + "/" + B.query ["basename",requestedOut];
   runner = F.canonical (get "runner-source");
-  rounds = Str.parse (CLI.valueOr "256" "rounds" parsed);
-  repetitions = Str.parse (CLI.valueOr "3" "repetitions" parsed);
+  rounds = String.parse (CLI.valueOr "256" "rounds" parsed);
+  repetitions = String.parse (CLI.valueOr "3" "repetitions" parsed);
   _ = if out != "" and rounds >= 64 and repetitions >= 1 then Unit else error "output required, rounds >= 64 and repetitions >= 1";
   selected = List.filter (fn name -> CLI.flag "{name}-only" parsed) ["imported-carrier","carrier","fields","storage","variant","transport"];
   focus = case selected of [] -> "full" | [name] -> name | _ -> error "choose only one qualification slice";
@@ -47,8 +47,8 @@ main _ =
     _ = B.command ["mkdir",out];
     ProcessResult status environment err = unwrap (Proc.runNow (ProcessSpec ["env","-0"] "" [] "" 0));
     _ = if status == 0 then Unit else error "cannot read compiler environment: {err}";
-    names = List.map (fn item -> case Str.split 61 item of name::_ -> name | _ -> "") (Str.split 0 environment);
-    unset = List.concat (List.map (fn name -> ["-u",name]) (List.filter (Str.startsWith "FPR_") names));
+    names = List.map (fn item -> case String.split 61 item of name::_ -> name | _ -> "") (String.split 0 environment);
+    unset = List.concat (List.map (fn name -> ["-u",name]) (List.filter (String.startsWith "FPR_") names));
     runner = B.setting "SOL" "sol";
     B.command (["env"] + unset + ["FPR_HOME={root}","FPR_PATH={root}","XDG_CACHE_HOME={out}/cache",runner,"{root}/tools/pi-qualification-build.sol",input,"{out}/manifest.json"]).
 >! main Unit.

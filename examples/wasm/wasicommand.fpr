@@ -26,17 +26,17 @@ drive vm input output = case V.step vm of
       word mem iov |> R.andThen (fn ptr -> word mem (iov + 4) |> R.andThen (fn n ->
         if ptr + n > mem.size or at + 4 > mem.size then Err "WASI buffer outside guest memory"
         else if name == "fd_write" then
-          if n > limit - strlen output then Err "stdout budget exceeded" else
+          if n > limit - String.len output then Err "stdout budget exceeded" else
           V.memReadString mem ptr n |> R.andThen (fn text ->
-            reply next mem n at |> R.andThen (fn resumed -> drive resumed input (strcat output text)))
+            reply next mem n at |> R.andThen (fn resumed -> drive resumed input (String.cat output text)))
         else if name == "fd_read" then
-          used = if n < strlen input then n else strlen input;
-          V.memWriteString mem ptr (substr input 0 used) |> R.andThen (fn updated ->
-            reply next updated used at |> R.andThen (fn resumed -> drive resumed (substr input used (strlen input - used)) output))
+          used = if n < String.len input then n else String.len input;
+          V.memWriteString mem ptr (String.sub input 0 used) |> R.andThen (fn updated ->
+            reply next updated used at |> R.andThen (fn resumed -> drive resumed (String.sub input used (String.len input - used)) output))
         else Err "unexpected WASI import"))
   | V.NeedHost _ _ _ _ -> Err "invalid host call".
 
-run binary input = if strlen input > limit then Err "stdin budget exceeded" else
+run binary input = if String.len input > limit then Err "stdin budget exceeded" else
   B.decode binary |> R.andThen (fn prog ->
     V.exportOf "_start" prog |> O.toResult "missing _start" |> R.andThen (fn entry ->
       V.newVM (V.instantiate prog) entry Nil |> R.andThen (fn vm -> drive (V.withFuel 400000 vm) input ""))).

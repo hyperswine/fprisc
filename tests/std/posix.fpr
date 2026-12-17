@@ -28,5 +28,5 @@ main =
   _ = (case Proc.pipeTo ("wc" :: "-l" :: Nil) big of Ok r -> print "big pipe: {String.trim r.out} lines through wc" | Err e -> print e);
   t0 = Clock.monotonic Unit;
   _ = Clock.sleepMs 20;
-  _ = print "clock: slept>=20ms {Clock.elapsedMs t0 >= 20} epoch0 {Clock.iso 0} y2k {Clock.iso 946684799} date {Clock.date 1789000000} now-shaped {strlen (Clock.iso (Clock.now Unit)) == 20}";
+  _ = print "clock: slept>=20ms {Clock.elapsedMs t0 >= 20} epoch0 {Clock.iso 0} y2k {Clock.iso 946684799} date {Clock.date 1789000000} now-shaped {String.len (Clock.iso (Clock.now Unit)) == 20}";
   print "program: args {Program.args Unit} PATH set {Program.env "PATH" != Program.env "NOPE_NOT_SET"} {Program.envOr "dflt" "NOPE_NOT_SET"}".

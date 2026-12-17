@@ -27,8 +27,8 @@ uptime = hex8 "FPR P4 UPTIME ms ".
 shown pat = case pat of Exact d t -> d | Within d t -> d | Hex8 d t -> d.
 matches pat line = case pat of
     Exact d text -> if line == text then Some 0 else None
-  | Within d text -> if Str.contains text line then Some 0 else None
-  | Hex8 d text -> if Str.startsWith text line then C.hexField 8 (Str.slice line (Str.len text) (Str.len line)) else None.
+  | Within d text -> if String.contains text line then Some 0 else None
+  | Hex8 d text -> if String.startsWith text line then C.hexField 8 (String.slice line (String.len text) (String.len line)) else None.
 
 # ---- the console -----------------------------------------------------------------
 Console = Record { path : String, tool : List String }.
@@ -41,15 +41,15 @@ openConsole con =
   s = (case Serial.open con.path 115200 of Ok p -> p | Err why -> C.die 1 "{con.path}: {why}");
   setLines con C.idleSteps s.
 
-shownLine line = Str.startsWith "FPR P4" line or Str.startsWith "P4 BARE METAL" line or Str.contains "Loaded app from partition" line.
+shownLine line = String.startsWith "FPR P4" line or String.startsWith "P4 BARE METAL" line or String.contains "Loaded app from partition" line.
 # without its trailing carriage returns (rstrip(b"\r"))
-chompCr t = if Str.endsWith "\r" t then chompCr (Str.slice t 0 (Str.len t - 1)) else t.
+chompCr t = if String.endsWith "\r" t then chompCr (String.slice t 0 (String.len t - 1)) else t.
 
 # The next line within `ms`: Ok, or Err (True, why) on a timeout, (False, why) on a port failure.
 lineR ms s = if ms <= 0 then (Err (True, "Timed out waiting for P4 UART output"), s) else
   (r, s2) = Serial.expect "\n" ms s;
   case r of
-    Err why -> (Err (Str.contains "timed out" why, if Str.contains "timed out" why then "Timed out waiting for P4 UART output" else "serial port: {why}"), s2)
+    Err why -> (Err (String.contains "timed out" why, if String.contains "timed out" why then "Timed out waiting for P4 UART output" else "serial port: {why}"), s2)
   | Ok bytes ->
       line = chompCr (Utf8.decodeReplace (C.sliceB 0 (Bytes.len bytes - 1) bytes));
       _ = (if shownLine line then print line else Unit);
@@ -66,7 +66,7 @@ untilGo pat deadline s =
     Err e -> (Err e, s2)
   | Ok text -> case matches pat text of
       Some v -> (Ok v, s2)
-    | None -> if Str.contains "FAIL" text then (Err (False, text), s2) else untilGo pat deadline s2.
+    | None -> if String.contains "FAIL" text then (Err (False, text), s2) else untilGo pat deadline s2.
 untilR pat seconds s = untilGo pat (C.nowUs Unit + seconds * 1000000) s.
 until pat s = (r, s2) = untilR pat 20 s; case r of Ok v -> (v, s2) | Err e -> (timeout, why) = e; fail s2 why.
 sendLetter letter pat s = until pat (writeText letter s).
@@ -99,7 +99,7 @@ recordsGo acc s =
       Some count -> if count != List.len acc then fail s2 "Journal record count mismatched" else
         (l, s3) = until (exact "FPR P4 LIST {ok}") s2;
         (List.rev acc, s3)
-    | None -> if Str.startsWith "FPR P4 LIST" text then fail s2 "Journal readback failed" else recordsGo acc s2.
+    | None -> if String.startsWith "FPR P4 LIST" text then fail s2 "Journal readback failed" else recordsGo acc s2.
 records s = recordsGo [] (writeText "L" s).
 
 # ---- the phases ----------------------------------------------------------------------
@@ -145,7 +145,7 @@ present path = case Proc.runNow (ProcessSpec ["test", "-e", path] "" [] "" 0) of
     Ok (ProcessResult code o e) -> code == 0
   | Err why -> C.die 1 "test -e {path}: {why}".
 # seconds with two decimals, from microseconds
-seconds2 us = h = (us + 5000) / 10000; frac = str (h % 100); "{h / 100}.{Str.repeat (2 - Str.len frac) "0"}{frac}".
+seconds2 us = h = (us + 5000) / 10000; frac = str (h % 100); "{h / 100}.{String.repeat (2 - String.len frac) "0"}{frac}".
 usbGo path deadline detached s =
   if C.nowUs Unit >= deadline then fail s "No P4 USB disconnect and reconnect observed" else
   if not (present path) then
@@ -194,7 +194,7 @@ entry : unsafe Unit -> Unit .
 entry u = parsed = (case CLI.parse specs (args Unit) of Ok p -> p | Err e -> usageError e);
   if CLI.flag "help" parsed then print help else
   text = CLI.valueOr "" "seconds" parsed;
-  seconds = (if text == "" then 7200 else case Try.parseInt (Str.trim text) of
+  seconds = (if text == "" then 7200 else case Try.parseInt (String.trim text) of
       Ok n -> n
     | Err e -> usageError "argument --seconds: invalid int value: '{text}'");
   case CLI.operands parsed of

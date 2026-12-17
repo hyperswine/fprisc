@@ -33,7 +33,7 @@ keys rows acc = case rows of Nil -> Ok (L.reverse acc) | value :: rest ->
   name = text "name" value;
   public = text "public_key" value;
   fields = case J.asObject value of O.None -> Nil | O.Some map -> M.keys map;
-  if fields != ["algorithm", "name", "public_key"] or text "algorithm" value != "Ed25519" or strlen name < 1 or strlen name > 80 or strlen public != 64 or S.toLower public != public or L.any (fn key -> E.hex key.public == public) acc then Err "auth requires unique named Ed25519 public keys" else
+  if fields != ["algorithm", "name", "public_key"] or text "algorithm" value != "Ed25519" or String.len name < 1 or String.len name > 80 or String.len public != 64 or S.toLower public != public or L.any (fn key -> E.hex key.public == public) acc then Err "auth requires unique named Ed25519 public keys" else
   case E.fromHex public of Err _ -> Err "invalid Ed25519 public key" | Ok bytes -> keys rest ({name = name, public = bytes} :: acc).
 prune at state = {pending = L.filter (fn p -> p.until > at) state.pending,
   sessions = L.filter (fn s -> s.until > at) state.sessions, attempts = L.filter (fn a -> a.until > at) state.attempts}.
@@ -57,7 +57,7 @@ issue limits at origin token state = if L.length state.sessions >= limits.sessio
   digest = D.sha256 token;
   if L.any (fn s -> s.digest == digest) state.sessions then (Refused, state) else
   (SessionReady token, {state | sessions = {digest = digest, origin = origin, until = at + limits.sessionMs} :: state.sessions}).
-valid at token origin state = if strlen token < 32 or strlen token > 128 then False else
+valid at token origin state = if String.len token < 32 or String.len token > 128 then False else
   digest = D.sha256 token;
   L.any (fn session -> session.digest == digest and session.origin == origin and session.until > at) state.sessions.
 logout token state = digest = D.sha256 token; {state | sessions = L.filter (fn s -> s.digest != digest) state.sessions}.
@@ -73,9 +73,9 @@ dispatch limits ks command state = case command of
       (message, consumed) = consume (now Unit) origin id binding state;
       # Consume before decoding/verification: even a malformed proof is one-use.
       (case message of O.None -> (Refused, consumed) | O.Some text ->
-        decoded = if strlen signature != 88 then Err "invalid signature" else E.fromBase64 signature;
+        decoded = if String.len signature != 88 then Err "invalid signature" else E.fromBase64 signature;
         (case decoded of Err _ -> (Refused, consumed) | Ok bytes ->
-          if strlen bytes != 64 or E.base64 bytes != signature or not (verifyKeys ks text bytes) then (Refused, consumed) else
+          if String.len bytes != 64 or E.base64 bytes != signature or not (verifyKeys ks text bytes) then (Refused, consumed) else
           case random Unit of Err _ -> (Refused, consumed) | Ok token -> issue limits (now Unit) origin token consumed))
   | Valid token origin -> (Authorized (valid (now Unit) token origin state), state)
   | Logout token -> (Authorized True, logout token state)

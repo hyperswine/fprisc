@@ -19,7 +19,7 @@ configs = [
 # Programs that need arguments, files or environment from the old check_std harness.
 needsHarness = ["store","storewire","storeconc","durable","liveturn","posix","apps"].
 subset = ["typedactor","list","string","map","json","foundation","codec","ifelse","pagination","sort","keyedlistfold"].
-expectedStem p = if Str.endsWith ".expected" p then [Str.slice p 0 (Str.len p - 9)] else [].
+expectedStem p = if String.endsWith ".expected" p then [String.slice p 0 (String.len p - 9)] else [].
 programs root = if not (H.full Unit) then subset else
   stems = List.concat (List.map expectedStem (ls "{root}/tests/std"));
   List.filter (fn s -> not (List.has s needsHarness) and B.testPath "-f" "{root}/tests/std/{s}.fpr") stems.
@@ -29,13 +29,13 @@ buildJob root work progs (cfg, extra) = List.map (fn name ->
   ("{name}|{cfg}", ["{root}/fpr","build","{root}/tests/std/{name}.fpr","-o","{work}/{name}.{cfg}"], root, List.append (baseEnv root work cfg) extra, 1200000)) progs.
 configEnv : String -> (cs : List (String, List (String, String)) | measure cs) -> List (String, String).
 configEnv cfg cs = case cs of [] -> [] | (name, extra) :: rest -> if name == cfg then extra else configEnv cfg rest.
-label3 l = case Str.split 124 l of [name, cfg] -> (name, cfg) | _ -> (l, "?").
+label3 l = case String.split 124 l of [name, cfg] -> (name, cfg) | _ -> (l, "?").
 runJob root work built = List.map (fn l ->
   (name, cfg) = label3 l;
   _ = unwrap (Proc.runNow (ProcessSpec ["mkdir","-p","{work}/wd-{name}-{cfg}"] "" [] "" 10000));
   extra = configEnv cfg configs;
   (l, ["{work}/{name}.{cfg}"], "{work}/wd-{name}-{cfg}", List.append (baseEnv root work cfg) extra, 600000)) built.
-tail n s = if Str.len s > n then Str.slice s (Str.len s - n) (Str.len s) else s.
+tail n s = if String.len s > n then String.slice s (String.len s - n) (String.len s) else s.
 buildFailure (l, code, out, err) = if code == 0 then [] else ["MISMATCH {l} BUILD FAILED (exit {code})\n{tail 1500 out}{tail 1500 err}"].
 runFailure root (l, code, out, err) = (name, cfg) = label3 l;
   want = readPath "{root}/tests/std/{name}.expected";

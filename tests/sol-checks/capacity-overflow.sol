@@ -15,7 +15,7 @@ probe root work env c = case c of (name, text, want) ->
   ProcessResult bc bo be = H.call ["{root}/fpr","build",src,"-o",exe] env 300000;
   _ = (if bc == 0 then Unit else error "build {name}: {bo}{be}");
   ProcessResult c1 o1 e1 = H.call [exe] env 60000;
-  ok = c1 == 1 and o1 == "" and Str.contains "[ERR] {want}" e1 and Str.contains "FPRISC PANIC" e1;
+  ok = c1 == 1 and o1 == "" and String.contains "[ERR] {want}" e1 and String.contains "FPRISC PANIC" e1;
   if ok then _ = print "PASS {name}"; [] else _ = print "FAIL {name}: exit {c1}, stdout={o1}, stderr={e1}"; [name].
 small root work env = src = "{work}/small.fpr"; exe = "{work}/small";
   _ = H.writeFile src (unwrap (Utf8.encode (mm "1000")));

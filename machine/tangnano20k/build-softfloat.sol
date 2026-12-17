@@ -38,7 +38,7 @@ cfg = >! _ = Preset.apply Unit;
   pwd = handle Ops.Process.run spec -> Ops.liveProcess spec in Ops.queryCommand ["pwd","-P"];
   out = B.setting "FPR_SOFTFLOAT_ROOT" "{pwd}/build/tangnano20k-softfloat";
   target = "{out}/build/Linux-RISCV{width}-GCC";
-  cc = Str.join " " (List.append ["riscv64-unknown-elf-gcc","-mcmodel=medany","-ffunction-sections","-fdata-sections","-ffreestanding","-fno-builtin"] (Board.libc Unit));
+  cc = String.join " " (List.append ["riscv64-unknown-elf-gcc","-mcmodel=medany","-ffunction-sections","-fdata-sections","-ffreestanding","-fno-builtin"] (Board.libc Unit));
   { width = width, abi = abi, out = out, target = target, cc = cc }.
 
 >! stage "Fetch SoftFloat" {

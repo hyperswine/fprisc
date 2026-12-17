@@ -22,8 +22,8 @@ putc c = putc c .
 puts : unsafe String -> Unit .
 puts s = putsFrom s 0 .
 putsFrom : unsafe String -> Int -> Unit .
-putsFrom s i | i >= strlen s = Unit.
-putsFrom s i = putc (charAt s i) >> putsFrom s (i + 1) .
+putsFrom s i | i >= String.len s = Unit.
+putsFrom s i = putc (String.at s i) >> putsFrom s (i + 1) .
 nl : unsafe Unit .
 nl = putc 13 >> putc 10 .
 
@@ -36,13 +36,13 @@ echo me =
   (replyTo, n) = m;
   send replyTo (n * 2, 0) >> echo me .
 
-# the case-scrutinee shape, with a HEAP payload: strlen s runs after
+# the case-scrutinee shape, with a HEAP payload: String.len s runs after
 # the compiler-inserted drop
 nsvc : unsafe Self _ -> a1 .
 nsvc me =
   m = receive me;
   case m of
-    Ask replyTo s -> send replyTo (strlen s, 0) >> nsvc me .
+    Ask replyTo s -> send replyTo (String.len s, 0) >> nsvc me .
 
 nloop : unsafe Self (Int, Int) -> Actor _ -> Int -> Int -> Int -> Int .
 nloop me v n stop acc | n > stop = acc.

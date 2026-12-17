@@ -21,7 +21,7 @@ sourceText template rounds shape code work result =
     ("\{receive}",if copy then "case receiveFrom (handleBox here) p of (r,returned) -> (r,returned)" else "(receiveFrom (handleBox here) p,0)"),
     ("\{check}",if copy then "List.length returned == 4096 and List.sum returned == 8390656" else "True"),
     ("\{rounds}",rounds),("\{result}",result),("\{work}",work),("\{code}",code)];
-  List.fold (fn text pair -> (marker,value) = pair; Str.replace marker value text) template fields.
+  List.fold (fn text pair -> (marker,value) = pair; String.replace marker value text) template fields.
 fixturePair template rounds repetitions fixture = case fixture of
     J.JArr [J.JStr shape,J.JStr variant,J.JArr [J.JStr code,J.JStr work,result],switches,hal] ->
       source = J.JStr (sourceText template (J.render rounds) shape code work (J.render result));

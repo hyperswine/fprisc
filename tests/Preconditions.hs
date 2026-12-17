@@ -45,6 +45,23 @@ expect label want got = check (label ++ ": got " ++ show (map render got)) (map 
 
 main :: IO ()
 main = do
+  let rejected src = not (null (refusals (notes src)))
+  mapM_ (\src -> check ("expected invalid index: " ++ src) (rejected src))
+    [ "f u = [1,2] ! 5."
+    , "f u = Vector.get 3 (Vector.fromList [1,2,3])."
+    , "f u = v = Vector.fromList [1]; Vector.set 1 9 v."
+    , "f u = String.at \"é\" 2."
+    , "f xs = xs ! -1."
+    , "f u = i = 2; [1,2] ! i."
+    , "f u = [1,2] |> Vector.fromList |> Vector.get 2."
+    ]
+  mapM_ (\src -> check ("unexpected refusal: " ++ src) (not (rejected src)))
+    [ "f u = String.at \"é\" 1."
+    , "f i = [1,2] ! i."
+    , "f u = [1,2] ! 1."
+    , "f u = xs = [1]; (fn xs -> xs ! 2) [1,2,3]."
+    , "f u = Vector.set 0 9 (Vector.fromList [1])."
+    ]
   -- offsets: i >= 0 proves i + 1 >= 0 for an Int parameter
   let loop = unlines
         [ "sumFrom : unsafe (i : Int | i >= 0) -> Int -> Int -> Int."
@@ -227,8 +244,8 @@ main = do
   -- a predicate may name a later parameter; a partial application defers it
   let later = unlines
         [ "byteAt : (i : Int | i >= 0 and i < len s) -> (s : String) -> Int."
-        , "byteAt i s = charAt s i."
-        , "first s = if strlen s > 0 then byteAt 0 s else 0."
+        , "byteAt i s = String.at s i."
+        , "first s = if String.len s > 0 then byteAt 0 s else 0."
         , "partial = byteAt 5."
         ]
   expect "a later parameter is substituted" [Discharged] (statusOf later "first" "byteAt")
@@ -311,8 +328,8 @@ main = do
     (assumed (rewritten True "f : Int -> Int.\nf n | n > 3 =\n  _ = require (n > 1) \"n\";\n  n.\nf n = 0.\n") == 1)
   check "a String's length is stated: it is one load"
     (assumed (rewritten True "f : (i : Int | i >= 0 and i < len s) -> (s : String) -> Int.\nf i s = i.\n") == 2)
-  check "a parameter named strlen hides the length: it is not stated"
-    (assumed (rewritten True "f : (i : Int | i >= 0 and i < len s) -> (s : String) -> (strlen : Int) -> Int.\nf i s strlen = i.\n") == 1)
+  check "a parameter named strlen no longer shadows String.len"
+    (assumed (rewritten True "f : (i : Int | i >= 0 and i < len s) -> (s : String) -> (strlen : Int) -> Int.\nf i s strlen = i.\n") == 2)
   check "an unproved require is a real check, not an assumption"
     (assumed (rewritten True "f : Int -> Int.\nf n =\n  _ = require (n > 1) \"n\";\n  n.\n") == 0)
   check "a local binding named error hides the builtin: nothing is stated"

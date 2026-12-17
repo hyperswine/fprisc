@@ -35,7 +35,7 @@ run start = case T.aside (T.current Unit) (wait start) of
 
 # a result as rows of fields: one line per item, tab-separated
 rows : String -> List (List String) .
-rows text = L.map (fn l -> S.split "\t" l) (L.filter (fn l -> strlen l > 0) (S.split "\n" text)).
+rows text = L.map (fn l -> S.split "\t" l) (L.filter (fn l -> String.len l > 0) (S.split "\n" text)).
 
 # field i of a row, "" past its end
 field : Int -> List String -> String .

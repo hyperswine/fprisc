@@ -79,7 +79,7 @@ setWords : List _ -> String -> _ -> Result _ String .
 setWords es pv m =
   cut = spaceAt pv 0;
   if cut < 0 then Err "set: want 'path value', got '{pv}'"
-  else set es (substr pv 0 cut) (substr pv (cut + 1) (strlen pv - cut - 1)) m.
+  else set es (String.sub pv 0 cut) (String.sub pv (cut + 1) (String.len pv - cut - 1)) m.
 # the 0-based position of the first space at or after i; -1 = none
 spaceAt : String -> Int -> Int .
 spaceAt s i = strIndexFrom " " s i.

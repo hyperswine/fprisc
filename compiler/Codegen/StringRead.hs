@@ -33,17 +33,17 @@ canRead policy callee name arity =
 
 planLength :: Policy -> Callee -> VId -> Maybe StringRead
 planLength policy callee str
-  | canRead policy callee "strlen" 1 = Just (StrLength callee str)
+  | canRead policy callee "String.len" 1 = Just (StrLength callee str)
   | otherwise = Nothing
 
 planElement :: Policy -> Callee -> VId -> VId -> Maybe StringRead
 planElement policy callee str index
-  | canRead policy callee "charAt" 2 = Just (StrCharAt callee str index)
+  | canRead policy callee "String.at" 2 = Just (StrCharAt callee str index)
   | otherwise = Nothing
 
 -- the C entry a length read falls back to
 lengthEntry :: CalleeKind
-lengthEntry = calleeKind (halCallee "strlen" 1)
+lengthEntry = calleeKind (halCallee "String.len" 1)
 
 stringTypeId :: Int
 stringTypeId = 9000 -- T_STR (runtime/fpr.h)

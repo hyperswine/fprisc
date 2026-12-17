@@ -17,5 +17,5 @@ main =
   w2 = ST.write (S.repeat 100000 "y") c;
   _ = print "second-write: {case w2 of Ok u -> "Ok" | Err e -> "Err({e})"}";
   r = ST.read 10 c;
-  _ = print "read-after-peer-close: {case r of Ok s -> "Ok({strlen s})" | Err e -> "Err({e})"}";
+  _ = print "read-after-peer-close: {case r of Ok s -> "Ok({String.len s})" | Err e -> "Err({e})"}";
   print "survived (no SIGPIPE death)".

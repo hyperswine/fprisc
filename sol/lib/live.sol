@@ -57,9 +57,9 @@ fieldText key v = O.withDefault "" (O.andThen J.asString (J.field key v)).
 # as its final field (an upload); "*" takes the event's argument, a JSON array
 # of the page's values, as its final fields (View.sendWith)
 decodeWire codec wire arg =
-  kind = substr wire 0 1;
+  kind = String.sub wire 0 1;
   if kind != "=" and kind != "+" and kind != "*" then Err "not a typed message: {wire}" else
-    case J.parse (substr wire 1 (strlen wire)) of
+    case J.parse (String.sub wire 1 (String.len wire)) of
       Err why -> Err why
     | Ok v ->
         if kind == "=" then codec.dec (J.toWire v)
@@ -151,7 +151,7 @@ appFrame app sid proto prev m = case G.renderStyled (app.view sid m) of
           full = snapshot s d;
           (if proto < 2 then (full, (s, d)) else
              patch = strJoin "" ["\{\"p\":2,\"s\":", splice s0 s, ",\"d\":", splice d0 d, "}"];
-             (if strlen patch < strlen full then patch else full, (s, d)))
+             (if String.len patch < String.len full then patch else full, (s, d)))
     | [] -> (snapshot s d, (s, d))).
 
 # one splice turning old into new: [start, removed, [inserted...]]

@@ -16,7 +16,7 @@ main =
   _ = if need (Crypto.verify budget 1 key "" signature) and not (need (Crypto.verify budget 1 key "different" signature)) then Unit else error "Ed25519 vector";
   a = need (Crypto.random budget 1 32);
   b = need (Crypto.random budget 1 32);
-  _ = if strlen a == 32 and strlen b == 32 and a != b then Unit else error "entropy";
+  _ = if String.len a == 32 and String.len b == 32 and a != b then Unit else error "entropy";
   # An owner retains admission even after its worker has completed, until close.
   held = need (CryptoHost.randomBegin 32 1);
   _ = case CryptoHost.randomBegin 32 1 of Err "native crypto busy" -> Unit | _ -> error "crypto admission";

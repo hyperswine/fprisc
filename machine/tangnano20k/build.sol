@@ -50,7 +50,7 @@ linkBase Unit =
   elf = "{cfg.out}/base.elf";
   archive = "{cfg.soft}/build/Linux-RISCV{cfg.width}-GCC/softfloat.a";
   _ = (if Ops.testPath "-f" archive then Unit else error "SoftFloat missing: run FPR_XLEN={cfg.width} sol machine/tangnano20k/build-softfloat.sol");
-  units = List.filter (fn p -> p != "") (Str.lines (readPath "{assembly}.units"));
+  units = List.filter (fn p -> p != "") (String.lines (readPath "{assembly}.units"));
   support = if cfg.width == "32" then ["-lgcc"] else [];
   Ops.runCommand (List.concat [["riscv64-unknown-elf-gcc","-march=rv{cfg.width}{cfg.isa}_zicsr_zifencei","-mabi={cfg.abi}","-mcmodel=medany","-ffixed-x27","-Os"],Board.libc Unit,
     ["-ffreestanding","-nostdlib","-nostartfiles","-fno-builtin","-DFPR_NHARTS=1","-DFPR_BUILTIN"],cfg.uart,cfg.diagnostic,

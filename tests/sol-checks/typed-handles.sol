@@ -10,9 +10,9 @@
 #   same agree, one that does not is named, a type with parameters is refused
 H = use "helpers".
 bare = ["tangnano20k/fat","tangnano20k/pin76","tangnano20k/sd"].
-modules root = List.concat (List.map (fn row -> case Str.split 9 row of
-    name :: layer :: _ -> if Str.startsWith "#" name or name == "" or List.has name bare then [] else [(name, layer)]
-  | _ -> []) (Str.lines (readPath "{root}/std/layers.tsv"))).
+modules root = List.concat (List.map (fn row -> case String.split 9 row of
+    name :: layer :: _ -> if String.startsWith "#" name or name == "" or List.has name bare then [] else [(name, layer)]
+  | _ -> []) (String.lines (readPath "{root}/std/layers.tsv"))).
 writeSource path text = case H.writeFile path (unwrap (Utf8.encode text)) of Ok _ -> Unit | Err why -> error "typed-handles: {path}: {why}".
 
 fpr root work args =
@@ -22,9 +22,9 @@ fpr root work args =
 
 # one program that uses every module
 stdCompiles root work =
-  uses = List.map (fn m -> (name, layer) = m; "M_{Str.replace "/" "_" name} = use \"std/{name}\".\n") (modules root);
+  uses = List.map (fn m -> (name, layer) = m; "M_{String.replace "/" "_" name} = use \"std/{name}\".\n") (modules root);
   src = "{work}/all.fpr";
-  _ = writeSource src "profile extbase.\n{Str.join "" uses}main = print \"std\".\n";
+  _ = writeSource src "profile extbase.\n{String.join "" uses}main = print \"std\".\n";
   (code, out, err) = fpr root work ["build",src,"-o","{work}/all"];
   if code == 0 then List.len uses else error "typed-handles: std does not compile\n{out}{err}".
 
@@ -52,7 +52,7 @@ isRefused root work c =
   src = "{work}/{name}.fpr";
   _ = writeSource src text;
   (code, out, err) = fpr root work ["check",src];
-  if code != 0 and Str.contains want "{out}{err}" then name else error "typed-handles: {name} was not refused: exit {code}\n{out}{err}".
+  if code != 0 and String.contains want "{out}{err}" then name else error "typed-handles: {name} was not refused: exit {code}\n{out}{err}".
 
 # the same refusals from Sol
 solRefused = [
@@ -68,11 +68,11 @@ ownSend = "send : String -> Result Unit String.\nsend name = (_ = print \"own \{
 ownNames root work =
   src = "{work}/own.sol"; _ = writeSource src ownSend;
   (code, out, err) = fpr root work ["sol",src];
-  if code == 0 and Str.contains "own a" out and Str.contains "own b" out then Unit else error "typed-handles: a script's own send: exit {code}\n{out}{err}".
+  if code == 0 and String.contains "own a" out and String.contains "own b" out then Unit else error "typed-handles: a script's own send: exit {code}\n{out}{err}".
 solIsRefused root work c =
   (name, text, want) = c; src = "{work}/{name}.sol"; _ = writeSource src text;
   (code, out, err) = fpr root work ["sol","--check",src];
-  if code != 0 and Str.contains want "{out}{err}" then name else error "typed-handles: {name}.sol was not refused: exit {code}\n{out}{err}".
+  if code != 0 and String.contains want "{out}{err}" then name else error "typed-handles: {name}.sol was not refused: exit {code}\n{out}{err}".
 
 # three modules declare a Query: here and there the same, and one with another field
 witness root work =
@@ -87,9 +87,9 @@ witness root work =
   _ = (if code == 0 then Unit else error "typed-handles: witness\n{out}{err}");
   ProcessResult rc ro re = H.call ["{work}/witness"] [("FPR_HOME",root)] 120000;
   _ = (if rc == 0 and ro == want then Unit else error "typed-handles: witness exit {rc}\n{ro}{re}");
-  _ = writeSource "{work}/witness.sol" "{Str.replace "main = a" "f u = a" text}> f 0.\n";
+  _ = writeSource "{work}/witness.sol" "{String.replace "main = a" "f u = a" text}> f 0.\n";
   (sc, so, se) = fpr root work ["sol","{work}/witness.sol"];
-  if sc == 0 and Str.contains want so then Unit else error "typed-handles: witness.sol exit {sc}\n{so}{se}".
+  if sc == 0 and String.contains want so then Unit else error "typed-handles: witness.sol exit {sc}\n{so}{se}".
 
 # A local callback may receive on its owner. Workers may capture the address
 # evaluated by the parent, and a shadowing parameter is a new mailbox.
@@ -102,7 +102,7 @@ boundaries root work =
   # and the child's closure. The runtime must refuse even a zero-timeout read.
   _ = writeSource hidden "T = use \"std/typedactor\".\nlaunch work = spawn (fn mine -> work Unit).\nowner : Self Int -> Unit .\nowner parent =\n  child = launch (fn _ -> receiveUntil parent 0);\n  print (receiveFromRes parent child).\n> T.withMailbox owner.\n";
   (rc,ro,re) = fpr root work ["sol",hidden];
-  if rc == 0 and Str.contains "not the current actor's handle" re and Str.contains "dead actor" ro
+  if rc == 0 and String.contains "not the current actor's handle" re and String.contains "dead actor" ro
     then Unit else error "hidden Self was not rejected: {ro}{re}".
 
 main : unsafe Unit -> Unit.
@@ -114,5 +114,5 @@ main u = root = H.root Unit; work = tempDir "fpr-typed-handles";
   no = List.map (isRefused root work) refused;
   _ = ownNames root work;
   noSol = List.map (solIsRefused root work) solRefused;
-  print "typed handles: {n} std modules compile; expected output {Str.join ", " same}; refused {Str.join ", " no}; by Sol {Str.join ", " noSol} PASS".
+  print "typed handles: {n} std modules compile; expected output {String.join ", " same}; refused {String.join ", " no}; by Sol {String.join ", " noSol} PASS".
 >! main Unit.

@@ -8,8 +8,8 @@ check what b = case b of True -> Unit | False -> error "viewcss: {what}".
 at : unsafe String -> String -> Int .
 at css s = atGo css s 0.
 atGo : unsafe String -> String -> Int -> Int .
-atGo css s i | i + strlen s > strlen css = 0 - 1.
-atGo css s i | substr css i (strlen s) == s = i.
+atGo css s i | i + String.len s > String.len css = 0 - 1.
+atGo css s i | String.sub css i (String.len s) == s = i.
 atGo css s i = atGo css s (i + 1).
 has css s = at css s >= 0.
 

@@ -7,7 +7,7 @@ H = use "helpers".
 maxInt = 4611686018427387903.
 minInt = 0 - maxInt - 1.
 literal n = if n >= 0 then "{n}" else if n == minInt then "(0 - {maxInt} - 1)" else "(0 - {0 - n})".
-sequence ns = "[{Str.join "," (List.map literal ns)}]".
+sequence ns = "[{String.join "," (List.map literal ns)}]".
 maxi a b = if a > b then a else b.
 mini a b = if a < b then a else b.
 # (The refusal program passes opaque arguments to P.pages: a literal 0 is refused
@@ -33,18 +33,18 @@ build root work env name body cost = src = "{work}/{name}.fpr"; exe = "{work}/{n
   (exe, code, out + err).
 must what ok detail = if ok then Unit else error "{what}\n{detail}".
 runLines exe env harts = ProcessResult code out err = H.call [exe] (("FPR_HARTS",harts) :: env) 240000;
-  _ = must "{exe} on {harts} harts: exit {code}" (code == 0) err; Str.lines out.
-hasLine report parts = List.any (fn l -> List.all (fn p -> Str.contains p l) parts) (Str.lines report).
+  _ = must "{exe} on {harts} harts: exit {code}" (code == 0) err; String.lines out.
+hasLine report parts = List.any (fn l -> List.all (fn p -> String.contains p l) parts) (String.lines report).
 boundaries = "L = use \"std/list\".\nemit size count request =\n  p = P.plan size count request;\n  print \"\{size\},\{count\},\{request\}:\{p.index\},\{p.pages\},\{p.first\}\".\ngroup sizes counts requests = L.fold (fn acc size ->\n  L.fold (fn acc count -> L.fold (fn acc request -> emit size count request) Unit requests) Unit counts) Unit sizes.\nmain =\n".
 refuse = "Program = use \"std/program\".\ncall size count = p = P.plan size count 0; p.first.\nmain = case Program.args Unit of\n    [\"size-zero\"] -> print (call 0 1)\n  | [\"size-negative\"] -> print (call (0 - 1) 1)\n  | [\"count-negative\"] -> print (call 1 (0 - 1))\n  | [\"pages-zero\"] -> print (P.pages (List.len []) 1)\n  | [\"pages-negative\"] -> print (P.pages 1 (List.len [] - 1))\n  | _ -> Unit.\n".
 tooSmall = "small : Unit -> Int | work small <= 1 | alloc small <= 31.\nsmall _ = p = P.plan 20 100 0; p.first.\nmain = print (small Unit).\n".
 inventory app = "I = use \"{app}\".\nL = use \"std/list\".\nitem n = \{id = n, name = \"item \{n\}\", loc = \"room\", sub = \"\", desc = \"\", tags = Nil,\n          created = n, at = n, by = \"sam\", moves = Nil\}.\nemit count request =\n  session = \{I.noSess | sid = 7, user = \"sam\", page = request\};\n  model = \{I.initModel | sess = [session], items = L.map item (L.range 1 count)\};\n  v = I.project 20 200 7 model;\n  ids = L.map (fn it -> it.id) v.items;\n  print \"\{count\},\{request\}:\{v.page\},\{v.pages\},\{v.first\}:\{ids\}\".\nmain =\n  _ = emit 0 100;\n  _ = emit 21 100;\n  _ = emit 41 1;\n  _ = emit 41 (0 - 1);\n  _ = emit 1 2;\n  _ = print (Int.max 1 0, Int.max 1 (0 - 1), Int.max 1 20);\n  Unit.\n".
 invLine cr = (count, request) = cr; (index, pages, first) = reference 20 count request;
   ids = List.take 20 (List.drop first (List.rev (List.range 1 count)));
-  "{count},{request}:{index},{pages},{first}:[{Str.join ", " (List.map (fn i -> "{i}") ids)}]".
+  "{count},{request}:{index},{pages},{first}:[{String.join ", " (List.map (fn i -> "{i}") ids)}]".
 refusal root exe env spec = (arg, function, predicate) = spec;
   ProcessResult code out err = H.call [exe, arg] env 240000;
-  must "refuse {arg}: exit {code}, want 1 naming {function} and {predicate}" (code == 1 and Str.contains function (out + err) and Str.contains predicate (out + err)) (out + err).
+  must "refuse {arg}: exit {code}, want 1 naming {function} and {predicate}" (code == 1 and String.contains function (out + err) and String.contains predicate (out + err)) (out + err).
 firstDiff : unsafe List String -> List String -> String.
 firstDiff got want = case (got, want) of
   (g :: gs, w :: ws) -> if g == w then firstDiff gs ws else "got {g}, want {w}"
@@ -52,13 +52,13 @@ firstDiff got want = case (got, want) of
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-pagination";
   env = [("FPR_HOME",root),("XDG_CACHE_HOME","{work}/cache")];
-  (exe, code, report) = build root work env "boundaries" (boundaries + Str.join "\n" (List.map callLine groups) + "\n  Unit.\n") True;
+  (exe, code, report) = build root work env "boundaries" (boundaries + String.join "\n" (List.map callLine groups) + "\n  Unit.\n") True;
   _ = must "boundaries build: exit {code}" (code == 0) report;
   _ = must "pages work <= 8 not PROVEN" (hasLine report ["pages@", ": declared work <= 8 ", "PROVEN"]) report;
   _ = must "plan work <= 25 not PROVEN" (hasLine report ["plan@", ": declared work <= 25 ", "PROVEN"]) report;
   _ = must "plan alloc <= 32 not PROVEN" (hasLine report ["plan@", ": declared alloc <= 32 ", "PROVEN"]) report;
-  judged = Str.join "\n" (List.filter (fn l -> not (Str.contains "no result-size lemma; annotation is not used" l)) (Str.lines report));
-  _ = must "an UNPROVED or OVER bound in the report" (not (Str.contains "UNPROVED" judged) and not (Str.contains " OVER " judged)) report;
+  judged = String.join "\n" (List.filter (fn l -> not (String.contains "no result-size lemma; annotation is not used" l)) (String.lines report));
+  _ = must "an UNPROVED or OVER bound in the report" (not (String.contains "UNPROVED" judged) and not (String.contains " OVER " judged)) report;
   want = List.concat (List.map wantLines groups);
   _ = List.map (fn h -> got = runLines exe env h; must "boundaries on {h} harts: {firstDiff got want}" (got == want) "") ["1","4"];
   nw = List.len want;
@@ -73,8 +73,8 @@ main u = root = H.root Unit; work = tempDir "fpr-pagination";
     ("count-negative","plan","count >= 0"),("pages-zero","pages","size > 0"),("pages-negative","pages","count >= 0")];
   (sexe, scode, refused) = build root work env "too-small" tooSmall True;
   _ = must "too-small must not compile" (scode != 0) refused;
-  _ = must "too-small work bound not reported OVER" (Str.contains "small: declared work <= 1" refused and Str.contains "OVER" refused) refused;
-  _ = must "too-small alloc bound not reported" (Str.contains "small: declared alloc <= 31" refused and Str.contains "derived 32" refused) refused;
+  _ = must "too-small work bound not reported OVER" (String.contains "small: declared work <= 1" refused and String.contains "OVER" refused) refused;
+  _ = must "too-small alloc bound not reported" (String.contains "small: declared alloc <= 31" refused and String.contains "derived 32" refused) refused;
   _ = print "Pagination: invalid internal size/count fail with named contracts; insufficient work/allocation bounds fail compilation";
   (iexe, icode, iout) = build root work env "inventory-project" (inventory "{root}/examples/inventory.fpr") False;
   _ = must "inventory build" (icode == 0) iout;

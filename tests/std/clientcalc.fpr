@@ -26,7 +26,7 @@ expressions =
    C.Add (C.Literal 9007199254740993) (C.Literal 2),
    C.Sub (C.Literal (0 - (2 ^ 62))) (C.Literal 0),
    C.IfInt negative (C.Literal 7) bad].
-tricky = "</script><img src=x onerror=alert(1)>\"\\\n" + chr 226 + chr 128 + chr 168 + chr 226 + chr 128 + chr 169.
+tricky = "</script><img src=x onerror=alert(1)>\"\\\n" + String.fromCode 226 + String.fromCode 128 + String.fromCode 168 + String.fromCode 226 + String.fromCode 128 + String.fromCode 169.
 vectors = L.append (L.map moneyRow [0, 1, 9, 10, 99, 100, 101, 999, 0 - 1, 0 - 101, 9007199254740993, 0 - (2 ^ 62), 2 ^ 62 - 1])
   (L.append (L.map intRow expressions)
     (L.append (L.concatMap (fn n -> L.map (taxRow n) [0, 1, 333, 1000, 9999]) (L.range 0 201))

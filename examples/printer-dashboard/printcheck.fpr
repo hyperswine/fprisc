@@ -25,12 +25,12 @@ note id text = _ = Sys.stderr "{C.iso (C.now Unit)} print check {id}: {text}\n";
 # Only a loopback detector is accepted: the request carries a camera gate.
 local url = S.startsWith "http://127.0.0.1:" url and not (S.contains "/" (S.dropLeft 17 url)) and not (S.contains "@" url).
 words value = case O.andThen J.asString (J.field "text" value) of
-    O.Some text -> if text == "" or S.contains (chr 0) text then "The detector gave no answer text." else S.left 200 text
+    O.Some text -> if text == "" or S.contains (String.fromCode 0) text then "The detector gave no answer text." else S.left 200 text
   | O.None -> "The detector gave no answer text.".
 # One line for the card: the detector's own words, or why there are none.
 answer result = case result of
     Err _ -> "Check failed: the detector did not answer."
-  | Ok response -> if strlen response.body > 16384 then "Check failed: the detector's answer is too large." else
+  | Ok response -> if String.len response.body > 16384 then "Check failed: the detector's answer is too large." else
       case J.parse response.body of
           Ok value -> words value
         | Err _ -> "Check failed: the detector answered HTTP {response.status}.".

@@ -242,12 +242,12 @@ stringIndexFn assumedTests upper named=Fn "byteAt" ["i","s","t"] TVal (BId 0) (
      (TCondBr (VId 19) (BId 11) [] (BId 9) []),
    Block (BId 11) [] [Instr (Just (VId 20,TPred)) (OCmp Lt (VId 13) (VId 17))] (TCondBr (VId 20) (BId 12) [] (BId 9) []),
    Block (BId 12) [] [Instr (Just (VId 21,TAddr)) (OIndexByte (VId 16) (VId 13)),Instr (Just (VId 22,TInt)) (OLoadByte (VId 21) 16)] (TBr (BId 8) [VId 22]),
-   Block (BId 9) [] [Instr (Just (VId 24,TVal)) (OCall (Callee "charAt" (Foreign "fpr_g_charAt_call2") [TVal,TVal] TVal) [VId 1,VId 0]),
+   Block (BId 9) [] [Instr (Just (VId 24,TVal)) (OCall (Callee "String.at" (Foreign "fpr_g_charAt_call2") [TVal,TVal] TVal) [VId 1,VId 0]),
                      Instr (Just (VId 25,TInt)) (OUntag (VId 24))] (TBr (BId 8) [VId 25]),
    Block (BId 8) [(VId 14,TInt)] [Instr (Just (VId 26,TVal)) (OTag (VId 14))] (TRet (VId 26)),
    Block (BId 20) [] [] bad])
   where bad=TUnreachable (if assumedTests then assumptionText "stated by the test" else "case: no matching pattern")
-        strlenEntry=Callee "strlen" (Foreign "fpr_g_strlen_call1") [TVal] TVal
+        strlenEntry=Callee "String.len" (Foreign "fpr_g_strlen_call1") [TVal] TVal
 
 main=do
   forM_ [W32,W64] $ \width->do
@@ -301,7 +301,7 @@ main=do
   -- exact Int (v1.0): the loops' raw-word copies (Codegen.RawInts) carry
   -- a stated index range reaches a String read's own range tests
   let stringIndex a u n=fst (either error id (simplifyFnWith on M.empty (stringIndexFn a u n)))
-      lengthCalls fn=[() | OCall c _<-operations fn,calleeName c=="strlen"]
+      lengthCalls fn=[() | OCall c _<-operations fn,calleeName c=="String.len"]
       loads fn=[() | OLoad {}<-operations fn]
       inRange=stringIndex True True (VId 1)
       checkedRange=stringIndex False True (VId 1)
@@ -367,7 +367,7 @@ main=do
   check "vectorJoin: W32 has no address-space cap, so i + 1 stays checked"
     (null (unchecked (vectorJoin W32 "$vec.get.int")))
   check "vectorJoin: a call that is not a vector entry proves nothing about i"
-    (null (unchecked (vectorJoin W64 "$vec.len")) && null (unchecked (vectorJoin W64 "Str.get")))
+    (null (unchecked (vectorJoin W64 "$vec.len")) && null (unchecked (vectorJoin W64 "String.get")))
   -- Floored division on proven-safe OArithU, OKernelArith, and OArithVal-style
   -- negatives; minInt / -1 overflows the small range (exact Int promotes in
   -- the runtime, but these untagged forms trap so a wrong proof is visible).

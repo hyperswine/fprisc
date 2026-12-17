@@ -22,7 +22,7 @@ integer value = case value of
   | J.JReal token -> (case Try.parseNum token of Ok n -> n | Err _ -> error "activation arguments must be integers")
   | _ -> error "activation arguments must be integers".
 validName name =
-  codes = Str.codes name;
+  codes = String.codes name;
   letter c = (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95;
   case codes of [] -> False | c::rest -> letter c and List.all (fn x -> letter x or (x >= 48 and x <= 57) or x == 46) rest.
 kind k = case k of "KWord" -> "uintptr_t" | "KInt" -> "intptr_t" | "KBool" -> "int" | "KUnit" -> "uintptr_t" | _ -> error "static activation requires scalar Word/Int/Bool/Unit boundaries".
@@ -41,12 +41,12 @@ signature rows export =
   (params,result).
 declaration export params result =
   resultC = if result == "KUnit" then "void" else kind result;
-  "extern {resultC} {export}(" + (if params == [] then "void" else Str.join "," (List.map kind params)) + ");".
+  "extern {resultC} {export}(" + (if params == [] then "void" else String.join "," (List.map kind params)) + ");".
 single rows arguments =
   (params,result) = signature rows "fpr_static_callback";
   _ = insist (List.len params == List.len arguments) "argument count differs from the checked callback signature";
   values = List.map (fn i -> literal (params ! i) (arguments ! i)) (Target.indices (List.len params));
-  invocation = "fpr_static_callback(" + Str.join "," values + ");";
+  invocation = "fpr_static_callback(" + String.join "," values + ");";
   call = if result == "KUnit" then invocation+"fpr_static_result=0;" else "fpr_static_result=(uw)"+invocation;
   (declaration "fpr_static_callback" params result,call,J.JObj [("parameters",J.JArr (List.map J.JStr params)),("result",J.JStr result),("arguments",J.JArr arguments)]).
 parseSequence doc =
@@ -83,15 +83,15 @@ sequenceCaller rows symbols steps setup checkpoint template =
     (_,export,params,result) = exports ! i;
     arguments = List.map (fn n -> k = params ! n;
       "((step->previous & (UINT64_C(1)<<{n})) ? state.{member k} : ({kind k})fpr_static_literals[step->offset+{n}])") (Target.indices (List.len params));
-    call = export+"("+Str.join "," arguments+")";
+    call = export+"("+String.join "," arguments+")";
     statement = if result == "KUnit" then call+"; state.unit=0;" else "state.{member result}={call};";
     "case {i}: {statement} break;") (Target.indices (List.len exports));
-  decl = Str.join "\n" (declarations + ["static const uint64_t fpr_static_literals[]=\{"+(if constants == [] then "0" else Str.join "," constants)+"\};",
-    "static const struct static_step \{uw entry,offset,previous;\} fpr_static_steps[]=\{"+Str.join "," instructions+"\};"]);
-  resetBody = Str.replace "HEAP_SETUP" setup template;
-  guardedBody = Str.replace "CHECKPOINT" checkpoint resetBody;
-  dispatchBody = Str.replace "CASES" (Str.join "\n" branches) guardedBody;
-  calls = Str.replace "PREVIOUS_MEMBER" (member previous) dispatchBody;
+  decl = String.join "\n" (declarations + ["static const uint64_t fpr_static_literals[]=\{"+(if constants == [] then "0" else String.join "," constants)+"\};",
+    "static const struct static_step \{uw entry,offset,previous;\} fpr_static_steps[]=\{"+String.join "," instructions+"\};"]);
+  resetBody = String.replace "HEAP_SETUP" setup template;
+  guardedBody = String.replace "CHECKPOINT" checkpoint resetBody;
+  dispatchBody = String.replace "CASES" (String.join "\n" branches) guardedBody;
+  calls = String.replace "PREVIOUS_MEMBER" (member previous) dispatchBody;
   sig = J.JObj (List.map (fn row -> (name,export,params,result) = row; (name,J.JObj [("parameters",J.JArr (List.map J.JStr params)),("result",J.JStr result),("export",J.JStr export)])) exports);
   (decl,calls,sig).
 writeStreamed path content =
@@ -127,7 +127,7 @@ build _ =
   root = F.canonical (CLI.valueOr "." "root" parsed);
   imageName = getOpt "image";
   imagePath = if B.testPath "-e" imageName then F.canonical imageName else F.canonical (B.query ["dirname",imageName]) + "/" + B.query ["basename",imageName];
-  heapBytes = Str.parse (getOpt "heap-bytes"); stackBytes = Str.parse (getOpt "stack-bytes");
+  heapBytes = String.parse (getOpt "heap-bytes"); stackBytes = String.parse (getOpt "stack-bytes");
   _ = insist (heapBytes == 0 or (heapBytes >= 112 and heapBytes < 2^64 and heapBytes `remainder` 16 == 0)) "heap bytes must be zero or a 16-byte multiple of at least 112";
   _ = insist (stackBytes > 0 and stackBytes < 2^64 and stackBytes `remainder` 16 == 0) "stack bytes must be positive 16-byte multiple";
   isSequence = getOpt "sequence" != "";
@@ -157,8 +157,8 @@ build _ =
   ProcessResult envStatus envText envError = unwrap (Proc.runNow (ProcessSpec ["/usr/bin/env","-0"] "" [] "" 0));
   _ = insist (envStatus == 0) "cannot enumerate build environment: {envError}";
   prefixes = ["FPR_","CFLAGS","CPPFLAGS","LDFLAGS","GCC_EXEC_PREFIX","COMPILER_PATH","LIBRARY_PATH","CPATH","C_INCLUDE_PATH"];
-  envNames = List.map (fn item -> case Str.split 61 item of name::_ -> name | _ -> "") (Str.split 0 envText);
-  unset = List.concat (List.map (fn name -> ["-u",name]) (List.filter (fn name -> List.any (fn prefix -> Str.startsWith prefix name) prefixes) envNames));
+  envNames = List.map (fn item -> case String.split 61 item of name::_ -> name | _ -> "") (String.split 0 envText);
+  unset = List.concat (List.map (fn name -> ["-u",name]) (List.filter (fn name -> List.any (fn prefix -> String.startsWith prefix name) prefixes) envNames));
   runner = B.setting "SOL" "sol";
   runTool = fn tool -> fn argv -> unwrap (J.parse (queryTool root [] (["/usr/bin/env"]+unset+["FPR_HOME={root}","XDG_CACHE_HOME={out}/cache",runner,"{root}/tools/{tool}",root,out]+argv)));
   compiled = runTool "static-arena-link.sol" (["compile",source,"{Numeric.max 1 heapBytes}"] + List.map (fn pair -> (name,export) = pair; "{name}:{export}") symbols);
@@ -174,10 +174,10 @@ build _ =
       ("reserved_bytes",J.JNum heapBytes),("requests",J.JNum (List.fold (fn n step -> n + num (get proofs (text step "entry")) "requests") 0 steps)),
       ("requested_bytes",J.JNum (List.fold (fn n step -> n + num (get proofs (text step "entry")) "requested_bytes") 0 steps)),("per_entry",proofs)]
     else J.set "reserved_bytes" (J.JNum heapBytes) (get proofs entry);
-  body = Str.replace "HEAP_SETUP" setup (Str.replace "INVOCATION" calls (Str.replace "DECLARATION" decl (F.readText "{root}/tools/static-arena/caller.c.in")));
+  body = String.replace "HEAP_SETUP" setup (String.replace "INVOCATION" calls (String.replace "DECLARATION" decl (F.readText "{root}/tools/static-arena/caller.c.in")));
   _ = writeStreamed "{out}/caller.c" body;
   _ = writeStreamed "{out}/start.S" (F.readText "{root}/tools/static-arena/start.S.in");
-  _ = writeStreamed "{out}/link.ld" (Str.replace "STACK_BYTES" "{stackBytes}" (Str.replace "HEAP_BYTES" "{heapBytes}" (F.readText "{root}/tools/static-arena/link.ld.in")));
+  _ = writeStreamed "{out}/link.ld" (String.replace "STACK_BYTES" "{stackBytes}" (String.replace "HEAP_BYTES" "{heapBytes}" (F.readText "{root}/tools/static-arena/link.ld.in")));
   linked = runTool "static-arena-link.sol" [if isSequence then "sequence" else "single"];
   assemblyHash = text compiled "assembly_sha256";
   _ = insist (List.all (fn pair -> (path,digest) = pair; J.get path (get linked "inputs") == Ok digest) (unwrap (J.fields (get compiled "inputs")))) "compiler outputs changed before link";
@@ -207,13 +207,13 @@ build _ =
   sequenceHash = Target.digest (unwrap (Utf8.encode (J.render canonicalSequence)));
   sequenced = if isSequence then J.set "sequence_sha256" (J.JStr sequenceHash) (J.set "sequence" sequence (J.set "dispatch" (J.JStr "fixed read-only schedule with direct entry calls") receipt)) else receipt;
   bounded = if getOpt "callback-instructions" == "" then sequenced else
-    J.set "callback_work" (RV.callbackReport img symbols (if isSequence then List.map (fn step -> text step "entry") steps else [entry]) (Str.parse (getOpt "callback-instructions"))) sequenced;
+    J.set "callback_work" (RV.callbackReport img symbols (if isSequence then List.map (fn step -> text step "entry") steps else [entry]) (String.parse (getOpt "callback-instructions"))) sequenced;
   executed = if CLI.flag "execute" parsed then
     execution = runTool "static-arena-link.sol" ["execute"];
     output = text execution "output";
-    values = List.filter (Str.startsWith "STATIC_ARENA_PASS result=") (Str.lines output);
+    values = List.filter (String.startsWith "STATIC_ARENA_PASS result=") (String.lines output);
     line = case values of [one] -> one | _ -> error "execution did not return guarded activation result";
-    J.set "execution" (J.JObj [("status",J.JStr "RV64-QEMU-PASS"),("result_bits",J.JNum (Str.parse (substr line 25 (Str.len line - 25)))),("output",J.JStr output)]) bounded
+    J.set "execution" (J.JObj [("status",J.JStr "RV64-QEMU-PASS"),("result_bits",J.JNum (String.parse (String.sub line 25 (String.len line - 25)))),("output",J.JStr output)]) bounded
     else bounded;
   _ = insist (F.readFileBytes "{out}/image.elf" == bytes) "linked image changed during admission";
   _ = writeStreamed "{out}/receipt.json" (J.pretty executed+"\n");

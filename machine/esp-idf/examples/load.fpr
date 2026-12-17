@@ -56,7 +56,7 @@ round port poll me n =
   (ups, why) = collect me n 0 "";
   _ = List.each (fn c -> send c Go) cs;
   _ = Sys.sleepUs 300000; # the clients close; their server ends see EOF
-  _ = print "{n} at once: {ups} connected{if strlen why > 0 then "; refused: {why}" else ""}";
+  _ = print "{n} at once: {ups} connected{if String.len why > 0 then "; refused: {why}" else ""}";
   ups == n.
 
 rounds port poll me ns = case ns of

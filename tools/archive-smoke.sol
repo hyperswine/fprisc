@@ -13,15 +13,15 @@
 B = use "../sol/lib/build".
 CLI = use "../sol/lib/cli".
 insist ok why = if ok then Unit else error why.
-absolute path = if Str.startsWith "/" path then path else unwrap (IO.cwd Unit) + "/" + path.
+absolute path = if String.startsWith "/" path then path else unwrap (IO.cwd Unit) + "/" + path.
 hostTriple system machine =
   os = if system == "Darwin" then "macos" else if system == "Linux" then "linux"
        else error "unrecognised host system: {system}";
   arch = if machine == "aarch64" then "arm64" else machine;
   "{os}-{arch}".
 compilerVersion text =
-  trimmed = Str.trim text;
-  case Str.split 32 trimmed of
+  trimmed = String.trim text;
+  case String.split 32 trimmed of
     "fpr" :: v :: _ -> v
   | _ -> error "unexpected fpr --version: {trimmed}".
 # env -i is required: ProcessSpec env is merged with the inherited environment,
@@ -45,16 +45,16 @@ mustContain : String -> String -> String -> List String -> String -> String .
 mustContain prefix tmp cwd argv needle =
   ProcessResult status out err = mustRun prefix tmp cwd argv;
   text = out + err;
-  _ = insist (Str.contains needle text) "expected {needle} in output of {argv}:\n{text}";
+  _ = insist (String.contains needle text) "expected {needle} in output of {argv}:\n{text}";
   text.
-forbidden line = Str.contains "/opt/homebrew" line or Str.contains "/home/linuxbrew" line
-  or Str.contains "/usr/local" line.
+forbidden line = String.contains "/opt/homebrew" line or String.contains "/home/linuxbrew" line
+  or String.contains "/usr/local" line.
 inspectImage : String -> Bool -> String -> Unit .
 inspectImage system required path =
   argv = if system == "Darwin" then ["otool","-L",path] else ["ldd",path];
   ProcessResult status out err = unwrap (Proc.runNow (ProcessSpec argv "" [] "" 0));
   text = out + err;
-  bad = List.filter forbidden (Str.lines text);
+  bad = List.filter forbidden (String.lines text);
   if bad != [] then error "toolchain binary {path} names a Homebrew or /usr/local library: {bad}\n{text}"
   else if status != 0 then
     if required then error "could not inspect toolchain binary {path}:\n{text}" else Unit
@@ -63,13 +63,13 @@ listFiles : String -> List String .
 listFiles dir =
   ProcessResult status out err = unwrap (Proc.runNow (ProcessSpec ["find",dir,"-type","f","-print"] "" [] "" 0));
   if status != 0 then error "listing {dir} failed: {err}{out}"
-  else List.filter (fn p -> p != "") (Str.lines out).
+  else List.filter (fn p -> p != "") (String.lines out).
 checkLinkage : String -> String -> Unit .
 checkLinkage system prefix =
   sdk = "{prefix}/libexec/fprisc";
   lib = "{sdk}/lib";
   extra = if B.testPath "-d" lib
-          then List.filter (fn p -> not (Str.contains "/licenses/" p)) (listFiles lib)
+          then List.filter (fn p -> not (String.contains "/licenses/" p)) (listFiles lib)
           else [];
   _ = inspectImage system True "{sdk}/fpr";
   _ = List.map (inspectImage system False) extra;
@@ -84,7 +84,7 @@ listInc root =
       argv = List.concat [["find"],dirs,["-type","f","-name","*.inc","-print"]];
       ProcessResult status out err = unwrap (Proc.runNow (ProcessSpec argv root [] "" 0));
       if status != 0 then error "listing staged .inc files failed: {err}{out}"
-      else List.filter (fn p -> p != "") (Str.lines out).
+      else List.filter (fn p -> p != "") (String.lines out).
 requireIncludes : String -> String -> Unit .
 requireIncludes root sdk =
   incs = listInc root;

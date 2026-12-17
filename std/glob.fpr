@@ -20,8 +20,8 @@ Rule = Record { anchored : Bool, parts : List String }.
 
 match : String -> String -> Bool .
 match pat name =
-  pn = strlen pat;
-  sn = strlen name;
+  pn = String.len pat;
+  sn = String.len name;
   fuel = (pn + 1) * (sn + 1) + pn + 1;
   matchGo pat pn name sn 0 0 (0 - 1) 0 fuel.
 
@@ -29,9 +29,9 @@ matchGo : String -> Int -> String -> Int -> Int -> Int -> Int -> Int -> (fuel : 
 matchGo pat pn name sn pi si starPi starSi fuel =
   if fuel <= 0 then False
   # `*` first: a `*` in the name is an ordinary character, never a wildcard
-  else if pi < pn and charAt pat pi == 42 then
+  else if pi < pn and String.at pat pi == 42 then
     matchGo pat pn name sn (pi + 1) si pi si (fuel - 1)
-  else if si < sn and pi < pn and (charAt pat pi == 63 or charAt pat pi == charAt name si) then
+  else if si < sn and pi < pn and (String.at pat pi == 63 or String.at pat pi == String.at name si) then
     matchGo pat pn name sn (pi + 1) (si + 1) starPi starSi (fuel - 1)
   else if si < sn and starPi >= 0 then
     matchGo pat pn name sn (starPi + 1) (starSi + 1) starPi (starSi + 1) (fuel - 1)
@@ -44,7 +44,7 @@ allStars : String -> Int -> Int -> (rem : Int | measure rem) -> Bool .
 allStars pat pn pi rem =
   if rem <= 0 then True
   else if pi >= pn then True
-  else charAt pat pi == 42 and allStars pat pn (pi + 1) (rem - 1).
+  else String.at pat pi == 42 and allStars pat pn (pi + 1) (rem - 1).
 
 # ---- path and ignore rules --------------------------------------------------------
 
@@ -59,7 +59,7 @@ validRule : String -> Bool .
 validRule rule =
   r = parseRule rule;
   not (L.isEmpty r.parts)
-  and L.all (fn x -> x != "" and x != "." and x != ".." and not (S.contains (chr 0) x)) r.parts.
+  and L.all (fn x -> x != "" and x != "." and x != ".." and not (S.contains (String.fromCode 0) x)) r.parts.
 
 prefixMatch : (pats : List String | measure pats) -> List String -> Bool .
 prefixMatch pats comps = case pats of

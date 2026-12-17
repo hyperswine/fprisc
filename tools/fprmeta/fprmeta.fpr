@@ -278,7 +278,7 @@ withTempDir k pattern body =
     result).
 
 validSha : String -> Bool .
-validSha h = strlen h == 64 and S.allChars P.isHexDigit h.
+validSha h = String.len h == 64 and S.allChars P.isHexDigit h.
 
 # Optional index fields remain optional for old format-1 release lists. If
 # supplied, none is ignored. Payload identity/platform are always checked.
@@ -530,7 +530,7 @@ readIndex k args where =
   readLocation where
   |> R.mapError (fn why -> "the version list {where}: {why}")
   |> R.andThen (fn text ->
-      if strlen text > 1048576 then Err "index exceeds 1 MiB limit"
+      if String.len text > 1048576 then Err "index exceeds 1 MiB limit"
       else verifyIndex k args where text
         |> R.andThen (fn u -> Json.parse text |> R.mapError (fn why -> "the version list {where}: {why}")))
   |> R.andThen (fn index ->

@@ -122,7 +122,7 @@ conTable cons =
 -- Arith operators (+ - * /) are ROW-DISPATCHED: inference gives each site
 -- a type; after solving, each site rewrites by its operand type —
 --   Int         -> the primitive opcode (SBin stays)
---   String      -> Str.+            List a -> List.+
+--   String      -> String.+            List a -> List.+
 --   sig carrier -> s.(+)            (the specializer then monomorphizes)
 --   unconstrained -> DEFAULTS to Int (Julia-style numeric default)
 -- Inference marks each site (SBin "op#N#+") and resolveSites rewrites.

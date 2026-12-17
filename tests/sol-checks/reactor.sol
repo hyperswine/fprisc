@@ -11,11 +11,11 @@ piped env writer reader millis =
   case Proc.start pipe of
     Err why -> error "start {reader}: {why}"
   | Ok job -> (case Proc.wait job of
-      Ok (PipelineResult code _ out errs) -> (code, H.text out, Str.join "" (List.map H.text errs))
+      Ok (PipelineResult code _ out errs) -> (code, H.text out, String.join "" (List.map H.text errs))
     | Err why -> error "wait {reader}: {why}").
 expect env writer reader want =
   (code, out, err) = piped env writer reader 60000;
-  if code == 0 and out == want then print "reactor: {Str.trim out}" else error "{reader}: exit {code}, stdout={out}, stderr={err}, want {want}".
+  if code == 0 and out == want then print "reactor: {String.trim out}" else error "{reader}: exit {code}, stdout={out}, stderr={err}, want {want}".
 >! root = H.root Unit; work = tempDir "fpr-reactor";
   env = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")];
   delay = build root work env "delay"; drip = build root work env "drip";

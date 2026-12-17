@@ -33,15 +33,15 @@ noSequence k = error "ClientCalc: missing sequence {k}".
 
 # Browser trim whitespace, represented as UTF-8 byte strings for native
 # evaluation. Non-whitespace Unicode and internal whitespace remain intact.
-spaces = L.append [" ", "\t", "\n", "\r", chr 11, chr 12]
+spaces = L.append [" ", "\t", "\n", "\r", String.fromCode 11, String.fromCode 12]
   (L.map (fn escaped -> case J.parse ("\"{escaped}\"") of Ok (J.Text s) -> s | _ -> error "ClientCalc: whitespace literal")
     ["\\u00a0", "\\u1680", "\\u2000", "\\u2001", "\\u2002", "\\u2003", "\\u2004", "\\u2005",
      "\\u2006", "\\u2007", "\\u2008", "\\u2009", "\\u200a", "\\u2028", "\\u2029", "\\u202f", "\\u205f", "\\u3000", "\\ufeff"]).
 trim : String -> String .
-trim s = trimLeftGo (strlen s + 1) s 0 |> trimRightGo (strlen s + 1).
+trim s = trimLeftGo (String.len s + 1) s 0 |> trimRightGo (String.len s + 1).
 spaceAt : String -> Int -> (ws : List String | measure ws) -> Int .
 spaceAt s at ws = case ws of Nil -> 0 | w :: r ->
-  if substr s at (strlen w) == w then strlen w else spaceAt s at r.
+  if String.sub s at (String.len w) == w then String.len w else spaceAt s at r.
 trimLeftGo : (fuel : Int | measure fuel) -> String -> Int -> String .
 trimLeftGo fuel s at | fuel <= 0 = S.dropLeft at s.
 trimLeftGo fuel s at =
@@ -49,7 +49,7 @@ trimLeftGo fuel s at =
   if len == 0 then S.dropLeft at s else trimLeftGo (fuel - 1) s (at + len).
 spaceEnd : String -> (ws : List String | measure ws) -> Int .
 spaceEnd s ws = case ws of Nil -> 0 | w :: r ->
-  if strlen s >= strlen w and S.right (strlen w) s == w then strlen w else spaceEnd s r.
+  if String.len s >= String.len w and S.right (String.len w) s == w then String.len w else spaceEnd s r.
 trimRightGo : (fuel : Int | measure fuel) -> String -> String .
 trimRightGo fuel s | fuel <= 0 = s.
 trimRightGo fuel s =

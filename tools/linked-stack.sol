@@ -5,11 +5,11 @@ RV = use "linked-rv64".
 J = use "std/jsondoc".
 CLI = use "../sol/lib/cli".
 M = use "../std/sortedmap".
-entry spec = case List.rev (Str.split 58 spec) of
+entry spec = case List.rev (String.split 58 spec) of
     size :: rest ->
-      name = Str.join ":" (List.rev rest);
-      _ = RV.insist (name != "" and size != "" and List.all (fn c -> c >= 48 and c <= 57) (Str.codes size)) "entry must be symbol:positive-bytes";
-      (name,Str.parse size)
+      name = String.join ":" (List.rev rest);
+      _ = RV.insist (name != "" and size != "" and List.all (fn c -> c >= 48 and c <= 57) (String.codes size)) "entry must be symbol:positive-bytes";
+      (name,String.parse size)
   | _ -> error "entry must be symbol:positive-bytes".
 main : unsafe Unit -> Unit .
 >! parsed = unwrap (CLI.parse (List.map (fn k -> CLI.Option k "" CLI.One) ["image","manifest","target","report","stack-entries"]) (args Unit));
@@ -17,7 +17,7 @@ main : unsafe Unit -> Unit .
   bytes = F.readFileBytes (opt "image");
   physical = T.admit bytes (F.readFileBytes (opt "manifest")) (opt "target");
   img = RV.image bytes;
-  entries = List.map entry (Str.words (Str.replace "," " " (opt "stack-entries")));
+  entries = List.map entry (String.words (String.replace "," " " (opt "stack-entries")));
   names = List.map (fn p -> (name,_) = p; name) entries;
   _ = RV.insist (entries != [] and List.len (List.fold (fn xs name -> if List.has name xs then xs else name::xs) [] names) == List.len names) "missing/duplicate stack entries";
   reports = List.map (fn pair -> (name,limit) = pair;

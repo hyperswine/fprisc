@@ -1,13 +1,13 @@
 # base.sol -- the base library: the few string/list helpers that have NO
-# prelude builtin.  Everything that duplicated Str.* / List.* / and-or-not
+# prelude builtin.  Everything that duplicated String.* / List.* / and-or-not
 # has been retired (2026-09-02-DESIGN_PATTERNS.md: no two names in scope may mean the
 # same thing); reach for the builtin.
 
 # "" -> 0, otherwise the exact integer (Try.parseInt for the rails)
-pI s = if s == "" then 0 else Str.parse s.
+pI s = if s == "" then 0 else String.parse s.
 max0 n = Numeric.max 0 n.
 boolInt b = if b then 1 else 0.
-nl = Str.fromCode 10.
+nl = String.fromCode 10.
 
 # drop the element at 0-based position k (out of range: unchanged)
 removeAt : Int -> (xs : List a | measure xs) -> List a .
@@ -17,17 +17,17 @@ removeAt k xs = case xs of
 
 # split at the first space: (head, rest)
 splitFirst s =
-  k = Str.find 32 s;
-  if k < 0 then (s, "") else (Str.slice s 0 k, Str.slice s (k + 1) (Str.len s)).
+  k = String.find 32 s;
+  if k < 0 then (s, "") else (String.slice s 0 k, String.slice s (k + 1) (String.len s)).
 
 # last path segment
 baseName p =
-  k = lastSlash p 0 (Str.len p) (0 - 1);
-  if k < 0 then p else Str.slice p (k + 1) (Str.len p).
+  k = lastSlash p 0 (String.len p) (0 - 1);
+  if k < 0 then p else String.slice p (k + 1) (String.len p).
 lastSlash : String -> Int -> (rem : Int | measure rem) -> Int -> Int .
 lastSlash p i rem best =
   if rem <= 0 then best
-  else if Str.at p i == 47 then lastSlash p (i + 1) (rem - 1) i
+  else if String.at p i == 47 then lastSlash p (i + 1) (rem - 1) i
   else lastSlash p (i + 1) (rem - 1) best.
 
 # each item paired with its 0-based position: [(0, x0), (1, x1), ..]

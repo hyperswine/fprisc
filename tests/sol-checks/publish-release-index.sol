@@ -51,9 +51,9 @@ signChecks work fixtures =
 
 main : unsafe Unit -> Int .
 main u =
-  root = Str.trim (B.query ["git", "rev-parse", "--show-toplevel"]);
+  root = String.trim (B.query ["git", "rev-parse", "--show-toplevel"]);
   fixtures = "{root}/tests/fixtures/release-index";
-  work = Str.trim (B.query ["mktemp", "-d"]);
+  work = String.trim (B.query ["mktemp", "-d"]);
   _ = B.command ["mkdir", "-p", "{work}/entries"];
   _ = C.cli [
     "--entry-only",

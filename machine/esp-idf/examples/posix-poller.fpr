@@ -9,9 +9,9 @@ Probe.tls : Unit -> Int .
 Probe.wakes : Unit -> Int .
 need r = case r of Ok x -> x | Err why -> error why.
 check yes why = if yes then Unit else error why.
-readN poll conn n acc = if strlen acc >= n then acc else
-  chunk = need (ST.readOn poll (n - strlen acc) conn);
-  _ = check (strlen chunk > 0) "unexpected EOF";
+readN poll conn n acc = if String.len acc >= n then acc else
+  chunk = need (ST.readOn poll (n - String.len acc) conn);
+  _ = check (String.len chunk > 0) "unexpected EOF";
   readN poll conn n (acc + chunk).
 server listener poll boss me =
   _ = check (Probe.tls Unit == 0) "server TLS";

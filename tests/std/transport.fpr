@@ -13,7 +13,7 @@ writeScript bytes s =
   case s.writes of
     Nil -> (T.WriteWait T.Writable, next)
   | x :: xs ->
-      out = case x of T.Wrote n -> if n > 0 and n <= strlen bytes then substr bytes 0 n else "" | _ -> "";
+      out = case x of T.Wrote n -> if n > 0 and n <= String.len bytes then String.sub bytes 0 n else "" | _ -> "";
       (x, {next | writes = xs, output = s.output + out}).
 waitScript interest budget s =
   left = T.deadline budget - s.clock;

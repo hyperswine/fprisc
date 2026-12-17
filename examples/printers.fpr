@@ -55,7 +55,7 @@ reading places k v = case Option.andThen Json.asReal (Json.field k v) of
       whole = case parts of first :: _ -> first | _ -> "";
       fraction = case parts of [_ , f] -> f | _ -> "";
       digits = S.left (places + 1) (fraction + "00");
-      if strlen raw > 24 or List.length parts > 2 or strlen whole > 9 or S.contains "e" (S.toLower raw) then "—" else
+      if String.len raw > 24 or List.length parts > 2 or String.len whole > 9 or S.contains "e" (S.toLower raw) then "—" else
       case (S.toInt whole, S.toInt digits) of
         (Ok n, Ok d) ->
           scale = if places == 0 then 1 else 10;
@@ -65,13 +65,13 @@ reading places k v = case Option.andThen Json.asReal (Json.field k v) of
           "{sign}{rounded / scale}{(if tail == 0 then "" else ".{tail}")}"
       | _ -> "—".
 values k v = Option.withDefault Nil (Option.andThen Json.asList (Json.field k v)).
-validPrinter p = strlen (text "id" p) > 0 and strlen (text "name" p) > 0.
+validPrinter p = String.len (text "id" p) > 0 and String.len (text "name" p) > 0.
 validSnapshot v = case Option.andThen Json.asList (Json.field "printers" v) of
     Option.None -> False
   | Option.Some ps -> List.length ps <= 24 and List.all validPrinter ps and List.length (List.unique (List.map (text "id") ps)) == List.length ps and integer "generated_at" v > 0.
 load path m = case File.readText path of
     Err _ -> { m | issue = "Waiting for the local printer bridge. Last known values may be out of date." }
-  | Ok raw -> (if strlen raw > 262144 then { m | issue = "Printer snapshot is too large; keeping the previous values." }
+  | Ok raw -> (if String.len raw > 262144 then { m | issue = "Printer snapshot is too large; keeping the previous values." }
       else case Json.parse raw of
         Err _ -> { m | issue = "Could not read the printer snapshot; keeping the previous values." }
       | Ok v -> (if integer "schema" v != 1 or not (validSnapshot v) then { m | issue = "Unsupported printer snapshot; keeping the previous values." }
@@ -124,7 +124,7 @@ subs ms m = [Live.Every ms Tick].
 project sid m = { printers = m.printers, now = m.now, generated = m.generated, tickUs = m.tickUs, ticks = m.ticks,
                    demo = m.demo, issue = m.issue, care = m.care, careProblem = m.careProblem, session = getSess sid m }.
 age now at = if at <= 0 then "No report yet" else "{(if now > at then now - at else 0)}s ago".
-stale v = v.generated == 0 or v.now - v.generated > 5 or strlen v.issue > 0.
+stale v = v.generated == 0 or v.now - v.generated > 5 or String.len v.issue > 0.
 link p v = if stale v then "STALE" else text "connection" p.
 pill attrs s = El "span" attrs [Txt s].
 metric title value suffix = El "div" UI.metric [El "dt" UI.term [Txt title], El "dd" UI.value [Dyn value, El "small" UI.unit [Txt suffix]]].
@@ -304,7 +304,7 @@ view ms sid v = G.renderStyled (El "div" frame [El "main" UI.page
       , El "div" Nil [Txt "Refresh ", El "strong" [UI.u [G.Foreground UI.ink]] [Txt "{ms} ms"], Txt " · observed ", Dyn "{v.tickUs / 1000} ms"]
       , El "div" (UI.health (stale v)) [Dyn (if stale v then "Bridge stale / unavailable" else "Bridge connected")]
       , El "div" [Att "id" "lv-link", UI.muted] [Txt "live"]]
-  , El "p" (Att "role" "status" :: UI.hidden (strlen v.issue == 0) :: UI.banner) [Dyn v.issue]
+  , El "p" (Att "role" "status" :: UI.hidden (String.len v.issue == 0) :: UI.banner) [Dyn v.issue]
   , El "div" UI.srOnly [CareUI.reminders v]
   , El "section" (Att "aria-label" "Printers" :: UI.cards) (List.map (card v) v.printers)
   , CareUI.panel codec CarePanel CareEdit CareChange v
@@ -318,7 +318,7 @@ main = case Config.load { defaults = Json.object [("port", Json.Integer 6732), (
       ms = setting Decode.int "poll-ms" v;
       (if ms < 250 or ms > 10000 then Program.fail 2 "printers: poll-ms must be 250..10000" else
         path = setting Decode.string "status" v;
-        cfg = { Live.defaults | port = setting Decode.int "port" v, address = setting Decode.string "address" v, store = setting Decode.string "store" v, journal = False, title = "Print room", script = strcat (LJ.src Unit) cameraScript };
+        cfg = { Live.defaults | port = setting Decode.int "port" v, address = setting Decode.string "address" v, store = setting Decode.string "store" v, journal = False, title = "Print room", script = String.cat (LJ.src Unit) cameraScript };
         liveConfig = cfg;
         liveSpec = { init = initial path, update = update path, subs = subs ms, fields = Nil, codec = codec, project = project, same = (fn a b -> a == b), cache = Unit, view = (fn sid v cache -> (view ms sid v, Unit)), css = css };
         _ = Mvu.run (Live.driver (Live.projected liveConfig UI.document (fn port -> Unit) liveSpec)) (Live.application liveSpec);

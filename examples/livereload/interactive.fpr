@@ -39,7 +39,7 @@ poll unit = case O.ready 0 of
     False -> (0, 0, 0)
   | True -> case O.read 0 1 of
       Err why -> (1, 113, 0)
-    | Ok text -> case strlen text == 0 of True -> (1, 113, 0) | False -> (1, charAt text 0, 0).
+    | Ok text -> case String.len text == 0 of True -> (1, 113, 0) | False -> (1, String.at text 0, 0).
 main =
   renderer = T.start MV.textRender;
   keyboard = spawn input;

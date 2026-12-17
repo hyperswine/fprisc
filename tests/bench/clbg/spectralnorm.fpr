@@ -41,7 +41,7 @@ zeros : (n : Int) -> (i : Int | measure (n - i)) -> Vector 1 F64 -> Vector 1 F64
 zeros n i v = if i >= n then v else zeros n (i + 1) (Vector.Lin.push 0.0 v).
 
 digits9 : (n : Int | measure n) -> Int -> String -> String .
-digits9 n f acc = if n <= 0 then acc else digits9 (n - 1) (f / 10) (strcat (chr (48 + f % 10)) acc).
+digits9 n f acc = if n <= 0 then acc else digits9 (n - 1) (f / 10) (String.cat (String.fromCode (48 + f % 10)) acc).
 
 fmt9 : F64 -> String .
 fmt9 x =

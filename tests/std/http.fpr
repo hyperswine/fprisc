@@ -6,7 +6,7 @@ Option = use "std/option".
 
 handle req = case req.path of
     "/hello" -> Http.text 200 "hello, {req.method} {req.query}\n"
-  | "/echo" -> Http.json 201 "\{\"got\":{strlen req.body},\"type\":\"{Option.withDefault "?" (Http.header "Content-Type" req)}\"\}"
+  | "/echo" -> Http.json 201 "\{\"got\":{String.len req.body},\"type\":\"{Option.withDefault "?" (Http.header "Content-Type" req)}\"\}"
   | _ -> Http.text 404 "no such page: {req.path}\n".
 
 show r = case r of

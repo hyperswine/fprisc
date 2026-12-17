@@ -26,9 +26,9 @@ shown pat = case pat of
   | Stats -> "b'FPR P4 BLE STATS ms=([0-9a-f]\{8}) live=([0-9a-f]\{8}) peak=([0-9a-f]\{8})'".
 # the groups of a whole-line match
 statsPrefix = "FPR P4 BLE STATS ms=".
-statsFields line = if Str.len line != 56 or substr line 0 20 != statsPrefix
-    or substr line 28 6 != " live=" or substr line 42 6 != " peak=" then None
-  else case (C.hexField 8 (substr line 20 8), C.hexField 8 (substr line 34 8), C.hexField 8 (substr line 48 8)) of
+statsFields line = if String.len line != 56 or String.sub line 0 20 != statsPrefix
+    or String.sub line 28 6 != " live=" or String.sub line 42 6 != " peak=" then None
+  else case (C.hexField 8 (String.sub line 20 8), C.hexField 8 (String.sub line 34 8), C.hexField 8 (String.sub line 48 8)) of
     (Some ms, Some live, Some peak) -> Some [ms, live, peak]
   | _ -> None.
 matches pat line = case pat of
@@ -46,14 +46,14 @@ untilGo board pat deadline s =
   if remaining <= 0 then fail board s "Missing serial line matching {shown pat}" else
   (r, s2) = Serial.expect "\n" remaining s;
   case r of
-    Err why -> if Str.contains "timed out" why then fail board s2 "Missing serial line matching {shown pat}"
+    Err why -> if String.contains "timed out" why then fail board s2 "Missing serial line matching {shown pat}"
       else fail board s2 "serial port: {why}"
   | Ok bytes ->
       line = Utf8.decodeReplace (C.sliceB 0 (Bytes.len bytes - 1) bytes);
       _ = print line;
       case matches pat line of
         Some groups -> (groups, s2)
-      | None -> if Str.contains "P4 Builtin main failed" line then fail board s2 "The P4 BLE program failed"
+      | None -> if String.contains "P4 Builtin main failed" line then fail board s2 "The P4 BLE program failed"
           else untilGo board pat deadline s2.
 until board pat s = untilGo board pat (C.nowUs Unit + 12000000) s.
 command board key pat s = until board pat (sendText board key s).
@@ -64,11 +64,11 @@ observe board observer advertising s =
   (code, out, s1) = (case Proc.runNow (ProcessSpec [observer, uuid] "" [] "" 35000) of
       Ok (ProcessResult c o e) -> (c, o, s)
     | Err why -> fail board s "{observer}: {why}");
-  _ = print (Str.trim out);
-  s2 = (if not (Str.contains "Bluetooth ready." out) then fail board s1 "The Mac did not start a Bluetooth scan"
+  _ = print (String.trim out);
+  s2 = (if not (String.contains "Bluetooth ready." out) then fail board s1 "The Mac did not start a Bluetooth scan"
     else if advertising then
-      (if code != 0 or not (Str.contains "BLE PASS {uuid}" out) then fail board s1 "The Mac did not discover the P4 BLE service" else s1)
-    else if code != 1 or not (Str.contains "No matching BLE advertisement" out) then
+      (if code != 0 or not (String.contains "BLE PASS {uuid}" out) then fail board s1 "The Mac did not discover the P4 BLE service" else s1)
+    else if code != 1 or not (String.contains "No matching BLE advertisement" out) then
       fail board s1 "Expected a complete scan with no P4 BLE advertisements"
     else s1);
   (C.nowUs Unit - start, s2).
@@ -139,12 +139,12 @@ usageError message = C.usageFail usage "check_ble.sol" message.
 specs = [CLI.Option "help" "h" CLI.Switch, CLI.Option "restarts" "" CLI.One, CLI.Option "seconds" "" CLI.One].
 # an argparse type=int option
 intOption name fallback parsed = text = CLI.valueOr "" name parsed;
-  if text == "" then fallback else case Try.parseInt (Str.trim text) of
+  if text == "" then fallback else case Try.parseInt (String.trim text) of
       Ok n -> n
     | Err e -> usageError "argument --{name}: invalid int value: '{text}'".
 # Path.resolve(): the real path when it exists, else the absolute spelling
 resolvePath path = case Proc.runNow (ProcessSpec ["realpath", path] "" [] "" 0) of
-    Ok (ProcessResult 0 out err) -> Str.trim out
+    Ok (ProcessResult 0 out err) -> String.trim out
   | _ -> C.absolute path.
 
 entry : unsafe Unit -> Unit .

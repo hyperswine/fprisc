@@ -89,7 +89,7 @@ attemptRead budget n conn = if n <= 0 then (Err (Invalid "read attempt size must
         (step, next) = read ask s;
         c = Open backend next chunk;
         case step of
-          Data bytes -> if strlen bytes == 0 or strlen bytes > ask then
+          Data bytes -> if String.len bytes == 0 or String.len bytes > ask then
               (Err (DriverViolation "invalid read progress", ""), c)
             else (case finishRead budget bytes c of (Ok _, c2) -> (Ok step, c2) | (Err why, c2) -> (Err why, c2))
         | End -> (case finishRead budget "" c of (Ok _, c2) -> (Ok End, c2) | (Err why, c2) -> (Err why, c2))
@@ -108,7 +108,7 @@ readSome budget n conn = if n < 0 then (Err (Invalid "negative read size", ""), 
           (step, next) = read ask s;
           c = Open backend next chunk;
           case step of
-            Data bytes -> (False, if strlen bytes == 0 or strlen bytes > ask then (Err (DriverViolation "invalid read progress", ""), c)
+            Data bytes -> (False, if String.len bytes == 0 or String.len bytes > ask then (Err (DriverViolation "invalid read progress", ""), c)
               else finishRead budget bytes c)
           | End -> (False, finishRead budget "" c)
           | ReadFault why -> (False, case failed why c of (reason, next2) -> (Err (reason, ""), next2))
@@ -125,9 +125,9 @@ readExactly budget n conn = if n < 0 then (Err (Invalid "negative read size", ""
     case readSome budget left cur of
       (Err (why, consumed), c2) -> (False, (0, Nil, Err (why, strJoin "" (L.reverse (consumed :: acc))), c2))
     | (Ok bytes, c2) -> if left == 0 then (False, (0, Nil, Ok (strJoin "" (L.reverse acc)), c2)) else
-        if strlen bytes == 0 then (False, (0, Nil, Err (EndOfStream, strJoin "" (L.reverse acc)), c2)) else
-        if strlen bytes == left then (False, (0, Nil, Ok (strJoin "" (L.reverse (bytes :: acc))), c2))
-        else (True, (left - strlen bytes, bytes :: acc, Ok "", c2)));
+        if String.len bytes == 0 then (False, (0, Nil, Err (EndOfStream, strJoin "" (L.reverse acc)), c2)) else
+        if String.len bytes == left then (False, (0, Nil, Ok (strJoin "" (L.reverse (bytes :: acc))), c2))
+        else (True, (left - String.len bytes, bytes :: acc, Ok "", c2)));
   (res, finalConn).
 
 # Errors include the number of bytes committed. Retrying from byte zero can
@@ -138,18 +138,18 @@ writeAll budget bytes conn =
     (sent, _, cur) = st;
     case gate budget cur of
       Err why -> (False, case failed why cur of (reason, next) -> (sent, Err (reason, sent), next))
-    | Ok _ -> if sent == strlen bytes then (False, (sent, Ok sent, cur)) else (case cur of
+    | Ok _ -> if sent == String.len bytes then (False, (sent, Ok sent, cur)) else (case cur of
         Shut _ -> (False, (sent, Err (Closed, sent), cur))
       | Open backend s chunk -> (case backend of Backend _ write _ _ _ _ _ ->
-          left = strlen bytes - sent;
+          left = String.len bytes - sent;
           ask = if left < chunk then left else chunk;
-          (step, next) = write (substr bytes sent ask) s;
+          (step, next) = write (String.sub bytes sent ask) s;
           c = Open backend next chunk;
           case step of
             Wrote n -> if n <= 0 or n > ask then (False, (sent, Err (DriverViolation "invalid write progress", sent), c))
               else (case gate budget c of
                   Err why -> (False, case failed why c of (reason, next2) -> (sent + n, Err (reason, sent + n), next2))
-                | Ok _ -> if sent + n == strlen bytes then (False, (sent + n, Ok (sent + n), c)) else (True, (sent + n, Ok 0, c)))
+                | Ok _ -> if sent + n == String.len bytes then (False, (sent + n, Ok (sent + n), c)) else (True, (sent + n, Ok 0, c)))
           | WriteFault why -> (False, case failed why c of (reason, next2) -> (sent, Err (reason, sent), next2))
           | WriteWait interest -> (case pause budget interest c of
               (Err why, c2) -> (False, case failed why c2 of (reason, next2) -> (sent, Err (reason, sent), next2))
@@ -219,7 +219,7 @@ descriptor s = case OS.connFd (socketHandle s) of Ok fd -> Ok fd | Err why -> Er
 socketValid s = case descriptor s of Ok _ -> Ok Unit | Err why -> Err why.
 mask interest = case interest of Readable -> 1 | Writable -> 2 | ReadWrite -> 3 | Progress -> 0.
 socketReadNow n s = case OS.connRead (socketHandle s) n of
-    Ok bytes -> (if strlen bytes == 0 then End else Data bytes, s)
+    Ok bytes -> (if String.len bytes == 0 then End else Data bytes, s)
   | Err why -> (if why == "again" then ReadWait Readable else ReadFault (socketFailure why), s).
 socketWriteNow bytes s = case OS.connWrite (socketHandle s) bytes of
     Ok n -> (Wrote n, s)

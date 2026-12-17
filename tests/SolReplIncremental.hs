@@ -86,7 +86,7 @@ main = do
     let (_,snapshot',_) = check Nothing (readTops defs)
     assert "failed/holed check published a snapshot" (case snapshot' of Nothing -> True; _ -> False)
 
-  forM_ [("size x = strlen x.\n", readTops "strlen x = True.\n"),
+  forM_ [("render x = str x.\n", readTops "str x = True.\n"),
          ("arithmetic x = x + 1.\n", [TBind "Fresh.+" [PVar "x", PVar "y"] [] (SInt 1)]),
          ("member x = x.a.\n", [TBind "Fresh.a" [PVar "x"] [] (SInt 1)])] $ \(defs, added) -> do
     let (_,old,_) = check Nothing (readTops defs)

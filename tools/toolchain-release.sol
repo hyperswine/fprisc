@@ -6,7 +6,7 @@ F = use "toolchain-files".
 substitute : unsafe String -> List (String,String) -> String .
 substitute text replacements = case replacements of
     [] -> text
-  | (key,value) :: rest -> substitute (Str.replace key value text) rest.
+  | (key,value) :: rest -> substitute (String.replace key value text) rest.
 release : unsafe String -> String -> String -> String -> String -> Unit .
 release root parent version platform output =
   name = "fprisc-{version}-{platform}";
@@ -18,7 +18,7 @@ release root parent version platform output =
   sums = "{digest}  {file}\n";
   record = J.set "sha256" (J.JStr digest) (J.set "archive" (J.JStr file) meta);
   template = F.readText "{root}/packaging/homebrew/fprisc.rb.in";
-  compiler = (Str.split 45 version) ! 0;
+  compiler = (String.split 45 version) ! 0;
   formula = substitute template [("__COMPILER_VERSION__",compiler),("__VERSION__",version),
                                  ("__ARCHIVE__",file),("__SHA256__",digest)];
   _ = writePath "{output}/SHA256SUMS" sums;

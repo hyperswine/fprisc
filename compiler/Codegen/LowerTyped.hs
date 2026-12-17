@@ -91,15 +91,15 @@ buildStringsPlan = go
       Just (ticks, leaves) ->
         let built = case foldLits (map go leaves) of
               [x] -> x
-              [a, b] -> PApp "strcat" [a, b]
+              [a, b] -> PApp "String.cat" [a, b]
               xs@[_, _, _] -> PApp "$strcat3" (map unstr xs)
               xs@[_, _, _, _] -> PApp "$strcat4" (map unstr xs)
               xs -> PApp "$strcatT" [PMk (tupleTypeId (length xs)) 0 (map unstr xs)]
          in wrapFuel ticks built
       Nothing -> runIdentity (traversePlanChildren (const (Identity . go)) e)
     cat t = case t of
-      PApp "strcat" [a, b] -> Just (a, b)
-      PCall (PGlobal "strcat") [a, b] -> Just (a, b)
+      PApp "String.cat" [a, b] -> Just (a, b)
+      PCall (PGlobal "String.cat") [a, b] -> Just (a, b)
       _ -> Nothing
     isFuel t = case t of PTick -> True; _ -> False
     stripFuel t = case t of

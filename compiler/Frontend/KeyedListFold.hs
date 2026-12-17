@@ -664,7 +664,7 @@ effectFree prog bound0 e0 = go S.empty bound0 e0
                                      && go (S.insert f seen) (S.fromList (concatMap patVars ps ++ concat [patVars p | GPat p _ <- gs])) b
                                    | (ps, gs, b) <- cls ]
         | (a, '.' : _) <- break (== '.') f, S.member a (pPure prog) -> True
-        | f `elem` ["not", "strlen", "min", "max", "abs"] -> True
+        | f `elem` ["not", "String.len", "min", "max", "abs"] -> True
         | otherwise -> False
       SLam ps b -> go seen (bound `S.union` S.fromList ps) b
       _ -> False

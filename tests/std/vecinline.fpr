@@ -40,7 +40,7 @@ sumPairs n i acc v = if i >= n then (acc, v) else
 strs : (n : Int) -> (i : Int | measure (n - i)) -> String -> Vector 1 String -> (String, Vector 1 String) .
 strs n i acc v = if i >= n then (acc, v) else
   (s, v1) = Vector.Lin.get i v;
-  strs n (i + 1) (strcat acc s) (Vector.Lin.set i (strcat s "!") v1).
+  strs n (i + 1) (String.cat acc s) (Vector.Lin.set i (String.cat s "!") v1).
 
 main =
   (a, v1) = sumInt 10 0 0 (twice 10 0 (Vector.Lin.range 0 10));

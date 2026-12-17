@@ -6,7 +6,7 @@ trial root jit cores argsList =
 checkMode root expected mode =
   ProcessResult code out err = trial root "1" mode [];
   ProcessResult z _ ze = trial root "1" mode ["zero"];
-  if code == 0 and out == expected and z != 0 and Str.contains "division by zero" ze
+  if code == 0 and out == expected and z != 0 and String.contains "division by zero" ze
   then Unit else error "map-cores {mode}: {err} {ze}".
 >! root = H.root Unit;
   ProcessResult code out err = trial root "0" "1" [];

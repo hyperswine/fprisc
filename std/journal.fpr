@@ -41,11 +41,11 @@ open path = case (if F.exists path then readAll path else create path) of
     Err why -> Err why
   | Ok bytes ->
       keep = LF.wholeLines bytes;
-      (case (if keep < strlen bytes then LF.truncate path keep else Ok Unit) of
+      (case (if keep < String.len bytes then LF.truncate path keep else Ok Unit) of
           Err why -> Err "journal: cannot cut the torn end off {path}: {why}"
         | Ok _ ->
             owner = T.start (fn self -> serve self path (LF.sink path keep));
-            Ok { lines = L.filter (fn l -> strlen l > 0) (S.lines (substr bytes 0 keep)), cut = strlen bytes - keep, journal = Journal owner path }).
+            Ok { lines = L.filter (fn l -> String.len l > 0) (S.lines (String.sub bytes 0 keep)), cut = String.len bytes - keep, journal = Journal owner path }).
 
 readAll : String -> Result String String .
 readAll path = case F.readBytes path of
@@ -76,7 +76,7 @@ path j = case j of Journal _ p -> p.
 # the file as it is now (a rebuild compares its fold with the model)
 lines : Journal -> Result (List String) String .
 lines j = case F.lines (path j) of
-    Ok ls -> Ok (L.filter (fn l -> strlen l > 0) ls)
+    Ok ls -> Ok (L.filter (fn l -> String.len l > 0) ls)
   | Err why -> Err "journal: cannot read {path j}: {why}".
 
 close : Journal -> Unit .

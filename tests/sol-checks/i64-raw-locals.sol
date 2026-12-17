@@ -50,7 +50,7 @@ main u = root = H.root Unit; work = tempDir "fpr-i64-raw-locals";
   env = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")];
   ProcessResult code out err = H.call ["{root}/fpr","compile","--system=posix",src,asm] env 240000;
   _ = (if code == 0 then Unit else error "compile exit {code}\n{out}{err}");
-  calls = List.filter (fn l -> Str.contains "call" l and (Str.contains "I64_x2e_x2b" l or Str.contains "I64_x2e_x2d" l or Str.contains "I64_x2e_x2a" l or Str.contains "I64_x2e_x3c" l or Str.contains "I64_x2e_x3e" l or Str.contains "I64_x2e_x3d" l or Str.contains "I64_x2exor" l or Str.contains "I64_x2eand" l)) (Str.lines (readPath asm));
+  calls = List.filter (fn l -> String.contains "call" l and (String.contains "I64_x2e_x2b" l or String.contains "I64_x2e_x2d" l or String.contains "I64_x2e_x2a" l or String.contains "I64_x2e_x3c" l or String.contains "I64_x2e_x3e" l or String.contains "I64_x2e_x3d" l or String.contains "I64_x2exor" l or String.contains "I64_x2eand" l)) (String.lines (readPath asm));
   _ = (if calls == [] then Unit else error "I64 operators still call their C entries: {calls}");
   ProcessResult bcode bout berr = H.call ["{root}/fpr","build","-o",exe,src] env 240000;
   _ = (if bcode == 0 then Unit else error "build exit {bcode}\n{bout}{berr}");

@@ -5,7 +5,7 @@
 #   ./fpr sol sol/scripts/lowercase.sol INPUT OUTPUT
 
 lowerFile source target = case Try.readPath source of
-  Ok text -> u = writePath target (Str.lower text); print "lowercase: {source} -> {target}"
+  Ok text -> u = writePath target (String.lower text); print "lowercase: {source} -> {target}"
 | Err message -> error "lowercase: {message}".
 
 execute argv = case argv of

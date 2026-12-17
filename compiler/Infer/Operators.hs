@@ -570,10 +570,10 @@ resolveBinaryOpSite sigs env op t = case t of
            | op == "^" -> OpPrim op <$ report "(^) is not defined for I32"
            | otherwise -> pure (OpPrim ("I32." ++ op))
   TC "String"
-    | op == "+" -> pure (OpGlobal "Str.+")
+    | op == "+" -> pure (OpGlobal "String.+")
     -- byte order (v1.0 semantics §5, allowed 26 Nov 2026)
-    | op `elem` ["<", "<=", ">", ">="] -> pure (OpGlobal ("Str." ++ op))
-    | op == "-" -> pure (OpGlobal "Str.-") -- deconcatenation: suffix removal
+    | op `elem` ["<", "<=", ">", ">="] -> pure (OpGlobal ("String." ++ op))
+    | op == "-" -> pure (OpGlobal "String.-") -- deconcatenation: suffix removal
     | otherwise -> OpPrim op <$ report ("(" ++ op ++ ") is not defined for String")
   TAp (TC "List") _
     | op == "+" -> pure (OpGlobal "List.+")
@@ -590,7 +590,7 @@ resolveBinaryOpSite sigs env op t = case t of
         -- unconstrained: default to Int (numeric default)
         unify "numeric default" (TV v) tInt
         pure (case op of "%" -> OpGlobal "Int.mod"; "^" -> OpGlobal "Int.pow"; _ -> OpPrim op)
-  -- A CONCRETE TYPE CARRIES ITS OWN OPERATORS. `Str.+` and `List.+`
+  -- A CONCRETE TYPE CARRIES ITS OWN OPERATORS. `String.+` and `List.+`
   -- above are the two the compiler happens to know by name; every
   -- other type says so in the operator's own signature, so no
   -- instance table and no new syntax is needed -- a global named

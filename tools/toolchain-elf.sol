@@ -36,28 +36,28 @@ onHost k = handle Host.tool argv -> B.query argv
   in { k Unit }.
 
 isElf : String -> Bool | effect Host .
-isElf path = perform Host.isFile path and Str.words (perform Host.tool ["od","-An","-tx1","-N4",path]) == ["7f","45","4c","46"].
+isElf path = perform Host.isFile path and String.words (perform Host.tool ["od","-An","-tx1","-N4",path]) == ["7f","45","4c","46"].
 # entries of `readelf -d` of one kind: NEEDED, RUNPATH or RPATH
 dynamicOn : String -> String -> List String | effect Host .
 dynamicOn kind image =
   marker = "({kind})";
-  List.concat (List.map (fn line -> if Str.contains marker line then
-      i = Str.indexOf "[" line; j = Str.indexOf "]" line;
-      (if i >= 0 and j > i then [Str.slice line (i + 1) j] else [])
-    else []) (Str.lines (perform Host.tool ["readelf","-d",image]))).
+  List.concat (List.map (fn line -> if String.contains marker line then
+      i = String.indexOf "[" line; j = String.indexOf "]" line;
+      (if i >= 0 and j > i then [String.slice line (i + 1) j] else [])
+    else []) (String.lines (perform Host.tool ["readelf","-d",image]))).
 neededOn : String -> List String | effect Host .
 neededOn image = dynamicOn "NEEDED" image.
 needed image = onHost (fn u -> neededOn image).
 runpathsOn : String -> List String | effect Host .
-runpathsOn image = List.concat (List.map (fn p -> Str.split 58 p) (List.append (dynamicOn "RUNPATH" image) (dynamicOn "RPATH" image))).
+runpathsOn image = List.concat (List.map (fn p -> String.split 58 p) (List.append (dynamicOn "RUNPATH" image) (dynamicOn "RPATH" image))).
 # name -> resolved path for the whole closure, from the dynamic loader itself
-resolvedClosure image = List.concat (List.map (fn line -> case Str.words (Str.trim line) of
-    name :: "=>" :: path :: _ -> if Str.startsWith "/" path then [(name, path)] else []
-  | _ -> []) (Str.lines (B.query ["ldd",image]))).
+resolvedClosure image = List.concat (List.map (fn line -> case String.words (String.trim line) of
+    name :: "=>" :: path :: _ -> if String.startsWith "/" path then [(name, path)] else []
+  | _ -> []) (String.lines (B.query ["ldd",image]))).
 # the Debian package that owns a library, or "" for one built from source
 # (by file name: with merged /usr, dpkg records /lib/... for what resolves to /usr/lib/...)
 packageOf path = out = B.query ["sh","-c","b=$(basename \"$(readlink -f \"$1\")\"); dpkg -S \"$b\" 2>/dev/null | grep -m1 \"/$b\\$\" || true","sh",path];
-  if out == "" then "" else (Str.split 58 out) ! 0.
+  if out == "" then "" else (String.split 58 out) ! 0.
 # a library built from source into PREFIX/lib carries its notices in
 # PREFIX/share/licenses, and PREFIX is NAME-VERSION (as a Homebrew keg)
 prefixNotices sdk real =
@@ -67,9 +67,9 @@ prefixNotices sdk real =
     dir = "lib/licenses/{M.base prefix}";
     _ = B.command ["mkdir","-p","{sdk}/{dir}"];
     _ = B.command ["cp","-pRL",src + "/.","{sdk}/{dir}"];
-    List.map (fn n -> "{dir}/{n}") (Str.lines (B.query ["ls","{sdk}/{dir}"])).
+    List.map (fn n -> "{dir}/{n}") (String.lines (B.query ["ls","{sdk}/{dir}"])).
 noticesFor sdk pkg =
-  base = Str.trim ((Str.split 58 pkg) ! 0);
+  base = String.trim ((String.split 58 pkg) ! 0);
   src = "/usr/share/doc/{base}/copyright";
   if not (B.testPath "-f" src) then error "no licence notice for {pkg} ({src})" else
     dir = "lib/licenses/{base}";
@@ -84,7 +84,7 @@ bundle1 sdk entry = (name, path) = entry;
   _ = B.command ["patchelf","--set-rpath","$ORIGIN",copy];
   pkg = packageOf real;
   prefix = M.base (M.parent (M.parent real));
-  version = (if pkg == "" then prefix else B.query ["dpkg-query","-W","-f=$\{Version\}",Str.trim ((Str.split 58 pkg) ! 0)]);
+  version = (if pkg == "" then prefix else B.query ["dpkg-query","-W","-f=$\{Version\}",String.trim ((String.split 58 pkg) ! 0)]);
   notes = (if pkg == "" then prefixNotices sdk real else noticesFor sdk pkg);
   J.JObj [("installName",J.JStr name),("file",J.JStr ("lib/" + name)),("source",J.JStr real),
           ("package",J.JStr (if pkg == "" then prefix else pkg)),("packageVersion",J.JStr version),("notices",J.JArr (List.map J.JStr notes))].
@@ -96,8 +96,8 @@ bundle sdk exe =
   entries = List.map (bundle1 sdk) libs;
   _ = B.command ["patchelf","--set-rpath","$ORIGIN/lib",exe];
   J.JArr entries.
-expand image entry = if Str.startsWith "$ORIGIN" entry then M.parent image + Str.slice entry 7 (Str.len entry) else entry.
-inside root target = target == root or Str.startsWith "{root}/" target.
+expand image entry = if String.startsWith "$ORIGIN" entry then M.parent image + String.slice entry 7 (String.len entry) else entry.
+inside root target = target == root or String.startsWith "{root}/" target.
 problems : String -> String -> List String | effect Host .
 problems root relative =
   image = "{root}/{relative}";
@@ -114,19 +114,19 @@ issuesOn prefix =
   List.concat (List.map (fn image -> problems root image) images).
 # every ELF image in the prefix loads only system libraries or toolchain ones
 verify prefix binary = issues = onHost (fn u -> issuesOn prefix);
-  if issues == [] then Unit else error (Str.join "; " issues).
-leadingDigits s = (n, stop) = List.fold (fn acc c -> (k, done) = acc; if done or c < 48 or c > 57 then (k, True) else (k + 1, False)) (0, False) (Str.codes s);
-  Str.slice s 0 n.
+  if issues == [] then Unit else error (String.join "; " issues).
+leadingDigits s = (n, stop) = List.fold (fn acc c -> (k, done) = acc; if done or c < 48 or c > 57 then (k, True) else (k + 1, False)) (0, False) (String.codes s);
+  String.slice s 0 n.
 # the newest glibc symbol version any image needs: the oldest system it runs on
 glibcFloorOn : String -> String | effect Host .
 glibcFloorOn prefix =
   root = perform Host.canonical prefix;
   images = List.filter (fn name -> isElf "{root}/{name}") (perform Host.files root);
   versions = List.concat (List.map (fn name -> List.concat (List.map (fn line ->
-      i = Str.indexOf "GLIBC_2." line;
+      i = String.indexOf "GLIBC_2." line;
       (if i < 0 then [] else
-        rest = Str.slice line (i + 8) (Str.len line);
+        rest = String.slice line (i + 8) (String.len line);
         digits = leadingDigits rest;
-        (if digits == "" then [] else [parseInt digits]))) (Str.lines (perform Host.tool ["objdump","-T","{root}/{name}"])))) images);
+        (if digits == "" then [] else [parseInt digits]))) (String.lines (perform Host.tool ["objdump","-T","{root}/{name}"])))) images);
   "2." + str (List.fold (fn a v -> if v > a then v else a) 0 versions).
 glibcFloor prefix = onHost (fn u -> glibcFloorOn prefix).

@@ -1,13 +1,13 @@
 unsafe base.
 D = use "std/digest".
 bytes n = strJoin "" (byteGo (n - 1) Nil).
-byteGo i acc = if i < 0 then acc else byteGo (i - 1) (chr (band (i * 37 + 11) 255) :: acc).
+byteGo i acc = if i < 0 then acc else byteGo (i - 1) (String.fromCode (band (i * 37 + 11) 255) :: acc).
 check ns = case ns of
   Nil -> Unit
 | n :: rest ->
   s = bytes n;
   at = n / 2;
-  st = D.init |> D.update (substr s 0 at) |> D.update "" |> D.update (substr s at (n - at));
+  st = D.init |> D.update (String.sub s 0 at) |> D.update "" |> D.update (String.sub s at (n - at));
   _ = print "{n} {D.sha256 s} {D.sha1 s} {D.finish st}";
   check rest.
 main =

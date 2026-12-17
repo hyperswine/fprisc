@@ -36,14 +36,14 @@ toggleAt _ _ t = t.
 notSelected at (i, _) = i != at.
 itemOf (_, item) = item.
 removeAt at items = items |> List.indexed |> List.filter (notSelected at) |> List.map itemOf.
-addDraft store text m | strlen text == 0 = unchanged m.
+addDraft store text m | String.len text == 0 = unchanged m.
 addDraft store text m = {m | items = List.append m.items [{text = text, done = False}], draft = "", at = count m} |> changed store.
 
 # One event per clause. Commands remain values; update performs no I/O: the
 # store is closed over by the save command, never held in the model.
 updateWith store (Saved what) m = {m | note = what} |> unchanged.
 updateWith store (Second) m = {m | seconds = m.seconds + 1} |> unchanged.
-updateWith store (Pressed (Term.Char c)) m = {m | draft = strcat m.draft c} |> unchanged.
+updateWith store (Pressed (Term.Char c)) m = {m | draft = String.cat m.draft c} |> unchanged.
 updateWith store (Pressed Term.Backspace) m = {m | draft = dropLastChar m.draft} |> unchanged.
 updateWith store (Pressed Term.Enter) m = addDraft store (String.trim m.draft) m.
 updateWith store (Pressed Term.Up) m = move (-1) m.
@@ -55,11 +55,11 @@ updateWith store (Pressed (Term.Ctrl "q")) m = quit m.
 updateWith store (Pressed _) m = unchanged m.
 
 # UTF-8 backspace: remaining byte positions prove this recursion terminates.
-dropLastChar s = dropGo s (strlen s - 1).
+dropLastChar s = dropGo s (String.len s - 1).
 dropGo : String -> (i : Int | measure (i + 1)) -> String .
 dropGo _ i | i < 0 = "".
-dropGo s i | i >= 0 and charAt s i >= 128 and charAt s i < 192 = dropGo s (i - 1).
-dropGo s i = substr s 0 i.
+dropGo s i | i >= 0 and String.at s i >= 128 and String.at s i < 192 = dropGo s (i - 1).
+dropGo s i = String.sub s 0 i.
 
 mark True = "[x]".
 mark False = "[ ]".

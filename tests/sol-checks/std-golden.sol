@@ -25,7 +25,7 @@ special = [
   ("apps", "apps", [], "tmp", [("T16_HOST","from-env")]),
   ("posix", "posix", ["one","two words"], "tmp", [])].
 specialNames = List.map (fn c -> (l, n, a, w, e) = c; n) special.
-expectedStem p = if Str.endsWith ".expected" p then [Str.slice p 0 (Str.len p - 9)] else [].
+expectedStem p = if String.endsWith ".expected" p then [String.slice p 0 (String.len p - 9)] else [].
 plain n = (n, n, [], "root", []).
 stdCases root = stems = List.concat (List.map expectedStem (ls "{root}/tests/std"));
   wanted = List.filter (fn s -> s != "clientstate" or H.full Unit) stems;
@@ -40,7 +40,7 @@ posixTree dir = _ = mkdir "{dir}/tree/sub/deep";
   _ = H.writeFile "{dir}/tree/a.txt" (unwrap (Utf8.encode "hello\n"));
   _ = H.writeFile "{dir}/tree/sub/b.fpr" (unwrap (Utf8.encode "fn main\n"));
   _ = H.writeFile "{dir}/tree/sub/deep/c d.fpr" (unwrap (Utf8.encode "x\n")); Unit.
-tail n s = if Str.len s > n then Str.slice s (Str.len s - n) (Str.len s) else s.
+tail n s = if String.len s > n then String.slice s (String.len s - n) (String.len s) else s.
 verdict label ok code out err = if ok then _ = print "PASS {label}"; []
   else _ = print "FAIL {label}: exit {code}\n--- stdout (tail)\n{tail 1500 out}\n--- stderr (tail)\n{tail 1500 err}"; [label].
 runCase : unsafe String -> String -> List String -> (String, String, List String, String, List (String, String)) -> List String.
@@ -48,14 +48,14 @@ runCase root work built (label, name, argv, where, env) =
   if not (List.has name built) then ["{label}: build failed"] else
     dir = if where == "tmp" then mkdir "{work}/run-{label}" else root;
     _ = (if name == "posix" then posixTree dir else Unit);
-    full = List.map (fn a -> if Str.startsWith "@/" a then "{dir}/{Str.slice a 2 (Str.len a)}" else a) argv;
+    full = List.map (fn a -> if String.startsWith "@/" a then "{dir}/{String.slice a 2 (String.len a)}" else a) argv;
     results = H.parallel 1 [(label, "{work}/bin/{name}" :: full, dir, List.append [("FPR_HOME",root),("FPR_PATH",root)] env, 300000)];
     (l, code, out, err) = (case results of [r] -> r | _ -> error "no result");
     want = readPath "{root}/tests/std/{name}.expected";
     verdict label (code == 0 and out == want) code out err.
-knownItems root = List.concat (List.map (fn row -> case Str.split 9 row of
-    key :: _ -> if Str.startsWith "std-golden:" key then [Str.slice key 11 (Str.len key)] else []
-  | [] -> []) (Str.lines (readPath "{root}/tests/sol-checks-known-failures.tsv"))).
+knownItems root = List.concat (List.map (fn row -> case String.split 9 row of
+    key :: _ -> if String.startsWith "std-golden:" key then [String.slice key 11 (String.len key)] else []
+  | [] -> []) (String.lines (readPath "{root}/tests/sol-checks-known-failures.tsv"))).
 okBuild r = (n, code, out, err) = r; code == 0.
 nameOf r = (n, code, out, err) = r; n.
 buildError r = (n, code, out, err) = r; if code == 0 then Unit else print "BUILD FAILED {n}: exit {code}\n{tail 1500 out}{tail 1500 err}".

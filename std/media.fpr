@@ -5,7 +5,7 @@
 #   film = { Media.clip | id = "film", manifest = "/o/<hash>", progressive = "/o/<hash>", duration = 12000 }.
 #   page = UI.vstackWith UI.stack (G.locals @Client { player = Media.initial Media.engine film })
 #            [Media.screen @Client.player film (Media.controls Media.engine @Client.player)].
-#   script = strcat (LJ.src Unit) (Media.script Media.engine)      -- std/livejs's first
+#   script = String.cat (LJ.src Unit) (Media.script Media.engine)      -- std/livejs's first
 #
 # A page plays video with no hand-written web code.  The parts:
 #
@@ -262,7 +262,7 @@ engineProblems e = L.concat [problems e.machine,
   (if e.samples < 1 then ["samples must be positive"] else Nil),
   (if L.any (fn k -> case k of (key, _) -> key == "") e.keys then ["a key is empty"] else Nil)].
 
-# the page's script, after std/livejs's: script = strcat (LJ.src Unit) (Media.script e)
+# the page's script, after std/livejs's: script = String.cat (LJ.src Unit) (Media.script e)
 script : Engine -> String .
 script e = case engineProblems e of
     Nil -> JS.program [JS.Strict, JS.Do (JS.Call (JS.Function Nil (L.concat [

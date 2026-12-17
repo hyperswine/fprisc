@@ -60,7 +60,7 @@ watch self owner told a =
 # "dead actor: <why>" is why; a bare "dead actor" is a return
 reasonOf : String -> String .
 reasonOf why = if why == "dead actor" then "returned"
-  else if strlen why > 12 and substr why 0 12 == "dead actor: " then substr why 12 (strlen why - 12)
+  else if String.len why > 12 and String.sub why 0 12 == "dead actor: " then String.sub why 12 (String.len why - 12)
   else why.
 
 # ---- the supervisor ---------------------------------------------------------------

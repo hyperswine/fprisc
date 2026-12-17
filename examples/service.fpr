@@ -72,7 +72,7 @@ route storeActor workers listener req =
         else (if req.path == "/keys"
             then Http.json 200 (Json.render (Json.strings (ask me storeActor Keys)))
             else Http.text 404 "no such page: {req.path}\n"))
-  | "PUT" -> (if String.startsWith "/kv/" req.path and strlen key > 0
+  | "PUT" -> (if String.startsWith "/kv/" req.path and String.len key > 0
         then _ = ask me storeActor (Put key req.body); Http.text 201 "stored {key}\n"
         else Http.text 404 "PUT /kv/<key>\n")
   | "POST" -> (case req.path of
@@ -95,13 +95,13 @@ awaitEnd self a = case receiveFromRes self (Handle.toActor (Handle.ofAny a)) of 
 
 # bounded concurrent work: a digest per line, at most `workers` at once
 digests workers body = case Task.mapBounded workers Digest.sha256 (String.lines body) of
-    Ok ds -> Http.text 200 (strcat (String.join "\n" ds) "\n")
+    Ok ds -> Http.text 200 (String.cat (String.join "\n" ds) "\n")
   | Err why -> Http.text 500 "{why}\n".
 
 # every request is logged; a failure (4xx/5xx) at WARN with what was asked
 logged log handler req =
   resp = handler req;
-  fields = ("method", req.method) :: ("path", req.path) :: ("status", str resp.status) :: ("bytes", str (strlen resp.body)) :: Nil;
+  fields = ("method", req.method) :: ("path", req.path) :: ("status", str resp.status) :: ("bytes", str (String.len resp.body)) :: Nil;
   _ = (if resp.status >= 400 then Log.warn log "request failed" fields else Log.info log "request" fields);
   resp.
 

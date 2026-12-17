@@ -6,7 +6,7 @@ unsafe program.
 T = use "std/typedactor".
 Os.read : Int -> Int -> Result String String .
 
-reader boss me = n = (case Os.read 0 100 of Ok s -> strlen s | Err e -> 0 - 1); send boss (1000 + n).
+reader boss me = n = (case Os.read 0 100 of Ok s -> String.len s | Err e -> 0 - 1); send boss (1000 + n).
 
 tick boss k me | k >= 10 = send boss 1.
 tick boss k me = _ = Sys.sleepUs 5000; tick boss (k + 1) me.

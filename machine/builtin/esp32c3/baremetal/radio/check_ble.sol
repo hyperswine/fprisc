@@ -21,9 +21,9 @@ observe observer =
   started = S.nowUs Unit;
   case Proc.runNow (ProcessSpec [observer, uuid] "" [] "" 35000) of
       Ok (ProcessResult code out err) ->
-        if code != 0 or not (Str.contains "BLE PASS {uuid}" out) then Err "The Mac did not discover the C3 service UUID" else
+        if code != 0 or not (String.contains "BLE PASS {uuid}" out) then Err "The Mac did not discover the C3 service UUID" else
         elapsed = S.nowUs Unit - started;
-        _ = print (Str.trim out);
+        _ = print (String.trim out);
         _ = print "Mac discovery took {S.seconds3 elapsed} s";
         Ok elapsed
     | Err e -> Err "The Mac did not discover the C3 service UUID ({e})".
@@ -107,7 +107,7 @@ entry u = parsed = (case CLI.parse specs (args Unit) of Ok p -> p | Err e -> usa
       [path, observer] -> runChecks parsed path observer
     | [] -> usageError "the following arguments are required: port, observer"
     | [a] -> usageError "the following arguments are required: observer"
-    | more -> usageError "unrecognized arguments: {Str.join " " (List.drop 2 more)}".
+    | more -> usageError "unrecognized arguments: {String.join " " (List.drop 2 more)}".
 runChecks : unsafe CLI.Parsed -> String -> String -> Unit .
 runChecks parsed path observer =
   restarts = S.intOption usageError "restarts" 3 parsed;

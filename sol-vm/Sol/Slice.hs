@@ -30,7 +30,7 @@ injectedNames =
   ]
 
 -- Every string literal in the shown syntax tree, plus its dotted prefixes
--- (`Str.len` also mentions `Str`).
+-- (`String.len` also mentions `Str`).
 mentions :: Show a => a -> S.Set Name
 mentions x = S.fromList (concatMap expand (strings (show x)))
   where

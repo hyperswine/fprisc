@@ -6,7 +6,7 @@
 #
 #   ./fpr sol sol/examples/jsoncsv.sol
 #
-# The vocabulary is the prelude plus std/jsondoc + lib/csv: Str.*, List.*,
+# The vocabulary is the prelude plus std/jsondoc + lib/csv: String.*, List.*,
 # Try.parseNum, |>? and mapOk -- no per-script helpers beyond `expect`.
 
 J = use "std/jsondoc".
@@ -81,7 +81,7 @@ orders = "order,customer,amount,note
 # Blank records are preserved by the CSV parser; this cleanup drops them.
 orderRows = unwrap (C.parse orders) |> List.filter (fn row -> row != [""]).
 
-trim rec = List.map (fn p -> (k, v) = p; (k, Str.trim v)) rec.
+trim rec = List.map (fn p -> (k, v) = p; (k, String.trim v)) rec.
 amount rec = C.col "amount" rec |>? Try.parseF64.
 
 > rows = orderRows;
@@ -120,7 +120,7 @@ amount rec = C.col "amount" rec |>? Try.parseF64.
     |> mapOk (List.map (fn o -> List.map (fn p -> (k, v) = p; (k, unwrap (J.text v))) (unwrap (J.fields o))));
   _ = expect "records -> JSON -> records" back (Ok recs);
   expect "and back to the same CSV text" (mapOk (fn rs -> C.render (C.table hdr rs)) back)
-    (Ok (C.render (List.map (fn r -> List.map Str.trim r) rows))).
+    (Ok (C.render (List.map (fn r -> List.map String.trim r) rows))).
 
 > expect "CSV round trip with every special" (C.parse (C.render [["a", "b"], ["x, y", "q\"q"], ["multi\nline", ""]]))
     (Ok [["a", "b"], ["x, y", "q\"q"], ["multi\nline", ""]]).

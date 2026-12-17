@@ -34,13 +34,13 @@ apply (Parser f) st = f st.
 
 lineCol : String -> Int -> (Int, Int) .
 lineCol src target =
-  limit = if target < 0 then 0 else if target > strlen src then strlen src else target;
+  limit = if target < 0 then 0 else if target > String.len src then String.len src else target;
   lineColGo src 0 limit 1 1.
 
 lineColGo : String -> Int -> (rem : Int | measure rem) -> Int -> Int -> (Int, Int) .
 lineColGo src i rem line col =
   if rem <= 0 then (line, col)
-  else if charAt src i == 10 then lineColGo src (i + 1) (rem - 1) (line + 1) 1
+  else if String.at src i == 10 then lineColGo src (i + 1) (rem - 1) (line + 1) 1
   else lineColGo src (i + 1) (rem - 1) line (col + 1).
 
 formatError : String -> Int -> String -> String .
@@ -61,7 +61,7 @@ run p src =
 runPrefix : Parser a -> String -> Result (a, String) String .
 runPrefix p src =
   case apply p { src = src, pos = 0 } of
-      Ok (v, st) -> Ok (v, substr st.src st.pos (strlen st.src - st.pos))
+      Ok (v, st) -> Ok (v, String.sub st.src st.pos (String.len st.src - st.pos))
     | Err (pos, why) -> Err (formatError src pos why).
 
 # ---- primitives -------------------------------------------------------------------
@@ -74,37 +74,37 @@ fail why = Parser (fn st -> Err (st.pos, why)).
 
 end : Parser Unit .
 end = Parser (fn st ->
-  if st.pos >= strlen st.src then Ok (Unit, st)
+  if st.pos >= String.len st.src then Ok (Unit, st)
   else Err (st.pos, "expected end of input")).
 
 atEnd : Parser Bool .
-atEnd = Parser (fn st -> Ok (st.pos >= strlen st.src, st)).
+atEnd = Parser (fn st -> Ok (st.pos >= String.len st.src, st)).
 
 peek : Parser (O.Option Int) .
 peek = Parser (fn st ->
-  if st.pos >= strlen st.src then Ok (O.None, st)
-  else Ok (O.Some (charAt st.src st.pos), st)).
+  if st.pos >= String.len st.src then Ok (O.None, st)
+  else Ok (O.Some (String.at st.src st.pos), st)).
 
 anyChar : Parser Int .
 anyChar = Parser (fn st ->
-  if st.pos >= strlen st.src then Err (st.pos, "unexpected end of input")
-  else Ok (charAt st.src st.pos, { st | pos = st.pos + 1 })).
+  if st.pos >= String.len st.src then Err (st.pos, "unexpected end of input")
+  else Ok (String.at st.src st.pos, { st | pos = st.pos + 1 })).
 
 satisfy : (Int -> Bool) -> String -> Parser Int .
 satisfy pred want = Parser (fn st ->
-  if st.pos >= strlen st.src then Err (st.pos, "expected {want}")
+  if st.pos >= String.len st.src then Err (st.pos, "expected {want}")
   else
-    c = charAt st.src st.pos;
+    c = String.at st.src st.pos;
     if pred c then Ok (c, { st | pos = st.pos + 1 })
     else Err (st.pos, "expected {want}")).
 
 char : Int -> Parser Int .
-char c = satisfy (fn b -> b == c) "'{chr c}'".
+char c = satisfy (fn b -> b == c) "'{String.fromCode c}'".
 
 literal : String -> Parser String .
 literal lit = Parser (fn st ->
-  n = strlen lit;
-  if st.pos + n <= strlen st.src and substr st.src st.pos n == lit
+  n = String.len lit;
+  if st.pos + n <= String.len st.src and String.sub st.src st.pos n == lit
     then Ok (lit, { st | pos = st.pos + n })
     else Err (st.pos, "expected \"{lit}\"")).
 
@@ -113,23 +113,23 @@ literal lit = Parser (fn st ->
 scanWhile : (Int -> Bool) -> String -> Int -> (rem : Int | measure rem) -> Int .
 scanWhile pred s i rem =
   if rem <= 0 then i
-  else if pred (charAt s i) then scanWhile pred s (i + 1) (rem - 1)
+  else if pred (String.at s i) then scanWhile pred s (i + 1) (rem - 1)
   else i.
 
 takeWhile : (Int -> Bool) -> Parser String .
 takeWhile pred = Parser (fn st ->
-  j = scanWhile pred st.src st.pos (strlen st.src - st.pos);
-  Ok (substr st.src st.pos (j - st.pos), { st | pos = j })).
+  j = scanWhile pred st.src st.pos (String.len st.src - st.pos);
+  Ok (String.sub st.src st.pos (j - st.pos), { st | pos = j })).
 
 takeWhile1 : (Int -> Bool) -> String -> Parser String .
 takeWhile1 pred want = Parser (fn st ->
-  j = scanWhile pred st.src st.pos (strlen st.src - st.pos);
-  if j > st.pos then Ok (substr st.src st.pos (j - st.pos), { st | pos = j })
+  j = scanWhile pred st.src st.pos (String.len st.src - st.pos);
+  if j > st.pos then Ok (String.sub st.src st.pos (j - st.pos), { st | pos = j })
   else Err (st.pos, "expected {want}")).
 
 skipWhile : (Int -> Bool) -> Parser Unit .
 skipWhile pred = Parser (fn st ->
-  j = scanWhile pred st.src st.pos (strlen st.src - st.pos);
+  j = scanWhile pred st.src st.pos (String.len st.src - st.pos);
   Ok (Unit, { st | pos = j })).
 
 spaces : Parser Unit .
@@ -140,9 +140,9 @@ whitespace = skipWhile S.isSpace.
 
 newline : Parser Unit .
 newline = Parser (fn st ->
-  n = strlen st.src;
-  if st.pos < n and charAt st.src st.pos == 10 then Ok (Unit, { st | pos = st.pos + 1 })
-  else if st.pos + 1 < n and charAt st.src st.pos == 13 and charAt st.src (st.pos + 1) == 10
+  n = String.len st.src;
+  if st.pos < n and String.at st.src st.pos == 10 then Ok (Unit, { st | pos = st.pos + 1 })
+  else if st.pos + 1 < n and String.at st.src st.pos == 13 and String.at st.src (st.pos + 1) == 10
     then Ok (Unit, { st | pos = st.pos + 2 })
   else Err (st.pos, "expected newline")).
 
@@ -170,19 +170,19 @@ natNoLeadZero : Parser Int .
 natNoLeadZero =
   takeWhile1 S.isDigit "a non-negative integer"
   |> check (fn t ->
-      if strlen t > 1 and charAt t 0 == 48 then Err "leading zero in integer: {t}"
+      if String.len t > 1 and String.at t 0 == 48 then Err "leading zero in integer: {t}"
       else S.toInt t |> R.mapError (fn u -> "integer out of range: {t}")).
 
 int : Parser Int .
 int = Parser (fn st ->
   (neg, st1) =
-    if st.pos < strlen st.src and charAt st.src st.pos == 45 then (True, { st | pos = st.pos + 1 })
-    else if st.pos < strlen st.src and charAt st.src st.pos == 43 then (False, { st | pos = st.pos + 1 })
+    if st.pos < String.len st.src and String.at st.src st.pos == 45 then (True, { st | pos = st.pos + 1 })
+    else if st.pos < String.len st.src and String.at st.src st.pos == 43 then (False, { st | pos = st.pos + 1 })
     else (False, st);
-  j = scanWhile S.isDigit st1.src st1.pos (strlen st1.src - st1.pos);
+  j = scanWhile S.isDigit st1.src st1.pos (String.len st1.src - st1.pos);
   if j <= st1.pos then Err (st.pos, "expected an integer")
   else
-    digits = substr st1.src st1.pos (j - st1.pos);
+    digits = String.sub st1.src st1.pos (j - st1.pos);
     raw = if neg then "-{digits}" else digits;
     case S.toInt raw of
         Ok n -> Ok (n, { st1 | pos = j })
@@ -191,7 +191,7 @@ int = Parser (fn st ->
 hexGo : String -> Int -> (rem : Int | measure rem) -> Int -> Result Int String .
 hexGo s i rem acc =
   if rem <= 0 then Ok acc
-  else case hexDigitValue (charAt s i) of
+  else case hexDigitValue (String.at s i) of
       O.None -> Err "expected hexadecimal digit"
     | O.Some d ->
         if acc > 288230376151711743 then Err "hexadecimal integer out of range"
@@ -200,11 +200,11 @@ hexGo s i rem acc =
 hex : Parser Int .
 hex =
   takeWhile1 isHexDigit "a hexadecimal integer"
-  |> check (fn t -> hexGo t 0 (strlen t) 0).
+  |> check (fn t -> hexGo t 0 (String.len t) 0).
 
 hexN : (n : Int | n >= 0) -> Parser Int .
 hexN n = Parser (fn st ->
-  if st.pos + n > strlen st.src then Err (st.pos, "expected {n} hexadecimal digits")
+  if st.pos + n > String.len st.src then Err (st.pos, "expected {n} hexadecimal digits")
   else case hexGo st.src st.pos n 0 of
       Ok v -> Ok (v, { st | pos = st.pos + n })
     | Err why -> Err (st.pos, why)).
@@ -287,7 +287,7 @@ oneOfGo ps st best =
 
 # Zero or more occurrences. Stops cleanly if `p` fails or consumes zero bytes.
 many : Parser a -> Parser (List a) .
-many p = Parser (fn st -> manyGo p st (strlen st.src - st.pos) Nil).
+many p = Parser (fn st -> manyGo p st (String.len st.src - st.pos) Nil).
 
 manyGo : Parser a -> State -> (rem : Int | measure rem) -> List a -> Result (List a, State) (Int, String) .
 manyGo p st rem acc =
@@ -305,13 +305,13 @@ sepBy : Parser sep -> Parser a -> Parser (List a) .
 sepBy sep p = Parser (fn st ->
   case apply p st of
       Err _ -> Ok (Nil, st)
-    | Ok (first, st1) -> sepTail sep p st1 (strlen st1.src - st1.pos) [first]).
+    | Ok (first, st1) -> sepTail sep p st1 (String.len st1.src - st1.pos) [first]).
 
 sepBy1 : Parser sep -> Parser a -> Parser (List a) .
 sepBy1 sep p = Parser (fn st ->
   case apply p st of
       Err e -> Err e
-    | Ok (first, st1) -> sepTail sep p st1 (strlen st1.src - st1.pos) [first]).
+    | Ok (first, st1) -> sepTail sep p st1 (String.len st1.src - st1.pos) [first]).
 
 sepTail : Parser sep -> Parser a -> State -> (rem : Int | measure rem) -> List a -> Result (List a, State) (Int, String) .
 sepTail sep p st rem acc =
