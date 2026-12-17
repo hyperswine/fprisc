@@ -1,5 +1,6 @@
 # docs/: a chronological record
 
+- [Resumable Adam and GPU minibatches](2026-12-18-SOL-RESUMABLE-ADAM-PROPOSAL.md) proposes live training sessions, bounded streaming and checkpoint recovery.
 - [Sol GPU backpropagation and Adam](2026-12-18-SOL-GPU-ADAM.md) covers full-batch training, CPU comparisons and parameter checks on the RX 7600.
 - [Sol resident GLES inference](2026-12-18-SOL-RESIDENT-GLES.md) compares automatic, CPU, split and fused execution on the RX 7600.
 - [Sol toy networks](2026-12-18-SOL-TOY-NETS.md) and [initial WSL compute results](2026-12-18-SOL-GLES-RX7600.md) cover training and inference before fusion.
