@@ -89,7 +89,7 @@ data ViewPart = ViewLength | ViewBase | ViewInteger | ViewIntLength | ViewFloatL
 data FloatOp = FAdd | FSub | FMul | FDiv | FSqrt deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- Unary IEEE binary64 operations for SolJitIR (sqrt, floor, round-to-nearest-even).
-data FloatUnaryOp = FUSqrt | FUFloor | FURint deriving (Eq, Ord, Show, Enum, Bounded)
+data FloatUnaryOp = FUSqrt | FUFloor | FURint | FURound32 deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- A two-lane SIMD map body: the lane, indexed scalar captures, literals
 -- (an Int or F64 bits), and operations applied to both lanes (NEON/SSE2).

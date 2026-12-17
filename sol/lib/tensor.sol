@@ -1,6 +1,7 @@
 # Dense linear tensors. Shape [] is one scalar. A zero extent gives no cells.
 # Transpose permutes strides, reshape copies only a non-contiguous view.
 # Public operations consume their arguments, including toList and zipWith.
+ML = use "ml".
 Tensor 1 a = Type (Dense (List Int) (List Int) (Vector 1 a)).
 
 extent n d = if d < 0 then error "tensor: negative dimension" else n * d.
@@ -126,7 +127,15 @@ addF64 x y = x + y.
 mulF64 : F64 -> F64 -> F64 .
 mulF64 x y = x * y.
 
+# Cross the ownership boundary explicitly. Materialize a strided view once.
+packF32 t =
+  (ds,t2) = shape t;
+  ML.fromList ds (toList t2).
+unpackF32 packed = fromList (ML.shape packed) (ML.toList packed).
+
 T = Struct {
+  packF32 = fn t -> packF32 t,
+  unpackF32 = fn t -> unpackF32 t,
   addF64 = fn a b -> zipCellsWith addF64 a b,
   mulF64 = fn a b -> zipCellsWith mulF64 a b,
   sumF64 = fn axis t -> reduce axis addF64 0.0 t,

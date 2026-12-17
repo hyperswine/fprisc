@@ -68,6 +68,7 @@ numPrims :: M.Map Name (Int, JTy)
 numPrims =
   M.fromList
     [ ("Num.div", (2, JD)), -- fdiv, always inexact
+      ("F32.ofF64", (1, JD)),
       ("Num.sqrt", (1, JD)), -- llvm.sqrt.f64
       ("Num.floor", (1, JI)), -- llvm.floor.f64 + fptosi
       ("Num.round", (1, JI)) -- llvm.rint.f64 (nearest-even = Haskell round) + fptosi

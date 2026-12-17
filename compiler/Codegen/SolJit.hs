@@ -476,11 +476,12 @@ emitFnA64 isExtern fn =
         (Just (v, _), IR.OF64Unary uop a) ->
           let (da, preA) = loadFpr 16 a
               (dd, post) = dstFpr 16 v
-              insn = case uop of
-                IR.FUSqrt -> E.FSqrtD dd da
-                IR.FUFloor -> E.FRintMD dd da
-                IR.FURint -> E.FRintND dd da
-           in a64Insns (preA ++ [insn] ++ post)
+              insns = case uop of
+                IR.FUSqrt -> [E.FSqrtD dd da]
+                IR.FUFloor -> [E.FRintMD dd da]
+                IR.FURint -> [E.FRintND dd da]
+                IR.FURound32 -> [E.FCvtSD dd da, E.FCvtDS dd dd]
+           in a64Insns (preA ++ insns ++ post)
         (Just (v, _), IR.OF64Cmp cc a b) ->
           let (da, preA) = loadFpr 16 a
               (db, preB) = loadFpr 17 b
@@ -961,6 +962,8 @@ emitFnX64 isExtern fn =
               opBytes = case uop of
                 IR.FUSqrt -> [0xF2, rex False 14 0 da, 0x0F, 0x51, modrm 3 14 da]
                 IR.FUFloor -> [0x66, rex False 14 0 da, 0x0F, 0x3A, 0x0B, modrm 3 14 da, 0x09] -- roundsd xmm14, da, 9
+                IR.FURound32 -> [0xF2, rex False 14 0 da, 0x0F, 0x5A, modrm 3 14 da,
+                                 0xF3, rex False 14 0 14, 0x0F, 0x5A, modrm 3 14 14]
                 IR.FURint -> [0x66, rex False 14 0 da, 0x0F, 0x3A, 0x0B, modrm 3 14 da, 0x08] -- roundsd xmm14, da, 8
            in x64Bytes (preA ++ opBytes ++ xMovsdRR dd 14 ++ post)
         (Just (v, _), IR.OF64Cmp cc a b) ->

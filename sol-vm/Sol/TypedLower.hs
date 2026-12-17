@@ -132,12 +132,15 @@ eraseClosedSol closed = M.traverseWithKey eraseOne entries
               }
       evalStateT (eraseVerifiedFunctionWith contracts types layout fn) 0 >>= id
 
--- Sol's VM runs F64/F32 arithmetic and comparisons through the ordinary
+-- Keep a rounding boundary at each binary32 operation using ordinary
 -- binary opcodes (`+`, `-`, `*`, `/`, `<`, `<=`, `>`, `>=`, `==`, `!=`).
 plainSolFloatOps :: Prog -> Prog
 plainSolFloatOps = M.map (\(ps, b) -> (ps, go b))
   where
     go = \case
+      CApp (CApp (CVar op) x) y
+        | op `elem` ["F32.+","F32.-","F32.*","F32./"] ->
+          CApp (CVar "F32.ofF64") (CApp (CApp (CVar (drop 4 op)) (go x)) (go y))
       CVar v | Just o <- floatOp v -> CVar o
       CApp a b -> CApp (go a) (go b)
       CLam ps e -> CLam ps (go e)
