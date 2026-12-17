@@ -179,16 +179,21 @@ rewrite lists (TypeContext _ constructors) input=go (4::Int) False (functionBody
         case peelCaseTarget (binderId b) body' of
           Just (bodyWrap,alts,fb) | Just r<-evalStateT (leaf env e' alts rhs') S.empty ->
             tell (Any True) >> pure (bodyWrap r)
+          -- Inlining can leave a prefix of strict lets inside the
+          -- constructor argument. Expose their locals without copying
+          -- evaluations or moving them past another argument.
+          _ | Just (prefix,cell)<-exposeCell rhs', binderId b `elem` localUses body' ->
+                tell (Any True) >> pure (prefix (generated body' (Let b cell body')))
           _->case M.lookup (binderId b) env1 of
             Just _ | binderId b `notElem` localUses body' ->
               tell (Any True) >> pure (rhsWrap body')
             _->pure e'
       MatchTail (FunctionMatch _) args [Alternative ps [] body] _
-        | length ps == length args, Just wrap <- irrefutableBinds ps args -> do
+        | length ps == length args, Just wrap <- irrefutableBinds env ps args -> do
             tell (Any True)
             walk env (wrap body)
       Match (FunctionMatch _) args [Alternative ps [] body]
-        | length ps == length args, Just wrap <- irrefutableBinds ps args -> do
+        | length ps == length args, Just wrap <- irrefutableBinds env ps args -> do
             tell (Any True)
             walk env (wrap body)
       MatchTail CaseMatch [x] alts fb -> do
@@ -220,11 +225,27 @@ rewrite lists (TypeContext _ constructors) input=go (4::Int) False (functionBody
           _->pure e {exprNode=RecordField base' [field]}
       _->mapChildrenM (walk env) e
 
-    irrefutableBinds ps args=foldr step (Just id) (zip ps args)
+    callbackField x=case exprType x of TFn {}->True; _->False
+    exposeCell rhs=do
+      let (ticks,core)=stripEntryTicks rhs
+      Let v value rest<-pure (exprNode core)
+      let wrap x=ticks (generated x (Let v value x))
+          (more,end)=stripEntryTicks rest
+      case exprNode end of
+        Construct _ xs | any callbackField xs, all trivial xs -> Just (wrap . more,end)
+        Let {} -> do
+          (inner,cell)<-exposeCell rest
+          pure (wrap . inner,cell)
+        _->Nothing
+
+    irrefutableBinds env ps args=foldr step (Just id) (zip ps args)
       where
         step (p,a) acc=case (patNode p,acc) of
           (Bind b,Just w) | sameType (binderType b) (exprType a)->Just (\r->generated r (Let b a (w r)))
           (Wildcard,Just w)->Just (\r->if trivial a then w r else generated r (Sequence a (w r)))
+          (ConstructorPattern {},Just w)
+            | Var (Local sid)<-exprNode (unNote a), Just k<-M.lookup sid env,
+              Yes binds<-matchPat a k p -> Just (\r->foldr ($) (w r) binds)
           _->Nothing
 
     walkAlt env (Alternative ps gs body)=do

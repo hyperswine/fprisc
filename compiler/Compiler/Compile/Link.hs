@@ -40,12 +40,22 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
     if oArc opts || oBuiltin opts || not (Options.cgListFuse codegen)
       then pure (base, [])
       else checkedStage "checked list fusion" (Linked.fuseListLinkedWithHelpers (remarkMode /= Remark.Off) (not (oNoInline opts)) base)
+  let caseKnownOn = Options.cgCaseKnown codegen && not ((oArc opts || oBuiltin opts) && not (Options.cgTypeSpec codegen))
+      simplifyCases label program
+        | caseKnownOn = checkedStage label (Linked.caseKnownLinked program)
+        | otherwise = pure program
+      resolveCalls label program
+        | Options.cgSpecialize codegen && Options.cgKnownCalls codegen && not (oArc opts) =
+            checkedStage label (Linked.resolveKnownLinked program)
+        | otherwise = pure program
   original <- checkedStage "callback specialization before inlining" (Linked.specializeLinkedWithDecisions (remarkMode /= Remark.Off) callbackMode listed)
   (inlined, lookups) <-
     if oArc opts || oNoInline opts
-      then pure (original, 0 :: Int)
+      then (\q -> (q, 0 :: Int)) <$> simplifyCases "checked case of known constructor" original
       else do
-        inlined1 <- checkedStage "checked Base inlining" (Linked.inlineLinkedWithDecisions (remarkMode /= Remark.Off) 3 24 64 original)
+        -- Split the three initial rounds. Even if specialization creates
+        -- no new symbol, resolving a partial call can expose a new callee.
+        inlined1 <- checkedStage "checked Base inlining" (Linked.inlineLinkedWithDecisions (remarkMode /= Remark.Off) 2 24 64 original)
         -- std/sortedmap lookups by a known comparator (Core.Typed.MapLookups):
         -- on the inlined code, where a lookup's comparator has its type at
         -- the call; the specialization below clones the walkers with it.
@@ -54,26 +64,23 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
         (looked, looks) <- case reuse of
           Just _ | Options.cgMapLookups codegen -> checkedStage "checked map lookups" (Linked.mapLookupsLinked inlined1)
           _ -> pure (inlined1, 0)
-        specialized2 <- checkedStage "callback specialization after inlining" (Linked.specializeLinkedWithDecisions (remarkMode /= Remark.Off) callbackMode looked)
-        if M.size (Linked.linkedSymbols specialized2) == M.size (Linked.linkedSymbols looked)
-          then pure (specialized2, looks)
+        -- Reveal inlined constructor-bound callbacks before resolving calls.
+        cells <- simplifyCases "known constructors before callbacks" looked
+        exposed <- resolveCalls "resolve partial applications before callbacks" cells
+        specialized2 <- checkedStage "callback specialization after inlining" (Linked.specializeLinkedWithDecisions (remarkMode /= Remark.Off) callbackMode exposed)
+        inlined2 <- checkedStage "checked Base inlining after specialization" (Linked.inlineLinkedWithDecisions (remarkMode /= Remark.Off) 1 24 64 specialized2)
+        -- A newly direct launch may now have exposed an App pattern.
+        unpacked <- simplifyCases "known constructors after callback inlining" inlined2
+        specialized3 <- checkedStage "callback specialization round 3" (Linked.specializeLinkedWithDecisions (remarkMode /= Remark.Off) callbackMode unpacked)
+        if M.size (Linked.linkedSymbols specialized3) == M.size (Linked.linkedSymbols unpacked)
+          then pure (specialized3, looks)
           else do
-            inlined2 <- checkedStage "checked Base inlining after specialization" (Linked.inlineLinkedWithDecisions (remarkMode /= Remark.Off) 1 24 64 specialized2)
-            specialized3 <- checkedStage "callback specialization round 3" (Linked.specializeLinkedWithDecisions (remarkMode /= Remark.Off) callbackMode inlined2)
-            if M.size (Linked.linkedSymbols specialized3) == M.size (Linked.linkedSymbols inlined2)
-              then pure (specialized3, looks)
-              else (\q -> (q, looks)) <$> checkedStage "checked Base inlining round 3" (Linked.inlineLinkedWithDecisions (remarkMode /= Remark.Off) 1 24 64 specialized3)
-  -- case of known constructor: here, after normalization, and after TRMC
-  -- builds an append (Core.Typed.CaseKnown)
-  let caseKnownOn = Options.cgCaseKnown codegen && not ((oArc opts || oBuiltin opts) && not (Options.cgTypeSpec codegen))
-  known <-
-    if not caseKnownOn
-      then pure inlined
-      else checkedStage "checked case of known constructor" (Linked.caseKnownLinked inlined)
+            inlined3 <- checkedStage "checked Base inlining round 3" (Linked.inlineLinkedWithDecisions (remarkMode /= Remark.Off) 1 24 64 specialized3)
+            (\q -> (q, looks)) <$> simplifyCases "checked case of known constructor" inlined3
   vectors <-
     if oArc opts || not (Options.cgVecPeek codegen)
-      then pure known
-      else checkedStage "checked vector reads" (Linked.planVectorReadsLinked known)
+      then pure inlined
+      else checkedStage "checked vector reads" (Linked.planVectorReadsLinked inlined)
   normalized <-
     if oArc opts || oBuiltin opts || Backend.tgtW (oTarget opts) /= 8 || not (Options.cgReuse codegen)
       then pure vectors
@@ -89,10 +96,7 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
         (fused, vecNotes) <- checkedStage "checked vector fusion" (Linked.fuseLinked knownAfterNorm)
         pure (fused, listNotes ++ vecNotes)
   -- calls of a closure the optimizer has brought next to its call
-  resolved <-
-    if not (Options.cgSpecialize codegen) || not (Options.cgKnownCalls codegen) || oArc opts
-      then pure fused
-      else checkedStage "checked known closure calls" (Linked.resolveKnownLinked fused)
+  resolved <- resolveCalls "checked known closure calls" fused
   -- A tuple or record built only to be taken apart is kept in locals, one
   -- per field (Core.Typed.LocalProducts); where the target has reuse, as
   -- the erased optimizer's local products were. Cheap trees are copied per

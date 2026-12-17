@@ -1,0 +1,11 @@
+profile extbase.
+C = use "counter".
+L = use "std/live".
+update (L.Msg 0 C.Pulse) n = (n + 1,if n == 2 then [L.Quit] else Nil).
+update _ n = (n,Nil).
+main =
+  spec = {init = 0, update = update, subs = (fn _ -> [L.Every 20 C.Pulse]),
+          project = (fn sid n -> n), codec = @C.Msg, fields = Nil,
+          css = (fn n -> ""), same = (fn a b -> a == b), cache = Unit,
+          view = (fn sid n cache -> ((["count {n}"],Nil),cache))};
+  print (L.serveProjectedBody Nil {L.defaults | port = 0, store = "legacy.kvlog"} spec).

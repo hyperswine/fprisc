@@ -1,0 +1,15 @@
+# Exactly one After, then exactly three periodic events. A driver must
+# recompute subscriptions after Begin. No other path can issue Quit.
+M = use "std/mvucore".
+Msg = Type (Begin | Pulse).
+counter begin pulse view =
+  update = fn msg n ->
+    if n == 0 and msg == begin then (1,M.none)
+    else if n > 0 and n < 4 and msg == pulse then (n + 1,if n == 3 then M.Quit else M.none)
+    else error "counter: unexpected event at {n}";
+  M.App (fn _ -> (0,M.After 5 begin)) update
+    (fn n -> if n == 0 then M.SubNone else M.Every 20 pulse) view.
+verify app begin pulse =
+  case M.play app Unit [begin,pulse,pulse,pulse,begin] of
+      (4,[M.After 5 first,M.Quit]) -> if first == begin then Unit else error "wrong initial message"
+    | _ -> error "counter: wrong headless result".

@@ -1,0 +1,10 @@
+profile extbase.
+# Make the configuration, captured argument and second input observable.
+Box = Type (Box (Int -> Int) Int).
+note label n = _ = print label; n.
+add n x = n + x.
+build n = Box (add (note "capture" n)) (note "field" 2).
+unbox (Box f k) x = f (x + k).
+main =
+  n = unbox (build (note "config" 30)) (note "argument" 10);
+  print "{n}".

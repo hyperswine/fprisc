@@ -163,13 +163,13 @@ compileWithReport opts0 accepted report = do
       solView = oSol opts || takeExtension inp == ".sol"
   rootTops <- validateRootSurface checkOnly opts inp solView rootTops0
   rootTopsLoaded <- applyRootListRewrites codegen (not solView && not (oBuiltin opts) && not (oLib opts)) rootTops
-  lr <- timed "load-imports" (loadProgramReporting (Editor.resolvedImport report) preludeTops inp rootTopsLoaded)
+  let checkGraph = enforceLayerGate report opts0 profile declared rootTopsParsed
+  lr <- timed "load-imports" (loadProgramReporting (Editor.resolvedImport report) checkGraph preludeTops inp rootTopsLoaded)
   solUnitHashes <- readIORef solUnits
   case lr of
     Left e -> Editor.problem report "import" e Nothing >> putStrLn e >> exitFailure
-    Right (LoadResult tops0RL exports notes units0L root0L rootHash unitAnchors rootAliases unitSources importGraph) -> do
+    Right (LoadResult tops0RL exports notes units0L root0L rootHash unitAnchors rootAliases unitSources _) -> do
       mapM_ putStrLn notes
-      enforceLayerGate report opts0 profile declared rootTopsParsed importGraph
       -- spans steps 1-3: every "in NAME:" diagnostic below gets the
       -- best available anchor -- a stamped statement offset, the named
       -- token's position, or NAME's definition line (root + prelude

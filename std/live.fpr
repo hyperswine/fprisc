@@ -423,6 +423,18 @@ routedReads routes cfg app status = configuredReads routes
   { init = app.init, update = app.update, fields = app.fields, codec = app.codec,
     subs = app.subs, css = app.css, cache = app.cache, view = app.view,
     project = app.project, same = app.same, route = O.Some app.route, title = O.Some app.title, status = status }.
+projected cfg body ready spec =
+  server = { address = cfg.address, port = cfg.port, title = cfg.title, store = cfg.store,
+    journal = cfg.journal, script = cfg.script, watch = cfg.watch,
+    rebuild = cfg.rebuild, restart = cfg.restart, body = body, ready = ready, handlers = Nil };
+  options NoReads server spec O.None O.None O.None.
+routed cfg spec = options NoReads cfg spec (O.Some spec.route) (O.Some spec.title) O.None.
+withStatus cfg spec = options NoReads cfg spec (O.Some spec.route) (O.Some spec.title) (O.Some spec.status).
+options routes server spec route title status =
+  {routes = routes, server = server, flags = Unit, presentation =
+    {fields = spec.fields, codec = spec.codec, css = spec.css, cache = spec.cache,
+     view = spec.view, same = spec.same, route = route, title = title, status = status}}.
+
 serveConfigured : unsafe { store : String | a } -> { init : b | c } -> String .
 serveConfigured cfg app = configuredReads NoReads cfg app.
 configuredReads : unsafe Reads v h -> { store : String | b } -> { init : c | d } -> String .
@@ -452,11 +464,11 @@ liveSub sub = case sub of
   | _ -> error "Live: unflattened subscription".
 
 configuredReads routes cfg app =
-  Core.run (driver {routes = routes, server = cfg, flags = Unit, presentation = app}) (application app).
+  Core.run (driver (options routes cfg app app.route app.title app.status)) (application app).
 
-driver : unsafe _ -> _ .
+driver : unsafe { flags : f, server : { store : String | c }, routes : Reads v h | r } -> Core.Driver f m (Ev msg) (Int -> v) (Cmd msg) (Sub msg) String .
 driver options = Core.driver (fn application -> runDriver options application).
-runDriver : unsafe _ -> _ -> String .
+runDriver : unsafe { flags : f, server : { store : String | c }, routes : Reads v h | r } -> Core.App f m (Ev msg) (Int -> v) (Cmd msg) (Sub msg) -> String .
 runDriver options application =
   Core.App ini upd subs project = application;
   (model,initial) = Core.init application options.flags;
@@ -525,7 +537,7 @@ start fields db model saved = case fields of
   | Field key _ first _ :: r -> start r db model (M.insert key (0, first db model, False) saved).
 
 # ---- the register: the model's single writer ---------------------------------------------
-register : unsafe Self (Reg msg view) -> TCP.Listener -> Rs -> A.Tidy -> String .
+register : Self (Reg msg view) -> TCP.Listener -> Rs -> A.Tidy -> String .
 register me listener stInit tInit =
   _ = Sys.loop (stInit, tInit) (fn pair -> case pair of (st0, t0) ->
     case T.tidy me (st0, t0) of (st, t) ->
@@ -536,7 +548,7 @@ register me listener stInit tInit =
   "stopped".
 
 # None = stop serving
-handle : unsafe Self (Reg msg view) -> Reg msg view -> Rs -> O.Option Rs .
+handle : Self (Reg msg view) -> Reg msg view -> Rs -> O.Option Rs .
 handle me q st = case st of Rs cfg app model sessions nextSid db saved tickers version told ->
   (case q of
       Finished key serial msg -> (case M.get key app.tickets of
@@ -600,7 +612,7 @@ handle me q st = case st of Rs cfg app model sessions nextSid db saved tickers v
         O.Some st).
 
 # one update: the event (journaled first), then its effects, then everyone sees the model
-advance : unsafe Self (Reg m view) -> Ev m -> Rs -> O.Option Rs .
+advance : Self (Reg m view) -> Ev m -> Rs -> O.Option Rs .
 advance me ev st = case st of Rs cfg app model sessions nextSid db saved tickers version told ->
   seen = (fn e -> if cfg.journal then journal app.codec db e else Unit);
   finishTurn me st (turn seen app.update ev model).

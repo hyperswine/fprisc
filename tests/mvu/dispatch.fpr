@@ -1,0 +1,12 @@
+# Like a game driver, capture the configuration before accepting the app.
+M = use "std/mvucore".
+driver config = M.driver (launch config).
+launch config (M.App init update subs view) =
+  (m,c) = init config;
+  (n,d) = update 1 m;
+  view n.
+init n = (n,M.CmdNone).
+update msg n = (msg + n,M.CmdNone).
+subs n = M.SubNone.
+view n = n * 2.
+main = M.run (driver 20) (M.App init update subs view).

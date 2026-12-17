@@ -1,0 +1,7 @@
+profile extbase.
+A = use "std/termapp".
+C = use "counter".
+update (A.Msg C.Pulse) n = (n + 1,if n == 3 then [A.Quit] else Nil).
+update _ n = (n,Nil).
+main = A.run {init = 0, update = update, subs = (fn _ -> [A.Every 20 C.Pulse]),
+              view = (fn size n -> ["count {n}"])}.

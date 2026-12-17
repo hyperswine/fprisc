@@ -1,0 +1,15 @@
+# Two independently captured configurations use the same worker code.
+M = use "std/mvucore".
+prepare config init update subs view =
+  (m,c) = init config;
+  fn msg -> (n,d) = update msg m; answer (subs n) (view n).
+answer M.SubNone n = n.
+answer _ n = 0.
+init n = (n,M.CmdNone).
+update msg n = (msg + n,M.CmdNone).
+subs n = M.SubNone.
+view n = n * 2.
+main =
+  a = prepare 10 init update subs view;
+  b = prepare 8 init update subs view;
+  a 1 + b 2.

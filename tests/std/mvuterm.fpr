@@ -9,6 +9,8 @@ L = use "std/list".
 keys ss = L.filterMap (fn k -> T.decodeInput (T.Pressed k) ss)
   [T.Char "a",T.Char "b",T.Backspace,T.Escape,T.Char "z"].
 main =
+  _ = if T.screenSize (0,0) == (80,24) and T.screenSize (92,31) == (92,31)
+        then Unit else error "terminal viewport";
   first = M.App (fn _ -> (Todo.init,M.none)) (Todo.updateWith (fn _ -> M.none)) Todo.subs Todo.view;
   second = M.App (fn _ -> (Ideal.init,M.none)) (Ideal.updateWith (fn _ -> M.none)) Ideal.subs Ideal.view;
   (a,cs) = M.play first Unit (keys (M.flattenSub (Todo.subs Todo.init)));

@@ -1,0 +1,13 @@
+profile extbase.
+C = use "counter".
+M = use "std/mvucore".
+Live = use "std/live".
+main =
+  begin = Live.Msg 0 C.Begin;
+  pulse = Live.Msg 0 C.Pulse;
+  app = C.counter begin pulse (fn n sid -> n);
+  _ = C.verify app begin pulse;
+  spec = {codec = @C.Msg, fields = Nil, css = (fn n -> ""), same = (fn a b -> a == b),
+          cache = Unit, view = (fn sid n cache -> ((["count {n}"],Nil),cache))};
+  options = Live.projected {Live.defaults | port = 0, journal = True} Nil (fn port -> Unit) spec;
+  print (M.run (Live.driver options) app).

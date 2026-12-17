@@ -1,0 +1,8 @@
+profile base.
+C = use "counter".
+T = use "std/term".
+M = use "std/mvucore".
+main =
+  app = C.counter C.Begin C.Pulse (fn n -> ["count {n}"]);
+  _ = C.verify app C.Begin C.Pulse;
+  M.run T.driver app.

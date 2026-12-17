@@ -38,7 +38,7 @@ import Control.Monad.State.Strict
 import Control.Monad (unless,foldM)
 import Data.List (nub)
 import Data.Maybe (mapMaybe)
-import Core.Typed.Contract (contractVariables)
+import Core.Typed.Contract (contractVariables,sameContract)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -523,10 +523,28 @@ returnPrograms kind plan inputs = case map snd (M.elems inputs) of
       sourceLibrary <- codeLibrary functions
       workers <- traverse (traverse (make sourceLibrary)) owned
       let made = sum [n | defs <- M.elems workers, (_,n) <- M.elems defs]
-      workerLibrary <- codeLibrary [f | defs <- M.elems workers, (f,_) <- M.elems defs]
-      redirected <- traverse (traverse (\(f,n) -> do
-        (g,moved) <- redirect workerLibrary f
-        pure (g,moved || n > 0))) workers
+      -- A twin forwarding to another owner switches from a global to
+      -- private code. That can change its rigid variables. Recreate only
+      -- callers with stale declarations from the original worker snapshot,
+      -- checking them again against the final provider contracts.
+      let bodies defs = [f | unit <- M.elems defs, (f,_) <- M.elems unit]
+          publish defs = codeLibrary (bodies defs)
+          rewrite library (f,n) = do
+            (g,moved) <- redirect library f
+            pure (g,moved || n > 0)
+          settle fuel defs = do
+            let contracts = M.unions (map closedOwnedContracts (bodies defs))
+                stale (f,_) = any (\(k,c) -> maybe False (not . sameContract c) (M.lookup k contracts))
+                                  (M.toList (closedImports f))
+                pending = M.map (M.filter stale) defs
+            if all M.null pending then pure defs else do
+              unless (fuel > 0) (problem "worker imports did not stabilize")
+              library <- publish defs
+              revised <- traverse (traverse (rewrite library))
+                (M.intersectionWith (\unit need -> M.restrictKeys unit (M.keysSet need)) workers pending)
+              settle (fuel-1) (M.unionWith M.union revised defs)
+      workerLibrary <- publish workers
+      redirected <- traverse (traverse (rewrite workerLibrary)) workers >>= settle made
       outputs <- M.traverseWithKey (\key defs -> do
         let (_,p) = inputs M.! key
             changed = M.keysSet (M.filter snd defs)

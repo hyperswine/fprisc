@@ -31,6 +31,7 @@ Driver flags model msg view eff sub out = Type (
 
 app spec = App spec.init spec.update spec.subs spec.view.
 driver f = Driver f.
+configured start config = Driver (start config).
 simple spec = App spec.init spec.update (fn _ -> SubNone) spec.view.
 none = CmdNone.
 run : Driver f m a v e s out -> App f m a v e s -> out .
