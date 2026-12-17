@@ -1,0 +1,3 @@
+profile builtin.
+X = use "std/game".
+main = print 1.

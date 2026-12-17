@@ -622,10 +622,12 @@ gDn m = "game over".
 # every 10th frame; replies (draws, bytes) like the GLES walker.
 
 textRender : Self (Rv (List String) (List String)) -> Unit .
-textRender self =
+textRender self = textRenderWith (fn st vs -> (st,vs)) self.
+textRenderWith project self =
   _ = Sys.loop (0 - 1) (fn lastSc -> case T.take self of
         Dims to -> _ = T.replySure (T.me self) to (80, 24); (True, lastSc)
-      | Render st vs sc fr to ->
+      | Render raw values sc fr to ->
+          (st,vs) = project raw values;
           _ = trStatics st sc lastSc;
           _ = trVals vs sc fr;
           _ = T.replySure (T.me self) to (lenL vs, trBytes vs 0);

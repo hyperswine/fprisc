@@ -1,0 +1,11 @@
+profile extbase.
+M = use "std/mvu".
+Live = use "std/live".
+G = use "std/game".
+C = use "counter".
+main =
+  spec = {codec = @C.Msg, fields = Nil, css = (fn n -> ""), same = (fn a b -> a == b),
+          cache = Unit, view = (fn sid n cache -> ((["count {n}"],Nil),cache))};
+  options = Live.projected Live.defaults Nil (fn port -> Unit) spec;
+  app = M.App (fn _ -> (0,G.capture)) (fn ev n -> (n,M.none)) (fn n -> M.SubNone) (fn n sid -> n);
+  print (M.run (Live.driver options) app).

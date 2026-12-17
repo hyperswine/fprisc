@@ -371,6 +371,10 @@ readyGo now xs due waiting = case xs of
 
 # The host supplies render/input services, audio handlers and an optional
 # storage worker. The frame engine owns render lifetime and region resets.
+# Reference service for text games with string lists on both layers.
+textRender : Self (MV.Rv Int (List String,List String,Int)) -> Unit .
+textRender self = MV.textRenderWith (fn _ layers -> (world,overlay,snap) = layers; (Nil,L.append world overlay)) self.
+
 driver config = M.driver (fn application -> launch config application).
 launch config application =
   (me,worker,port) = config.frame.env;

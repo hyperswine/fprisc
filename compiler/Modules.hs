@@ -601,10 +601,10 @@ renameTops env qh tops = concatMap top tops
 --     (prelude + modules + root) into one flat [STop],
 --   * returns module-table exports and unpinned-use notes.
 loadProgram :: [STop] -> FilePath -> [STop] -> IO (Either String LoadResult)
-loadProgram = loadProgramReporting ignoreImport
+loadProgram = loadProgramReporting ignoreImport (const (pure ()))
 
-loadProgramReporting :: ObserveImport -> [STop] -> FilePath -> [STop] -> IO (Either String LoadResult)
-loadProgramReporting observe preludeTops0 rootPath rootTops0 = do
+loadProgramReporting :: ObserveImport -> ((GraphNode, [GraphNode]) -> IO ()) -> [STop] -> FilePath -> [STop] -> IO (Either String LoadResult)
+loadProgramReporting observe checkGraph preludeTops0 rootPath rootTops0 = do
   cache <- newIORef M.empty
   r <- loadDeps observe rootPath cache [] (takeDirectory rootPath) rootTops0
   case r of
@@ -622,6 +622,9 @@ loadProgramReporting observe preludeTops0 rootPath rootTops0 = do
             ( GraphNode rootCanon "" (graphUses rootSrc rootTops0 rootAliases),
               [GraphNode (fst (muSrc mu)) (muHash mu) (graphUses (snd (muSrc mu)) (muTops mu) (muAliases mu)) | mu <- loaded]
             )
+      -- Check the resolved graph before interpreting imported types against
+      -- this profile's prelude. Forbidden modules can need unavailable forms.
+      checkGraph graph
       let units0 = M.elems (M.fromListWith (\_ first -> first) [(muHash mu, mu) | mu <- loaded])
       -- use-site linearity: each module's own `T 1` forms (Frontend.LinearForms)
       let localed = do

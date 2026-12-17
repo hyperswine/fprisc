@@ -53,6 +53,10 @@ builtinCore root work =
 >! root = H.root Unit; work = tempDir "fpr-layer-gate";
   failed = List.concat [
     builtinCore root work,
+    refused root work "bare-metal" [] "builtin refuses Game" "builtin-game" ["profile builtin cannot import ExtBase module std/game"],
+    refused root work "bare-metal" [] "builtin refuses Live" "builtin-live" ["profile builtin cannot import ExtBase module std/live"],
+    refused root work "posix" [] "Live refuses a game effect" "../mvu/game-effect-live" ["cannot unify Cmd@", "with Effect@"],
+    refused root work "posix" [] "Game refuses a terminal listener" "../mvu/term-sub-game" ["cannot unify Sub@", "with Sub@", "Key@"],
     admitted root work "bare-metal" [] "builtin reaches core" "builtin-order",
     refused root work "bare-metal" [] "builtin reaches base" "builtin-file" ["builtin-file.fpr:3: profile builtin cannot import Base module std/file", "This profile allows Core and Builtin.", "`profile base.`"],
     admitted root work "posix" [] "base reaches base" "base-file",

@@ -1,0 +1,11 @@
+profile extbase.
+M = use "std/mvu".
+G = use "std/game".
+T = use "std/term".
+A = use "std/typedactor".
+main =
+  cfg = {env = (A.current Unit,None,None), mt = 0, tick = 50000, input = None, render = spawn G.textRender};
+  silent = fn name volume -> 0;
+  app = M.App (fn _ -> (0,M.none)) (fn key n -> (n,M.none))
+     (fn n -> M.Listen (T.OnKey (fn k -> Some k))) (fn n -> G.layers Nil Nil);
+  print (M.run (G.driver {frame = cfg, flags = Unit, sound = silent, music = silent}) app).

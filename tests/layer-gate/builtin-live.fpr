@@ -1,0 +1,3 @@
+profile builtin.
+X = use "std/live".
+main = print 1.
