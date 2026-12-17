@@ -20,8 +20,14 @@ noise box = T.start (fn self -> T.tell box "noise").
 
 # a fixed mailbox that forty others have filled
 crowded a boss box =
-  _ = L.each (fn i -> noise (T.address box)) (L.range 1 40);
-  _ = Sys.sleepUs 100000;
+  # A separate actor joins the senders: awaiting them here would drain
+  # the very messages that must fill this mailbox.
+  target = T.address box;
+  barrier = T.start (fn _ ->
+    senders = L.map (fn _ -> noise target) (L.range 1 40);
+    end = A.nowMs Unit + 5000;
+    L.each (fn sender -> if T.awaitEnd end (T.any sender) then Unit else error "noise sender stalled") senders);
+  _ = if T.awaitEnd (A.nowMs Unit + 6000) (T.any barrier) then Unit else error "mailbox fill stalled";
   why = case T.callWithin 2000 (T.me box) a Total of Ok n -> "answered {n}" | Err why -> why;
   _ = T.tell boss why;
   Unit.
@@ -45,6 +51,16 @@ main = T.withMailbox (fn box ->
   _ = print "no answer: {T.callWithin 5000 me a End}";
   _ = print "after its end: {T.callWithin 5000 me a Total}";
   _ = print "one dead: {T.callEachWithin 5000 me (L.append (L.take 2 many) [a]) Total}";
+  # Expire before admission. While building the request the ordinary inbox
+  # must stay empty, even when the target is already dead.
+  refused = T.callWithin 0 me a (fn to ->
+    _ = case T.takeUntil box (A.nowMs Unit + 50) of
+        None -> Unit
+      | Some _ -> error "unadmitted call leaked a relay message";
+    Total to);
+  _ = case refused of
+      Err "deadline exceeded before admission" -> Unit
+    | _ -> error "expired request was admitted";
   # a full mailbox holds the caller to its budget
   s = T.startWith (A.Static 8) stuck;
   _ = L.each (fn i -> T.tell s (Add i)) (L.range 1 8);

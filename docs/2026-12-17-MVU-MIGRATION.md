@@ -8,8 +8,17 @@ terminal adapter and Live serving helpers. The verified M4 tree on
 `9296517`. QOS main at `b7fa549` pins the GUI shell merge `6d1b3aa`,
 whose files match the tested shell exactly.
 No release has taken place. Allow a release with the adapters before
-promoting the breaking version. The separate Inventory and Logbook repositories
-still call `Live.serveProjectedBody` and need the same migration as the examples.
+promoting the breaking version.
+
+## Downstream check on 17 December
+
+Local ports of Inventory and Logbook now compose `Live.projected`, `Live.driver`,
+`Live.application` and `Mvu.run` with the existing session configuration.
+These changes live in the separate application repositories. Both built
+with the development compiler at `be294289` and passed `sol tests/check.sol`
+in isolated copies, including the HTTP 200 and page title checks. This
+does not cover a deployed session or a browser reconnect. Logbook now
+requires the development toolchain for this port.
 
 ## Compatibility verification
 

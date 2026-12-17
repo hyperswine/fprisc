@@ -60,8 +60,9 @@ static int has_vec(V v) {
  * not movable here) is released, the moved ones live on in the new state.
  * Vectors are linear: the dying state is their one owner. */
 static int vec_movable_here(V v);
-static void vec_release_in(V v) {
+static void vec_release_walk(kp_plan_t *plan, V v) {
   if (ISINT(v) || !v || !fpr_in_heap(v)) return;
+  if (kp_outer(plan, v)) return;
   hdr_t *h = (hdr_t *)v;
   switch (h->tid) {
 #ifdef FPR_BUILTIN
@@ -72,18 +73,19 @@ static void vec_release_in(V v) {
     case T_ACTOR: case T_STR: case T_BIGINT: case T_BITS: case T_DEVICE: case T_REGISTER: return;
     case T_PAP: {
       pap_t *p = (pap_t *)v;
-      for (uw i = 0; i < p->nargs; i++) vec_release_in((V)p->args[i]);
+      for (uw i = 0; i < p->nargs; i++) vec_release_walk(plan, (V)p->args[i]);
       return;
     }
     case T_STORED_LIST: case T_LIST: {
       V c = v;
       unsigned heads;
       while (!ISINT(c) && fpr_in_heap(c) && (heads = spine_payloads(c))) {
-        for (unsigned i=0; i<heads; ++i) vec_release_in(spine_slots(c)[i]);
+        if (kp_outer(plan, c)) return;
+        for (unsigned i=0; i<heads; ++i) vec_release_walk(plan, spine_slots(c)[i]);
         c = spine_slots(c)[heads];
       }
       if (!ISINT(c) && c && fpr_in_heap(c) && TID(c) == T_LIST) return;
-      vec_release_in(c);
+      vec_release_walk(plan, c);
       return;
     }
     default: {
@@ -91,11 +93,13 @@ static void vec_release_in(V v) {
       uw nf = (total - FPR_MANAGED_PREFIX - 8) / sizeof(uw);
       V *f = (V *)((char *)v + 8);
       RAW_LAZY;
-      for (uw i = 0; i < nf; i++) if (CANDIDATE(f[i]) && !RAW_AT(v, i)) vec_release_in(f[i]);
+      for (uw i = 0; i < nf; i++) if (CANDIDATE(f[i]) && !RAW_AT(v, i)) vec_release_walk(plan, f[i]);
       return;
     }
   }
 }
+
+static void vec_release_in(V v) { vec_release_walk(0, v); }
 
 static void arena_open(struct fpr_pool **slot, fpr_pool_t *ap) {
   if (cur_pool(fpr_hart())->fixed_heap)
@@ -510,12 +514,39 @@ static struct fpr_scope *region_open(fpr_hart_t *h, uw seq) {
 static uw region_adoptions, region_adopted_bytes;
 uw fpr_region_adoptions_count(void) { return __atomic_load_n(&region_adoptions, __ATOMIC_RELAXED); }
 uw fpr_region_adopted_bytes_count(void) { return __atomic_load_n(&region_adopted_bytes, __ATOMIC_RELAXED); }
-static int region_adopt(fpr_hart_t *h, fpr_pool_t *ap, fpr_pool_t *into, V r) {
+#ifdef FPR_REGION_PROFILE
+#include <stdio.h>
+/* One atomic flush per close, never per cell. Report loop and call regions
+ * separately so a placement change cannot hide work in the other kind. */
+typedef struct { unsigned long long closes, adopted, selective, bytes; } region_stats_t;
+static region_stats_t region_stats[2];
+static void region_record(struct fpr_scope *sc, kp_plan_t *plan, int adopted) {
+  region_stats_t *s = &region_stats[sc->seq != 0];
+  __atomic_fetch_add(&s->closes, 1, __ATOMIC_RELAXED);
+  __atomic_fetch_add(&s->adopted, adopted, __ATOMIC_RELAXED);
+  __atomic_fetch_add(&s->selective, plan->closing != 0, __ATOMIC_RELAXED);
+  __atomic_fetch_add(&s->bytes, plan->bytes, __ATOMIC_RELAXED);
+}
+static void __attribute__((destructor)) region_report(void) {
+  for (int i = 0; i < 2; ++i) {
+    region_stats_t *s = &region_stats[i];
+    fprintf(stderr, "region %s closes=%llu adopted=%llu selective=%llu managed_copy_bytes=%llu\n",
+            i ? "loop" : "call", __atomic_load_n(&s->closes, __ATOMIC_RELAXED),
+            __atomic_load_n(&s->adopted, __ATOMIC_RELAXED),
+            __atomic_load_n(&s->selective, __ATOMIC_RELAXED),
+            __atomic_load_n(&s->bytes, __ATOMIC_RELAXED));
+  }
+}
+#else
+#define region_record(sc, plan, adopted) ((void)0)
+#endif
+
+static int region_adopt(kp_plan_t *plan, fpr_hart_t *h, fpr_pool_t *ap, fpr_pool_t *into, V r) {
   uw used = ap->allocated;
   if (into->fixed_heap || !ap->cur || !used) return 0;
   uw left = used - used / 2; /* the result is at least half of what was bumped */
   h->copy_movevec = 1;
-  int big = kp_reaches(r, &left);
+  int big = kp_reaches(plan, r, &left);
   h->copy_movevec = 0;
   if (!big) return 0;
   fpr_lock(&arc_lock);
@@ -536,14 +567,14 @@ static int region_adopt(fpr_hart_t *h, fpr_pool_t *ap, fpr_pool_t *into, V r) {
  * region_adopt does for a region that never cycled.  Copying the result out
  * instead re-copied a builder's whole list -- every line of a file -- after a
  * single early copy had made the region "cycled". */
-static int region_adopt_state(fpr_hart_t *h, struct fpr_scope *sc, fpr_pool_t *into, V r) {
+static int region_adopt_state(kp_plan_t *plan, fpr_hart_t *h, struct fpr_scope *sc, fpr_pool_t *into, V r) {
   fpr_slab_t *ts = sc->state_slab;
   if (into->fixed_heap || sc->receive || sc->next_slab || sc->preserve_state || !ts) return 0;
   uw used = sc->ap.allocated - sc->alloc_mark + (uw)(ts->hp - fpr_slab_start(ts));
   if (!used) return 0;
   uw left = used - used / 2;
   h->copy_movevec = 1;
-  int big = kp_reaches(r, &left);
+  int big = kp_reaches(plan, r, &left);
   h->copy_movevec = 0;
   if (!big) return 0;
   fpr_lock(&arc_lock);
@@ -568,26 +599,34 @@ static V region_close(fpr_hart_t *h, struct fpr_scope *sc, V r) {
   struct fpr_pool **slot = override_slot(h);
   fpr_bump_close(h);
   *slot = sc->prev_override;
-  /* a loop region that cycled holds its state in transfer slabs the result
-   * may point into: those close by copy.  So does one that received
-   * messages since it opened (a receive loop's last turns): the result may
-   * point into a message, and the messages die here, after the copy */
+  /* Newly received messages die here. Their contents must be copied
+   * before the roots are released, even when the arena could be adopted. */
   int received = h->current && fpr_acb_rx(h->current)->n > sc->rx_mark;
-  if (!received && ((!sc->held && !sc->spare && region_adopt(h, &sc->ap, cur_pool(h), r)) ||
-                    (sc->held && region_adopt_state(h, sc, cur_pool(h), r)))) {
+  /* Only pure loops have the same outside invariant as transfer_copy_in.
+   * Older immutable subtrees survive the pop. A consuming twin can write
+   * younger pointers into older cells. Never prune those, call/receive
+   * regions or fixed heaps. Ownerless slabs and vectors still descend.
+   * Sizing, copy and release must agree on exactly which subtrees stay. */
+  kp_plan_t plan = {0};
+  if (sc->seq && !received && !sc->receive && !sc->mutating && !cur_pool(h)->fixed_heap)
+    plan.closing = &sc->ap;
+  if (!received && ((!sc->held && !sc->spare && region_adopt(&plan, h, &sc->ap, cur_pool(h), r)) ||
+                    (sc->held && region_adopt_state(&plan, h, sc, cur_pool(h), r)))) {
+    region_record(sc, &plan, 1);
     scope_release(sc);
     scope_unlink(scope_head(h), sc);
     fpr_free_raw((V)sc);
     return r;
   }
   h->copy_movevec = 1;
-  V out = kp_dup(r);
+  V out = kp_copy(&plan, r);
+  region_record(sc, &plan, 0);
   h = fpr_hart();
   h->copy_movevec = 0;
-  vec_release_in(r);
+  vec_release_walk(&plan, r);
   struct fpr_pool *dummy = 0;
   arena_close(&dummy, &sc->ap, 0);
-  if (received) scope_roots_die(sc); /* kp_dup copied the result deep: nothing kept points into them */
+  if (received) scope_roots_die(sc); /* the deep copy retained no message references: nothing kept points into them */
   scope_release(sc);
   scope_unlink(scope_head(h), sc);
   fpr_free_raw((V)sc);
@@ -796,7 +835,7 @@ static V region_close_builtin(V r, int adopt) {
   if (adopt) {
     uw used = fpr_builtin_region_scratch(tok), left = used - used / 2;
     h->copy_movevec = 1;
-    int big = used && kp_reaches(r, &left);
+    int big = used && kp_reaches(0, r, &left);
     h->copy_movevec = 0;
     if (big) { fpr_builtin_region_adopt(tok); region_adoptions++; region_adopted_bytes += used; return r; }
   }

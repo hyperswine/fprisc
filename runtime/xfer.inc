@@ -1003,28 +1003,53 @@ V fpr_msg_copy_fresh(V v) { return msg_copy_in(v, 1, fpr_current_pid()); }
  * kept vector is the keeper's own; nothing outlives its slab by
  * reference).  This is the one retention annotation the turn-scoped
  * model needs. */
-static V kp_dup(V v);
+/* Stack-local to one close, even if allocation parks and changes harts.
+ * A null plan means unconditional deep keep (messages and explicit turns).
+ * A null closing pool still permits measurement of a full copy. */
+typedef struct {
+  fpr_pool_t *closing;
+#ifdef FPR_REGION_PROFILE
+  unsigned long long bytes;
+#endif
+} kp_plan_t;
+
+static inline int kp_outer(kp_plan_t *plan, V v) {
+  return plan && plan->closing && TID(v) != T_ACTOR && dc_outside(v, plan->closing);
+}
+
+static inline V kp_alloc(kp_plan_t *plan, uw bytes) {
+#ifdef FPR_REGION_PROFILE
+  if (plan) plan->bytes += bytes; /* requested managed bytes, excluding raw columns */
+#else
+  (void)plan;
+#endif
+  return fpr_alloc(bytes);
+}
+
+static V kp_copy(kp_plan_t *plan, V v);
 /* Keep the ordinary one-head loop constant-width. For private cells the
  * encoded width determines how many payloads precede the tail. */
-static inline __attribute__((always_inline)) V keep_spine(V v, int packed) {
+static inline __attribute__((always_inline)) V keep_spine(kp_plan_t *plan, V v, int packed) {
   V first = 0, *patch = &first;
   V cur = v;
   unsigned heads;
   while (!ISINT(cur) && fpr_in_heap(cur) && (heads = packed ? spine_payloads(cur) : (TID(cur) == T_LIST && ((hdr_t *)cur)->var == 1))) {
+    if (kp_outer(plan, cur)) { *patch = cur; return first; }
     uw t = PREHEADER(cur);
-    V n = fpr_alloc(t - FPR_MANAGED_PREFIX);
+    V n = kp_alloc(plan, t - FPR_MANAGED_PREFIX);
     __builtin_memcpy((void *)n, (void *)cur, t - FPR_MANAGED_PREFIX);
     *patch = n;
-    for (unsigned i=0; i<heads; ++i) spine_slots(n)[i] = kp_dup(spine_slots(cur)[i]);
+    for (unsigned i=0; i<heads; ++i) spine_slots(n)[i] = kp_copy(plan, spine_slots(cur)[i]);
     patch = &spine_slots(n)[heads];
     cur = spine_slots(cur)[heads];
   }
-  *patch = kp_dup(cur);
+  *patch = kp_copy(plan, cur);
   return first;
 }
 
-static V kp_dup(V v) {
+static V kp_copy(kp_plan_t *plan, V v) {
   if (ISINT(v) || !v || !fpr_in_heap(v)) return v;
+  if (kp_outer(plan, v)) return v;
   uw total = PREHEADER(v);
   hdr_t *h = (hdr_t *)v;
   switch (h->tid) {
@@ -1039,14 +1064,14 @@ static V kp_dup(V v) {
           for (uw k = 0; k < x->ncols; k++)
             if (x->cols[k] && !VK_RAW(x->kinds[k]))
               for (uw i = 0; i < x->len; i++) {
-                V n = kp_dup((V)x->cols[k]->base[i]);
+                V n = kp_copy(plan, (V)x->cols[k]->base[i]);
                 x->cols[k]->base[i] = (uw)n;
                 if (!eph && mm_ephemeral(n, base)) eph = 1;
               }
           if (!eph) x->var &= ~MM_EPH;
           return v;
         } }
-      vec_t *n = (vec_t *)fpr_alloc(sizeof(vec_t));
+      vec_t *n = (vec_t *)kp_alloc(plan, sizeof(vec_t));
       n->tid = T_VEC;
       n->var = x->var;
       n->len = x->len; n->eltid = x->eltid; n->elvar = x->elvar;
@@ -1075,7 +1100,7 @@ static V kp_dup(V v) {
                              x->len * sizeof(uw));
           else
             for (uw i = 0; i < x->len; i++)
-              nc->base[i] = (uw)kp_dup((V)x->cols[k]->base[i]);
+              nc->base[i] = (uw)kp_copy(plan, (V)x->cols[k]->base[i]);
         }
         n->cols[k] = nc;
       }
@@ -1083,56 +1108,58 @@ static V kp_dup(V v) {
     }
     case T_ACTOR: return v;
     case T_STR: case T_BIGINT: case T_BITS: case T_DEVICE: case T_REGISTER: {
-      V n = fpr_alloc(total - FPR_MANAGED_PREFIX);
+      V n = kp_alloc(plan, total - FPR_MANAGED_PREFIX);
       __builtin_memcpy((void *)n, (void *)v, total - FPR_MANAGED_PREFIX);
       return n;
     }
     case T_PAP: {
-      V n = fpr_alloc(total - FPR_MANAGED_PREFIX);
+      V n = kp_alloc(plan, total - FPR_MANAGED_PREFIX);
       __builtin_memcpy((void *)n, (void *)v, total - FPR_MANAGED_PREFIX);
       pap_t *p = (pap_t *)n;
-      for (uw i = 0; i < p->nargs; i++) p->args[i] = (uw)kp_dup((V)p->args[i]);
+      for (uw i = 0; i < p->nargs; i++) p->args[i] = (uw)kp_copy(plan, (V)p->args[i]);
       return n;
     }
     case T_LIST:
-      if (h->var == 1) return keep_spine(v, 0);
+      if (h->var == 1) return keep_spine(plan, v, 0);
       /* Heap Nil has no fields. */
       {
-        V n = fpr_alloc(total - FPR_MANAGED_PREFIX);
+        V n = kp_alloc(plan, total - FPR_MANAGED_PREFIX);
         __builtin_memcpy((void *)n, (void *)v, total - FPR_MANAGED_PREFIX);
         return n;
       }
     case T_STORED_LIST:
-      return keep_spine(v, 1);
+      return keep_spine(plan, v, 1);
     default: {
       uw nf = (total - FPR_MANAGED_PREFIX - 8) / sizeof(uw);
-      V n = fpr_alloc(total - FPR_MANAGED_PREFIX);
+      V n = kp_alloc(plan, total - FPR_MANAGED_PREFIX);
       __builtin_memcpy((void *)n, (void *)v, total - FPR_MANAGED_PREFIX);
       V *f = (V *)((char *)n + 8);
       RAW_LAZY;
-      for (uw i = 0; i < nf; i++) if (CANDIDATE(f[i]) && !RAW_AT(v, i)) f[i] = kp_dup(f[i]);
+      for (uw i = 0; i < nf; i++) if (CANDIDATE(f[i]) && !RAW_AT(v, i)) f[i] = kp_copy(plan, f[i]);
       return n;
     }
   }
 }
-/* kp_dup's walk without the copy: does copying v cost at least *left bytes?
- * Counts what kp_dup would allocate (a cell each time it is reached, a moved
+static V kp_dup(V v) { return kp_copy(0, v); }
+
+/* kp_copy's walk without the copy: does copying v cost at least *left bytes?
+ * Counts what kp_copy would allocate (a cell each time it is reached, a moved
  * Vector nothing) and stops as soon as the answer is yes, so the walk never
  * goes further than the bytes it asks about. */
-static int kp_reaches(V v, uw *left) {
+static int kp_reaches(kp_plan_t *plan, V v, uw *left) {
   for (;;) {
     if (ISINT(v) || !v || !fpr_in_heap(v)) return 0;
     hdr_t *h = (hdr_t *)v;
-    if (h->tid == T_ACTOR) return 0; /* shared; refused by the copy */
+    if (h->tid == T_ACTOR || kp_outer(plan, v)) return 0; /* shared; refused by the copy */
     if (h->tid == T_VEC) {
       fpr_hart_t *mh = fpr_hart();
       if (mh && mh->copy_movevec && vec_movable_here(v)) return 0;
       vec_t *x = (vec_t *)v;
-      if (mh && mh->copy_movevec && map_inplace(v)) { /* kp_dup copies only its boxed elements */
+      if (mh && mh->copy_movevec && map_inplace(v)) { /* kp_copy copies only its boxed elements */
         if (!(x->var & MM_EPH)) return 0;
         for (uw k = 0; k < x->ncols; k++)
           if (x->cols[k] && !VK_RAW(x->kinds[k]))
-            for (uw i = 0; i < x->len; i++) if (kp_reaches((V)x->cols[k]->base[i], left)) return 1;
+            for (uw i = 0; i < x->len; i++) if (kp_reaches(plan, (V)x->cols[k]->base[i], left)) return 1;
         return 0;
       }
       uw n = dc_cellsz(sizeof(vec_t));
@@ -1141,7 +1168,7 @@ static int kp_reaches(V v, uw *left) {
       *left -= n;
       for (uw k = 0; k < x->ncols; k++)
         if (x->cols[k] && !VK_RAW(x->kinds[k]))
-          for (uw i = 0; i < x->len; i++) if (kp_reaches((V)x->cols[k]->base[i], left)) return 1;
+          for (uw i = 0; i < x->len; i++) if (kp_reaches(plan, (V)x->cols[k]->base[i], left)) return 1;
       return 0;
     }
     uw total = PREHEADER(v);
@@ -1151,13 +1178,13 @@ static int kp_reaches(V v, uw *left) {
       case T_STR: case T_BIGINT: case T_BITS: case T_DEVICE: case T_REGISTER: return 0;
       case T_PAP: {
         pap_t *pp = (pap_t *)v;
-        for (uw i = 0; i < pp->nargs; i++) if (kp_reaches((V)pp->args[i], left)) return 1;
+        for (uw i = 0; i < pp->nargs; i++) if (kp_reaches(plan, (V)pp->args[i], left)) return 1;
         return 0;
       }
       case T_STORED_LIST: case T_LIST: {
         unsigned heads = spine_payloads(v);
         if (!heads) return 0;
-        for (unsigned i=0; i<heads; ++i) if (kp_reaches(spine_slots(v)[i], left)) return 1;
+        for (unsigned i=0; i<heads; ++i) if (kp_reaches(plan, spine_slots(v)[i], left)) return 1;
         v = spine_slots(v)[heads];
         continue;
       }
@@ -1165,7 +1192,7 @@ static int kp_reaches(V v, uw *left) {
         uw nf = (total - FPR_MANAGED_PREFIX - 8) / sizeof(uw);
         V *f = (V *)((char *)v + 8);
         RAW_LAZY;
-        for (uw i = 0; i < nf; i++) if (CANDIDATE(f[i]) && !RAW_AT(v, i) && kp_reaches(f[i], left)) return 1;
+        for (uw i = 0; i < nf; i++) if (CANDIDATE(f[i]) && !RAW_AT(v, i) && kp_reaches(plan, f[i], left)) return 1;
         return 0;
       }
     }

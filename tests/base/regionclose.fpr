@@ -1,0 +1,20 @@
+unsafe base.
+Close.check : Unit -> Int .
+
+# Keep a concrete state type so the compiler can place the region. The
+# changing string must survive resets while the original list stays live.
+turn : unsafe Int -> String -> List String -> (String, List String) .
+turn n text xs = if n == 0 then (text, xs) else
+  if text == "step {n}" then turn (n - 1) "step {n - 1}" xs else error "text lost".
+run n =
+  seed = ["one", "two", "three"];
+  before = heapUsed Unit;
+  (text, result) = turn n "step {n}" seed;
+  delta = heapUsed Unit - before;
+  if text == "step 0" and result == seed and delta < 1048576 then Unit
+  else error "bad result or caller growth of {delta} bytes".
+
+main =
+  _ = run 10000;
+  _ = run 1000000;
+  print "region close {Close.check Unit}".

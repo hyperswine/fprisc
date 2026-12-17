@@ -110,3 +110,190 @@ done
 
 The draft prints `draft: 1 connections not routed, 118 vias` in both
 builds, and `fpgalora_draft.txt` is the same file.
+
+## Current main follow-up, 17 December 2026
+
+On Apple M4, macOS arm64, FP-RISC `be294289` (0.24.0-dev) with the
+same planner revision `a0f92f4`, the penalty persists. Each build got
+its own source snapshot, binary and empty cache. The explicit source
+entry bypasses the planner's 0.22.0 project pin. The timed command is
+only the route, with a fresh output directory for each invocation.
+
+| Variant | Elapsed seconds in run order | Median seconds | Median peak footprint GB | Median max RSS GB |
+| --- | --- | ---: | ---: | ---: |
+| A default | 11.52, 11.29, 11.17 | 11.29 | 11.160 | 9.040 |
+| B disable loop regions | 4.74, 4.31, 4.34 | 4.34 | 2.767 | 2.769 |
+| C disable call regions | 13.05, 12.71, 12.40 | 12.71 | 16.803 | 9.226 |
+
+GB is decimal. Footprint and RSS are separate `/usr/bin/time -l` readings.
+B was 2.60 times as fast and used 75% less peak footprint. C made both
+measures worse. All nine drafts retained the same unrouted UART_TX
+connection and 118 vias. SHA-256 digests were identical across runs.
+
+- TXT `02e52977c73d2d031ce6e6248e5ab07c2c2d566fa938459fdd8db4eba5771f9c`
+- SVG `a9da05e4fd9e964ac7467bbd465958feca56f92da36f5ca1098c18e0c4b892cc`
+
+Run from a directory containing both repositories with a built main compiler.
+
+```sh
+set -eu
+export FPR_HOME="$PWD/fprisc"
+unset FPR_NO_LOOP_REGIONS FPR_NO_CALL_REGIONS
+d=$(mktemp -d)
+for v in A B C; do
+  mkdir -p "$d/$v/build"
+  git -C pcb-planner archive a0f92f4 src fpr.toml footprints symbols | tar -xf - -C "$d/$v"
+  (
+    cd "$d/$v"
+    export XDG_CACHE_HOME="$PWD/cache"
+    case "$v" in
+      B) export FPR_NO_LOOP_REGIONS=1 ;;
+      C) export FPR_NO_CALL_REGIONS=1 ;;
+    esac
+    "$FPR_HOME/fpr" build src/main.fpr -o build/pcb-planner
+  )
+done
+i=0
+for v in A B C C B A B A C; do
+  i=$((i+1))
+  (
+    cd "$d/$v"
+    mkdir "out$i"
+    /usr/bin/time -l ./build/pcb-planner fpgalora "out$i" --draft
+    shasum -a 256 "out$i"/fpgalora_draft.*
+  )
+done
+```
+
+A separate default profile (`sample "$pid" 6 2`) placed 1,762 of 2,172
+main-thread samples under `region_close` and 23 under `g_region_cycle`.
+Of 1,581 under `foldGo → fpr_applyN → region_close`, 1,015 were under
+`kp_dup` and 561 under `vec_release_in`. These are sample counts from
+part of one run. They point to exit copying and cleanup as the first
+place to investigate. The fold's exact source location is unconfirmed.
+
+### What gets copied at close
+
+In separate untimed builds with `--harts 1` and fresh caches, a temporary
+counter summed the size argument to each direct `fpr_alloc` in `keep_spine`
+and `kp_dup` in `runtime/xfer.inc`. Take the counter difference around
+`kp_dup(r)` in `region_close` in `runtime/regions.inc`, classifying by
+`sc->seq` (zero for call regions) and whether `sc->held` was set on entry.
+These counts are cumulative allocation requests. They exclude allocator
+overhead and raw vector buffers. They cannot measure unique live bytes.
+
+| Build and scope | Closes | Adopted | Requested bytes in copies |
+| --- | ---: | ---: | ---: |
+| A call | 548 | 239 | 17,018,584 |
+| A loop without held state | 2,374 | 1,802 | 7,629,109,496 |
+| A loop with held state | 37 | 36 | 1,368 |
+| B call | 373 | 130 | 1,491,952 |
+| B loop | 0 | 0 | 0 |
+
+Both instrumented outputs match the hashes above. The largest single
+A loop copy requested 33,242,976 bytes. The 572 non-adopted loop exits
+without held state account for nearly all measured copy traffic. Changing
+only how often a loop cycles may therefore miss the dominant cost.
+
+For this draft, use B as a local build experiment. Keep compiler defaults
+unchanged. Next, identify the high-copy folds by source location and
+test skipping region placement for those folds only. Compare against
+A and B on both this draft and a long-running bounded-memory loop.
+Require matching outputs and check peak memory on both before widening
+the change. No runtime instrumentation ships with this report.
+
+## Selective host loop closure, 17 December 2026
+
+The implementation on top of `be294289` applies the existing loop reset
+ownership rule at exit. While a pure loop runs, an enclosing pool outlives
+it. An immutable node owned by that pool can be returned directly, including
+an older list tail reached halfway through a spine. A stack-local plan
+carries the closing arena through sizing, copying and vector cleanup. All
+three walks stop at the same retained nodes. Counting outer nodes as new
+storage would incorrectly favour adopting an entire mostly-dead arena.
+
+The plan disables pruning for consuming twins marked as mutating, receive
+loops, pending calls, fixed heaps and scopes with newly received messages.
+Vectors still use their move, map or copy logic. An ownerless transfer
+slab is never evidence of a longer lifetime. Explicit keeps and builtin
+heap operations retain their existing deep-copy semantics. No changes
+to loop placement, cycle thresholds or the adoption threshold.
+
+### Measuring copies
+
+Set `FPR_REGION_PROFILE=1` **when building** with the updated compiler.
+This selects a separate runtime cache entry. The native host prints totals
+to stderr on normal exit. For example, in the planner snapshot above:
+
+```sh
+FPR_REGION_PROFILE=1 XDG_CACHE_HOME="$(mktemp -d)" \
+  fpr build --harts 1 src/main.fpr -o build/profile
+mkdir -p measured
+./build/profile fpgalora measured --draft
+```
+
+- `closes` counts exits with an open region.
+- `adopted` counts exits that transferred whole slabs.
+- `selective` counts exits eligible to prune outer cells, including adoptions.
+- `managed_copy_bytes` sums managed allocation requests during close,
+  including repeated copies. As in the original probe, it excludes raw
+  buffers, allocator overhead, cycling and adopted storage.
+
+For timings, use an ordinary build without profiling. The test in
+`tests/sol-checks/region-close.sol` builds both ways against the same cache.
+Its native fixture checks nested ownership, list tails, sizing, a mutation
+into a young slab, a receive region, a boxed vector and a cycled state.
+
+### PCB Planner results on the same Mac
+
+Same snapshot, outputs and `/usr/bin/time -l` protocol as above. Reused
+the three original binaries for controls A, B and C. D uses the rebuilt
+0.24.0-dev compiler and updated host runtime with ordinary defaults in a
+fresh cache. Run order A D B C C B D A B A C D. All 12 text and SVG pairs
+match the hashes above, including the same unrouted UART_TX and 118 vias.
+
+| Variant | Elapsed seconds | Median seconds | Median peak footprint GB | Median max RSS GB |
+| --- | --- | ---: | ---: | ---: |
+| A original default | 13.26, 12.35, 11.65 | 12.35 | 11.160 | 6.906 |
+| B original without loop regions | 5.78, 4.66, 4.53 | 4.66 | 2.767 | 2.769 |
+| C original without call regions | 14.10, 13.69, 13.53 | 13.69 | 16.803 | 7.650 |
+| D selective closure | 5.76, 4.93, 5.07 | 5.07 | 1.692 | 1.694 |
+
+D is 2.44 times as fast as A at the median with 85% less peak memory.
+The 5 s target was missed by 70 ms in this comparison. D is 0.41 s
+slower than B and uses 39% less peak memory. The 3.5 GB footprint,
+500 MB managed copy and byte-identical output targets all passed.
+
+A separate D profiling build with one hart produced the same files.
+Across 2,411 loop exits, managed copy requests fell from 7,629,110,864
+bytes to 76,086,216 bytes (99.0% less). Adoptions fell from 1,838 to 479.
+Outer nodes no longer count toward the adoption threshold, so fewer
+entire slabs of temporary allocations follow the result. Call regions
+accounted for another 16,942,056 bytes across 563 exits, with 241 adoptions.
+
+A second comparison alternated D and B in pairs (D B, B D, D B, B D,
+D B). D took 4.99, 5.03, 4.73, 5.02 and 4.90 s (median 4.99).
+B took 4.93, 5.25, 4.52, 5.23 and 5.52 s (median 5.23). All ten more
+output pairs matched. The ordering by speed reversed, so there is no
+clear speed winner between B and D here. Four of eight D runs finished
+within 5 seconds. D consistently used less memory.
+
+In a separate three-second sample at 2 ms intervals, 45 of 1,113 main
+thread samples contained `region_close` (4%, previously 81% in a longer
+sample). Different sampling windows limit the comparison. Profile the
+planner's map lookups and priority queue next before changing placement.
+
+### Local validation
+
+The original runtime failed the nested boundary assertion. The new
+fixture passed under macOS arm64 and x86-64 (Rosetta), both compact and
+legacy cells, with eight loop closures and six eligible for pruning.
+The compiler-generated test carries a string and list through 10,000
+and 1,000,000 steps, requiring caller growth under 1 MiB. The host
+standard-library suite passed 70/70, including typed actor messages.
+The explicit million-turn loop, vector shape and fixed-heap admission
+tests also passed. For admission, the test build defined
+`FPR_ADMISSION_TEST` in the actor runtime and used the probe updated
+to `V_UNIT` (306 refusals, rollback and cancellation checks passed).
+The builtin runtime received a syntax check only. No hardware or
+hosted CI run was part of this measurement.
