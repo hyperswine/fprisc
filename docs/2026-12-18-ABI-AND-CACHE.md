@@ -72,3 +72,30 @@ When adding a switch, extend the parser, shared renderer and
 tests/CompilerOptions.hs together. Compare default and disabled builds
 using tests/sol-checks/config-differential.sol. The latter isolates
 caches to compare behavior while the Haskell suite checks key differences.
+
+## Reconciling the 166 names in the intent
+
+The original search counts macro names, fragments and environment
+settings together. To reproduce the count at either revision, run
+`git grep -hoE 'FPR_[A-Z0-9_]+' HEAD -- compiler runtime | sort -u`
+with HEAD set to `3ece326d` or `f1324ae0`. Both have 166 matches.
+The only changes to that set are the retirement of FPR_NO_TYPED_REUSE
+and the addition of FPR_REGION_PROFILE. The other retired switch,
+FPR_NO_TYPED_RETURNS, was assembled at runtime and escaped the scan.
+
+Of the 166 current spellings, 51 are complete Compiler.Options
+keys covered above. The remaining 115 are listed below without the FPR_
+prefix. Keep the compiler and host settings as user controls, preserve
+diagnostics for tracing and test builds, and keep build definitions and
+internal symbols out of the optimizer option parser. NO_ is the prefix
+used to assemble 36 full switch names. NO_BLOCK_CACHE is a build flag.
+
+| Role | Retained names |
+| --- | --- |
+| Compiler inputs and policy | HOME, PATH, LAYER_GATE, SAFETY_NO_TRUST, EDITOR_RESOURCE_BUDGET_MS |
+| Host and publication settings | HARTS, BLOCK_SPIN_NS, DIAG_STDOUT, RELOAD_JOURNAL |
+| Diagnostic and test instrumentation | ADMISSION_TEST, ALLOC_SITES, GROWTRACE, INBOX_PROFILE, INBOX_TEST, NODE_CHECK, SCHED_PROBE, SCHED_PROBE_H, LIST_REWRITE_NOTES |
+| Build profiles and ABI | BUILTIN, BUILTIN_RAW, BUILTIN_HEAP_MAX_BYTES, ESP_IDF, NATIVE_ABI, PLANE_ACTORS_ABI, PLANE_MEMORY_ABI, POSIX, POSIX_EMBED, POSIX_MODULE, QOSAPP, QOSAPP_SINGLE, SIMPLE_RISC |
+| Memory and layout | BUDDY_HEADER, BUDDY_MIN, CACHELINE, DYNAMIC_RING_MAX, INL_CELL, LAYOUT_RAW_FILTER_BIT, LAYOUT_RAW_FILTER_WORDS, LEGACY_CELLS, MANAGED_PREFIX, MSG_PACK, MSG_SLAB_SZ, NBUCKETS, RAW_PREFIX, RBUF_SZ, REGION_FLOOR, REGION_GROWTH, REGION_SLAB, REGION_SURVIVAL, SHALLOW_RESERVE, SLAB_MIN, SLAB_PAD, SLAB_SZ, STACK_HEADROOM, STACK_SZ |
+| Scheduling and messaging | ADAPTIVE_BLOCK_SPIN, BACKLOG_LOCKED, BACKOFF_CAP, BOOT_HARTS, DIRECT_HANDOFF, DIRECT_LOCAL_HANDOFF, FUEL_CELL, FUEL_REGISTER, HART_SLOTS, HART_X28, HOST_IRQ_MAX, INIT_HARTS, IO_SLOTS, LAZY_DYNAMIC_RINGS, LOCAL_HANDOFF, NHARTS, NO_BLOCK_CACHE, ORDERED_BACKLOG, PARK, PARKED_SLEEP, PEND_INLINE, PER_HART, RX_ANY, RX_CHARGE, RX_FROM, RX_FROM_DEAD, RX_INLINE, RX_POLL, RX_RESULT, RX_UNKNOWN, SCHED_DISPATCH, SCHED_EVENT, SCHED_FUEL, SCHED_RETURN, SENDER_CREDITS, SPIN_GAP, STATE_GENERATIONS, TAU, UNIT_TICKS |
+| Internal constants, macros and prefixes | ARGSPILL, COST_ADD, CTX_WORDS, FLD, FN, FN_CALL_, FN_CALL_0, FN_CALL_1, FN_CALL_2, FN_CALL_3, FN_CALL_4, FN_CALL_5, FN_CALL_6, FN_CSTACK, H, I32_H, NO_, PROBE_NOW, TLS, VEC_LAYOUT_H, WHY_BYTES |
