@@ -144,7 +144,6 @@ compileWithReport opts0 accepted report = do
   configured <- Options.readCompilerOptions
   let configuration = Options.disableInlining (oNoInline opts0) configured
       codegen = Options.codegenOptions configuration
-      native = Options.nativeOptions codegen
       diagnostic = Options.diagnosticOptions configuration
       showTimings = Options.diagTimings diagnostic
       timed = phaseTime showTimings
@@ -349,7 +348,6 @@ compileWithReport opts0 accepted report = do
       unless checkOnly $ emitNative EmitInputs
         { eiOpts = opts,
           eiCodegen = codegen,
-          eiNative = native,
           eiDiagnostic = diagnostic,
           eiEspHost = espHost,
           eiRemarkMode = remarkMode, eiTraceInputs = (rootAliases, guardNotes),

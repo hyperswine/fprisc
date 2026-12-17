@@ -19,6 +19,7 @@ main=do
     require (usesRawAbi parsed==want && oArcFlag parsed==("--arc" `elem` args)) ("ABI selection "++show args)
   let baseline=identity []
   forM_ [[],[("FPR_TYPED_IR_BACKEND","")],[("FPR_TYPED_IR_BACKEND","mixed")],[("FPR_TYPED_IR_BACKEND","1")],
+         [("FPR_NO_TYPED_RETURNS","1")],[("FPR_NO_TYPED_REUSE","1")],
          [("FPR_NO_RECEIVE_TURNS","0")],[("FPR_NO_INLINE","unexpected")],
          [("FPR_TYPED_IR_SELF_LOOPS","1")]] $ \values ->
     require (identity values==baseline) ("default alias changes codegen identity: "++show values)
@@ -29,21 +30,27 @@ main=do
   -- Every code-affecting environment control must distinguish an executable
   -- cache entry. The receive-turn control was absent from Build's old list.
   forM_ ([ ("FPR_NO_"++name,"1") | name<-
-    ["PIPELINE_INLINE","REUSE","VEC_FUSE","VEC_SIMD","TRMC","TICK_BATCH","PAIR_RETURNS","FIELD_WORKERS","LOCAL_PRODUCTS","TYPE_SPEC","TYPED_CASE",
-     "F64_INLINE","INLINE","VEC_PEEK","VEC_FAST","SPEC","INDEXED_MEMORY","RECEIVE_TURNS","LOOP_REGIONS","CALL_REGIONS","PERSISTENT_COPY_OUT"]]
+    ["ASSUME","BUMP_ALLOC","CALL_REGIONS","CASE_KNOWN","FIELD_WORKERS",
+     "INDEXED_MEMORY","INLINE","INTERVAL","KEYED_LIST_FOLD","KNOWN_CALLS",
+     "LIST_FUSE","LOCAL_PRODUCTS","LOOP_REGIONS","MAP_LOOKUPS","OWNED_MAP_FOLD",
+     "PAIR_RETURNS","PERSISTENT_COPY_OUT","PIPELINE_INLINE","RECEIVE_TURNS","REUSE",
+     "SHALLOW_STACK","SNOC_FOLD","SPEC","STR_FAST","TICK_BATCH",
+     "TICK_WEIGHT","TRMC","TYPED_CASE","TYPE_SPEC","VEC_FAST",
+     "VEC_FUSE","VEC_PEEK","VEC_SIMD","X64_RA","X64_SPLIT","F64_INLINE"]]
+    ++ [("FPR_SHARED_MAP","1"),("FPR_ASSUME_CHECK","1"),("FPR_COMPACT_CELLS","0"),("FPR_PERSISTENT_LOOP","walk")]
     ++ [("FPR_TYPED_IR_"++name,value) | (name,value)<-
       [("SELF_LOOPS","0"),("FP_POOL","0"),
        ("SHALLOW_STACK","1"),("FORWARD_PARAMS","1"),("ENTRY_ARGS","1"),
-       ("SPLIT_ENTRY","1"),("SHRINK_WRAP","1"),("LINK_PAIRS","0"),("LOOP_MOTION","1"),("EARLY_LOOPS","0"),("STRING_SCAN","0")]]) $ \value ->
+       ("SPLIT_ENTRY","1"),("SHRINK_WRAP","1"),("LINK_PAIRS","0"),("LOOP_MOTION","1"),("FRAMELESS_ENTRY","1"),("EARLY_LOOPS","0"),("STRING_SCAN","0")]]) $ \value ->
     require (identity [value]/=baseline) ("missing cache control: "++show value)
   forM_ ["FPR_TYPED_IR","FPR_RECEIVE_NOTES","FPRC_APPLY","FPR_PRECOND_NOTES",
          "FPR_UNSAFE_SUGGEST","FPR_DUMP_CORE","FPRC_NATIVE_INSNS"] $ \name ->
     require (identity [(name,"1")]==baseline) ("diagnostic alters codegen identity: "++name)
   let defaults=options []
-      native=nativeOptions (codegenOptions defaults)
+      cg=codegenOptions defaults
   require (identity [("FPR_TYPED_IR_EARLY_LOOPS","1"),("FPR_TYPED_IR_SELF_LOOPS","0")]==identity [("FPR_TYPED_IR_SELF_LOOPS","0")]) "self-loop disable must also disable early formation"
-  require (nativeOptionFlags True native=="mixed-fpregs" && nativeOptionFlags False native=="mixed") "default unit native tag changed"
-  require (optimizationFlags (codegenOptions defaults)=="" && vectorOptionFlags (codegenOptions defaults)=="") "default optimization tag changed"
+  require (codegenOptionFlags True cg=="mixed-fpregs" && codegenOptionFlags False cg=="mixed") "default unit native tag changed"
+  require (identity []=="compiler-options-v2:"++codegenOptionFlags True cg) "cache renderers diverged"
   forM_ ["all",",f,,g,"] $ \setting ->
     require (identity [("FPR_TYPED_IR_STRICT",setting)] == baseline) "retired strict switch split the native cache"
   require (not (cgInline (codegenOptions (disableInlining True defaults)))) "CLI inline disable ignored"

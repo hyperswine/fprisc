@@ -9,7 +9,7 @@ H = use "helpers".
 configs = [
   ("default", []), ("no_interval", [("FPR_NO_INTERVAL","1")]), ("no_inline", [("FPR_NO_INLINE","1")]),
   ("no_spec", [("FPR_NO_SPEC","1")]), ("no_reuse", [("FPR_NO_REUSE","1")]),
-  ("no_workers", [("FPR_NO_SCALAR_WORKERS","1"),("FPR_NO_FIELD_WORKERS","1")]),
+  ("no_workers", [("FPR_NO_FIELD_WORKERS","1")]),
   ("no_vec", [("FPR_NO_VEC_FUSE","1"),("FPR_NO_VEC_FAST","1"),("FPR_NO_VEC_SIMD","1")]),
   ("no_str", [("FPR_NO_STR_FAST","1")]), ("no_regions", [("FPR_NO_LOOP_REGIONS","1"),("FPR_NO_CALL_REGIONS","1")]),
   ("no_x64_ra", [("FPR_NO_X64_RA","1")]), ("no_x64_split", [("FPR_NO_X64_SPLIT","1")]),

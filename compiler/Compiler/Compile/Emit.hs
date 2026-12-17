@@ -87,7 +87,6 @@ import Codegen.Target.Common (PathFacts (..), functionSymbol)
 data EmitInputs = EmitInputs
   { eiOpts :: CompileArguments,
     eiCodegen :: Options.CodegenOptions,
-    eiNative :: Options.NativeOptions,
     eiDiagnostic :: Options.DiagnosticOptions,
     eiEspHost :: Bool,
     eiTraceInputs :: ([(Name,String)], [PreNote]),
@@ -142,7 +141,6 @@ emitNative ei = do
   unitPaths <- newIORef []
   let opts = eiOpts ei
       codegen = eiCodegen ei
-      native = eiNative ei
       diagnostic = eiDiagnostic ei
       espHost = eiEspHost ei
       remarkMode = eiRemarkMode ei
@@ -271,7 +269,7 @@ emitNative ei = do
       extFor = M.union (if usesRawAbi opts then arcExterns else M.empty) sourceExt
       halAr = buildHalArities (oBase opts) preludeE' units' root'
       contracts = [(n,t) | t@(TSig n _ _) <- tops, M.member n preTab]
-      targetCfg = buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr compilerStamp
+      targetCfg = buildTargetConfig opts codegen diagnostic espHost heapBudget halAr compilerStamp
       tgt = tcTarget targetCfg
       irPolicy = tgtPolicy tgt
       backend = nmBackend (tgtNative tgt)
@@ -342,7 +340,7 @@ emitNative ei = do
              ]
       -- products returned in registers: hosted Base on the 64-bit direct backends
       typedProductWidth =
-        if Options.cgPairReturns codegen && Options.cgTypedReturns codegen && not (usesRawAbi opts) && Backend.tgtW (oTarget opts) == 8 && polProfile irPolicy == HostedBase
+        if Options.cgPairReturns codegen && not (usesRawAbi opts) && Backend.tgtW (oTarget opts) == 8 && polProfile irPolicy == HostedBase
           then productBackendWidth backend
           else 0
       -- Region placement, in the link pipeline: the plan is made on the

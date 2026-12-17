@@ -129,13 +129,13 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
   -- loop gets a region as any loop does; where reuse serves, as its twins
   -- write over cells.
   (ownedMaps, ownedMapNotes) <- case reuse of
-    Just _ | Options.cgTypedReuse codegen -> checkedStage "checked owned maps" (Linked.ownedMapsLinked fielded)
+    Just _ -> checkedStage "checked owned maps" (Linked.ownedMapsLinked fielded)
     _ -> pure (fielded, [])
   -- A list a loop maps over and hands to its own next turn has one holder
   -- for every cell and element: twins of the loop and of the map write
   -- them in place (Core.Typed.OwnedLists).
   (owned, ownedListNotes) <- case reuse of
-    Just _ | Options.cgTypedReuse codegen -> checkedStage "checked owned lists" (Linked.ownedListsLinked ownedMaps)
+    Just _ -> checkedStage "checked owned lists" (Linked.ownedListsLinked ownedMaps)
     _ -> pure (ownedMaps, [])
   let ownedNotes = ownedMapNotes ++ ownedListNotes
   (regioned, plan) <- checkedStage "checked regions" (regions owned)
@@ -147,10 +147,9 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
       then pure (regioned, [])
       else checkedStage "checked product returns" (Linked.productReturnsLinked (loopMembers plan) productWidth regioned)
   -- A product built from the fields of a local that holds a cell of its own
-  -- is written over that cell (FPR_NO_TYPED_REUSE=1 leaves it to the erased
-  -- pass). Last: it reads the regions, and the twins build nothing.
+  -- is written over that cell when reuse is enabled. Last: it reads the regions, and the twins build nothing.
   (reused, reuseNotes) <- case reuse of
-    Just (members, scalarized) | Options.cgTypedReuse codegen -> checkedStage "checked reuse" (Linked.reuseLinked scalarized (members plan) returned)
+    Just (members, scalarized) -> checkedStage "checked reuse" (Linked.reuseLinked scalarized (members plan) returned)
     _ -> pure (returned, [])
   -- A function that answers a small sum (an Option, a Result) on every path
   -- answers its discriminant and fields in registers to the cases that read

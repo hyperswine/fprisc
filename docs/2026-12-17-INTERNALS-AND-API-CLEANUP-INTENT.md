@@ -1,5 +1,6 @@
 # Compiler, runtime and std API cleanup: intent (17 December 2026)
 
+See the [18 December implementation notes](2026-12-18-ABI-AND-CACHE.md) for updated evidence on phases 1 and 2. The original assessment of the ARC pipeline below was incorrect.
 Kind: intent. Nothing here is implemented: no compiler, runtime, std or test code changes have been made. This document records the cleanup scope, current state in the tree, phased execution order, and open decisions before any implementation begins.
 
 Written against `fprisc` `3ece326d` (17 December 2026).

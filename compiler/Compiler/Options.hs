@@ -4,7 +4,7 @@
 module Compiler.Options
   (CompilerOptions(..), CodegenOptions(..), NativeOptions(..), DiagnosticOptions(..), DriverOptions(..),
    OptionError(..), parseCompilerOptions, readCompilerOptions,
-   renderOptionError, nativeOptionFlags, optimizationFlags, vectorOptionFlags,
+   renderOptionError, codegenOptionFlags,
    codegenCacheIdentity, disableInlining) where
 import Data.Bits (xor)
 import Data.Word (Word64)
@@ -31,7 +31,7 @@ data NativeOptions = NativeOptions
 data CodegenOptions = CodegenOptions
   { nativeOptions :: NativeOptions, cgIndexedMemory :: Bool, cgFloatInline :: Bool,
     cgSimd :: Bool, cgFusion :: Bool, cgListFuse :: Bool, cgCaseKnown :: Bool, cgTypeSpec :: Bool, cgTypedCase :: Bool, cgVecPeek :: Bool, cgVectorFast :: Bool, cgStringFast :: Bool, cgInterval :: Bool, cgLoopMotion :: Bool, cgEarlyLoops :: Bool, cgFramelessEntry :: Bool, cgStringScan :: Bool,
-    cgTrmc :: Bool, cgTickBatch :: Bool, cgTickWeight :: Bool, cgPairReturns :: Bool, cgFieldWorkers :: Bool, cgTypedReturns :: Bool, cgTypedReuse :: Bool, cgLocalProducts :: Bool, cgMapLookups :: Bool, cgPipelineInline :: Bool,
+    cgTrmc :: Bool, cgTickBatch :: Bool, cgTickWeight :: Bool, cgPairReturns :: Bool, cgFieldWorkers :: Bool, cgLocalProducts :: Bool, cgMapLookups :: Bool, cgPipelineInline :: Bool,
     cgReuse :: Bool, cgSpecialize :: Bool, cgKnownCalls :: Bool, cgReceiveTurns :: Bool, cgBumpAlloc :: Bool, cgCompactCells :: Bool,
     cgPersistentLoop :: Maybe String, cgLoopRegions :: Bool, cgCallRegions :: Bool, cgInline :: Bool, cgOwnedMapFold :: Bool,
     -- keyed-list folds, shared-suffix maps, snoc folds (Frontend/KeyedListFold.hs,
@@ -80,7 +80,7 @@ parseCompilerOptions env = do
           cgStringScan=on "FPR_TYPED_IR_STRING_SCAN",
           cgEarlyLoops=on "FPR_TYPED_IR_EARLY_LOOPS" && nativeSelfLoops native,
           cgFramelessEntry=yes "FPR_TYPED_IR_FRAMELESS_ENTRY",
-          cgTrmc=enabled "TRMC", cgTickBatch=enabled "TICK_BATCH", cgTickWeight=enabled "TICK_WEIGHT", cgPairReturns=enabled "PAIR_RETURNS", cgFieldWorkers=enabled "FIELD_WORKERS", cgTypedReturns=enabled "TYPED_RETURNS", cgTypedReuse=enabled "TYPED_REUSE", cgLocalProducts=enabled "LOCAL_PRODUCTS", cgMapLookups=enabled "MAP_LOOKUPS",
+          cgTrmc=enabled "TRMC", cgTickBatch=enabled "TICK_BATCH", cgTickWeight=enabled "TICK_WEIGHT", cgPairReturns=enabled "PAIR_RETURNS", cgFieldWorkers=enabled "FIELD_WORKERS", cgLocalProducts=enabled "LOCAL_PRODUCTS", cgMapLookups=enabled "MAP_LOOKUPS",
           cgPipelineInline=enabled "PIPELINE_INLINE", cgReuse=enabled "REUSE", cgSpecialize=enabled "SPEC", cgKnownCalls=enabled "KNOWN_CALLS",
           cgReceiveTurns=enabled "RECEIVE_TURNS", cgBumpAlloc=enabled "BUMP_ALLOC", cgCompactCells=env "FPR_COMPACT_CELLS" /= Just "0", cgLoopRegions=enabled "LOOP_REGIONS",
           cgPersistentLoop=if enabled "PERSISTENT_COPY_OUT" then Just (maybe "*" id (env "FPR_PERSISTENT_LOOP")) else Nothing, cgCallRegions=enabled "CALL_REGIONS", cgInline=enabled "INLINE", cgOwnedMapFold=enabled "OWNED_MAP_FOLD",
@@ -119,7 +119,7 @@ disableInlining :: Bool -> CompilerOptions -> CompilerOptions
 disableInlining disabled options = options {codegenOptions=cg {cgInline=cgInline cg && not disabled}}
   where cg=codegenOptions options
 
--- Existing unit-key spelling is stable. Build's executable cache uses these
+-- Unit and executable caches use the
 -- same renderers, so a newly added unit-mode flag cannot be omitted there.
 -- FP pooling is target-dependent; the run cache conservatively records it.
 nativeOptionFlags :: Bool -> NativeOptions -> String
@@ -141,16 +141,22 @@ optimizationFlags :: CodegenOptions -> String
 optimizationFlags c = (case cgPersistentLoop c of { Just "*" -> ""; Just n -> "-persist" ++ showHex (fnv n) ""; Nothing -> "-nopersist" }) ++ flag (not (cgCompactCells c)) "-c16" ++ flag (cgLoopMotion c) "-licm" ++ flag (not (cgEarlyLoops c)) "-noearlyloops" ++ flag (not (cgStringScan c)) "-nostrscan" ++ flag (cgFramelessEntry c) "-frameless" ++ concat
   [flag (not enabled) suffix | (enabled,suffix)<-
     [(cgPipelineInline c,"-nopinline"),(cgReuse c,"-noreuse"),
-     (cgTrmc c,"-notrmc"),(cgTickBatch c,"-notickbatch"),(cgTickWeight c,"-notickweight"),(cgPairReturns c,"-nopairret"),(cgFieldWorkers c,"-nofields"),(cgTypedReturns c,"-notypedret"),(cgTypedReuse c,"-notypedreuse"),(cgLocalProducts c,"-nolocalproducts"),(cgMapLookups c,"-nomaplookups"),
+     (cgTrmc c,"-notrmc"),(cgTickBatch c,"-notickbatch"),(cgTickWeight c,"-notickweight"),(cgPairReturns c,"-nopairret"),(cgFieldWorkers c,"-nofields"),(cgLocalProducts c,"-nolocalproducts"),(cgMapLookups c,"-nomaplookups"),
+     (cgOwnedMapFold c,"-noownedmapfold"),(cgKeyedListFold c,"-nokeyedlistfold"),
+     (cgSnocFold c,"-nosnocfold"),(not (cgSharedMap c),"-sharedmap"),
      (cgTypeSpec c,"-notypespec"),(cgTypedCase c,"-notypedcase"),(cgBumpAlloc c,"-nobump"),(cgIndexedMemory c,"-noidx"),(cgReceiveTurns c,"-nort"),
      (cgLoopRegions c,"-nolr"),(cgCallRegions c,"-nocr"),
      (cgSpecialize c,"-nospec"),(cgKnownCalls c,"-noknowncalls"),(cgInline c,"-noinl"),
      (cgFloatInline c,"-nof64"),(cgVecPeek c,"-novp"),(cgVectorFast c,"-novecfast"),(cgStringFast c,"-nostrfast"),(cgInterval c,"-nointerval"),(cgAssume c,"-noassume")]] ++ flag (cgAssumeCheck c) "-assumecheck"
 vectorOptionFlags :: CodegenOptions -> String
 vectorOptionFlags c = flag (not (cgSimd c)) "-nosimd" ++ flag (not (cgFusion c)) "-nofuse" ++ flag (not (cgListFuse c)) "-nolistfuse" ++ flag (not (cgCaseKnown c)) "-nocaseknown"
+-- Keep target and runtime ABI revisions outside the shared option key.
+codegenOptionFlags :: Bool -> CodegenOptions -> String
+codegenOptionFlags fpAvailable c =
+  nativeOptionFlags fpAvailable (nativeOptions c) ++ optimizationFlags c ++ vectorOptionFlags c
+
 codegenCacheIdentity :: CodegenOptions -> String
-codegenCacheIdentity c = "compiler-options-v1:" ++ nativeOptionFlags True (nativeOptions c)
-  ++ optimizationFlags c ++ vectorOptionFlags c
+codegenCacheIdentity c = "compiler-options-v2:" ++ codegenOptionFlags True c
 
 flag :: Bool -> String -> String
 flag enabled text = if enabled then text else ""

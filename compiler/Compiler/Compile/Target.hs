@@ -89,14 +89,13 @@ validateProfileMatrix opts0 opts profile system espHost checkOnly stackBudget he
 buildTargetConfig
   :: CompileArguments
   -> Options.CodegenOptions
-  -> Options.NativeOptions
   -> Options.DiagnosticOptions
   -> Bool -- ^ espHost
   -> Maybe Integer -- ^ heapBudget
   -> M.Map String Int -- ^ halAr
   -> String -- ^ compilerStamp (executable fingerprint for cache invalidation)
   -> TargetConfig
-buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr compilerStamp =
+buildTargetConfig opts codegen diagnostic espHost heapBudget halAr compilerStamp =
   TargetConfig
     { tcTarget = tgt,
       tcTargetName = tname,
@@ -106,6 +105,7 @@ buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr compil
       tcModuleFinal = moduleFinal
     }
   where
+    native = Options.nativeOptions codegen
     a64 = oA64 opts
     a64mac = oA64Mac opts
     x64 = oX64 opts
@@ -205,10 +205,10 @@ buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr compil
     backendTag =
       "-tirbe" ++ (if x64 then "x64-" ++ show x64SelectionRev else if a64 then show a64SelectionRev else tgtName (oTarget opts) ++ "-" ++ show RV.rvSelectionRev)
         ++ (if a64 || x64 then "-native1" else "")
-        ++ Options.nativeOptionFlags (a64 && not qapp) native
+        ++ Options.codegenOptionFlags (a64 && not qapp) codegen
 
     tag contractHash =
       "g" ++ show codegenRev ++ (if null compilerStamp then "" else "-b" ++ compilerStamp)
-        ++ backendTag ++ Options.optimizationFlags codegen
+        ++ backendTag
         ++ "rt3pc6-c" ++ take 12 contractHash ++ "-" ++ tname ++ (if rvv then "-rvv" else "")
-        ++ Options.vectorOptionFlags codegen ++ (if oBuiltin opts then "-builtin" else "") ++ (if usesRawAbi opts then "-arc" ++ show arcRev else "")
+        ++ (if oBuiltin opts then "-builtin" else "") ++ (if usesRawAbi opts then "-arc" ++ show arcRev else "")
