@@ -53,7 +53,7 @@ data DriverOptions = DriverOptions
     driverLayoutCheck :: Bool, driverLayoutFault :: Bool, driverLayoutReport :: Bool,
     -- the bump-check build of the runtime: verify the inline bump window
     -- against the current pool at every fuel tick and refill (2026-11-03)
-    driverBumpCheck :: Bool, driverCompactCells :: Bool,
+    driverBumpCheck :: Bool, driverRegionProfile :: Bool, driverCompactCells :: Bool,
     driverForeign :: [FilePath] } deriving (Eq,Show)
 data CompilerOptions = CompilerOptions
   { codegenOptions :: CodegenOptions, diagnosticOptions :: DiagnosticOptions,
@@ -94,7 +94,8 @@ parseCompilerOptions env = do
       driver=DriverOptions
         { driverCC=env "FPR_CC", driverCostProbe=yes "FPR_COST_PROBE",
           driverLayoutCheck=yes "FPR_LAYOUT_CHECK", driverLayoutFault=yes "FPR_LAYOUT_FAULT",
-          driverLayoutReport=yes "FPR_LAYOUT_REPORT", driverBumpCheck=yes "FPR_BUMP_CHECK", driverCompactCells=env "FPR_COMPACT_CELLS" /= Just "0",
+          driverLayoutReport=yes "FPR_LAYOUT_REPORT", driverBumpCheck=yes "FPR_BUMP_CHECK",
+          driverRegionProfile=yes "FPR_REGION_PROFILE", driverCompactCells=env "FPR_COMPACT_CELLS" /= Just "0",
           driverNoRunCache=maybe False (not . null) (env "FPR_NO_RUN_CACHE"),
           driverForeign=maybe [] (filter (not . null) . split ':') (env "FPR_FOREIGN") }
   pure (CompilerOptions codegen diagnostic driver)

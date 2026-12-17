@@ -214,7 +214,7 @@ build configuration p = do
       -- Scheduler probes instrument the cached runtime as well as the observer HAL.
       schedProbeFlags = ["-DFPR_SCHED_PROBE" | "-DFPR_SCHED_PROBE" `elem` pCFlags p]
       embedFlags = if pEmbed p then ["-fPIC", "-DFPR_POSIX_EMBED"] else []
-      cflags = archFlags ++ embedFlags ++ ["-O2", "-w", "-DFPR_POSIX", "-DFPR_POSIX_CODEGEN_REV=" ++ show codegenRev, if pHarts p == 0 then "-DFPR_BOOT_HARTS" else "-DFPR_NHARTS=" ++ show (pHarts p), "-I" ++ runtime, "-I" ++ machine </> "posix", "-I" ++ machine </> "unix"] ++ fixed ++ schedProbeFlags ++ ["-DFPR_COST_PROBE" | costProbe] ++ ["-DFPR_LAYOUT_CHECK" | layoutCheck] ++ ["-DFPR_LAYOUT_FAULT" | layoutFault] ++ ["-DFPR_LAYOUT_REPORT" | layoutReport] ++ ["-DFPR_BUMP_CHECK" | bumpCheck] ++ ["-DFPR_LEGACY_CELLS" | not compactCells] ++ ["-DFPR_UNIT_TICKS" | not tickWeight]
+      cflags = archFlags ++ embedFlags ++ ["-O2", "-w", "-DFPR_POSIX", "-DFPR_POSIX_CODEGEN_REV=" ++ show codegenRev, if pHarts p == 0 then "-DFPR_BOOT_HARTS" else "-DFPR_NHARTS=" ++ show (pHarts p), "-I" ++ runtime, "-I" ++ machine </> "posix", "-I" ++ machine </> "unix"] ++ fixed ++ schedProbeFlags ++ ["-DFPR_COST_PROBE" | costProbe] ++ ["-DFPR_LAYOUT_CHECK" | layoutCheck] ++ ["-DFPR_LAYOUT_FAULT" | layoutFault] ++ ["-DFPR_LAYOUT_REPORT" | layoutReport] ++ ["-DFPR_BUMP_CHECK" | bumpCheck] ++ ["-DFPR_REGION_PROFILE" | Options.driverRegionProfile driver] ++ ["-DFPR_LEGACY_CELLS" | not compactCells] ++ ["-DFPR_UNIT_TICKS" | not tickWeight]
       linux = if tOS == "linux" then ["-no-pie", "-Wl,-z,noexecstack"] else []
       -- the runtime's objects are cached per hart count, rebuilt only
       -- when their source is newer: a warm build compiles the program
@@ -449,6 +449,7 @@ runKey configuration p = do
          show (pTarget p), unwords (pCFlags p ++ pLink p),
          show foreignDecls, show (Options.driverCostProbe driver), modes, show (pCompileDir p)]
         ++ ["bump-check" | Options.driverBumpCheck driver]
+        ++ ["region-profile" | Options.driverRegionProfile driver]
         ++ ["compact-cells" | Options.driverCompactCells driver])
   pure (showHex (fnv64 text) "")
   where
