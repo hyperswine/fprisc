@@ -210,8 +210,13 @@ readKeys me application st final bytes =
     next = input me application acc (Pressed k);
     if next.quit then L.Stop next else L.Continue next) {st | pending = pending} ks.
 
+# A newly opened pseudo-terminal can report 0x0 until its first resize.
+# Keep the raw OS query intact and use a readable initial viewport here.
+screenSize dims = case dims of (cols,rows) ->
+  (if cols > 0 then cols else 80,if rows > 0 then rows else 24).
+
 idle me application st =
-  (cols,rows) = OS.ttySize Unit;
+  (cols,rows) = screenSize (OS.ttySize Unit);
   if cols != st.cols or rows != st.rows then
     resized = {st | cols = cols, rows = rows, shown = Nil};
     case decodeInput (Size cols rows) resized.subs of
@@ -237,7 +242,7 @@ pump me application st =
     | None -> idle me application st.
 
 terminal me flags application =
-  (cols,rows) = OS.ttySize Unit;
+  (cols,rows) = screenSize (OS.ttySize Unit);
   (model,cmds) = M.init application flags;
   state = {model = model, shown = Nil, cols = cols, rows = rows, pending = "",
            quit = False, timers = Nil, subs = Nil, ticket = 0, jobs = Nil, wait = 200};

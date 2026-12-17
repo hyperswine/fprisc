@@ -1,0 +1,14 @@
+profile extbase.
+C = use "counter".
+M = use "std/mvu".
+G = use "std/game".
+T = use "std/typedactor".
+main =
+  app = C.counter C.Begin C.Pulse (fn n -> G.layers ["count {n}"] Nil);
+  _ = C.verify app C.Begin C.Pulse;
+  render = spawn G.textRender;
+  cfg = {env = (T.current Unit,None,None), mt = 0, tick = 50000, input = None, render = render};
+  silent = fn name volume -> 0;
+  result = M.run (G.driver {frame = cfg, flags = Unit, sound = silent, music = silent}) app;
+  _ = T.stop render;
+  print result.
