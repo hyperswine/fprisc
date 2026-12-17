@@ -34,6 +34,7 @@ import System.IO.Unsafe (unsafePerformIO)
 
 import qualified Sol.Cap as Cap
 import qualified Sol.Digest as Digest
+import qualified Sol.Packed as Packed
 import System.Directory (getCurrentDirectory, removeFile)
 import qualified Sol.Format as Format
 import qualified Sol.Http as Http
@@ -467,6 +468,7 @@ mkHal cons scriptArgs tx preempts rt =
     ]
     ++ [(name, (arity, scriptHal name)) | (name, arity, _) <- ScriptIO.api]
     ++ [(name, (arity, processHal name)) | (name, arity, _) <- Process.api]
+    ++ [(name, (arity, Packed.run name)) | (name, arity, _) <- Packed.api]
     ++ [(name, (arity, digestHal name)) | (name, arity, _) <- Digest.api]
     ++ [(name, (arity, formatHal name)) | (name, arity, _) <- Format.api]
     ++ [(name, (arity, httpHal name)) | (name, arity, _) <- Http.api]

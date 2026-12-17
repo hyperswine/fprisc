@@ -334,6 +334,7 @@ library sol-vm
       Sol.ScriptIO
       Sol.Process
       Sol.Digest
+      Sol.Packed
       Sol.Format
       Sol.Cap
       Sol.Http
@@ -356,6 +357,7 @@ library sol-vm
   c-sources:
       compiler/cbits/fsx.c
       compiler/cbits/pixeltint.c
+      compiler/cbits/solml.c
       compiler/cbits/vecgpu.c
       compiler/cbits/handjit.c
       compiler/cbits/native_git.c
@@ -365,8 +367,8 @@ library sol-vm
       compiler/cbits/sol_serial.c
   pkgconfig-depends: libgit2 >= 1.9, libarchive >= 3.6, libcurl >= 8.4
   if os(darwin)
-    c-sources: compiler/cbits/pixelmetal.m compiler/cbits/solmetal.m
-    frameworks: Foundation Metal
+    c-sources: compiler/cbits/pixelmetal.m compiler/cbits/solmetal.m compiler/cbits/solmlmetal.m
+    frameworks: Foundation Metal MetalPerformanceShaders Accelerate
   else
     extra-libraries:  EGL GL
   build-depends:

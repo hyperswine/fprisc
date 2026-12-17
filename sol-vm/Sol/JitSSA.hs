@@ -308,6 +308,7 @@ lowerExprSSA le es0 env0 e0 = go es0 env0 e0
 
     lowerNumPrim g vs = case (g, vs) of
       ("Num.div", [a, b]) -> (,JD) <$> emitVal IR.TF64 (IR.OF64Bin IR.FDiv a b)
+      ("F32.ofF64", [a]) -> (,JD) <$> emitVal IR.TF64 (IR.OF64Unary IR.FURound32 a)
       ("Num.sqrt", [a]) -> (,JD) <$> emitVal IR.TF64 (IR.OF64Unary IR.FUSqrt a)
       ("Num.floor", [a]) -> do
         vf <- emitVal IR.TF64 (IR.OF64Unary IR.FUFloor a)

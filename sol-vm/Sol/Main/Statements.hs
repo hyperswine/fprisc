@@ -287,6 +287,8 @@ plainFloatOps t = case t of
   other -> other
   where
     fe = Traverse.transformE (\_ e -> case e of
+      SBin op a b | op `elem` ["F32.+","F32.-","F32.*","F32./"] ->
+        SApp (SVar "F32.ofF64") (SBin (drop 4 op) a b)
       SBin op a b | Just o <- floatOp op -> SBin o a b
       _ -> e) S.empty
     floatOp op = case break (== '.') op of

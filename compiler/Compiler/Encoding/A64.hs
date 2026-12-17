@@ -115,6 +115,8 @@ data Insn
     ScvtfXD Reg Reg
   | FcvtzsXD Reg Reg
   | FSqrtD Reg Reg
+  | FCvtSD Reg Reg
+  | FCvtDS Reg Reg
   | FRintND Reg Reg
   | FRintMD Reg Reg
   | -- | fcmp dN, dM (sets NZCV; NaN reads per the f64 contract)
@@ -212,6 +214,8 @@ encode insn = case insn of
   ScvtfXD d n -> Right (0x9E620000 .|. reg (n * 32) .|. reg d)
   FcvtzsXD d n -> Right (0x9E780000 .|. reg (n * 32) .|. reg d)
   FSqrtD d n -> Right (0x1E61C000 .|. reg (n * 32) .|. reg d)
+  FCvtSD d n -> Right (0x1E624000 .|. reg (n * 32) .|. reg d)
+  FCvtDS d n -> Right (0x1E22C000 .|. reg (n * 32) .|. reg d)
   FRintND d n -> Right (0x1E644000 .|. reg (n * 32) .|. reg d)
   FRintMD d n -> Right (0x1E654000 .|. reg (n * 32) .|. reg d)
   FCmpD n m -> Right (0x1E602000 .|. reg (m * 65536) .|. reg (n * 32))
@@ -293,6 +297,8 @@ render insn = case insn of
   ScvtfXD d n -> "scvtf " ++ dstr d ++ ", " ++ regStr n
   FcvtzsXD d n -> "fcvtzs " ++ regStr d ++ ", " ++ dstr n
   FSqrtD d n -> "fsqrt " ++ dstr d ++ ", " ++ dstr n
+  FCvtSD d n -> "fcvt s" ++ show d ++ ", " ++ dstr n
+  FCvtDS d n -> "fcvt " ++ dstr d ++ ", s" ++ show n
   FRintND d n -> "frintn " ++ dstr d ++ ", " ++ dstr n
   FRintMD d n -> "frintm " ++ dstr d ++ ", " ++ dstr n
   FCmpD n m -> "fcmp " ++ dstr n ++ ", " ++ dstr m

@@ -58,13 +58,13 @@ endif
 TIMEOUT := $(shell command -v timeout 2>/dev/null || echo "")
 
 # The Sol pixel operation has a portable integer path and a Darwin device path.
-SOL_PIXEL_SRC = compiler/cbits/pixeltint.c
-compile_pixels = gcc -O2 -c compiler/cbits/pixeltint.c -o $(1)/pixeltint.o
+SOL_PIXEL_SRC = compiler/cbits/pixeltint.c compiler/cbits/solml.c
+compile_pixels = gcc -O2 -c compiler/cbits/pixeltint.c -o $(1)/pixeltint.o && gcc -O3 -c compiler/cbits/solml.c -o $(1)/solml.o
 ifeq ($(shell uname -s),Darwin)
-SOL_PIXEL_SRC += compiler/cbits/pixelmetal.m compiler/cbits/solmetal.m
-compile_pixels += && clang -O2 -c compiler/cbits/pixelmetal.m -o $(1)/pixelmetal.o && clang -O2 -c compiler/cbits/solmetal.m -o $(1)/solmetal.o
-SOL_METAL_OBJ = cbits/pixelmetal.o cbits/solmetal.o
-SOL_METAL_LIBS = -framework Foundation -framework Metal
+SOL_PIXEL_SRC += compiler/cbits/pixelmetal.m compiler/cbits/solmetal.m compiler/cbits/solmlmetal.m
+compile_pixels += && clang -O2 -c compiler/cbits/pixelmetal.m -o $(1)/pixelmetal.o && clang -O2 -c compiler/cbits/solmetal.m -o $(1)/solmetal.o && clang -O2 -c compiler/cbits/solmlmetal.m -o $(1)/solmlmetal.o
+SOL_METAL_OBJ = cbits/pixelmetal.o cbits/solmetal.o cbits/solmlmetal.o
+SOL_METAL_LIBS = -framework Foundation -framework Metal -framework MetalPerformanceShaders -framework Accelerate
 endif
 
 all: fpr
@@ -133,7 +133,7 @@ fpr: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) $(SOL_PIXEL_SRC) compiler/cbits/fsx.c 
 	  gcc -c compiler/cbits/sol_digest.c -o compiler/cbits/sol_digest.o; \
 	  gcc -O2 -c compiler/cbits/fpr_blake3.c -o compiler/cbits/fpr_blake3.o; \
 	  gcc $$($(NATIVE_PKG_ENV) pkg-config --cflags libcurl) -c compiler/cbits/sol_http.c -o compiler/cbits/sol_http.o; \
-	  (cd compiler && ghc -O1 -threaded -rtsopts "-with-rtsopts=-V0.001 -A64m" -i.:../sol-vm -o ../"$$fresh" Main.hs cbits/fsx.o cbits/pixeltint.o $(SOL_METAL_OBJ) cbits/vecgpu.o cbits/handjit.o cbits/native_git.o cbits/native_archive.o cbits/native_host.o cbits/sol_digest.o cbits/fpr_blake3.o cbits/sol_http.o $$(cat ../build/native-libs.flags) $(GLLIBS) $(SOL_METAL_LIBS)); \
+	  (cd compiler && ghc -O1 -threaded -rtsopts "-with-rtsopts=-V0.001 -A64m" -i.:../sol-vm -o ../"$$fresh" Main.hs cbits/fsx.o cbits/pixeltint.o cbits/solml.o $(SOL_METAL_OBJ) cbits/vecgpu.o cbits/handjit.o cbits/native_git.o cbits/native_archive.o cbits/native_host.o cbits/sol_digest.o cbits/fpr_blake3.o cbits/sol_http.o $$(cat ../build/native-libs.flags) $(GLLIBS) $(SOL_METAL_LIBS)); \
 	fi; chmod 755 "$$fresh"; mv -f "$$fresh" fpr
 	ln -sf fpr fprc
 endif

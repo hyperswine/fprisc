@@ -431,6 +431,7 @@ testJ4AndJ1 = do
       prog :: Prog
       prog = M.fromList
         [ ("bump", (["y"], cApp2 "+" (cApp2 "*" (CVar "y") (CInt 2)) (CInt 1)))
+        , ("round32", (["x"], CApp (CVar "F32.ofF64") (CVar "x")))
         , ("spillSum", (["x"], mkSpillBody))
         , ("half", (["x"], cApp2 "/" (CVar "x") (CInt 2)))
         , ("vary", (["x"], cApp2 "/" (CInt 3000) (CVar "x")))
@@ -438,6 +439,12 @@ testJ4AndJ1 = do
         , ("divZero", (["x"], cApp2 "/" (CVar "x") (CInt 0)))
         , ("trapNeg", (["x"], CIf (cApp2 "<" (CVar "x") (CInt 0)) (cApp1 "error" (CStr "neg")) (CVar "x")))
         ]
+
+  (drvF, irF, _, _) <- assertRight "build round32" (buildListProgram M.empty "drv_f32" prog "map" "round32" JD JD)
+  (irFOpt, _) <- assertRight "simplify round32" (simplifySolProgram irF)
+  forM_ [SolA64,SolX64] $ \target -> do
+    code <- assertRight "assemble round32" (assembleSolProgram target drvF irFOpt)
+    assert "round32 emits native instructions" (not (null code))
 
   -- Verify both A64 and X64 assemble cleanly for spill-stress + edge-case kernels
   (drvS, irS, _, _) <- assertRight "build spillSum" (buildListProgram M.empty "drv_spill" prog "map" "spillSum" JI JI)
@@ -452,6 +459,12 @@ testJ4AndJ1 = do
   case mjc of
     Nothing -> putStrLn "  [skip] live native execution (no host JIT)"
     Just jc -> do
+      let doubleBits = fromIntegral . castDoubleToWord64
+      Just (roundPtr,_,_) <- HJ.compileScheme jc prog "map" "round32" JD JD
+      rounded <- with (1000 :: Int64) $ \pf -> HJ.runMapFilter roundPtr pf
+        (map doubleBits [16777217,16777219,-16777217,-0.0])
+      assert "native binary32 ties and signed zero"
+        (rounded == (4,map doubleBits [16777216,16777220,-16777216,-0.0]))
       -- Exercise both division encodings. CI replays the generated foreign
       -- machine code against these same Haskell-checked results via hjrun.
       let signed = [minBound, -401, -400, -3, -1, 0, 1, 2, 3, 400, maxBound]

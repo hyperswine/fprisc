@@ -1,0 +1,101 @@
+# Immutable row-major tensors. Rank one is a packed vector. Shape [] is
+# one scalar. The separate types keep reductions and optimizer state in F32.
+BF16 = Type (BFloat Int).
+Tensor = Type (Dense (List Int) Bytes).
+Low = Type (Reduced (List Int) Bytes).
+
+check ok why = if ok then Unit else error "ml: {why}".
+extent n d = if d < 0 then error "ml: negative dimension" else n * d.
+size ds = List.fold extent 1 ds.
+matrix [m,n] = (m,n).
+matrix _ = error "ml: expected a matrix".
+bfloat x = BFloat (Packed.bfloat x).
+bits (BFloat u) = u.
+widen (BFloat u) = Packed.widen u.
+
+fromList ds xs =
+  _ = check (size ds == List.len xs) "wrong cell count";
+  Dense ds (Packed.floats xs).
+fill ds x = Dense ds (Packed.fill (size ds) x).
+vector xs = fromList [List.len xs] xs.
+shape (Dense ds _) = ds.
+bytes (Dense _ x) = Bytes.len x.
+lowBytes (Reduced _ x) = Bytes.len x.
+toList (Dense _ x) = Packed.values x.
+reshape dims (Dense ds x) =
+  _ = check (size dims == size ds) "reshape changes cell count";
+  Dense dims x.
+toBF16 (Dense ds x) = Reduced ds (Packed.pack x).
+toF32 (Reduced ds x) = Dense ds (Packed.unpack x).
+
+unary op alpha (Dense ds x) = Dense ds (Packed.unary op alpha x).
+binary op (Dense ds x) (Dense es y) =
+  _ = check (ds == es) "shapes differ";
+  Dense ds (Packed.binary op x y).
+add a b = binary 0 a b.
+sub a b = binary 1 a b.
+mul a b = binary 2 a b.
+divide a b = binary 3 a b.
+reluBackward pre grad = binary 4 pre grad.
+scale alpha x = unary 0 alpha x.
+relu x = unary 1 0f x.
+sqrtCells x = unary 2 0f x.
+shift alpha x = unary 3 alpha x.
+sigmoid x = unary 4 0f x.
+tanh x = unary 5 0f x.
+sum (Dense _ x) = Packed.sum x.
+mean x =
+  n = size (shape x);
+  _ = check (n > 0) "empty mean";
+  sum x / F32.ofInt n.
+
+matmul (Dense da a) (Dense db b) =
+  (m,k) = matrix da;
+  (l,n) = matrix db;
+  _ = check (k == l) "matmul inner dimensions differ";
+  Dense [m,n] (Packed.mm m k n a b).
+bias (Dense ds x) (Dense bs b) =
+  (m,n) = matrix ds;
+  _ = check (bs == [n]) "expected one bias per output";
+  Dense ds (Packed.bias m n x b).
+dense weights offsets x = bias (matmul x weights) offsets.
+mixed a b = matmul (toF32 a) (toF32 b).
+transpose (Dense ds x) =
+  (m,n) = matrix ds;
+  Dense [n,m] (Packed.rows 1 m n x).
+rowSums (Dense ds x) =
+  (m,n) = matrix ds;
+  Dense [m] (Packed.rows 0 m n x).
+columnSums x = rowSums (transpose x).
+normalize op (Dense ds x) =
+  (m,n) = matrix ds;
+  _ = check (n > 0) "empty class axis";
+  Dense ds (Packed.rows op m n x).
+softmax x = normalize 2 x.
+logSoftmax x = normalize 3 x.
+mse predicted target =
+  d = sub predicted target;
+  mean (mul d d).
+# Each target row is a probability distribution over classes.
+crossEntropy logits targets =
+  losses = rowSums (mul targets (logSoftmax logits));
+  0f - mean losses.
+crossEntropyGrad logits targets =
+  (m,n) = matrix (shape logits);
+  _ = check (m > 0) "empty batch";
+  scale (1f / F32.ofInt m) (sub (softmax logits) targets).
+
+sgd rate weights grad = sub weights (scale rate grad).
+# Powers stay with their moments, so independent layers can step separately.
+Adam = Type (Moments Tensor Tensor F32 F32).
+adamInit weights =
+  zero = fill (shape weights) 0f;
+  Moments zero zero 1f 1f.
+adam rate weights grad (Moments oldM oldV p q) =
+  m = add (scale 0.9f oldM) (scale 0.1f grad);
+  v = add (scale 0.999f oldV) (scale 0.001f (mul grad grad));
+  p2 = p * 0.9f;
+  q2 = q * 0.999f;
+  corrected = scale (1f / (1f - p2)) m;
+  denom = shift 0.00000001f (sqrtCells (scale (1f / (1f - q2)) v));
+  (sgd rate weights (divide corrected denom), Moments m v p2 q2).

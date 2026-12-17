@@ -524,6 +524,7 @@ callSolFn program name args = do
                 FUSqrt -> sqrt x
                 FUFloor -> ieeeFloor x
                 FURint -> ieeeRint x
+                FURound32 -> realToFrac (realToFrac x :: Float)
           pure (Just (SVF64 (castDoubleToWord64 r)))
         OF64Cmp o a b -> do
           x <- f64 env a
