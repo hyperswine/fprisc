@@ -50,14 +50,24 @@ void sol_ml_bias(size_t m,size_t n,const float *x,const float *bias,float *out) 
         for(size_t j=0;j<n;j++) out[i*n+j]=x[i*n+j]+bias[j];
 }
 
+// Accumulate in double. A single float accumulator stops absorbing small
+// terms once the total grows: ten million 0.1f summed to about 1087937.
+// Apple keeps vDSP for speed but only over short chunks, so each float
+// partial stays small before it joins the double total.
 float sol_ml_sum(const float *x,size_t n) {
-    float s=0;
+    double s=0;
 #ifdef __APPLE__
-    if (n) vDSP_sve(x,1,&s,n);
+    enum { chunk=256 };
+    for(size_t i=0;i<n;i+=chunk) {
+        float part=0;
+        size_t len=n-i<chunk?n-i:chunk;
+        vDSP_sve(x+i,1,&part,len);
+        s+=part;
+    }
 #else
     for(size_t i=0;i<n;i++) s+=x[i];
 #endif
-    return s;
+    return (float)s;
 }
 
 // Quantize once, round to nearest with ties to even. Preserve sign, signed

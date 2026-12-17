@@ -3,6 +3,7 @@ L = use "../../../sol/lib/tensor".
 assert ok label = if ok then Unit else error "ml: {label}".
 near x y = x - y < 0.00001f and y - x < 0.00001f.
 same xs ys = List.len xs == List.len ys and List.all (fn p -> (a,b) = p; near a b) (List.zip xs ys).
+# The sum check fails by about 8% with a single float accumulator.
 probe : F32 -> F32 .
 probe x = (x + 1f) - x.
 > xs = List.map (fn i -> F32.ofInt (16777216 + i * 4)) (List.range 0 4096);
@@ -20,6 +21,8 @@ probe x = (x + 1f) - x.
   _ = assert (same (M.toList (M.dense b (M.vector [1f,2f]) a)) [15f,34f,33f,79f]) "bias";
   _ = assert (same (M.toList (M.rowSums a)) [6f,15f] and same (M.toList (M.columnSums a)) [5f,7f,9f]) "reductions";
   _ = assert (M.sum (M.matmul (M.fill [2,0] 1f) (M.fill [0,3] 1f)) == 0f) "zero inner";
+  big = M.sum (M.fill [4000000] 0.1f);
+  _ = assert (big > 399996f and big < 400004f) "sum precision";
   _ = assert (same (M.toList (M.relu (M.vector [-2f,3f]))) [0f,3f]) "relu";
   z = M.fromList [1,2] [10000f,10000f];
   y = M.fromList [1,2] [0f,1f];

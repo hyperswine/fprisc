@@ -34,7 +34,7 @@ import Data.Bits (shiftL, (.&.), (.|.))
 import Data.List (nub)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
-import GHC.Float (castDoubleToWord64, castWord32ToFloat)
+import GHC.Float (castDoubleToWord64, castWord32ToFloat, float2Double)
 import qualified Sol.Bytecode as B
 import Sol.JitCore
 import Sol.Lang (Core (..), Name, Prog)
@@ -195,7 +195,7 @@ lowerExprSSA le es0 env0 e0 = go es0 env0 e0
         v <- emitVal IR.TF64 (IR.OConstF64 w)
         pure (v, JD)
       CApp (CVar "f32frombits") (CInt b) -> do
-        let w = castDoubleToWord64 (realToFrac (castWord32ToFloat (fromIntegral b)))
+        let w = castDoubleToWord64 (float2Double (castWord32ToFloat (fromIntegral b)))
         v <- emitVal IR.TF64 (IR.OConstF64 w)
         pure (v, JD)
       CVar x

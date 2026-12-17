@@ -20,7 +20,7 @@ import Control.Monad (foldM, when, unless, replicateM_)
 import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
 import Data.Int (Int64)
 import Data.Word (Word64)
-import GHC.Float (castWord64ToDouble, castDoubleToWord64)
+import GHC.Float (castWord64ToDouble, castDoubleToWord64, double2Float, float2Double)
 import Control.Monad.Except
 import Control.Monad.State.Strict
 import qualified Data.Map.Strict as M
@@ -524,7 +524,7 @@ callSolFn program name args = do
                 FUSqrt -> sqrt x
                 FUFloor -> ieeeFloor x
                 FURint -> ieeeRint x
-                FURound32 -> realToFrac (realToFrac x :: Float)
+                FURound32 -> float2Double (double2Float x)
           pure (Just (SVF64 (castDoubleToWord64 r)))
         OF64Cmp o a b -> do
           x <- f64 env a

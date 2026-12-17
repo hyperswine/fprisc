@@ -57,7 +57,7 @@ import Frontend.Syntax
       SExpr(..) )
 import Frontend.LinearForms ( linearName )
 import Data.Maybe ( isJust )
-import GHC.Float ( castDoubleToWord64, castFloatToWord32 )
+import GHC.Float ( castDoubleToWord64, castFloatToWord32, double2Float )
 import Text.Megaparsec
     ( (<|>),
       empty,
@@ -111,7 +111,7 @@ floatLit = try $ do
   let d = read (if frac == Nothing then ipart ++ ".0" ++ maybe "" id ex else txt) :: Double
   pure $
     if isF32
-      then SApp (SVar "f32frombits") (SInt (fromIntegral (castFloatToWord32 (realToFrac d))))
+      then SApp (SVar "f32frombits") (SInt (fromIntegral (castFloatToWord32 (double2Float d))))
       else
         let bits = castDoubleToWord64 d
          in SApp (SApp (SVar "f64frombits") (SInt (fromIntegral (bits `shiftR` 32))))
