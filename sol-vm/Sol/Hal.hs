@@ -23,7 +23,7 @@ import qualified Data.Map.Strict as M
 import Data.Time.Clock (getCurrentTime)
 import Data.Time.Format (defaultTimeLocale, formatTime)
 import GHC.Clock (getMonotonicTime)
-import GHC.Float (castDoubleToWord64, castWord32ToFloat, castWord64ToDouble)
+import GHC.Float (castDoubleToWord64, castWord32ToFloat, castWord64ToDouble, double2Float, float2Double)
 import Control.Concurrent (threadDelay)
 import System.IO (hFlush, hPutStrLn, stderr, stdout)
 import System.IO.Error (ioeGetFileName)
@@ -386,7 +386,7 @@ mkHal cons scriptArgs tx preempts rt =
                        ((fromIntegral hi `shiftL` 32)
                           .|. (fromIntegral lo .&. 0xFFFFFFFF)))))),
       ("f32frombits", (1, \[VInt b] ->
-          pure (VNum (realToFrac (castWord32ToFloat (fromIntegral b)))))),
+          pure (VNum (float2Double (castWord32ToFloat (fromIntegral b)))))),
       ("Num.div", (2, \[a, b] -> numDivH a b)),
       ("Num.sqrt", (1, \[a] -> numSqrtH a)),
       ("Num.floor", (1, \[a] -> pure (VInt (floor (toD a))))),
@@ -875,8 +875,11 @@ mkHal cons scriptArgs tx preempts rt =
 
     -- Num.div is the same floating divide as SSA FDiv, even at zero.
     numDivH a b = pure (VNum (toD a / toD b))
+    -- Use the conversion primops directly. realToFrac only becomes them under
+    -- optimisation; unoptimised builds go through Rational, which loses -0.0
+    -- and turns NaN and the infinities into finite values.
     f32 :: Double -> Double
-    f32 d = realToFrac (realToFrac d :: Float)
+    f32 d = float2Double (double2Float d)
     -- runtime float_toInt: truncation, exact for every finite value; NaN
     -- and the infinities are None
     floatToInt d
