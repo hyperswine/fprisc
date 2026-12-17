@@ -17,6 +17,9 @@ import Foreign.Marshal.Array (peekArray, pokeArray)
 import GHC.Float (double2Float,float2Double)
 import Sol.Val (Value(..),listT)
 
+foreign import ccall safe "sol_ml_train" trainAdam ::
+  CInt -> CInt -> CInt -> CInt -> CInt -> CInt -> Float ->
+  Ptr Float -> Ptr Float -> Ptr Float -> Ptr Float -> Ptr Float -> Ptr Float -> Ptr Float -> IO CInt
 foreign import ccall safe "sol_ml_dense" dense ::
   CInt -> CInt -> CInt -> CInt -> CInt -> Ptr Float -> Ptr Float -> Ptr Float ->
   Ptr Float -> Ptr Float -> Ptr Float -> IO CInt
@@ -43,6 +46,7 @@ api =
   , ("Packed.fill",2,"Int -> F32 -> Bytes")
   , ("Packed.bias",4,"Int -> Int -> Bytes -> Bytes -> Bytes")
   , ("Packed.sum",1,"Bytes -> F32")
+  , ("Packed.trainAdam",13,"Int -> Int -> Int -> Int -> Int -> Int -> F32 -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes")
   , ("Packed.dense",10,"Int -> Int -> Int -> Int -> Int -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes")
   , ("Packed.mm",5,"Int -> Int -> Int -> Bytes -> Bytes -> Bytes")
   , ("Packed.unary",3,"Int -> F32 -> Bytes -> Bytes")
@@ -104,6 +108,25 @@ run "Packed.bias" [VInt m,VInt n,VBytes x,VBytes b] = do
 run "Packed.sum" [VBytes x] = do
   n <- elements 4 x
   VNum . float2Double <$> borrow x (\p -> total p n)
+run "Packed.trainAdam" [VInt m,VInt k,VInt h,VInt n,VInt op,VInt steps,VNum rate,
+                         VBytes x,VBytes y,VBytes w,VBytes b,VBytes v,VBytes c] = do
+  let dims = [m,k,h,n,steps]
+      fits a len = toInteger (B.length a) == 4*len
+      bytes = 4*((k+1)*h+(h+1)*n)
+      alpha = double2Float rate
+  check (all dimension dims && all (>0) dims && (op == 1 || op == 2))
+  check (alpha > 0 && not (isInfinite alpha) && bytes <= toInteger (maxBound :: Int))
+  check (fits x (m*k) && fits y (m*n) && fits w (k*h) && fits b h && fits v (h*n) && fits c n)
+  -- Empty bytes request the reference implementation. Real models are nonempty.
+  mode <- lookupEnv "SOL_ML_BACKEND"
+  if mode == Just "cpu" then pure (VBytes B.empty) else
+    borrow x $ \px -> borrow y $ \py -> borrow w $ \pw -> borrow b $ \pb ->
+    borrow v $ \pv -> borrow c $ \pc ->
+    fmap VBytes $ BI.createAndTrim (fromInteger bytes) $ \out -> do
+      rc <- trainAdam (fromInteger m) (fromInteger k) (fromInteger h) (fromInteger n)
+                      (fromInteger op) (fromInteger steps) alpha px py pw pb pv pc (castPtr out)
+      when (rc < 0) $ ioError (userError "Sol ML: GLES Adam training unavailable or failed")
+      pure (if rc == 0 then 0 else fromInteger bytes)
 run "Packed.dense" [VInt m,VInt k,VInt h,VInt n,VInt op,VBytes x,VBytes w,VBytes b,VBytes v,VBytes c] = do
   check (all dimension [m,k,h,n] && h > 0 && op >= 0 && op <= 2)
   let fits a len = toInteger (B.length a) == 4*len

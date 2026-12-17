@@ -115,3 +115,50 @@ adam rate weights grad (Moments oldM oldV p q) =
   corrected = scale (1f / (1f - p2)) m;
   denom = shift 0.00000001f (sqrtCells (scale (1f / (1f - q2)) v));
   (sgd rate weights (divide corrected denom), Moments m v p2 q2).
+
+# Full-batch MSE with fresh Adam state. The reference path reuses the
+# ordinary packed operations. Differentiate the hidden layer before either
+# layer's update. A ReLU output is positive exactly when its input was.
+adamLayer w b = (w,b,adamInit w,adamInit b).
+adamStep rate (w,b,wm,bm) x d =
+  (w2,wm2) = adam rate w (matmul (transpose x) d) wm;
+  (b2,bm2) = adam rate b (columnSums d) bm;
+  (w2,b2,wm2,bm2).
+trainReference op steps rate x y w b v c =
+  count = F32.ofInt (size (shape y));
+  xt = transpose x;
+  step = fn state i ->
+    (first,last) = state;
+    (fw,fb,fm,bm) = first;
+    (lw,lb,lm,cm) = last;
+    a = denseAct op fw fb x;
+    d = scale (2f / count) (sub (dense lw lb a) y);
+    back = matmul d (transpose lw);
+    dz = if op == 1 then reluBackward a back
+         else mul back (shift 1f (scale (-1f) (mul a a)));
+    (fw2,fm2) = adam rate fw (matmul xt dz) fm;
+    (fb2,bm2) = adam rate fb (columnSums dz) bm;
+    ((fw2,fb2,fm2,bm2),adamStep rate last a d);
+  init = (adamLayer w b,adamLayer v c);
+  ((w2,b2,_,_),(v2,c2,_,_)) = List.fold step init (List.range 1 steps);
+  (w2,b2,v2,c2).
+
+# Parameters are returned as four immutable tensors from one readback.
+trainAdam op steps rate x y w b v c =
+  Dense dx xs = x;
+  Dense dy ys = y;
+  Dense dw ws = w;
+  Dense db bs = b;
+  Dense dv vs = v;
+  Dense dc cs = c;
+  (m,k) = matrix dx;
+  (l,h) = matrix dw;
+  (r,n) = matrix dv;
+  _ = check (l == k and r == h and dy == [m,n] and db == [h] and dc == [n]) "training shape mismatch";
+  _ = check (steps > 0 and rate > 0f and (op == 1 or op == 2)) "invalid training options";
+  result = Packed.trainAdam m k h n op steps rate xs ys ws bs vs cs;
+  if Bytes.len result == 0 then trainReference op steps rate x y w b v c
+  else
+    take = fn ds offset -> Dense ds (unwrap (Bytes.slice (4 * offset) (4 * size ds) result));
+    start = (k + 1) * h;
+    (take dw 0,take db (k * h),take dv start,take dc (start + h * n)).

@@ -42,6 +42,33 @@ static size_t sizes[SLOTS];
 static void *shadow[HIDDEN];
 static GLint es_op;
 
+static GLuint compile_compute(const char *src) {
+    GLuint sh=glCreateShader(GL_COMPUTE_SHADER);
+    glShaderSource(sh,1,&src,NULL);
+    glCompileShader(sh);
+    GLint ok=0;
+    char log[2048]={0};
+    glGetShaderiv(sh,GL_COMPILE_STATUS,&ok);
+    if (!ok) {
+        glGetShaderInfoLog(sh,sizeof log,NULL,log);
+        fprintf(stderr,"[sol-gles] compile: %s\n",log);
+        glDeleteShader(sh);
+        return 0;
+    }
+    GLuint program=glCreateProgram();
+    glAttachShader(program,sh);
+    glLinkProgram(program);
+    glDeleteShader(sh);
+    glGetProgramiv(program,GL_LINK_STATUS,&ok);
+    if (!ok) {
+        glGetProgramInfoLog(program,sizeof log,NULL,log);
+        fprintf(stderr,"[sol-gles] link: %s\n",log);
+        glDeleteProgram(program);
+        return 0;
+    }
+    return program;
+}
+
 static int es_init(void) {
     EGLConfig cfg;
     EGLint count;
@@ -77,27 +104,8 @@ static int es_init(void) {
         " if(op>=0) v+=bias[col];\n"
         " if(op==1 && v<0.0) v=0.0; else if(op==2) v=tanh(v);\n"
         " c[t]=v; }\n";
-    GLuint sh=glCreateShader(GL_COMPUTE_SHADER);
-    glShaderSource(sh,1,&src,NULL);
-    glCompileShader(sh);
-    GLint ok=0;
-    char log[2048]={0};
-    glGetShaderiv(sh,GL_COMPILE_STATUS,&ok);
-    if (!ok) {
-        glGetShaderInfoLog(sh,sizeof log,NULL,log);
-        fprintf(stderr,"[sol-gles] compile: %s\n",log);
-        return 0;
-    }
-    es_prog=glCreateProgram();
-    glAttachShader(es_prog,sh);
-    glLinkProgram(es_prog);
-    glDeleteShader(sh);
-    glGetProgramiv(es_prog,GL_LINK_STATUS,&ok);
-    if (!ok) {
-        glGetProgramInfoLog(es_prog,sizeof log,NULL,log);
-        fprintf(stderr,"[sol-gles] link: %s\n",log);
-        return 0;
-    }
+    es_prog=compile_compute(src);
+    if (!es_prog) return 0;
     glUseProgram(es_prog);
     es_dims=glGetUniformLocation(es_prog,"dims");
     es_op=glGetUniformLocation(es_prog,"op");
@@ -183,6 +191,173 @@ done:
 }
 #endif
 #endif
+
+// Full-batch training uses four SSBOs, the ES 3.1 minimum. Never mutate
+// inference cache slots. Only the parameter prefix crosses back to Sol.
+#ifdef SOL_ML_ES31
+static GLuint train_program;
+static const char *train_src =
+    "#version 310 es\n"
+    "precision highp float;\n"
+    "precision highp int;\n"
+    "layout(local_size_x=64) in;\n"
+    "layout(std430,binding=0) readonly buffer Samples { float x[]; };\n"
+    "layout(std430,binding=1) readonly buffer Targets { float y[]; };\n"
+    "// W,b,V,c followed by their first and second moments, then beta powers.\n"
+    "layout(std430,binding=2) buffer Model { float p[]; };\n"
+    "// Hidden activations, output derivatives and hidden derivatives.\n"
+    "layout(std430,binding=3) buffer Work { float tmp[]; };\n"
+    "uniform uvec4 shape;\n"
+    "uniform int stage, activation, firstStep;\n"
+    "uniform float rate;\n"
+    "\n"
+    "void main() {\n"
+    "    uint i=gl_GlobalInvocationID.x;\n"
+    "    uint m=shape.x, k=shape.y, h=shape.z, n=shape.w;\n"
+    "    uint v=(k+1u)*h, sizeP=v+(h+1u)*n;\n"
+    "    uint d=m*h, g=d+m*n, powers=3u*sizeP;\n"
+    "    float sum=0.0;\n"
+    "    if (stage==0) {\n"
+    "        if (i>=m*h) return;\n"
+    "        uint row=i/h, col=i%h;\n"
+    "        for (uint j=0u;j<k;j++) sum+=x[row*k+j]*p[j*h+col];\n"
+    "        sum+=p[k*h+col];\n"
+    "        tmp[i]=activation==1 ? max(0.0,sum) : tanh(sum);\n"
+    "    } else if (stage==1) {\n"
+    "        if (i>=m*n) return;\n"
+    "        uint row=i/n, col=i%n;\n"
+    "        for (uint j=0u;j<h;j++) sum+=tmp[row*h+j]*p[v+j*n+col];\n"
+    "        tmp[d+i]=(sum+p[v+h*n+col]-y[i])*(2.0/float(m*n));\n"
+    "    } else if (stage==2) {\n"
+    "        if (i>=m*h) return;\n"
+    "        uint row=i/h, col=i%h;\n"
+    "        // Use the old output weights before any thread updates a parameter.\n"
+    "        for (uint j=0u;j<n;j++) sum+=tmp[d+row*n+j]*p[v+col*n+j];\n"
+    "        float a=tmp[i];\n"
+    "        tmp[g+i]=activation==1 ? (a>0.0 ? sum : 0.0) : sum*(1.0-a*a);\n"
+    "        if (i==0u) {\n"
+    "            p[powers]=firstStep!=0 ? 0.9 : p[powers]*0.9;\n"
+    "            p[powers+1u]=firstStep!=0 ? 0.999 : p[powers+1u]*0.999;\n"
+    "        }\n"
+    "    } else {\n"
+    "        if (i>=sizeP) return;\n"
+    "        // One invocation owns one parameter. The last row of each weight\n"
+    "        // matrix is its bias, equivalent to a constant input of one.\n"
+    "        if (i<v) {\n"
+    "            uint row=i/h, col=i%h;\n"
+    "            for (uint j=0u;j<m;j++)\n"
+    "                sum+=(row==k ? 1.0 : x[j*k+row])*tmp[g+j*h+col];\n"
+    "        } else {\n"
+    "            uint row=(i-v)/n, col=(i-v)%n;\n"
+    "            for (uint j=0u;j<m;j++)\n"
+    "                sum+=(row==h ? 1.0 : tmp[j*h+row])*tmp[d+j*n+col];\n"
+    "        }\n"
+    "        float a=firstStep!=0 ? 0.0 : p[sizeP+i];\n"
+    "        float b=firstStep!=0 ? 0.0 : p[2u*sizeP+i];\n"
+    "        a=0.9*a+0.1*sum;\n"
+    "        b=0.999*b+0.001*(sum*sum);\n"
+    "        p[sizeP+i]=a;\n"
+    "        p[2u*sizeP+i]=b;\n"
+    "        float corrected=a*(1.0/(1.0-p[powers]));\n"
+    "        float denom=sqrt(b*(1.0/(1.0-p[powers+1u])))+0.00000001;\n"
+    "        p[i]-=rate*(corrected/denom);\n"
+    "    }\n"
+    "}\n";
+
+static int train_device(int m,int k,int h,int n,int op,int steps,float rate,
+                        const float *x,const float *y,const float *w,const float *b,
+                        const float *v,const float *c,float *out) {
+    size_t mh=(size_t)m*h, mn=(size_t)m*n;
+    size_t len[]={(size_t)k*h,h,(size_t)h*n,n};
+    size_t count=len[0]+len[1]+len[2]+len[3];
+    size_t cells[]={(size_t)m*k,mn,3*count+2,2*mh+mn};
+    size_t work[]={mh,mn,mh,count};
+    const float *src[]={x,y,NULL,NULL}, *params[]={w,b,v,c};
+    GLuint buf[4]={0};
+    int ok=0;
+    for(int i=0;i<4;i++) {
+        if (cells[i]>(size_t)es_limit/4 || cells[i]>UINT32_MAX ||
+            (work[i]+63)/64>(size_t)es_groups) return 0;
+    }
+    if (!train_program) train_program=compile_compute(train_src);
+    if (!train_program) return 0;
+    glUseProgram(train_program);
+    glGenBuffers(4,buf);
+    for(int i=0;i<4;i++) {
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER,buf[i]);
+        glBufferData(GL_SHADER_STORAGE_BUFFER,4*cells[i],src[i],i<2?GL_STATIC_DRAW:GL_DYNAMIC_COPY);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,i,buf[i]);
+    }
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER,buf[2]);
+    size_t at=0;
+    for(int i=0;i<4;i++) {
+        glBufferSubData(GL_SHADER_STORAGE_BUFFER,at,4*len[i],params[i]);
+        at+=4*len[i];
+    }
+    GLint phase=glGetUniformLocation(train_program,"stage");
+    GLint first=glGetUniformLocation(train_program,"firstStep");
+    glUniform4ui(glGetUniformLocation(train_program,"shape"),m,k,h,n);
+    glUniform1i(glGetUniformLocation(train_program,"activation"),op);
+    glUniform1f(glGetUniformLocation(train_program,"rate"),rate);
+    if (glGetError()!=GL_NO_ERROR) goto done;
+    for(int step=0;step<steps;step++) {
+        glUniform1i(first,step==0);
+        for(int i=0;i<4;i++) {
+            glUniform1i(phase,i);
+            glDispatchCompute((work[i]+63)/64,1,1);
+            glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+        }
+        if (glGetError()!=GL_NO_ERROR) goto done;
+    }
+    glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+    void *p=glMapBufferRange(GL_SHADER_STORAGE_BUFFER,0,at,GL_MAP_READ_BIT);
+    if (!p) goto done;
+    memcpy(out,p,at);
+    ok=glUnmapBuffer(GL_SHADER_STORAGE_BUFFER) && glGetError()==GL_NO_ERROR;
+    if (ok && setting("SOL_ML_TRACE","1"))
+        fprintf(stderr,"[sol-gles] Adam steps=%d dispatches=%lld uploads=6 readbacks=1\n",
+                steps,4LL*steps);
+done:
+    glDeleteBuffers(4,buf);
+    glUseProgram(es_prog);
+    return ok;
+}
+#endif
+
+// 0 instructs Sol to use its reference loop. Forced GLES never falls back.
+int sol_ml_train(int m,int k,int h,int n,int op,int steps,float rate,
+                 const float *x,const float *y,const float *w,const float *b,
+                 const float *v,const float *c,float *out) {
+    int forced=setting("SOL_ML_BACKEND","gles");
+    const char *mode=getenv("SOL_ML_BACKEND");
+    if (setting("SOL_GPU","0")) return forced ? -1 : 0;
+    if (!forced && mode && *mode && strcmp(mode,"auto")) return 0;
+#ifdef SOL_ML_ES31
+    if (!forced && (m<64 || k<64 || h<64 || n<64 ||
+        (double)m*k*h<1048576 || (double)m*h*n<1048576)) return 0;
+    pthread_mutex_lock(&es_lock);
+    EGLenum api=eglQueryAPI();
+    EGLDisplay d=eglGetCurrentDisplay();
+    EGLContext ctx=eglGetCurrentContext();
+    EGLSurface draw=eglGetCurrentSurface(EGL_DRAW),read=eglGetCurrentSurface(EGL_READ);
+    int ok=0;
+    if (eglBindAPI(EGL_OPENGL_ES_API)) {
+        if (!es_ready) es_ready=es_init()?1:-1;
+        if (es_ready>0 && eglMakeCurrent(es_d,EGL_NO_SURFACE,EGL_NO_SURFACE,es_ctx))
+            ok=train_device(m,k,h,n,op,steps,rate,x,y,w,b,v,c,out);
+    }
+    if (es_ctx && eglGetCurrentContext()==es_ctx)
+        eglMakeCurrent(es_d,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+    if (!eglBindAPI(api) || (ctx && !eglMakeCurrent(d,draw,read,ctx))) ok=0;
+    pthread_mutex_unlock(&es_lock);
+    if (ok) return 2;
+#else
+    (void)m; (void)k; (void)h; (void)n; (void)op; (void)steps; (void)rate;
+    (void)x; (void)y; (void)w; (void)b; (void)v; (void)c; (void)out;
+#endif
+    return forced ? -1 : 0;
+}
+
 
 // Conservative WSL policy. Small or skinny products stay on the CPU.
 // An explicit gles request reports failure instead of timing a CPU fallback.
