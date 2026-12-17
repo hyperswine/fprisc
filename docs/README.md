@@ -1,5 +1,6 @@
 # docs/: a chronological record
 
+- [Compiler, runtime and std API cleanup: intent](2026-12-17-INTERNALS-AND-API-CLEANUP-INTENT.md) — intent doc covering dead `--arc` and `PairReturns` cleanup, `FPR_NO_*` / `codegenRev` sprawl, monolithic `Effects.hs` and runtime `.inc` files, `std/` panic-vs-`Result` consistency, and repo tooling cruft, with a phased plan and open decisions.
 - [Loop regions copying a large persistent state](2026-12-16-LOOP-REGIONS-LARGE-STATE.md) — a report from pcb-planner: loop regions cost its router 60% of its time and three quarters of its peak memory (12.2 s and 11.2 GB, 4.9 s and 2.8 GB without them); where they are, the likely cause, and four ways on.
 
 - [WSL 2 x86-64 benchmarks](2026-12-16-WSL-X64-BENCHMARKS.md) records checked timings for three native programs.
