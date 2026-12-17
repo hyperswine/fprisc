@@ -1,11 +1,12 @@
 # Unified MVU migration, 17 December 2026
 
-This is a local implementation candidate for the [five milestones](2026-12-15-UNIFIED-MVU-DRIVERS-PROPOSAL.md).
+Main now contains M4 of the [five milestones](2026-12-15-UNIFIED-MVU-DRIVERS-PROPOSAL.md).
 The compatibility checkpoint is FP-RISC `3262801a` (branch `mvu-compat-17`),
 QOS `1a86bbd` and Terra II `23b1349`. It keeps the old frame import, the
-terminal adapter and Live serving helpers. The M4 candidate on
+terminal adapter and Live serving helpers. The verified M4 tree on
 `mvu-drivers-17` pairs with QOS `c7b8858`, GUI shell `aae03c7` and Terra II
-`9296517`. Publish the GUI shell commit before distributing the QOS gitlink.
+`9296517`. QOS main at `b7fa549` pins the GUI shell merge `6d1b3aa`,
+whose files match the tested shell exactly.
 No release has taken place. Allow a release with the adapters before
 promoting the breaking version. The separate Inventory and Logbook repositories
 still call `Live.serveProjectedBody` and need the same migration as the examples.
@@ -15,8 +16,8 @@ still call `Live.serveProjectedBody` and need the same migration as the examples
 The two local branches share the compiler optimizations at code generation
 revision 316. The compatibility branch retains its own trust list, old
 module names and GUI shell `9eabc46`. Rebuild the compiler when switching
-stages. These are parallel candidates. Preserve any subsequent release
-fixes when integrating the final tree.
+stages. Both checkpoints are in the history of main. Use the compatibility
+commits above for the adapter release.
 
 On the compatibility branch all 70 library goldens passed. The trust-disabled
 check covered 88 modules with zero findings and the proof checks passed 75
