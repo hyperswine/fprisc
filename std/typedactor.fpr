@@ -246,10 +246,17 @@ callWithin ms self a request = case A.deadlineAfter ms of
     Err why -> Err why
   | Ok deadline ->
       id = Sys.nextId Unit;
-      helper = spawn (fn mine -> relay False deadline (Handle.ofMe self) (toInt a) id (me mine));
+      # A kill marks even a running helper dead before its final send.
+      # Do not let it post anything until the caller has admitted the
+      # request. Select by sender: a fast service may have replied already.
+      helper = spawn (fn mine -> case receiveFromRes mine (A.answersTo self) of
+          Err _ -> Unit
+        | Ok admitted -> _ = drop admitted; relay False deadline (Handle.ofMe self) (toInt a) id (me mine));
       case A.sendSureUntil deadline self a (request (Handle.toReply (toInt helper, id, toInt a))) of
-          Err why -> _ = kill helper; _ = forget self helper; Err why
-        | Ok u -> relayed self helper.
+          Err why -> _ = kill helper; Err why
+        | Ok u -> (case send helper Unit of
+              Ok _ -> relayed self helper
+            | Err why -> _ = kill helper; Err "relay unavailable (outcome unknown)").
 
 # The same with an absolute deadline (A.deadlineAfter) and no helper, for an actor
 # that takes its messages by sender: a late answer stays in this mailbox until
@@ -329,11 +336,6 @@ relayed self helper = case receiveFromRes (A.answers self) helper of
       case receiveFromRes (A.answers self) helper of
           Err _ -> Err "mailbox full (outcome unknown)"
         | Ok why -> text = keep why; _ = drop why; Err text.
-# a helper that was killed: what it had sent is dropped
-forget : Me -> Actor p -> Unit .
-forget self helper = Sys.loop Unit (fn _ -> case receiveFromRes (A.answers self) helper of
-    Err _ -> (False, Unit)
-  | Ok m -> _ = drop m; (True, Unit)).
 
 # One helper for many calls, for a loop that makes them all the time (a frame
 # loop: std/gameframe): `callWithin` starts an actor for each. The helper ends with the

@@ -32,7 +32,7 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Native build dependencies
         run: |
-          apt-get install -y --no-install-recommends make gcc pkg-config ghc cabal-install libghc-megaparsec-dev libghc-network-dev libghc-utf8-string-dev libgit2-dev libarchive-dev libcurl4-openssl-dev libegl-dev libgl-dev
+          apt-get install -y --no-install-recommends make gcc pkg-config ghc cabal-install libghc-megaparsec-dev libghc-network-dev libghc-utf8-string-dev libgit2-dev libarchive-dev libcurl4-openssl-dev libssl-dev libegl-dev libgl-dev
           # cabal update fetches https through curl; without it the step can fail with "https not supported"
           apt-get install -y --no-install-recommends curl
           # the EncodingContract unit suite assembles A64 with the cross pair on x86-64
@@ -47,6 +47,8 @@ jobs:
           ./fpr sol tools/sol-only-check.sol
           ./fpr sol tests/sol-main-smoke.sol
           ./fpr sol tests/check_posix_embed.sol
+      - name: Compile host examples and link both printer services
+        run: ./fpr sol tests/sol-checks/host-examples.sol
       - name: Native compiler unit suites
         run: make unit-tests
       - name: Replay Sol x86-64 JIT cases on ARM64
