@@ -7,7 +7,7 @@ module Compiler.Compile.Link (linkAndOptimize) where
 
 import qualified Codegen as Backend (tgtW)
 import Codegen.Policy (Policy (..), Profile (..))
-import Compiler.CommandLine (CompileArguments (..))
+import Compiler.CommandLine (CompileArguments (..), usesRawAbi)
 import qualified Compiler.Native.Linked as Linked
 import qualified Compiler.Options as Options
 import Core.Typed.Callback (CallbackMode)
@@ -37,20 +37,20 @@ linkAndOptimize ::
 linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loopMembers) regions reuse artifactResults = do
   base <- sequence artifactResults >>= Linked.linkArtifacts
   (listed, listNotes) <-
-    if oArc opts || oBuiltin opts || not (Options.cgListFuse codegen)
+    if usesRawAbi opts || oBuiltin opts || not (Options.cgListFuse codegen)
       then pure (base, [])
       else checkedStage "checked list fusion" (Linked.fuseListLinkedWithHelpers (remarkMode /= Remark.Off) (not (oNoInline opts)) base)
-  let caseKnownOn = Options.cgCaseKnown codegen && not ((oArc opts || oBuiltin opts) && not (Options.cgTypeSpec codegen))
+  let caseKnownOn = Options.cgCaseKnown codegen && not ((usesRawAbi opts || oBuiltin opts) && not (Options.cgTypeSpec codegen))
       simplifyCases label program
         | caseKnownOn = checkedStage label (Linked.caseKnownLinked program)
         | otherwise = pure program
       resolveCalls label program
-        | Options.cgSpecialize codegen && Options.cgKnownCalls codegen && not (oArc opts) =
+        | Options.cgSpecialize codegen && Options.cgKnownCalls codegen && not (usesRawAbi opts) =
             checkedStage label (Linked.resolveKnownLinked program)
         | otherwise = pure program
   original <- checkedStage "callback specialization before inlining" (Linked.specializeLinkedWithDecisions (remarkMode /= Remark.Off) callbackMode listed)
   (inlined, lookups) <-
-    if oArc opts || oNoInline opts
+    if usesRawAbi opts || oNoInline opts
       then (\q -> (q, 0 :: Int)) <$> simplifyCases "checked case of known constructor" original
       else do
         -- Split the three initial rounds. Even if specialization creates
@@ -78,11 +78,11 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
             inlined3 <- checkedStage "checked Base inlining round 3" (Linked.inlineLinkedWithDecisions (remarkMode /= Remark.Off) 1 24 64 specialized3)
             (\q -> (q, looks)) <$> simplifyCases "checked case of known constructor" inlined3
   vectors <-
-    if oArc opts || not (Options.cgVecPeek codegen)
+    if usesRawAbi opts || not (Options.cgVecPeek codegen)
       then pure inlined
       else checkedStage "checked vector reads" (Linked.planVectorReadsLinked inlined)
   normalized <-
-    if oArc opts || oBuiltin opts || Backend.tgtW (oTarget opts) /= 8 || not (Options.cgReuse codegen)
+    if usesRawAbi opts || oBuiltin opts || Backend.tgtW (oTarget opts) /= 8 || not (Options.cgReuse codegen)
       then pure vectors
       else checkedStage "checked Base normalization" (Linked.normalizeLinked vectors)
   knownAfterNorm <-
@@ -90,7 +90,7 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
       then pure normalized
       else checkedStage "checked case of known constructor after normalization" (Linked.caseKnownLinked normalized)
   (fused, notes) <-
-    if oArc opts || not (Options.cgFusion codegen)
+    if usesRawAbi opts || not (Options.cgFusion codegen)
       then pure (knownAfterNorm, listNotes)
       else do
         (fused, vecNotes) <- checkedStage "checked vector fusion" (Linked.fuseLinked knownAfterNorm)
@@ -116,7 +116,7 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
   -- fields (FPR_NO_FIELD_WORKERS=1 keeps the functions as written). On the
   -- targets the optimizer's private workers serve: 64-bit, not ARC.
   (fielded, fieldNotes) <-
-    if oArc opts || oBuiltin opts || Backend.tgtW (oTarget opts) /= 8 || not (Options.cgFieldWorkers codegen)
+    if usesRawAbi opts || oBuiltin opts || Backend.tgtW (oTarget opts) /= 8 || not (Options.cgFieldWorkers codegen)
       then pure (built, [])
       else checkedStage "checked field workers" (Linked.fieldWorkersLinked built)
   -- Where the regions go is decided here, on the program the stages above

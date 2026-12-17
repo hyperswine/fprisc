@@ -32,7 +32,7 @@ import Codegen.Selected (CodeSymbol (..))
 import qualified Codegen.Stack as Stack
 import Codegen.Target.Common (dataSyntax, functionSymbol)
 import Codegen.Target.RV.Export (LoweredAdapter, loweredHeap, loweredStack, lowerAdapter, adapterAssembly)
-import Compiler.CommandLine (CompileArguments (..))
+import Compiler.CommandLine (CompileArguments (..), usesRawAbi)
 import Compiler.Compile.Link (linkAndOptimize)
 import Codegen.Policy (Policy (..), Profile (..))
 import Compiler.Compile.Support (arities, bindNames, fst3, nativeSummary, phaseTime, writeWhole)
@@ -218,7 +218,7 @@ emitNative ei = do
       -- program; only native emission is narrowed. The unit cache stays sound
       -- because each unit file is keyed on the core identity of exactly the
       -- definitions it emits (emitUnit's -c... component).
-      pruneEligible = unitsEmitted && not (oArc opts || oBuiltin opts || oLib opts || oPlugin opts)
+      pruneEligible = unitsEmitted && not (usesRawAbi opts || oBuiltin opts || oLib opts || oPlugin opts)
       pruneUnits = pruneEligible && not reflective
       -- The image's module table (fpr_modtab) lists every unit export so that
       -- Mod.resolve / Mod.find and the row readers can reach them by name at
@@ -268,7 +268,7 @@ emitNative ei = do
       -- arity of any checked global it references, including root entries.
       checkedExt = M.filterWithKey (\n _ -> "$precond" `isPrefixOf` n) definitionArities
       sourceExt = M.union checkedExt (checkedCallArities checkedLowering)
-      extFor = M.union (if oArc opts then arcExterns else M.empty) sourceExt
+      extFor = M.union (if usesRawAbi opts then arcExterns else M.empty) sourceExt
       halAr = buildHalArities (oBase opts) preludeE' units' root'
       contracts = [(n,t) | t@(TSig n _ _) <- tops, M.member n preTab]
       targetCfg = buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr compilerStamp
@@ -295,17 +295,17 @@ emitNative ei = do
           p <- dumpCoreIfRequested diagnostic lowered
           pure (p, entries)
       resultProducts placed = (if Options.cgTypeSpec codegen && oBase opts then id else withoutVariantResults) (Regions.resultProductParameters placed)
-      mono products ns ext p = if not (Options.cgSpecialize codegen) || oArc opts then (p, products) else localNames products importedPrivateNames ns ext p
+      mono products ns ext p = if not (Options.cgSpecialize codegen) || usesRawAbi opts then (p, products) else localNames products importedPrivateNames ns ext p
       rootNames = S.fromList [fst3 b | b@(TBind {}) <- root']
       rootLoweredNames = bindNames root''
       unitNames = S.fromList (concat [[fst3 b | b@(TBind {}) <- uts] | (_, uts) <- units'])
       preludeNames = bindNames preludeE'
       rootOwners
-        | oArc opts = arcOwners
+        | usesRawAbi opts = arcOwners
         | otherwise = S.filter (\n -> S.member n rootLoweredNames ||
             (S.notMember n unitNames && S.notMember n preludeNames)) (M.keysSet definitionArities)
       rootNative
-        | oArc opts = arcNative
+        | usesRawAbi opts = arcNative
         | otherwise = compileSelected ("root." ++ rootHash) PreserveCallbacks (selectRoot rootOwners)
       -- Under the raw ABI the root is the whole program (Compile.hs), but of
       -- the prelude it owns only what the program reaches, by the fixpoint
@@ -322,8 +322,8 @@ emitNative ei = do
       artifactResults =
         Linked.artifact
           Linked.RootArtifact
-          (if oArc opts then M.keysSet (NativeCore.nativeProgram rootNative) else bindNames root'' `S.union` rootCons)
-          (if oArc opts then S.empty else rootElided)
+          (if usesRawAbi opts then M.keysSet (NativeCore.nativeProgram rootNative) else bindNames root'' `S.union` rootCons)
+          (if usesRawAbi opts then S.empty else rootElided)
           rootNative
           : [ Linked.artifact
                 (Linked.PreludeArtifact preludeHash)
@@ -342,7 +342,7 @@ emitNative ei = do
              ]
       -- products returned in registers: hosted Base on the 64-bit direct backends
       typedProductWidth =
-        if Options.cgPairReturns codegen && Options.cgTypedReturns codegen && not (oArc opts) && not (oRaw opts) && Backend.tgtW (oTarget opts) == 8 && polProfile irPolicy == HostedBase
+        if Options.cgPairReturns codegen && Options.cgTypedReturns codegen && not (usesRawAbi opts) && Backend.tgtW (oTarget opts) == 8 && polProfile irPolicy == HostedBase
           then productBackendWidth backend
           else 0
       -- Region placement, in the link pipeline: the plan is made on the
@@ -357,7 +357,7 @@ emitNative ei = do
           (if oQosApp opts || oBuiltin opts then Nothing else Options.cgPersistentLoop codegen)
           (Backend.tgtW (oTarget opts) == 8)
       planRegions program
-        | oBuiltin opts || oArc opts || not (Options.cgReceiveTurns codegen) = pure (program, Nothing)
+        | oBuiltin opts || usesRawAbi opts || not (Options.cgReceiveTurns codegen) = pure (program, Nothing)
         | otherwise = do
             inputs <- traverse (Regions.prepare . Linked.artifactCore) (Linked.linkedArtifacts program)
             plans <- Regions.planPrograms regionOptions (eiMeasures ei) inputs
@@ -369,11 +369,11 @@ emitNative ei = do
       -- the widths whose cheap local products stay in registers (the rule the
       -- erased optimizer had, hence the name)
       erasedPairs =
-        Options.cgPairReturns codegen && Backend.tgtW (oTarget opts) == 8 && not (oArc opts)
+        Options.cgPairReturns codegen && Backend.tgtW (oTarget opts) == 8 && not (usesRawAbi opts)
           && polProfile irPolicy == HostedBase && productBackendWidth backend >= 2
       -- 64-bit, fuelled, not ARC
       typedReuse
-        | Options.cgReuse codegen && Backend.tgtW (oTarget opts) == 8 && not (oBuiltin opts) && not (oArc opts) =
+        | Options.cgReuse codegen && Backend.tgtW (oTarget opts) == 8 && not (oBuiltin opts) && not (usesRawAbi opts) =
             Just (loopMembers, \n -> erasedPairs && n >= 2 && n <= 8)
         | otherwise = Nothing
       loopMembers = maybe S.empty (S.unions . map Regions.planMembers . M.elems)
@@ -501,14 +501,14 @@ emitNative ei = do
         typedProductWidth (callbackMode == SpecializeCallbacks) cores remarks
       _ -> Remarks.writeRemarks remarkMode sources anchors remarks
     either (\reason -> hPutStrLn stderr reason >> exitFailure) (const (pure ())) declarationsResult
-    if oArc opts
+    if usesRawAbi opts
       then either (\reason -> hPutStrLn stderr reason >> exitFailure) (pure . Just)
         (NativeRep.prepareFor (Linked.artifactCore (artifactOf Linked.RootArtifact)))
       else pure Nothing
   let rootProgRaw = maybe (Regions.resultProgram (artifactRegions Linked.RootArtifact)) (\(_, _, p) -> p) arc
   createDirectoryIfMissing True unitDir
   preludeOut <- timed "emit-prelude" $
-    if oArc opts || null preludeTops
+    if usesRawAbi opts || null preludeTops
       then pure []
       else do
         r <- emitUnit (unitDir </> ("prelude-" ++ take 12 preludeHash)) extFor (artifactOf (Linked.PreludeArtifact preludeHash))
@@ -518,22 +518,22 @@ emitNative ei = do
       -- under +RTS -T): units are emitted whole, so this is where a std module's
       -- size shows up in a program's compile cost.
       unitLabel h uts = let names = [n | TBind n _ _ _ <- uts] in "unit " ++ take 12 h ++ " (" ++ show (length names) ++ " definitions" ++ concatMap (", first " ++) (take 1 names) ++ ")"
-  unitOuts <- timed "emit-units" $ forM (if oArc opts then [] else checkedUnits) $ \(h, uts, _) ->
+  unitOuts <- timed "emit-units" $ forM (if usesRawAbi opts then [] else checkedUnits) $ \(h, uts, _) ->
     timed (unitLabel h uts) $ emitUnit
       (unitDir </> ("u-" ++ take 12 h ++ "-p" ++ take 8 preludeHash ++ "-s" ++ take 8 shapesHash))
       extFor
       (artifactOf (Linked.DependencyArtifact h))
   let checkedTarget n = if M.member n preTab then checkedName n 0 else n
   imageExports <- prepareImageExports opts preludeHash rootHash tname foreignTops tops preTab interfaces interfaceName rootNames rootOwners definitionArities extFor exports prunedNames root'
-  when (oBuiltin opts && not (oArc opts) && M.member "machineInterrupt" rootProgRaw) $ do
+  when (oBuiltin opts && not (usesRawAbi opts) && M.member "machineInterrupt" rootProgRaw) $ do
     hPutStrLn stderr "machineInterrupt requires --raw (the raw, allocation-free handler ABI)"
     exitFailure
   checkWidth rootProgRaw
   reportTurnsOf (artifactRegions Linked.RootArtifact)
-  let importedTemplates = if Options.cgSpecialize codegen && not (oArc opts) then importedCore else M.empty
+  let importedTemplates = if Options.cgSpecialize codegen && not (usesRawAbi opts) then importedCore else M.empty
       boundarySignatures = maybe M.empty (\(signatures, _, _) -> signatures) arc
   checkedExports <-
-    case (if oArc opts && not (oRaw opts) then Exports.prepareUniformExportsWith boundarySignatures else Exports.prepareExports)
+    case (if usesRawAbi opts && not (oRaw opts) then Exports.prepareUniformExportsWith boundarySignatures else Exports.prepareExports)
       (if oHardFloat opts then HardFloat else SoftFloat)
       (oExports opts)
       tops0RL
@@ -553,7 +553,7 @@ emitNative ei = do
     ready physicalEntries
       borrowed
       Linked.RootArtifact
-      (if oArc opts then M.keysSet rootProg else Linked.artifactExports (artifactOf Linked.RootArtifact))
+      (if usesRawAbi opts then M.keysSet rootProg else Linked.artifactExports (artifactOf Linked.RootArtifact))
       (rootProg `M.union` erasedConstructorStubs rootProg)
   let rootExt = NativeImports.importArities rootReady `M.union` extFor
       (rootLowered, rootInput) = typedInput Linked.RootArtifact rootReady rootExt

@@ -64,7 +64,6 @@ library
       Core.Opt.Vector.Site
       Core.Opt.LocalNames
       Core.Opt.ProductParameters
-      Core.Opt.PairReturns
       Codegen
       Codegen.Kernel
       Codegen.Kernel.Plan

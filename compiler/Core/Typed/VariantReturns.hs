@@ -10,7 +10,7 @@
 -- `$worker.retN.$variant.NAME`: the same body, its calls in result position
 -- going to the twins. N is one word for the discriminant plus the fields of
 -- the sum's widest constructor. The name is the contract with lowering
--- (Core.Opt.PairReturns.productWorkerWidth): the twin answers N words in
+-- (Core.Typed.ProductReturns.productWorkerWidth): the twin answers N words in
 -- registers and builds nothing. Codegen.LowerTyped writes them: the
 -- discriminant (a Bool for a sum of two constructors, the constructor's
 -- number otherwise), the constructor's fields, and zero for the words it has

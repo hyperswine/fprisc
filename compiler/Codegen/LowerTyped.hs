@@ -8,7 +8,7 @@ module Codegen.LowerTyped (lowerFn, EntryPlan(..), functionPlan, lowerRegionFn, 
 import Core.Primitives (linkerSymbolPrefix)
 import qualified Core.Typed.Pattern as Pattern
 import Compiler.DataLayout (tupleTypeId, smallTupleLayouts)
-import Core.Opt.PairReturns (productWorkerWidth)
+import Core.Typed.ProductReturns (productWorkerWidth)
 import Core.Syntax (packName)
 import Core.LoweringPlan.Normalize (normalizePlan)
 import Core.Typed.VariantReturns (isVariantTwin)

@@ -261,7 +261,7 @@ compileWithReport opts0 accepted report = do
           -- that publish the masks (fpr_layout_raw) and whose runtime reads
           -- them: hosted Base, 64-bit, not a plugin (registered without masks),
           -- a library, a QOS app (plane memory answers no mask), Sol or the raw ABI
-          rawI64 = oBase opts && not (oBuiltin opts || oLib opts || oPlugin opts || oQosApp opts || oSol opts || oArc opts)
+          rawI64 = oBase opts && not (oBuiltin opts || oLib opts || oPlugin opts || oQosApp opts || oSol opts || usesRawAbi opts)
                    && Backend.tgtW (oTarget opts) == 8
           rawAll = M.unions (collectRawFields rawI64 preludeHash preludeE : collectRawFields rawI64 rootHash root' : [collectRawFields rawI64 h uts | (h, uts) <- units])
           i64All = if rawI64 then M.unions (collectI64Fields preludeE : collectI64Fields root' : [collectI64Fields uts | (_, uts) <- units]) else M.empty
@@ -272,8 +272,8 @@ compileWithReport opts0 accepted report = do
           -- it is emitted, else the root does; a unit owns its own types; the
           -- root its own.  Under the raw ABI the root is the whole program and owns
           -- everything (docs/2026-10-19-SHARED-PRELUDE-UNIT.md).
-          preludeEmitted = not (oArc opts) && not (null preludeTops)
-          unitsEmitted = not (oArc opts)
+          preludeEmitted = not (usesRawAbi opts) && not (null preludeTops)
+          unitsEmitted = not (usesRawAbi opts)
           allCons = M.keysSet consAll
           preludeCons = M.keysSet consPrelude
           unitConsOf h = maybe S.empty M.keysSet (lookup h consUnits) `S.difference` M.keysSet builtinCons
@@ -298,7 +298,7 @@ compileWithReport opts0 accepted report = do
               && Backend.tgtW (oTarget opts)==8=Just (checkedTransportCatalog specialized)
             | otherwise=Nothing
           specializeSelection catalog
-            | oArc opts = NativeCore.compileSelectionArc (not (oRaw opts)) (if Options.cgTypeSpec codegen then Just pinnedTypeSpec else Nothing)
+            | usesRawAbi opts = NativeCore.compileSelectionArc (not (oRaw opts)) (if Options.cgTypeSpec codegen then Just pinnedTypeSpec else Nothing)
             | not (Options.cgTypeSpec codegen) = NativeCore.compileSelection
             | oBase opts && not (oSol opts) = NativeCore.compileSelectionBase catalog (remarkMode/=Remark.Off) pinnedTypeSpec
             | otherwise = NativeCore.compileSelection
@@ -312,7 +312,7 @@ compileWithReport opts0 accepted report = do
           -- may have to decline. Public cost contracts must cover that tagged
           -- execution as well, including its original constructor allocation.
           costInput=prepareRegions (compileWithCatalog Nothing PreserveCallbacks (selectSpecialized allCons specialized (M.keysSet definitionArities)))
-          callbackMode=if Options.cgSpecialize codegen && not (oArc opts) then SpecializeCallbacks else PreserveCallbacks
+          callbackMode=if Options.cgSpecialize codegen && not (usesRawAbi opts) then SpecializeCallbacks else PreserveCallbacks
           nativeUnit home cons unit=compileSelected home PreserveCallbacks (selectUnit cons unit)
           regionContext=Regions.context measures costInput
           -- Receive loops take the loop form on every target. QOS app images
@@ -320,7 +320,7 @@ compileWithReport opts0 accepted report = do
           -- their heap, so the region hooks work there; they kept the per-turn
           -- trampoline until 2026-11-09, at about 120 ns per round trip
           -- (QOS docs/2026-11-09-ACTOR-ROUND-TRIP.md).
-          costTurns = if oBuiltin opts || oArc opts || not (Options.cgReceiveTurns codegen)
+          costTurns = if oBuiltin opts || usesRawAbi opts || not (Options.cgReceiveTurns codegen)
             then Regions.bypass costInput
             else either error id (Regions.place
               (Regions.Options False False True (if oQosApp opts then Nothing else Options.cgPersistentLoop codegen) (Backend.tgtW (oTarget opts)==8)) regionContext costInput)

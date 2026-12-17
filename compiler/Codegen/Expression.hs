@@ -39,7 +39,7 @@ import Control.Monad (when)
 import Control.Monad.Except (throwError)
 import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as M
-import Core.Opt.PairReturns (productWorkerWidth)
+import Core.Typed.ProductReturns (productWorkerWidth)
 import Core.Syntax (ProductMarker(..),productMarker)
 import Core.Syntax (Core (..), Prog)
 

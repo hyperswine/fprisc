@@ -12,7 +12,7 @@ module Compiler.Compile.TypedReport
 where
 
 import Codegen (Emission (..), Target (..), TypedUse (..), tgtName, tgtPolicy)
-import Compiler.CommandLine (CompileArguments (..))
+import Compiler.CommandLine (CompileArguments (..), usesRawAbi)
 import qualified Compiler.Native.Regions as Regions
 import qualified Compiler.Native.TypedLowering as TypedLowering
 import qualified Compiler.Options as Options
@@ -50,7 +50,7 @@ coreHasName test e = case e of
 
 checkBuiltinWidth :: CompileArguments -> Prog -> IO ()
 checkBuiltinWidth opts p = do
-  when (oArc opts && any (coreHasName i32WidePrimitive . snd) (M.elems p)) $ do
+  when (usesRawAbi opts && any (coreHasName i32WidePrimitive . snd) (M.elems p)) $ do
     hPutStrLn stderr "I32 conversions with F32/F64 currently require the manual ABI; raw-ABI bridge adapters are not implemented"
     exitFailure
   when (oBuiltin opts && tgtName (oTarget opts) == "rv32" && any (builtinWideFloat . snd) (M.elems p)) $ do

@@ -2,7 +2,7 @@ import ExportPlans (checkExports)
 import Core.LoweringPlan (TE(..), Key(..))
 import Core.Syntax
 import Core.Opt.Pipeline
-import Core.Opt.PairReturns (productWorkerWidth)
+import Core.Typed.ProductReturns (productWorkerWidth)
 import qualified Control.Monad.State.Lazy as Cache
 import KernelFixtures (callbacksFor)
 import Core.Opt.Vector (vectorPlanner, pipelinePlan)

@@ -65,7 +65,7 @@ validateProfileMatrix opts0 opts profile system espHost checkOnly stackBudget he
     exitFailure
   when (oArcFlag opts) $
     refuse "--arc was removed by the ARC amendment (25 Nov 2026): use --raw for the raw ABI (--lib, --export, machineInterrupt); a --heap-budget library unit manages its own memory without a flag"
-  when (oBuiltin opts && oArc opts && tgtName (oTarget opts) == "rv32") $ do
+  when (oBuiltin opts && usesRawAbi opts && tgtName (oTarget opts) == "rv32") $ do
     hPutStrLn stderr "profile builtin RV32 currently supports manual ownership only; --raw/--lib/--export/--heap-budget require RV64"
     exitFailure
   when (oBase opts && (oBuiltin opts || oQosApp opts || oRvv opts)) $ do
@@ -74,13 +74,13 @@ validateProfileMatrix opts0 opts profile system espHost checkOnly stackBudget he
   when (oRaw opts && not (oBuiltin opts)) $ do
     hPutStrLn stderr "--raw needs profile builtin (the raw ABI)"
     exitFailure
-  when (not checkOnly && (oLib opts || not (null (oExports opts))) && not (oArc opts && oBuiltin opts)) $ do
+  when (not checkOnly && (oLib opts || not (null (oExports opts))) && not (usesRawAbi opts && oBuiltin opts)) $ do
     hPutStrLn stderr "--lib / --export need profile builtin with --raw (the raw ABI is the C ABI), or a --heap-budget"
     exitFailure
-  when (oArc opts && oPlugin opts) $ do
+  when (usesRawAbi opts && oPlugin opts) $ do
     hPutStrLn stderr "the raw ABI does not support plugin/foreign ownership boundaries"
     exitFailure
-  let budgetTarget = oBuiltin opts && oArc opts && oLib opts && not (null (oExports opts))
+  let budgetTarget = oBuiltin opts && usesRawAbi opts && oLib opts && not (null (oExports opts))
                   && tgtName (oTarget opts) == "rv64" && not (oA64 opts || oX64 opts || oQosApp opts || oRvv opts)
   forM_ [(Budget.Stack,stackBudget),(Budget.Heap,heapBudget)] $ \(resource,limit) ->
     when (isJust limit && not budgetTarget) $
@@ -115,7 +115,7 @@ buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr compil
     rvv = oRvv opts && not a64 && not x64
 
     irPolicy = Policy
-      { polProfile = if oArc opts then BuiltinArc
+      { polProfile = if usesRawAbi opts then BuiltinArc
                      else if oBuiltin opts then (if tgtName (oTarget opts) == "rv32" then Builtin32 else Builtin)
                      else if tgtName (oTarget opts) == "rv32" then Rv32
                      else if qapp then QosApp
@@ -163,7 +163,7 @@ buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr compil
 
     tgt = (oTarget opts)
       { tgtFuel = not (oBuiltin opts),
-        tgtArc = oArc opts,
+        tgtArc = usesRawAbi opts,
         tgtWeak = oLib opts,
         tgtHeapProof = isJust heapBudget,
         tgtStackReport = oStackReport opts || isJust (oStackBudget opts) || not (null (oExports opts)),
@@ -211,4 +211,4 @@ buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr compil
       "g" ++ show codegenRev ++ (if null compilerStamp then "" else "-b" ++ compilerStamp)
         ++ backendTag ++ Options.optimizationFlags codegen
         ++ "rt3pc6-c" ++ take 12 contractHash ++ "-" ++ tname ++ (if rvv then "-rvv" else "")
-        ++ Options.vectorOptionFlags codegen ++ (if oBuiltin opts then "-builtin" else "") ++ (if oArc opts then "-arc" ++ show arcRev else "")
+        ++ Options.vectorOptionFlags codegen ++ (if oBuiltin opts then "-builtin" else "") ++ (if usesRawAbi opts then "-arc" ++ show arcRev else "")

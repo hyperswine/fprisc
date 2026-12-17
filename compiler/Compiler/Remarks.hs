@@ -12,7 +12,7 @@ import qualified Core.Typed.Fusion as F
 import qualified Core.Typed.FusionSafety as S
 import qualified ReceiveTurns as Turns
 import Core.Syntax (Core(..), definitionReferences)
-import Core.Opt.PairReturns (productWorkerWidth)
+import Core.Typed.ProductReturns (productWorkerWidth)
 import Precond (PreNote(..), renderNote)
 import Data.List (intercalate, stripPrefix)
 import System.Exit (die)

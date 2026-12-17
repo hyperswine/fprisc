@@ -8,7 +8,7 @@
 -- fields: two to eight of them), written in place or answered by a call of
 -- another such function, gets a private twin `$worker.retN.NAME`: the same
 -- body, its calls in result position going to the twins. The name is the
--- contract with lowering (Core.Opt.PairReturns.productWorkerWidth): the twin
+-- contract with lowering (Core.Typed.ProductReturns.productWorkerWidth): the twin
 -- answers its N fields in registers and builds nothing. A pattern binding
 -- whose value is a call of such a function and whose pattern is that shape,
 -- or a `case` over such a call whose arms all have that shape or `_`, calls
@@ -45,7 +45,7 @@
 -- (an arm of another constructor of the type never runs and goes), and what
 -- the local holds, its reads reading it.
 module Core.Typed.ProductReturns
-  (Answer(..),Leaf(..),answersClosed,admitted,sitesClosed,twinKey,twinsClosed,redirectReturnsClosed,mapLeaves) where
+  (Answer(..),Leaf(..),answersClosed,admitted,sitesClosed,productWorkerWidth,twinKey,twinsClosed,redirectReturnsClosed,mapLeaves) where
 import Core.Typed.Syntax
 import Core.Typed.ReturnGraph (returnGroups)
 import Core.Typed.Close
@@ -56,7 +56,8 @@ import Type.Syntax
 import Ownership.TypeShape (linShapeT)
 import Ownership.Shape (LShape)
 import Control.Monad.State.Strict
-import Data.List (foldl')
+import Data.List (foldl',stripPrefix)
+import Text.Read (readMaybe)
 import Data.Maybe (isJust,mapMaybe)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -74,6 +75,14 @@ callOf :: Expr -> Maybe (Callee,[BinderId],[Expr])
 callOf e=case exprNode e of
   CodeCall k cs args->Just (CodeCallee k,cs,args)
   _->(\(callee,args)->(callee,[],args)) <$> calleeOf e
+
+productWorkerWidth :: String -> Maybe Int
+productWorkerWidth name = do
+  rest <- stripPrefix "$worker.ret" name
+  let (digits, suffix) = break (== '.') rest
+  n <- readMaybe digits
+  -- ret1 deliberately uses the ordinary value convention, not TProduct 1.
+  if n >= 2 && n <= 8 && not (null suffix) && digits == show n then Just n else Nothing
 
 twinKey :: Int -> Callee -> CodeId
 twinKey n callee=CodeId ("$worker.ret"++show n++"."++calleeLabel callee)

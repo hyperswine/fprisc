@@ -14,6 +14,9 @@ main :: IO ()
 main=do
   require (oCallables (parseCompileArguments ["--callables","module.fpr","out.s"])==Just "summary") "callable report flag missing"
   require (oCallables (parseCompileArguments ["module.fpr","out.s"])==Nothing) "callable analysis enabled by default"
+  forM_ [([],False),(["--arc"],False),(["--raw"],True),(["--heap-budget=256"],True)] $ \(args,want) -> do
+    let parsed=parseCompileArguments args
+    require (usesRawAbi parsed==want && oArcFlag parsed==("--arc" `elem` args)) ("ABI selection "++show args)
   let baseline=identity []
   forM_ [[],[("FPR_TYPED_IR_BACKEND","")],[("FPR_TYPED_IR_BACKEND","mixed")],[("FPR_TYPED_IR_BACKEND","1")],
          [("FPR_NO_RECEIVE_TURNS","0")],[("FPR_NO_INLINE","unexpected")],

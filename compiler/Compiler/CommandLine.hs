@@ -1,6 +1,6 @@
 -- Command-line syntax and host/target resolution. Environment modes have a
 -- separate typed owner in Compiler.Options; Compile consumes both products.
-module Compiler.CommandLine (CompileArguments(..), parseCompileArguments) where
+module Compiler.CommandLine (CompileArguments(..), usesRawAbi, parseCompileArguments) where
 import Codegen (Target,rv32,rv64,tgtName)
 import Data.List (isPrefixOf)
 import Frontend.ProjectProfile (parseProfileString)
@@ -18,8 +18,7 @@ data CompileArguments = CompileArguments
     -- the raw ABI (profile builtin, RV64). Not a flag since the ARC amendment
     -- (25 Nov 2026, Jack's option C on 8 Dec): `--raw` selects it, and a
     -- `--heap-budget` library unit selects it with the internal ownership
-    -- pass (oRaw False). See `rawAbi`.
-    oArc :: Bool,
+    -- pass (oRaw False). See usesRawAbi.
     oArcFlag :: Bool, -- `--arc` was given: refused, it was removed for 1.0
     oRaw :: Bool, -- a RAW unit: allocation-free, no ownership instrumentation (Arc.lowerRaw)
     oLib :: Bool, -- a LIBRARY unit: the file is compiled as an imported module (names qualified), no main, weak shared stubs
@@ -55,7 +54,7 @@ data CompileArguments = CompileArguments
   }
 
 parseCompileArguments :: [String] -> CompileArguments
-parseCompileArguments = rawAbi . resolveHost . foldl step defaults . targetArgs
+parseCompileArguments = resolveHost . foldl step defaults . targetArgs
   where
     targetArgs ("--trace-fn" : name : rest) = ("--trace-fn=" ++ name) : targetArgs rest
     targetArgs ("--target" : "riscv32imc" : rest) = "--target=riscv32imc" : targetArgs rest
@@ -64,7 +63,7 @@ parseCompileArguments = rawAbi . resolveHost . foldl step defaults . targetArgs
     defaults = CompileArguments
       { oTarget=rv64, oTargetFlag=False, oBuiltin=False, oBase=False,
         oSystem=Nothing, oHost=Nothing, oProfileFlag=Nothing, oFeaturesFlag=[],
-        oArc=False, oArcFlag=False, oRaw=False, oLib=False, oExports=[], oHardFloat=False,
+        oArcFlag=False, oRaw=False, oLib=False, oExports=[], oHardFloat=False,
         oA64=False, oA64Mac=False, oX64=False, oX64Mac=False,
         oQosApp=False, oQosSingle=False, oPlugin=False, oRvv=False,
         oStdCheck=False, oSol=False, oPrelude=Nothing, oNoSafety=False,
@@ -178,8 +177,8 @@ resolveHost o
 
 -- The raw ABI: `--raw` units, and `--heap-budget` units, which keep the
 -- ownership pass internally (option C, 8 Dec 2026). Nothing else reaches it.
-rawAbi :: CompileArguments -> CompileArguments
-rawAbi o = o {oArc = oRaw o || oHeapBudget o /= Nothing}
+usesRawAbi :: CompileArguments -> Bool
+usesRawAbi o = oRaw o || oHeapBudget o /= Nothing
 
 -- `--export=name,name:c_symbol,...`: an fpr function and the C symbol it
 -- is callable as (default: the same name)
