@@ -1,0 +1,12 @@
+# Grow enough state to cross one 64 KiB checkpoint with compact cells.
+# Almost everything survives. Unlike the direct hook tests, only the
+# compiler can supply the site hint that enables feedback here.
+unsafe base.
+grow : unsafe Int -> List Int -> List Int .
+grow n xs = if n == 0 then xs else grow (n - 1) ((strlen "{n}") :: n :: n :: xs).
+one n = case grow n Nil of
+    Nil -> 0
+  | x :: _ -> x.
+repeat : unsafe Int -> Int -> Int .
+repeat n sum = if n == 0 then sum else repeat (n - 1) (sum + one (700 + n)).
+main = print (repeat 100 0).

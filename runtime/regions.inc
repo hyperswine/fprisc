@@ -203,6 +203,7 @@ struct fpr_scope {
   /* a pure loop region's copy-out schedule (g_region_cycle): the bytes its
    * last copy produced, and the arena's bump gauge when it was taken */
   uw live_bytes, alloc_mark;
+  unsigned hint; /* learning threshold and site, zero for ordinary placement */
   int receive; /* opened at a receive loop's entry (g_region_open) */
   int mutating; /* its loop runs a consuming twin (REGION_MUT_BIT): see transfer_copy_in */
   uw mut_comp;  /* which component of the packed state the twin writes: 0 unknown
@@ -491,6 +492,7 @@ static struct fpr_scope *region_open(fpr_hart_t *h, uw seq) {
   sc->live_bytes = sc->alloc_mark = 0; sc->receive = 0; sc->mutating = 0; sc->mut_comp = 0; sc->declined = 0; sc->declined_bytes = 0; sc->retry_at = 0; sc->decline_run = 0;
   sc->rx_mark = h->current ? fpr_acb_rx(h->current)->n : 0;
   sc->seq = seq;
+  sc->hint = 0;
   struct fpr_pool **slot = override_slot(h);
   sc->prev_override = *slot;
   sc->msg_slab = 0;
@@ -520,14 +522,19 @@ uw fpr_region_adopted_bytes_count(void) { return __atomic_load_n(&region_adopted
  * separately so a placement change cannot hide work in the other kind. */
 typedef struct { unsigned long long closes, adopted, selective, bytes; } region_stats_t;
 static region_stats_t region_stats[2];
+static uw region_delayed, region_memo_hits;
 static void region_record(struct fpr_scope *sc, kp_plan_t *plan, int adopted) {
   region_stats_t *s = &region_stats[sc->seq != 0];
+  __atomic_fetch_add(&region_memo_hits, plan->hits, __ATOMIC_RELAXED);
   __atomic_fetch_add(&s->closes, 1, __ATOMIC_RELAXED);
   __atomic_fetch_add(&s->adopted, adopted, __ATOMIC_RELAXED);
   __atomic_fetch_add(&s->selective, plan->closing != 0, __ATOMIC_RELAXED);
   __atomic_fetch_add(&s->bytes, plan->bytes, __ATOMIC_RELAXED);
 }
 static void __attribute__((destructor)) region_report(void) {
+  fprintf(stderr, "region delayed=%lu shared_hits=%lu\n",
+          (unsigned long)__atomic_load_n(&region_delayed, __ATOMIC_RELAXED),
+          (unsigned long)__atomic_load_n(&region_memo_hits, __ATOMIC_RELAXED));
   for (int i = 0; i < 2; ++i) {
     region_stats_t *s = &region_stats[i];
     fprintf(stderr, "region %s closes=%llu adopted=%llu selective=%llu managed_copy_bytes=%llu\n",
@@ -595,6 +602,57 @@ static int region_adopt_state(kp_plan_t *plan, fpr_hart_t *h, struct fpr_scope *
   __atomic_fetch_add(&region_adopted_bytes, used, __ATOMIC_RELAXED);
   return 1;
 }
+/* A hint changes the first opening only, never a reset. The loop entry
+ * carries a 10-bit site and a 2-bit learning threshold. Associate that
+ * hint with this invocation until its first trip, without stealing any
+ * sequence bits or changing the hooks. Collisions lose feedback only.
+ * The next checkpoint MUST open, even if the actor changes harts. */
+#if defined(FPR_POSIX) && __SIZEOF_POINTER__ == 8
+#define REGION_TICKETS 4096
+static uw region_tickets[REGION_TICKETS];
+static unsigned char region_heat[1024];
+static uw *region_ticket(uw seq) {
+  return &region_tickets[((seq >> 6) ^ (seq * 131)) & (REGION_TICKETS - 1)];
+}
+static void region_register(uw seq, V arg) {
+  if (!ISINT(arg)) return;
+  uw hint = (uw)UNTAG(arg);
+  if (hint < 1024 || hint >= 4096 || !(hint & 1023) || seq >> 52) return;
+  __atomic_store_n(region_ticket(seq), (seq << 12) | hint, __ATOMIC_RELAXED);
+}
+static uw region_claim(uw seq) {
+  uw *slot = region_ticket(seq);
+  uw t = __atomic_load_n(slot, __ATOMIC_RELAXED);
+  if (!t || t >> 12 != seq) return 0;
+  return __atomic_compare_exchange_n(slot, &t, 0, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)
+    ? t & 4095 : 0;
+}
+static int region_delay(uw hint) {
+  unsigned char *heat = &region_heat[hint & 1023];
+  unsigned char score = __atomic_load_n(heat, __ATOMIC_RELAXED);
+  if (score < (hint >> 10)) return 0;
+  return __atomic_compare_exchange_n(heat, &score, 0, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+}
+static void region_learn(struct fpr_scope *sc, int adopted) {
+  if (!sc->hint) return;
+  unsigned char *heat = &region_heat[sc->hint & 1023];
+  /* Repeated short loops that adopt everything reclaimed no storage.
+   * A reset, a second trip or a useful copy cancels this evidence. */
+  if (!adopted || sc->mutating || sc->held || sc->decline_run ||
+      sc->ap.allocated > FPR_REGION_SLAB) {
+    __atomic_store_n(heat, 0, __ATOMIC_RELAXED);
+  } else {
+    unsigned char score = __atomic_load_n(heat, __ATOMIC_RELAXED);
+    if (score < 3)
+      __atomic_compare_exchange_n(heat, &score, score + 1, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+  }
+}
+#else
+#define region_register(seq, arg) ((void)(arg))
+#define region_claim(seq) 0
+#define region_delay(hint) 0
+#define region_learn(sc, adopted) ((void)0)
+#endif
 static V region_close(fpr_hart_t *h, struct fpr_scope *sc, V r) {
   struct fpr_pool **slot = override_slot(h);
   fpr_bump_close(h);
@@ -610,8 +668,14 @@ static V region_close(fpr_hart_t *h, struct fpr_scope *sc, V r) {
   kp_plan_t plan = {0};
   if (sc->seq && !received && !sc->receive && !sc->mutating && !cur_pool(h)->fixed_heap)
     plan.closing = &sc->ap;
+  kp_memo_t memo;
+  if (plan.closing) {
+    __builtin_memset(&memo, 0, sizeof memo);
+    plan.memo = &memo;
+  }
   if (!received && ((!sc->held && !sc->spare && region_adopt(&plan, h, &sc->ap, cur_pool(h), r)) ||
                     (sc->held && region_adopt_state(&plan, h, sc, cur_pool(h), r)))) {
+    region_learn(sc, 1);
     region_record(sc, &plan, 1);
     scope_release(sc);
     scope_unlink(scope_head(h), sc);
@@ -620,10 +684,11 @@ static V region_close(fpr_hart_t *h, struct fpr_scope *sc, V r) {
   }
   h->copy_movevec = 1;
   V out = kp_copy(&plan, r);
+  region_learn(sc, 0);
   region_record(sc, &plan, 0);
   h = fpr_hart();
   h->copy_movevec = 0;
-  vec_release_walk(&plan, r);
+  if (plan.copied_vector) vec_release_walk(&plan, r);
   struct fpr_pool *dummy = 0;
   arena_close(&dummy, &sc->ap, 0);
   if (received) scope_roots_die(sc); /* the deep copy retained no message references: nothing kept points into them */
@@ -633,10 +698,11 @@ static V region_close(fpr_hart_t *h, struct fpr_scope *sc, V r) {
   return out;
 }
 static V g_region_seq(V u) {
-  (void)u;
   fpr_hart_t *h = fpr_hart();
   uw n = ++region_seq_next[h->id];
-  return TAG((sw)(((n << 6) | h->id) & REGION_MASK)); /* unique across harts: the actor may migrate */
+  uw seq = ((n << 6) | h->id) & REGION_SEQ_BITS & REGION_MASK;
+  region_register(seq, u);
+  return TAG((sw)seq); /* unique across harts: the actor may migrate */
 }
 static V g_region_mark(V u) {
   (void)u;
@@ -685,11 +751,20 @@ static V g_region_cycle(V seqv, V packed) {
   uw comp = ((uw)UNTAG(seqv) >> REGION_MUT_SHIFT) & 63;
   if (sc && sc->seq == seq && mutating) { sc->mutating = 1; if (comp) sc->mut_comp = comp; } /* a twin now writes this region's state */
   if (!sc || sc->seq != seq) {
+    uw hint = mutating || cur_pool(h)->fixed_heap ? 0 : region_claim(seq);
+    if (hint && region_delay(hint)) {
+#ifdef FPR_REGION_PROFILE
+      __atomic_fetch_add(&region_delayed, 1, __ATOMIC_RELAXED);
+#endif
+      return packed;
+    }
     struct fpr_scope *o = region_open(h, seq);
+    o->hint = (unsigned)hint;
     o->mutating = mutating; o->mut_comp = comp;
     __atomic_fetch_add(&region_opens, 1, __ATOMIC_RELAXED);
     return packed;
   }
+  if (sc->hint) { region_learn(sc, 0); sc->hint = 0; }
   /* A pure loop copies its live state out only once the arena has grown by
    * FPR_REGION_GROWTH times what the last copy produced: the copy work is
    * then at most 1/FPR_REGION_GROWTH of the allocation, and the region holds

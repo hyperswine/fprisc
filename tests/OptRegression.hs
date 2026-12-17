@@ -29,7 +29,8 @@ import Codegen.Expression (Prim(..))
 import qualified Codegen.Eval as E
 import Codegen.IR
 import Codegen.Policy (m2Policy)
-import Codegen.Simplify (Options(..), simplifyProgramWith)
+import Codegen.Simplify (Options(..), simplifyProgramWith, regionCostNotes)
+import Codegen.Summary (summarize)
 import Codegen.Target.Common (noTune, NativeFn(..))
 import qualified Codegen.Target.X64 as X64
 import qualified Codegen.Target.A64 as A64
@@ -542,6 +543,17 @@ g9PhantomRegions = do
         Left err -> error ("G9 alloc simplify: " ++ err)
   check "G9: ORegionRoom is dropped from an allocation-free loop" (roomsPhantom == 0)
   check "G9: ORegionRoom is kept when the loop allocates" (roomsAlloc >= 1)
+  let costs fn = let loop = fn { fnName = "$loop.in.probe" }
+                 in regionCostNotes (M.singleton (fnName loop) (summarize loop))
+      addTo bid instr = allocFn { fnBlocks =
+        [if bId b == BId bid then b { bInstrs = bInstrs b ++ [instr] } else b
+        | b <- fnBlocks allocFn] }
+      exitAlloc = addTo 2 (Instr (Just (VId 9,TVal)) (OMake 1 0 [VId 2]))
+      write = addTo 3 (Instr Nothing (OSetField 0 (VId 8) (VId 2)))
+  check "G9: count constructor words on the cycle only"
+    (costs allocFn == costs exitAlloc && any ("constructor-words=2 calls=0 writes=0 threshold=1" `isInfixOf`) (costs allocFn))
+  check "G9: a field write keeps ordinary region placement"
+    (any ("writes=1 threshold=0" `isInfixOf`) (costs write))
 
 g10Interval :: IO ()
 g10Interval = do

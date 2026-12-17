@@ -10,11 +10,25 @@ check root work mode =
   ProcessResult rc text log = H.call [bin] [] 30000;
   _ = if rc == 0 and Str.trim text == "region close 42" then Unit else error "{text}{log}";
   if mode == "1" then
-    (if Str.contains "region loop closes=8 adopted=0 selective=6 managed_copy_bytes=" log
-        and not (Str.contains "selective=6 managed_copy_bytes=0" log)
+    (if Str.contains "region loop closes=14 adopted=2 selective=12 managed_copy_bytes=" log
+        and Str.contains "region delayed=1 shared_hits=1" log
+        and not (Str.contains "selective=12 managed_copy_bytes=0" log)
      then Unit else error "missing region counters {log}")
-  else if Str.contains "managed_copy_bytes=" log then error "unexpected region counters {log}" else Unit.
+  else if Str.contains "managed_copy_bytes=" log or Str.contains "shared_hits=" log then error "unexpected region counters {log}" else Unit.
 >! root = H.root Unit; work = tempDir "region-close";
+  ProcessResult rc out err = H.call ["{root}/fpr","compile","--system=posix",
+    "{root}/tests/base/regionclose.fpr","{work}/loop.s"]
+    [("FPR_HOME",root),("FPR_TYPED_IR","regions")] 60000;
+  _ = if rc == 0 and Str.contains "region-cost $loop.in.turn " (out + err)
+      then Unit else error "missing loop cost report {out}{err}";
   _ = check root work "1";
   _ = check root work "0";
+  bin = "{work}/feedback";
+  ProcessResult code msg why = H.call ["{root}/fpr","build","{root}/tests/base/regionfeedback.fpr","-o",bin]
+    [("FPR_HOME",root),("FPR_REGION_PROFILE","1"),("FPR_COMPACT_CELLS","1")] 180000;
+  _ = if code == 0 then Unit else error "{msg}{why}";
+  ProcessResult status result counters = H.call [bin] [] 30000;
+  _ = if status == 0 and Str.trim result == "100" and Str.contains "region delayed=" counters
+      and not (Str.contains "region delayed=0 " counters)
+      then Unit else error "no compiler-driven feedback {result}{counters}";
   print "region close and profiling passed".

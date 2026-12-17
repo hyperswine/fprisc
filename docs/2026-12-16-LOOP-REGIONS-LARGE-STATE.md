@@ -297,3 +297,106 @@ tests also passed. For admission, the test build defined
 to `V_UNIT` (306 refusals, rollback and cancellation checks passed).
 The builtin runtime received a syntax check only. No hardware or
 hosted CI run was part of this measurement.
+
+## Stages 4–6 on top of 29d758c9, 17 December 2026
+
+### 4. Adaptive first opening
+
+The 64-bit POSIX runtime can now delay the first opening of a compiler
+loop by **one allocation checkpoint**. A short execution trains its site
+when it transfers the entire arena to the parent, reclaims nothing, and
+allocated at most one slab there. A second trip or a copy clears this
+evidence. After enough consecutive adoptions, the next execution leaves
+its first checkpoint in the caller. The observation is consumed, so the
+next checkpoint opens normally even if the actor migrates. This does
+not change an existing region's reset schedule. Allocation may overshoot
+a checkpoint by a whole iteration.
+
+The compiler passes a 10-bit nonzero site bucket and two threshold bits
+in the previously unused argument of `$regionSeq`. Older zero arguments
+remain valid. A bounded table of 4,096 atomic tickets ties a hint to a
+sequence number. Overwriting a ticket loses the hint. The 1,023 site
+buckets are approximate. Names that hash together can influence the
+timing of a delay, never lifetime checks or how many checkpoints an
+invocation may skip. No tickets are issued for sequences beyond 52 bits.
+Explicit arenas, pending calls, receive entries and builtin heaps keep
+their previous opening rules. Fixed heaps and mutating trips cannot use
+a delay.
+
+### 5. Sharing at closure
+
+Pure selective closures use a 32-slot, direct-mapped index on the stack.
+A sizing visit records the source address with no destination. Only a
+matching address with a copied destination can satisfy a later reference.
+The copier checks list tails as well as fields. Entries live for one
+close. Collisions can cause another copy, so there is no guarantee of
+preserving every alias. The table costs 512 bytes on a 64-bit host.
+Nothing relies on structural equality. Vectors and actors retain their
+own handling. Cleanup only walks the result if a vector was actually
+copied. Ordinary keeps, messages and mutable closures do not memoize.
+
+### 6. Late SSA analysis
+
+After the existing allocation-free loop check, the simplifier counts
+constructor words, opaque call sites and writes in surviving cyclic
+blocks, using reachable blocks if there is no local cycle. These counts
+describe static sites. They do not predict exact bytes or iteration
+counts. The initial policy is deliberately simple.
+
+| SSA evidence in the loop | Short adoptions required |
+| --- | ---: |
+| Writes or constructor reuse | No delay |
+| Calls with unknown allocation | 3 |
+| Direct constructors without those calls | 1 |
+| Other surviving checks | 2 |
+
+The compiler only annotates a direct sequence argument flowing into a
+known local loop. The verifier checks the edited SSA and code generation
+revision 317 invalidates old cached output. Inspect the analysis and
+feedback from a checkout with a rebuilt compiler.
+
+```sh
+FPR_TYPED_IR=regions ./fpr compile --system=posix tests/base/regionfeedback.fpr /tmp/feedback.s
+FPR_REGION_PROFILE=1 ./fpr build tests/base/regionfeedback.fpr -o /tmp/feedback
+/tmp/feedback
+./fpr sol tests/sol-checks/region-close.sol
+```
+
+### Measurements
+
+On the same M4 and planner snapshot, five paired drafts used the previous
+default (A) and stages 4–6 (B), with separate build caches and no profiling.
+Run order was AB BA AB BA AB. Each text and SVG file matched the original
+SHA-256 digests, including the existing unrouted connection.
+
+| Build | Seconds | Median | Median peak footprint |
+| --- | --- | ---: | ---: |
+| A | 4.46, 4.52, 4.52, 4.51, 4.57 | 4.52 s | 1.692 GB |
+| B | 4.78, 4.49, 4.52, 4.47, 4.49 | 4.49 s | 1.694 GB |
+
+These differences are too small to establish a performance win. The
+one-hart profile recorded 82 delayed openings. Loop closes fell from
+2,411 to 2,329 and adoptions from 479 to 397. No repeated copies hit the
+index here. Managed loop copy requests held at 76,086,216 bytes.
+
+Two targeted workloads exercise the mechanisms separately.
+
+- The compiler-generated `grow` loop in `regionfeedback.fpr` delayed 25
+  openings over 100 invocations on both macOS arm64 and x86-64 under
+  Rosetta. The result was 100, also with loop regions disabled.
+- A separate native probe returned 16 references to one 4 KiB string
+  from each of 100 loops with 10,240 discarded cons cells per iteration
+  to force copying. Checking every byte gave 1,400 shared hits and
+  862,400 managed bytes versus 6,630,400 before (87% less). The amount
+  saved depends on index collisions. The permanent regression also
+  checks a node shared between a list head and tail by pointer identity.
+
+The direct hook tests checked a second site's independence, a forced
+opening on the next checkpoint and a retry on the following invocation.
+The nested, mutating, vector, transfer-slab and million-step cases passed
+with compact and legacy cells on arm64 and x86-64 under Rosetta.
+The OptRegression and LoopOptimize suites passed, including the cost
+checks for exit-only allocations and writes. All 70 standard-library
+goldens and the four-hart fixed-heap admission test passed (306 forced
+refusals). Builtin C received a syntax check only. These are local
+checks, without hosted CI or physical board runs.

@@ -34,7 +34,53 @@ static void scratch(void) {
   for (int i = 0; i < 512; ++i) (void)cons(TAG(i), V_NIL);
 }
 
+/* A close can see the same immutable node as a head and as a tail.
+ * The arena contains plenty of dead data, so adoption cannot mask a copy. */
+static void shared_result(void) {
+  V seq = enter(0);
+  scratch();
+  V common = cons(TAG(19), V_NIL);
+  V graph = cons(common, common);
+  V out = fpr_g__x24loopLeave_call2(seq, graph);
+  V head = field(out, 0);
+  if (out == graph || head == common || head != field(out, 1) ||
+      field(head, 0) != TAG(19)) fpr_cpanic("lost shared spine");
+}
+
+#if defined(FPR_POSIX) && __SIZEOF_POINTER__ == 8
+/* Feed the same hints as the compiler. Two consecutive short adoptions
+ * train site 913, but a different site and a long loop must still open. */
+static void adaptive(void) {
+  V hint = TAG(2 * 1024 + 913);
+  uw opened = fpr_region_opens_count(), adopted = fpr_region_adoptions_count();
+  for (int i = 0; i < 2; ++i) {
+    V seq = fpr_g__x24regionSeq_call1(hint);
+    fpr_g__x24regionCycle_call2(seq, V_UNIT);
+    V list = cons(TAG(i), V_NIL);
+    if (fpr_g__x24loopLeave_call2(seq, list) != list) fpr_cpanic("expected adoption");
+  }
+  if (fpr_region_adoptions_count() != adopted + 2) fpr_cpanic("early delay");
+  V other = fpr_g__x24regionSeq_call1(TAG(2 * 1024 + 914));
+  fpr_g__x24regionCycle_call2(other, V_UNIT);
+  fpr_g__x24loopLeave_call2(other, V_UNIT);
+  V seq = fpr_g__x24regionSeq_call1(hint);
+  fpr_g__x24regionCycle_call2(seq, V_UNIT);
+  if (fpr_region_opens_count() != opened + 3) fpr_cpanic("site feedback");
+  fpr_g__x24regionCycle_call2(seq, V_UNIT);
+  if (fpr_region_opens_count() != opened + 4) fpr_cpanic("delay persisted");
+  fpr_g__x24loopLeave_call2(seq, V_UNIT);
+  seq = fpr_g__x24regionSeq_call1(hint);
+  fpr_g__x24regionCycle_call2(seq, V_UNIT);
+  if (fpr_region_opens_count() != opened + 5) fpr_cpanic("missing retry");
+  fpr_g__x24loopLeave_call2(seq, V_UNIT);
+}
+#endif
+
 static V check(V unused) {
+  shared_result();
+#if defined(FPR_POSIX) && __SIZEOF_POINTER__ == 8
+  adaptive();
+#endif
   (void)unused;
   V old = V_NIL;
   for (int i = 0; i < 4096; ++i) old = cons(TAG(i), old);

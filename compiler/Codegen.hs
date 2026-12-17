@@ -61,7 +61,7 @@ import Core.Opt.ProductParameters
 -- bump on ANY change to emitted code: it keys the build/units cache
 -- (a unit's content hash names its SOURCE, not its compilation)
 codegenRev :: Int
-codegenRev = 316 -- specialize statically known callbacks in closure bodies
+codegenRev = 317 -- carry post-simplification region cost hints to the native runtime
 -- 315: expose constructor-bound callbacks before specialization
 -- 314: private imports and native reachability follow scoped Core references
 -- 297: record-column callbacks use scoped native expression plans
@@ -172,6 +172,7 @@ typedIrNotes (Just mode) policy emittedCount (LoweredIR input output removed fai
     ++ ["typed-ir: " ++ n ++ " refused: " ++ r | (n, r) <- failures]
     ++ (if "dump" `elem` ws then concatMap (map ("typed-ir: | " ++) . lines . dumpFn) (M.elems simplified) else [])
     ++ (if "dumplowered" `elem` ws then concatMap (map ("typed-ir: lowered | " ++) . lines . dumpFn) (M.elems lowered) else [])
+    ++ (if "regions" `elem` ws then Simplify.regionCostNotes output else [])
     ++ concatMap evalNote ws
   where
     lowered = M.map summaryFn input

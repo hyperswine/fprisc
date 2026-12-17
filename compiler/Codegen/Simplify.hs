@@ -27,13 +27,13 @@
 -- results, traps and event order are unchanged by construction and are
 -- checked to be so: tests/TypedIR.hs runs both programs on the fixtures,
 -- and FPR_TYPED_IR's eval report runs both and errors on a difference.
-module Codegen.Simplify (Options(..),defaultOptions,policyOptions,simplifyFn,simplifyProgram,simplifyFnWith,simplifyProgramWith,simplifySummary,simplifySummaries,passes,passesWith,simplifySolFn,simplifySolProgram,solPasses) where
+module Codegen.Simplify (regionCostNotes, Options(..),defaultOptions,policyOptions,simplifyFn,simplifyProgram,simplifyFnWith,simplifyProgramWith,simplifySummary,simplifySummaries,passes,passesWith,simplifySolFn,simplifySolProgram,solPasses) where
 
 import Codegen.IR
 import Core.Syntax (isAssumption)
 import Data.Bits ((.&.))
 import Data.Int (Int64)
-import Data.List (foldl', mapAccumL)
+import Data.List (foldl', isPrefixOf, mapAccumL)
 import GHC.Float (castDoubleToWord64, castWord64ToDouble)
 import Codegen.ControlFlow (Flow,walkBlocks,cyclicGroups,successors,edgeCounts,dominators,predecessors,reachable)
 import Codegen.StringScan (versionScanWith)
@@ -352,7 +352,10 @@ simplifySummaries options input = do
   let program = M.map summaryFn input
   results <- traverse (simplifySummary options program) input
   let summaries = M.map fst results
-      (simplified, droppedRegions) = dropPhantomLoopRegions summaries
+      (pruned, droppedRegions) = dropPhantomLoopRegions summaries
+      facts = M.intersectionWith carry summaries pruned
+      costs = regionCosts facts
+      simplified = if M.null costs then pruned else M.map (hintRegions costs) facts
       verifyEdited = verifyFnWith simplified
       check n f = let old = summaries M.! n in
         if f == summaryFn old then Right old else do
@@ -362,6 +365,72 @@ simplifySummaries options input = do
             Right () -> Right edited
   final <- M.traverseWithKey check simplified
   pure (final, M.unionWith (+) (M.filter (> 0) (M.map snd results)) droppedRegions)
+
+-- A late hint, never an allocation proof. Count sites on the surviving
+-- SSA back edges, not the cold exit constructing the result. Tail calls
+-- to another function can close the cycle outside this CFG, so include
+-- reachable paths when a local cycle is unavailable. Only the runtime
+-- can measure survival and decide to delay an opening.
+data RegionCost = RegionCost { constructorFields :: Int, uncertainCalls :: Int,
+                               writes :: Int, delayThreshold :: Int }
+
+regionCosts :: M.Map Name Summary -> M.Map Name RegionCost
+regionCosts = M.mapMaybe cost
+  where
+    cost summary
+      | not ("$loop.in." `isPrefixOf` fnName fn) = Nothing
+      | not (any room allOps) = Nothing
+      | otherwise = Just (RegionCost fields calls mutations threshold)
+      where
+        fn = summaryFn summary
+        cycles = summaryCycleBlocks summary
+        sites = if S.null cycles then reachable (summaryFlow summary) else cycles
+        allOps = [op | b <- fnBlocks fn, Instr _ op <- bInstrs b]
+        ops = [op | b <- fnBlocks fn, S.member (bId b) sites, Instr _ op <- bInstrs b]
+        room ORegionRoom{} = True
+        room _ = False
+        fields = sum [1 + length xs | OMake _ _ xs <- ops]
+        calls = length [() | op <- ops, case op of
+                           OApply{} -> True; OCall{} -> True; OCallProduct{} -> True; _ -> False]
+        mutations = length [() | op <- ops, case op of
+                               OReuse{} -> True; OSetField{} -> True; OStore{} -> True; _ -> False]
+        -- 0 keeps the original placement. Ordinary construction gets a
+        -- shorter learning window than code with unknown allocation.
+        threshold | mutations > 0 = 0
+                  | calls > 0 = 3
+                  | fields > 0 = 1
+                  | otherwise = 2
+
+regionCostNotes :: M.Map Name Summary -> [String]
+regionCostNotes summaries =
+  ["region-cost " ++ n ++ " constructor-words=" ++ show (constructorFields c)
+   ++ " calls=" ++ show (uncertainCalls c) ++ " writes=" ++ show (writes c)
+   ++ " threshold=" ++ show (delayThreshold c) | (n,c) <- M.toList (regionCosts summaries)]
+
+-- Reuse the reserved zero argument of $regionSeq. Its result must flow
+-- directly to the loop's sequence parameter. Unknown or transformed
+-- entries (including receive and consuming wrappers) keep zero.
+hintRegions :: M.Map Name RegionCost -> Summary -> Fn
+hintRegions costs summary
+  | M.null hints = fn
+  | otherwise = dropDeadPure fn {fnBlocks = snd (mapAccumL block (nextValue summary) (fnBlocks fn))}
+  where
+    fn = summaryFn summary
+    defs = instructionDefs summary
+    hints = M.fromList
+      [(seqId, toInteger (delayThreshold c * 1024 + site (calleeName target)))
+      | b <- fnBlocks fn, Instr _ (OCall target args) <- bInstrs b,
+        calleeKind target == Local, Just c <- [M.lookup (calleeName target) costs],
+        delayThreshold c > 0, seqId:_ <- [reverse args],
+        Just (OCall hook [arg]) <- [M.lookup seqId defs], calleeName hook == "$regionSeq",
+        Just (OTag raw) <- [M.lookup arg defs], Just (OConstInt 0) <- [M.lookup raw defs]]
+    site = (+1) . foldl' (\h ch -> (h * 131 + fromEnum ch) `mod` 1023) 0
+    block i b = let (j, groups) = mapAccumL stamp i (bInstrs b)
+                in (j,b {bInstrs = concat groups})
+    stamp i (Instr d@(Just (v,_)) (OCall hook [_])) | Just hint <- M.lookup v hints =
+      (i+2,[Instr (Just (VId i,TInt)) (OConstInt hint),
+            Instr (Just (VId (i+1),TVal)) (OTag (VId i)), Instr d (OCall hook [VId (i+1)])])
+    stamp i instr = (i,[instr])
 
 -- Phantom loop regions (G9): after CaseKnown, VectorRead, LocalProducts,
 -- PairReturns, BuildStrings, RawInts and Interval have eliminated every

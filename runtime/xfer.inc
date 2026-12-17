@@ -1006,12 +1006,34 @@ V fpr_msg_copy_fresh(V v) { return msg_copy_in(v, 1, fpr_current_pid()); }
 /* Stack-local to one close, even if allocation parks and changes harts.
  * A null plan means unconditional deep keep (messages and explicit turns).
  * A null closing pool still permits measurement of a full copy. */
+/* Bounded, invocation-local index. Exact addresses only, never structural
+ * equality. A collision evicts an optimization, not a live reference.
+ * A zero destination is a sizing visit, never a reusable copy. */
+#define KP_SLOTS 32
+typedef struct { V src, dst; } kp_entry_t;
+typedef struct { kp_entry_t entries[KP_SLOTS]; } kp_memo_t;
 typedef struct {
   fpr_pool_t *closing;
+  kp_memo_t *memo;
+  int copied_vector;
 #ifdef FPR_REGION_PROFILE
+  uw hits;
   unsigned long long bytes;
 #endif
 } kp_plan_t;
+
+static inline kp_entry_t *kp_entry(kp_plan_t *plan, V v) {
+  uw i = (((uw)v >> 3) * 2654435761u) >> 16;
+  return &plan->memo->entries[i & (KP_SLOTS - 1)];
+}
+static inline V kp_previous(kp_plan_t *plan, V v) {
+  kp_entry_t *e = kp_entry(plan, v);
+  if (e->src != v || !e->dst) return 0;
+#ifdef FPR_REGION_PROFILE
+  plan->hits++;
+#endif
+  return e->dst;
+}
 
 static inline int kp_outer(kp_plan_t *plan, V v) {
   return plan && plan->closing && TID(v) != T_ACTOR && dc_outside(v, plan->closing);
@@ -1035,10 +1057,15 @@ static inline __attribute__((always_inline)) V keep_spine(kp_plan_t *plan, V v, 
   unsigned heads;
   while (!ISINT(cur) && fpr_in_heap(cur) && (heads = packed ? spine_payloads(cur) : (TID(cur) == T_LIST && ((hdr_t *)cur)->var == 1))) {
     if (kp_outer(plan, cur)) { *patch = cur; return first; }
+    if (plan && plan->memo && cur != v) {
+      V prev = kp_previous(plan, cur);
+      if (prev) { *patch = prev; return first; }
+    }
     uw t = PREHEADER(cur);
     V n = kp_alloc(plan, t - FPR_MANAGED_PREFIX);
     __builtin_memcpy((void *)n, (void *)cur, t - FPR_MANAGED_PREFIX);
     *patch = n;
+    if (plan && plan->memo) *kp_entry(plan, cur) = (kp_entry_t){cur, n};
     for (unsigned i=0; i<heads; ++i) spine_slots(n)[i] = kp_copy(plan, spine_slots(cur)[i]);
     patch = &spine_slots(n)[heads];
     cur = spine_slots(cur)[heads];
@@ -1047,9 +1074,20 @@ static inline __attribute__((always_inline)) V keep_spine(kp_plan_t *plan, V v, 
   return first;
 }
 
+static V kp_copy_cell(kp_plan_t *plan, V v);
 static V kp_copy(kp_plan_t *plan, V v) {
   if (ISINT(v) || !v || !fpr_in_heap(v)) return v;
   if (kp_outer(plan, v)) return v;
+  if (!plan || !plan->memo || TID(v) == T_VEC || TID(v) == T_ACTOR)
+    return kp_copy_cell(plan, v);
+  V prev = kp_previous(plan, v);
+  if (prev) return prev;
+  V out = kp_copy_cell(plan, v);
+  *kp_entry(plan, v) = (kp_entry_t){v, out};
+  return out;
+}
+
+static V kp_copy_cell(kp_plan_t *plan, V v) {
   uw total = PREHEADER(v);
   hdr_t *h = (hdr_t *)v;
   switch (h->tid) {
@@ -1071,6 +1109,7 @@ static V kp_copy(kp_plan_t *plan, V v) {
           if (!eph) x->var &= ~MM_EPH;
           return v;
         } }
+      if (plan) plan->copied_vector = 1;
       vec_t *n = (vec_t *)kp_alloc(plan, sizeof(vec_t));
       n->tid = T_VEC;
       n->var = x->var;
@@ -1170,6 +1209,11 @@ static int kp_reaches(kp_plan_t *plan, V v, uw *left) {
         if (x->cols[k] && !VK_RAW(x->kinds[k]))
           for (uw i = 0; i < x->len; i++) if (kp_reaches(plan, (V)x->cols[k]->base[i], left)) return 1;
       return 0;
+    }
+    if (plan && plan->memo) {
+      kp_entry_t *e = kp_entry(plan, v);
+      if (e->src == v) return 0;
+      *e = (kp_entry_t){v, 0};
     }
     uw total = PREHEADER(v);
     if (total >= *left) return 1;
