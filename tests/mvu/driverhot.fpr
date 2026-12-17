@@ -1,0 +1,17 @@
+profile extbase.
+M = use "std/mvu".
+G = use "std/game".
+T = use "std/typedactor".
+Msg = Type (Pulse).
+init flags = (flags,G.none).
+update Pulse n = (n + 1, if n >= 2 then G.quit else G.none).
+listen n = M.SubBatch (subs n).
+subs n = [G.tick 5 Pulse].
+view n = G.layers ["model {n}"] Nil.
+silent sound volume = 0.
+main =
+  render = spawn G.textRender;
+  cfg = {env = (T.current Unit,None,None), mt = 0, tick = 50000, input = None, render = render};
+  result = M.run (G.driver {frame = cfg, flags = 0, sound = silent, music = silent}) (M.App init update listen view);
+  _ = T.stop render;
+  print result.

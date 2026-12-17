@@ -34,6 +34,14 @@ native root work name expected =
   clone = routine worker "$typed.mono.main.0";
   _ = check (not (indirect clone or direct clone "drive")) "specialized worker delegates to generic callbacks";
   _ = native root work "dispatch-worker" 42;
+  captured = assembly root work "dispatch-capture";
+  make = routine captured "main";
+  _ = check (List.any (Str.contains "fpr_obj__x24typed_x2emono_x2emain_x2e1") make) "worker did not capture a specialized body";
+  body = routine captured "$typed.mono.main.1";
+  _ = check (not (indirect body)) "captured update, subscriptions or view remains indirect";
+  _ = native root work "dispatch-capture" 42;
+  game = native root work "driverhot" 0;
+  _ = check (Str.contains "game over [mvu:" game and Str.contains "1 statics builds" game) game;
   trace = native root work "dispatch-order" 0;
   _ = check (Str.lines (Str.trim trace) == ["config","capture","field","argument","42"]) "evaluation order: {trace}";
   print "MVU direct calls, specialized worker and evaluation order passed".

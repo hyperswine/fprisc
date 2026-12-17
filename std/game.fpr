@@ -375,10 +375,20 @@ readyGo now xs due waiting = case xs of
 textRender : Self (MV.Rv Int (List String,List String,Int)) -> Unit .
 textRender self = MV.textRenderWith (fn _ layers -> (world,overlay,snap) = layers; (Nil,L.append world overlay)) self.
 
-driver config = M.driver (fn application -> launch config application).
-launch config application =
-  (me,worker,port) = config.frame.env;
-  MV.game me config.frame (frameApp config application).
+driver config = M.driver (launch config).
+launch config (M.App initFn updateFn subsFn viewFn) =
+  launchWith config initFn updateFn subsFn viewFn.
+launchWith config initFn updateFn subsFn viewFn =
+  frame = config.frame;
+  (me,worker,port) = frame.env;
+  cfg = {env = frame.env, mt = frame.mt, tick = frame.tick, input = frame.input,
+         render = frame.render, reload = MV.noReload};
+  MV.serviceValue "run" (MV.withViewport 5000 0 me cfg (fn owned vp ->
+    rw = MV.startRender me owned.render renderView viewFn;
+    m0 = ini config initFn updateFn owned.env;
+    MV.beginFrames config change sbs updateFn subsFn me owned MV.gameLayout rw vp m0)).
+change config updateFn subsFn me env ev w = upd config updateFn subsFn env ev w.
+renderView viewFn self env vp m = vw viewFn m.
 
 # Instrument the frame boundary without putting I/O in a game's pure view.
 frameApp config (M.App initFn updateFn subsFn viewFn) =
