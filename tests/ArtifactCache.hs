@@ -10,6 +10,7 @@ import System.Environment
 import System.Exit
 import System.FilePath
 import qualified System.Posix.Files as F
+import System.Posix.Process (getProcessID)
 import System.Posix.Temp (mkdtemp)
 import Data.Time.Clock
 import System.Process
@@ -22,7 +23,26 @@ absent p = doesPathExist p >>= expect ("unexpected " ++ p) . not
 
 main = do
   args <- getArgs
-  if args == ["gc"] then putStrLn "ready" >> hFlush stdout >> Cache.command ["gc","--max-mib=0"] else do
+  case args of
+    ["gc"] -> putStrLn "ready" >> hFlush stdout >> Cache.command ["gc","--max-mib=0"]
+    ["publish", dir, objs] -> publish dir objs
+    _ -> suite
+
+-- What a build does with a unit object (Build.unitObjectFor): write a private
+-- copy, rename it over the shared name, then intern it. Several of these run
+-- at once, publishing the same objects in the same order. Only the first link
+-- of a new blob can race (once the blob exists, link(2) answers EEXIST before
+-- it looks at the source), so every round publishes a new object.
+publish dir objs = do
+  pid <- getProcessID
+  forM_ [1 .. 3000 :: Int] $ \i -> do
+    let path = objs </> show i <.> "o"
+        tmp = path ++ ".tmp." ++ show pid
+    writeFile tmp ("object " ++ show i)
+    renameFile tmp path
+    Cache.intern dir path
+
+suite = do
     tmp <- getTemporaryDirectory
     bracket (mkdtemp (tmp </> "artifact-cache.XXXXXX")) removePathForcibly $ \base -> do
       setEnv "XDG_CACHE_HOME" base
@@ -83,4 +103,16 @@ test dir = do
   verdict <- try (Cache.command ["doctor"]) :: IO (Either ExitCode ())
   expect "doctor must reject corruption" (case verdict of Left (ExitFailure _) -> True; _ -> False)
   gc
+  -- Parallel publishers of one object: on Linux, link(2) answers ENOENT when
+  -- another publisher renames over the name between lookup and link, although
+  -- the name always exists. Every publisher must still intern successfully.
+  let objs = dir </> "unit-obj/race"
+      shared = objs </> "3000.o"
+  createDirectoryIfMissing True objs
+  publishers <- mapM (const (spawnProcess exe ["publish",dir,objs])) [1 .. 6 :: Int]
+  codes <- mapM waitForProcess publishers
+  expect ("parallel publishers: " ++ show codes) (all (== ExitSuccess) codes)
+  writeFile a "object 3000"
+  key <- Cache.intern dir a
+  same shared (dir </> "blobs" </> key) >>= expect "published object shared"
   putStrLn "artifact cache OK"

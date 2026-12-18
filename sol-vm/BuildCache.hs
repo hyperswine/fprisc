@@ -64,6 +64,13 @@ digest path = blake3Hex 32 <$> B.readFile path
 
 -- Link creation is atomic. A second publisher can win the race. Never
 -- rewrite a linked inode in place, including when repairing corruption.
+--
+-- Parallel builds publish the same object by renaming their own copy over
+-- `path`, and `relink` does the same. On Linux, link(2) fails with ENOENT when
+-- such a rename replaces `path` between the name lookup and the link, although
+-- the name never stops existing. Then start again from the file now there.
+-- Each retry needs another writer to have replaced `path`, so the retries end
+-- when the writers do; if `path` is really gone, the stat below reports it.
 intern :: FilePath -> FilePath -> IO String
 intern dir path = do
   st <- F.getSymbolicLinkStatus path
@@ -74,15 +81,20 @@ intern dir path = do
   createDirectoryIfMissing True pool
   linked <- pathIsSymbolicLink pool
   when linked (die "refusing linked blob directory")
-  catchIOError (F.createLink path blob) $ \e -> do
-    unless (isAlreadyExistsError e) (ioError e)
-    old <- F.getSymbolicLinkStatus blob
-    unless (F.isRegularFile old) (die ("invalid blob " ++ blob))
-    unless (identity old == identity st) $ do
-      expected <- digest blob
-      unless (expected == key) (die ("corrupt blob " ++ blob))
-      relink blob path
-  pure key
+  linkedNow <- tryIOError (F.createLink path blob)
+  case linkedNow of
+    Right () -> pure key
+    Left e
+      | isDoesNotExistError e -> intern dir path
+      | isAlreadyExistsError e -> do
+          old <- F.getSymbolicLinkStatus blob
+          unless (F.isRegularFile old) (die ("invalid blob " ++ blob))
+          unless (identity old == identity st) $ do
+            expected <- digest blob
+            unless (expected == key) (die ("corrupt blob " ++ blob))
+            relink blob path
+          pure key
+      | otherwise -> ioError e
 
 relink :: FilePath -> FilePath -> IO ()
 relink blob path = do
