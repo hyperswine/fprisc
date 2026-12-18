@@ -729,3 +729,7 @@ they began.
 - [Only typed actor handles: typed actors, phase T4 (13 December)](2026-12-13-TYPED-ACTORS-T4.md): record of work, and how to move a program. Breaks code: the `Int` handles and `FPR_UNTYPED_ACTORS` are gone, and a `Reply` is linear, so a request is answered exactly once. New: `@Query.mailbox`, `register` and `check` for a handle whose type was lost.
 
 - [Codata, shared typed Core and shared SSA](2026-12-14-CODATA-SOL-DELIVERY-PLAN.md) — proposed delivery order, comparison tests and performance decisions.
+
+## 18 December: compiler assurance and semantic transparency
+
+- [FP-RISC 1.0 assurance suite and semantic transparency](2026-12-18-V1-ASSURANCE-SUITE-PROPOSAL.md) — proposal for independently generated composite programs, property and cross-target differential testing, code quality, modeled actor concurrency, small-model interpretation experiments, direct and honest diagnostics, reproducible evidence and staged 1.0 qualification.
