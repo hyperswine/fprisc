@@ -65,8 +65,37 @@ sumCore = (["a", "b"], CLet "n" (var "a") (CLet "acc" (var "b") (CLet "s" (app "
   (CIf (CTagEq 1 1 (var "s")) (var "acc") (app "sum" [app "-" [var "n", CInt 1], app "+" [var "acc", var "n"]])))))
 addCore = (["a", "b"], app "+" [var "a", var "b"])
 
+-- Only exact Int arithmetic admits these rewrites. The evaluator compares
+-- the entire outcome, including division traps and the safepoint event trace.
+exactIntChecks :: IO ()
+exactIntChecks = do
+  let val n op = Instr (Just (VId n,TVal)) op
+      lit n k = [Instr (Just (VId n,TInt)) (OConstInt k),val (n+1) (OTag (VId n))]
+      ar n op a b = val n (OArithVal op (VId a) (VId b))
+      tick = Instr Nothing OSafepoint
+      test label ins answer expected = do
+        let f = Fn "arith" ["x","y"] TVal (BId 0)
+                  [Block (BId 0) [(VId 0,TVal),(VId 1,TVal)]
+                    (Instr Nothing OStackCheck : lit 2 0 ++ lit 4 1 ++ ins) (TRet (VId answer))]
+            run g = evalProgram (M.singleton "arith" g) "arith"
+        (g,_) <- either error pure (simplifyFn M.empty f)
+        check (label ++ " operations") ([k | b <- fnBlocks g, Instr _ (OArithVal k _ _) <- bInstrs b] == expected)
+        forM_ [[RInt x,RInt y] | (x,y) <- [(0,0),(-7,3),(2^(100::Int),-2^(90::Int))]] $ \args ->
+          check (label ++ " outcome") (run f args == run g args)
+  test "chained identities" [ar 6 Add 3 0,ar 7 Sub 6 3,ar 8 Mul 5 7,ar 9 Mul 8 5] 9 []
+  test "zero product" [ar 6 Mul 0 3] 6 []
+  test "self difference" [ar 6 Sub 0 0] 6 []
+  test "propagate self difference" [ar 6 Sub 0 0,ar 7 Sub 1 6,ar 8 Mul 7 6] 8 []
+  test "dead exact chain" [ar 6 Add 0 1,ar 7 Mul 6 1] 0 []
+  test "commuted nested share" [ar 6 Add 0 1,ar 7 Add 1 0,ar 8 Mul 6 1,ar 9 Mul 1 7,ar 10 Add 8 9] 10 [Add,Mul,Add]
+  test "subtraction order" [ar 6 Sub 0 1,ar 7 Sub 1 0,ar 8 Add 6 7] 8 [Sub,Sub,Add]
+  test "safepoint barrier" [ar 6 Add 0 1,tick,ar 7 Add 0 1,ar 8 Add 6 7] 8 [Add,Add,Add]
+  test "strict zero product" [tick,ar 6 Div 0 1,ar 7 Mul 3 6,tick] 7 [Div]
+  test "dead division" [ar 6 Div 0 1,ar 7 Add 6 0] 0 [Div]
+
 main :: IO ()
 main = do
+  exactIntChecks
   -- Column memory is representation-checked and cannot be CSE'd across a
   -- store/call. A load cannot consume an arbitrary tagged value directly.
   let memTypes v = Right (if v == VId 0 then TAddr else TInt)

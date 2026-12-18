@@ -115,6 +115,23 @@ jobs:
           ln -sf "$GITHUB_WORKSPACE/fpr" "$RUNNER_TEMP/sol-bin/sol"
           echo "$RUNNER_TEMP/sol-bin" >> "$GITHUB_PATH"
           echo "FPR_HOME=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: Assembly quality probes
+        run: |
+          apt-get install -y --no-install-recommends clang
+          export ASM_SEED=$((GITHUB_RUN_NUMBER * 32))
+          if [ "${{ github.event_name }}" = schedule ]; then export FPR_CHECK_FULL=1; fi
+          sol tests/asm-probes/check.sol
+      - name: Retain assembly comparisons and failing inputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: assembly-probes
+          retention-days: 14
+          path: |
+            build/asm-ci/
+            !build/asm-ci/cache/**
+            !build/asm-ci/**/units/**
+            !build/asm-ci/**/*.o
       - name: Sol regression checks
         if: github.event_name != 'schedule'
         run: sol tests/run.sol --jobs 2

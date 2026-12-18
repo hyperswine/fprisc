@@ -77,7 +77,8 @@ passesWith options=
     ("forward-empty-blocks", on forwardEmptyBlocks),
     ("forward-single-valued-parameters", forwardSingleValued),
     ("branch-on-comparison", cleanAfter threadBooleanJoins),
-    ("share-pure-in-block", cleanAfter (on sharePureInBlock))
+    ("share-pure-in-block", cleanAfter (on sharePureInBlock)),
+    ("simplify-exact-int", simplifyExact)
   ] -- assumptions (Precond.assumeAtoms): read as facts, then gone, before
     -- any pass that looks at the shape of a loop
     ++ [("assume-facts", \s -> let f = summaryFn s in if hasAssumption f then dropDeadPure (sharePureInBlock (dropDeadLengths (dropDeadPure (dropDeadComparisons (sharePureInBlock (trustAssumptions (assumptionTests f) (maybe f (\width -> dropDeadPure (dischargeWith width s)) (intervalWidth options)))))))) else f) | not (checkAssumptions options)]
@@ -606,13 +607,16 @@ dropDeadPure :: Fn -> Fn
 dropDeadPure = dropDeadPureWith . summarize
 
 dropDeadPureWith :: Summary -> Fn
-dropDeadPureWith summary =
+dropDeadPureWith = dropDeadWhere ((== Pure) . opEffect)
+
+dropDeadWhere :: (Op -> Bool) -> Summary -> Fn
+dropDeadWhere removable summary =
   let fn = summaryFn summary
       uses = useCount summary
-      live (Instr (Just (v, _)) op) = opEffect op /= Pure || uses v /= 0
+      live (Instr (Just (v, _)) op) = not (removable op) || uses v /= 0
       live (Instr Nothing _) = True
       fn' = fn {fnBlocks = [b {bInstrs = filter live (bInstrs b)} | b <- fnBlocks fn]}
-   in if fn' == fn then fn else dropDeadPure fn'
+   in if fn' == fn then fn else dropDeadWhere removable (summarize fn')
 
 -- ---- I64 boxes (C6 stage 3d) ---------------------------------------------
 
@@ -818,6 +822,57 @@ sharePureInBlock fn =
         Just w -> resolve m w
         Nothing -> v
    in substitute sub fn
+
+-- Exact Int arithmetic may allocate a BigInt, so it remains a RuntimeCall
+-- for scheduling, liveness and register allocation. For value numbering and
+-- dead results only, +, - and * have deterministic mathematical results.
+-- Neither a checked raw operation nor division has this property.
+exactTotal :: Op -> Bool
+exactTotal (OArithVal op _ _) = op /= Div
+exactTotal _ = False
+
+-- Work on already evaluated SSA operands. Replacing an answer never skips
+-- evaluation of an effectful operand. Keep value numbers within a straight
+-- line of arithmetic and pure operations, never across a region or call.
+simplifyExact :: Summary -> Fn
+simplifyExact s
+  | not (any exactTotal (M.elems defs)) = fn
+  | otherwise = dropDeadWhere removable (summarize rewritten)
+  where
+    fn = summaryFn s
+    defs = instructionDefs s
+    removable op = opEffect op == Pure || exactTotal op
+    (_, blocks) = mapAccumL block (nextValue s) (fnBlocks fn)
+    rewritten = substitute (M.unions (map fst blocks)) (fn {fnBlocks = map snd blocks})
+    block start b =
+      let ((end, _, aliases, _), pieces) = mapAccumL step (start,M.empty,M.empty,Nothing) (bInstrs b)
+       in (end,(aliases,b {bInstrs = concat pieces}))
+    literal v = case M.lookup v defs of
+      Just (OTag u) -> case M.lookup u defs of Just (OConstInt n) -> Just n; _ -> Nothing
+      _ -> Nothing
+    step state@(n,seen,aliases,zero) i@(Instr d op) = case (d,op) of
+      (Just (v,TVal), OArithVal kind a b) | exactTotal op ->
+        let resolve u = M.findWithDefault u u aliases
+            isZero u = Just u == zero || literal u == Just 0
+            x = resolve a
+            y = resolve b
+            alias u = ((n,seen,M.insert v u aliases,zero),[])
+            key = if kind /= Sub && x > y then (kind,y,x) else (kind,x,y)
+         in case kind of
+              Add | isZero x -> alias y
+              Add | isZero y -> alias x
+              Sub | isZero y -> alias x
+              Sub | x == y, Just z <- zero -> alias z
+              Sub | x == y -> ((n+1,seen,aliases,Just v),
+                [Instr (Just (VId n,TInt)) (OConstInt 0), Instr d (OTag (VId n))])
+              Mul | isZero x -> alias x
+              Mul | isZero y -> alias y
+              Mul | literal x == Just 1 -> alias y
+              Mul | literal y == Just 1 -> alias x
+              _ | Just u <- M.lookup key seen -> alias u
+                | otherwise -> ((n,M.insert key v seen,aliases,zero),[i])
+      _ | opEffect op == Pure -> (state,[i])
+        | otherwise -> ((n,M.empty,aliases,zero),[i])
 
 -- ---- pass 3b: share non-constant pure operations across dominating blocks ---
 -- Reuses a pure non-constant computation from a strictly dominating block `d`
