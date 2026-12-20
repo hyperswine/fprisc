@@ -10,10 +10,22 @@ module Frontend.Diagnostics
     bindAnchors,
     evalAnchors,
     anchorMsg,
+    parseDiagnostics,
+    renderParseFailure,
   )
 where
 
 import qualified Diagnostic.Render as Render
+import qualified Diagnostic.Syntax as D
+import Source.Span (pointSpan, SourceOffset(..))
+import Frontend.Lexer (expressionPeriod)
+import Frontend.Parser (program)
+import Data.Char (isLetter)
+import qualified Data.List.NonEmpty as NE
+import qualified Data.Set as Set
+import Data.Void (Void)
+import Text.Megaparsec (parse, ParseErrorBundle(..), ParseError(..), ErrorItem(..),
+                        ErrorFancy(ErrorFail), errorBundlePretty, errorOffset, parseErrorTextPretty)
 import Core.Syntax ( Name )
 import Data.List ( isPrefixOf, nub )
 import Frontend.Syntax ( STop(TSig, TBind) )
@@ -65,3 +77,62 @@ evalAnchors file src =
 
 anchorMsg :: Sources -> Anchors -> String -> String
 anchorMsg = Render.anchorLegacyMessage
+
+-- Use parser expectations, never the wording of a pretty-printed error.
+-- Keep the original bundle for everything outside this small pilot, including
+-- any independent errors registered before the parser stopped.
+parseDiagnostics :: FilePath -> String -> ParseErrorBundle String Void -> ([D.Diagnostic], String)
+parseDiagnostics path src bundle = (map fst (NE.toList items), errorBundlePretty (bundle {bundleErrors = fmap snd items}))
+  where
+    items = fmap describe (bundleErrors bundle)
+    -- The parser may consume the next declaration as another argument.
+    -- Ask the grammar for the insertion point (before trivia), then check
+    -- the entire repair. Never discard additional registered errors.
+    describe (TrivialError off _ expected)
+      | NE.length (bundleErrors bundle) == 1,
+        Set.member (Tokens (NE.fromList ".")) expected,
+        take 1 (drop off src) `elem` ["=",":"],
+        let start = off - length (takeWhile (/='\n') (reverse (take off src))),
+        start > 0, c:_ <- drop start src, isLetter c || c == '_',
+        Left prefix <- parse program path (take start src),
+        [TrivialError pos (Just EndOfInput) wants] <- NE.toList (bundleErrors prefix),
+        Set.member expressionPeriod wants,
+        Right _ <- parse program path (take pos src ++ "." ++ drop pos src) =
+          friendly pos D.MissingPeriod "I expected a period after this definition. Add `.` here before the next definition."
+    describe err =
+      let off = errorOffset err
+          at code msg = (D.diagnostic code Nothing msg)
+            {D.diagnosticSpan = Just (pointSpan path (SourceOffset off))}
+      in case explain err of
+        Just (code,msg) -> friendly off code msg
+        Nothing -> (at D.ParseError (parseErrorTextPretty err), err)
+    friendly pos code msg =
+      ((D.diagnostic code Nothing msg) {D.diagnosticSpan = Just (pointSpan path (SourceOffset pos))},
+       FancyError pos (Set.singleton (ErrorFail msg)))
+    explain (TrivialError off found expected)
+      | eofHere && Set.member expressionPeriod expected =
+          let whereTo = case reverse (take off src) of
+                '"':_ -> "after the closing quote"
+                _ -> "at the end of the expression"
+          in Just (D.MissingPeriod, "I expected a period to end this top-level expression. Add a period (.) " ++ whereTo ++ ".")
+      | eofHere && wants "\"" && wants "\\" && wants "{" =
+          Just (D.MissingClosingQuote, "I expected a closing double quote. Add `\"` to end the string.")
+      | wants "]" && (eofHere || take 1 rest `elem` [".",")","}"]) =
+          Just (D.MissingClosingBracket, "I expected a closing bracket here. Add `]` to close the list.")
+      | wants "}" && (eofHere || take 1 rest `elem` [".",")","]"]) =
+          Just (D.MissingClosingBrace, "I expected a closing brace here. Add `}` to close the group.")
+      | wants "then" && (atEnd || take 4 rest == "else") =
+          Just (D.MissingThen, "I expected `then` after the condition. Write `if condition then value else alternative`.")
+      | wants "else" && atEnd =
+          Just (D.MissingElse, "I expected an `else` branch. Add `else` followed by the value to use when the condition is false.")
+      | wants ")" && (eofHere || take 1 rest `elem` [".","]","}"]) =
+          Just (D.MissingClosingParen, "I expected a closing parenthesis here. Add `)` to close the group.")
+      where
+        wants token = Set.member (Tokens (NE.fromList token)) expected
+        eofHere = found == Just EndOfInput
+        rest = drop off src
+        atEnd = eofHere || take 1 rest `elem` [".",")","]","}",",",";"]
+    explain _ = Nothing
+
+renderParseFailure :: FilePath -> String -> ParseErrorBundle String Void -> String
+renderParseFailure path src = snd . parseDiagnostics path src

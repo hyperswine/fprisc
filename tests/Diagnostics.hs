@@ -4,7 +4,7 @@ import qualified Diagnostic.Render as R
 import qualified Diagnostic.Remark as Remark
 import Source.Span
 import Frontend.Parser (program)
-import Frontend.Diagnostics (bindAnchors,anchorMsg)
+import Frontend.Diagnostics (bindAnchors,anchorMsg,parseDiagnostics)
 import Infer
 import qualified Sol.Infer as Sol
 import Struct (sigTable,structTable)
@@ -23,8 +23,47 @@ import Data.List (isInfixOf)
 
 check :: String -> Bool -> IO ()
 check message ok=unless ok (error message)
+parserChecks :: IO ()
+parserChecks = do
+  let path = "imported/λ.fpr"
+      refused code prefix suffix = do
+        let src = prefix ++ suffix
+        case parse program path src of
+          Right _ -> error ("accepted broken syntax: " ++ src)
+          Left bundle -> case parseDiagnostics path src bundle of
+            ([d],human) -> do
+              check ("wrong parser kind: " ++ show d) (D.diagnosticCode d == code)
+              check ("wrong insertion point: " ++ show d)
+                (D.diagnosticSpan d == Just (pointSpan path (SourceOffset (length prefix))))
+              check "CLI and editor share the message" (D.diagnosticMessage d `isInfixOf` human)
+              check "the CLI shows the source" (path `isInfixOf` human && "^" `isInfixOf` human)
+              pure human
+            _ -> error "unexpected diagnostic count"
+  let quoted = "main = print \"λ#🙂\""
+  forM_ ["","\n","  # comment\r\n# more\n\n"] $ \suffix -> do
+    text <- refused D.MissingPeriod quoted suffix
+    check "explain a missing period after a string"
+      ("I expected a period to end this top-level expression. Add a period (.) after the closing quote." `isInfixOf` text
+       && not ("expecting " `isInfixOf` text))
+    check "suggested edit parses" (either (const False) (const True) (parse program path (quoted ++ "." ++ suffix)))
+  _ <- refused D.MissingPeriod "first = 2.\nmain =\n  first + 2" "\n"
+  _ <- refused D.MissingPeriod "> print 42" " # end"
+  _ <- refused D.MissingElse "main = if True then 1" "."
+  _ <- refused D.MissingThen "main = if True " "else 2."
+  _ <- refused D.MissingClosingParen "main = (1 + 2" "."
+  _ <- refused D.MissingClosingQuote "main = print \"unclosed" ""
+  _ <- refused D.MissingClosingBrace "main = {x = 3" "."
+  _ <- refused D.MissingClosingBracket "main = [1,2" "."
+  _ <- refused D.MissingClosingBracket "main = ([1,2" ")."
+  _ <- refused D.MissingPeriod "answer = 42" "\nmain = print answer."
+  _ <- refused D.MissingPeriod quoted " # note\r\n\nnext : Int.\nnext = 1."
+  _ <- refused D.ParseError "answer = 42\nmain " "= ."
+  _ <- refused D.ParseError "main = 1 + " "."
+  pure ()
+
 main :: IO ()
 main=do
+  parserChecks
   let remark=Remark.Remark "owner" Remark.RecursiveGroup (Remark.TypeSpecializationFallback "quote\"\n\\🙂")
       projected=Remark.toDiagnostic remark
       encoded=Remark.renderJSON M.empty M.empty remark
@@ -120,6 +159,21 @@ main=do
   check "long chains cannot return incomplete ownership evidence"
     (all (\name -> M.lookup name (linearityConstraints chainResult)==Just ["a"]) names
      && any ((==Just "owned").D.diagnosticOwner) (linearityDiagnostics chainResult))
+  let src = unlines ["double : Int -> Int.", "double x = x + x.",
+                     "typo = doubele 3.", "local totalPrice = totalPirce.",
+                     "ambiguous cold cord = coed.", "wrong = double \"x\"."]
+      tree = either (error . errorBundlePretty) id (parse program "names.fpr" src)
+      sig = sigTable tree
+      st = structTable tree
+  forM_ [inferTopsResult Nothing aotProf sig st tree,Sol.inferResult sig st tree] $ \result -> do
+    let ds = inferenceDiagnostics result
+        facts = [f | d <- ds, Just f <- [D.diagnosticFact d]]
+    check ("unique visible suggestions and ambiguous refusal " ++ show facts)
+      (all (`elem` facts) [D.UnknownName "doubele" (Just "double"),
+         D.UnknownName "totalPirce" (Just "totalPrice"), D.UnknownName "coed" Nothing])
+    check "argument mismatch preserves expected and actual types"
+      (D.ArgumentMismatch "application of double" "Int" "String" `elem` facts &&
+       any (isInfixOf "I expected Int here, but this argument has type String." . D.diagnosticMessage) ds)
   let source="unsafe base.\nlate =\n  value = \"a\" % \"b\";\n  value.\nbad = neverBound Unit.\n"
       tops=either (error . errorBundlePretty) id (parse program "contract.fpr" source)
       sigs=sigTable tops; structs=structTable tops

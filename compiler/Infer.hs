@@ -34,6 +34,7 @@ import qualified Data.IntSet as IS
 import qualified Data.IntMap.Strict as IM
 import qualified Data.List
 import Data.List (foldl', nub)
+import Data.Char (isAlphaNum)
 import qualified Data.Map.Strict as M
 import qualified Data.Map.Lazy as Lazy
 import qualified Data.Set as S
@@ -386,7 +387,15 @@ inferERaw ctx e0 = case e0 of
         Nothing -> case M.lookup n (icCons ctx) of
           Just sc -> (,SVar n) <$> instantiate sc
           Nothing -> do
-            reportCode Diag.UnboundName ("unbound name: " ++ n ++ maybe "" (\why -> " (" ++ why ++ ")") (lookup n removedBuiltins))
+            let removed = lookup n removedBuiltins
+                guess = case removed of
+                  Just _ -> Nothing
+                  Nothing -> suggestName n (M.keysSet (icEnv ctx) `S.union` M.keysSet (icCons ctx))
+                message = case removed of
+                  Just why -> "unbound name: " ++ n ++ " (" ++ why ++ ")"
+                  Nothing -> "I can't find '" ++ n ++ "' in scope." ++
+                    maybe " Check the spelling and imports." (\x -> " Did you mean '" ++ x ++ "'?") guess
+            reportFact Diag.UnboundName (Just (Diag.UnknownName n guess)) message
             (,SVar n) <$> freshT
     -- constructor with a ?? field: the VALUE types normally; CALLING it
     -- traps at runtime (eta-wrapped, so earlier args still evaluate)
@@ -414,7 +423,7 @@ inferERaw ctx e0 = case e0 of
     (tf, f') <- inferE ctx f
     (tx, x') <- inferE ctx x
     r <- freshT
-    unify (describe f) tf (TFn tx r)
+    unifyApplication (describe f) tf tx r
     transfer ctx f x tf tx
     pure (r, SApp f' x')
   SLam ps b -> do
@@ -563,9 +572,28 @@ inferERaw ctx e0 = case e0 of
     unify "force" te (tcon "Inf" [a])
     pure (a, SForce e')
 
+-- Offer one unambiguous spelling correction, within the same namespace.
+-- Exclude generated names and avoid guessing at short variable names.
+suggestName :: Name -> S.Set Name -> Maybe Name
+suggestName name scope
+  | length leaf >= 3, [candidate] <- take 2 matches = Just candidate
+  | otherwise = Nothing
+  where
+    split = break (== '.') . reverse
+    (leaf,prefix) = split name
+    matches = [n | n <- S.toList scope, all (\c -> isAlphaNum c || c `elem` "_.'") n,
+                   let (other,ns) = split n, ns == prefix, near leaf other]
+    near (a:as) (b:bs)
+      | a == b = near as bs
+      | otherwise = as == bs || as == b:bs || a:as == bs ||
+          case (as,bs) of
+            (x:xs,y:ys) -> a == y && b == x && xs == ys
+            _ -> False
+    near xs ys = length xs + length ys == 1
+
 describe :: SExpr -> String
 describe = \case
-  SVar n -> "application of " ++ n
+  SVar n -> "application of " ++ takeWhile (/= '@') n
   SApp f _ -> describe f
   _ -> "application"
 

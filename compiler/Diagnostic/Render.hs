@@ -32,7 +32,7 @@ resolveDiagnostic sources anchors d=case diagnosticSpan d >>= explicit of
     Nothing->LocatedDiagnostic d Nothing Nothing
     Just (file,line)->case diagnosticOffset d >>= point file of
       Just (p,s)->LocatedDiagnostic d (Just p) (Just s)
-      Nothing->case tokenPosition sources anchors file line (diagnosticMessage d) of
+      Nothing->case tokenPosition sources anchors file line d of
         Just (l,c)->let off=SourceOffset (sum (map ((+1).length) (take (l-1) (lines (M.findWithDefault "" file sources))))+c-1)
                    in LocatedDiagnostic d (Just (AtPoint file l c)) (Just (pointSpan file off))
         Nothing->LocatedDiagnostic d (Just (AtLine file line)) Nothing
@@ -78,10 +78,14 @@ legacyDiagnostic text=d
 -- Until all source nodes retain ranges, old unmarked diagnostics keep their
 -- established best-effort token/definition fallback. It is display recovery,
 -- never source metadata fed back into inference or checked Core.
-tokenPosition :: Sources -> Anchors -> FilePath -> Int -> String -> Maybe (Int,Int)
-tokenPosition sources anchors file line body=do
+tokenPosition :: Sources -> Anchors -> FilePath -> Int -> Diagnostic -> Maybe (Int,Int)
+tokenPosition sources anchors file line d=do
   source<-M.lookup file sources
-  token<-messageToken body
+  token<-case diagnosticFact d of
+    Just (UnknownName name _) -> Just name
+    Just (ArgumentMismatch ctx _ _) -> messageToken ctx
+    Just (ConflictingTypes ctx _ _) -> messageToken ctx
+    _ -> messageToken (diagnosticMessage d)
   let end=case [l | (_, (f,l))<-M.toList anchors,f==file,l>line] of
         []->length (lines source); ls->minimum ls-1
       slice=take (end-line+1) (drop (line-1) (lines source))

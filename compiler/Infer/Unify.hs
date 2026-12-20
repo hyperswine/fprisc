@@ -8,7 +8,7 @@ module Infer.Unify
   ( freshT,
     freshR,
     report,
-    reportCode,
+    reportCode, reportFact, unifyApplication,
     warnCode,
     reportIn,
     unify,
@@ -50,8 +50,10 @@ freshR = do s <- get; put s {iFresh = iFresh s + 1}; pure (RV (iFresh s))
 report :: String -> I ()
 report = reportCode Diag.InferenceError
 reportCode :: Diag.DiagnosticCode -> String -> I ()
-reportCode code message = modify (\s ->
-  let d=Diag.diagnostic code (iHere s) message
+reportCode code = reportFact code Nothing
+reportFact :: Diag.DiagnosticCode -> Maybe Diag.DiagnosticFact -> String -> I ()
+reportFact code fact message = modify (\s ->
+  let d=(Diag.diagnostic code (iHere s) message) {Diag.diagnosticFact=fact}
       located=maybe d (\owner -> Diag.inDefinition owner d) (iCurrentOwner s)
   in s {iErrs=iErrs s++[located]})
 -- a warning at the current point: shown with the build, never fatal
@@ -92,7 +94,19 @@ rowTail = \case
   RExt _ _ r -> rowTail r
 
 unify :: String -> Type -> Type -> I ()
-unify ctx a0 b0 = do
+unify = unifyWith Diag.ConflictingTypes
+
+-- In an application the callee supplies the expected parameter type.
+-- Keep ordinary unification symmetric for other constraints.
+unifyApplication :: String -> Type -> Type -> Type -> I ()
+unifyApplication ctx tf tx result = do
+  callee <- zonk tf
+  case callee of
+    TFn param ret -> unifyWith Diag.ArgumentMismatch ctx param tx >> unify ctx ret result
+    _ -> unify ctx tf (TFn tx result)
+
+unifyWith :: (String -> String -> String -> Diag.DiagnosticFact) -> String -> Type -> Type -> I ()
+unifyWith fact ctx a0 b0 = do
   a <- zonk a0
   b <- zonk b0
   case (a, b) of
@@ -107,7 +121,11 @@ unify ctx a0 b0 = do
     _ -> do
       pa <- prettyT a
       pb <- prettyT b
-      reportCode Diag.TypeMismatch (ctx ++ ": cannot unify " ++ pa ++ " with " ++ pb)
+      let detail = fact ctx pa pb
+          message = case detail of
+            Diag.ArgumentMismatch{} -> "I expected " ++ pa ++ " here, but this argument has type " ++ pb ++ "."
+            _ -> "The types " ++ pa ++ " and " ++ pb ++ " do not match."
+      reportFact Diag.TypeMismatch (Just detail) ("Type mismatch in " ++ ctx ++ ". " ++ message)
   where
     bindT v t
       | t == TV v = pure ()

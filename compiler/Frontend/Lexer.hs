@@ -24,6 +24,8 @@ module Frontend.Lexer
     braces,
     brackets,
     dotTerm,
+    expressionTerm,
+    expressionPeriod,
     pipeSep,
     eqSign,
     keyword,
@@ -35,6 +37,8 @@ import Control.Monad.State.Strict ( State, gets, lift, modify' )
 import Core.Syntax ( Name )
 import Data.Char ( isAlphaNum, isLetter, isLower, isUpper )
 import Data.List ( intercalate )
+import Data.List.NonEmpty ( NonEmpty(..) )
+import qualified Data.Set as Set
 import Data.Void ( Void )
 import Text.Megaparsec
     ( (<|>),
@@ -45,19 +49,20 @@ import Text.Megaparsec
       between,
       many,
       some,
+      getInput, getOffset, parseError, ParseError(TrivialError), ErrorItem(..),
       ParsecT,
       MonadParsec(notFollowedBy, takeWhileP, lookAhead, try) )
 import Text.Megaparsec.Char ( char, hexDigitChar, space1, string )
 import qualified Text.Megaparsec.Char.Lexer as L
     ( decimal, skipLineComment, lexeme, space, symbol )
 
--- The parser carries one bit of state: whether this file has the `effects`
+-- The parser tracks whether this file has the `effects`
 -- feature (`profile base, effects.`, docs/2026-12-03-EFFECTS-PROFILE-GATING-PROPOSAL.md).
 -- The profile line sets it; the named-effect productions read it, so with the
 -- feature off their words are ordinary identifiers.
 -- `gateUsed`: the file wrote effect syntax (so a project default it parsed
 -- under is part of what it means).
-data Gate = Gate { gateEffects :: Bool, gateUsed :: Bool }
+data Gate = Gate { gateEffects :: Bool, gateUsed :: Bool, trailingSpace :: Maybe Int }
 
 type P = ParsecT Void String (State Gate)
 
@@ -71,7 +76,15 @@ usedEffects :: P ()
 usedEffects = lift (modify' (\g -> g { gateUsed = True }))
 
 sc :: P ()
-sc = L.space space1 (L.skipLineComment "#") empty
+sc = do
+  start <- getOffset
+  L.space space1 (L.skipLineComment "#") empty
+  -- Remember the insertion point before trailing whitespace and comments.
+  -- Only the lexer knows whether a '#' is inside a string.
+  done <- null <$> getInput
+  when done $ do
+    end <- getOffset
+    when (start < end) $ lift (modify' (\g -> g { trailingSpace = Just start }))
 
 lexeme :: P a -> P a
 lexeme = L.lexeme sc
@@ -168,6 +181,19 @@ brackets = between (symbol "[") (symbol "]")
 
 dotTerm :: P ()
 dotTerm = lexeme . try $ void (char '.' <* notFollowedBy (satisfy isLetter))
+
+-- A dot elsewhere can be a projection or part of a signature. Only mark
+-- a complete binding or evaluation followed by EOF.
+expressionPeriod :: ErrorItem Char
+expressionPeriod = Label ('p' :| "eriod after a top-level expression")
+
+expressionTerm :: P ()
+expressionTerm = do
+  done <- null <$> getInput
+  if not done then dotTerm else do
+    end <- getOffset
+    start <- lift (gets trailingSpace)
+    parseError (TrivialError (maybe end id start) (Just EndOfInput) (Set.singleton expressionPeriod))
 
 pipeSep :: P ()
 pipeSep = lexeme . try $ void (char '|' <* notFollowedBy (oneOf ">?"))

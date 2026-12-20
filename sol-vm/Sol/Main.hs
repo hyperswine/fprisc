@@ -867,7 +867,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
           Editor.diagnostics report "type-error" terrs
           diagnostic "=== TYPE ERRORS ==="
           mapM_ (diagnostic . ("  * " ++)) (anchoredDiagnostics terrs)
-          mapM_ diagnostic (oldHandleNote (anchoredDiagnostics terrs))
+          mapM_ diagnostic (oldHandleNote terrs)
           exitFailure
         -- non-fatal inference findings (refutable block lets in 0.18)
         mapM_ (diagnostic . ("warning: " ++)) (anchoredDiagnostics (inferenceWarnings result))

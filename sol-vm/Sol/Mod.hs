@@ -41,7 +41,8 @@ import Numeric (showHex)
 import System.Directory (doesFileExist)
 import System.Environment (getExecutablePath)
 import System.FilePath ((</>))
-import Text.Megaparsec (errorBundlePretty, parse)
+import Text.Megaparsec (parse)
+import Frontend.Diagnostics (renderParseFailure)
 
 -- BLAKE3 over the printed AST, its first 128 bits as 32 hex digits
 -- (Blake3.moduleHashHex; a pin writes it `#b3:` and the digits). Source
@@ -75,7 +76,7 @@ parseCachedSource :: FilePath -> String -> IO (Either String (String, [STop]))
 parseCachedSource path src = do
   features <- projectFeatures path
   cachedModule path (src ++ featuresTag features) $ pure $ case parse (programWith features) path src of
-    Left e -> Left (errorBundlePretty e)
+    Left e -> Left (renderParseFailure path src e)
     Right tops -> Right (hashAST tops, tops)
 
 -- "name", "name#hash", "dir/name#hash", "name.sol#hash" — resolved

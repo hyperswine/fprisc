@@ -1,7 +1,7 @@
 -- Versioned editor output from the ordinary checking pipeline. This owns no
 -- inference rules. Types are published only after every checking gate passes.
 module Compiler.Editor
-  (Report, disabled, run, context, source, resolvedImport, builtins, diagnostics, legacy, problem, types, inferredTypes, resources) where
+  (Report, disabled, run, context, source, resolvedImport, builtins, diagnostics, refuse, legacy, problem, types, inferredTypes, resources) where
 import Control.Exception (try, catch, IOException, displayException, evaluate)
 import Control.Monad (forM)
 import Infer.Pretty (renderType)
@@ -28,12 +28,19 @@ import Diagnostic.Syntax
 import Source.Span
 import System.Directory (makeAbsolute)
 import System.Exit (ExitCode(..),exitWith)
-import System.IO (hPutStrLn,stderr)
+import System.IO (hPutStr,hPutStrLn,stderr,stdout)
 
 data State = State D.Sources D.Anchors [(String,Diagnostic)] [(String,String)] String [(String,String)] [String] String
 type Report = Maybe (IORef State)
 disabled :: Report
 disabled = Nothing
+
+-- Ordinary refusals use stderr. In editor mode that stream is reserved
+-- for the versioned JSON report, and the human rendering goes to stdout.
+refuse :: Report -> String -> IO a
+refuse report msg = do
+  hPutStr (maybe stderr (const stdout) report) msg
+  exitWith (ExitFailure 1)
 
 run :: Bool -> FilePath -> (Report -> IO ()) -> IO ()
 run False _ action = action Nothing
@@ -58,7 +65,11 @@ run True root action = do
         Nothing -> [("file",string absRoot),("start",pos 1 1),("precision",string "file")]
       diagnosticJSON (code,d)=object ([("code",string code),("kind",string (show (diagnosticCode d))),
         ("severity",show (case diagnosticSeverity d of Error->1::Int; Warning->2; Note->3)),
-        ("message",string (diagnosticBody d))] ++ location d)
+        ("message",string (diagnosticBody d))] ++ location d ++ details (diagnosticFact d))
+      details (Just (UnknownName n guess)) = ("name",string n) : [("suggestion",string x) | Just x <- [guess]]
+      details (Just (ArgumentMismatch ctx a b)) = [("context",string ctx),("expected",string a),("actual",string b)]
+      details (Just (ConflictingTypes ctx a b)) = [("context",string ctx),("types",array [string a,string b])]
+      details Nothing = []
       errors=if not ok && null ds then [("check-failed",diagnostic InferenceError Nothing "Compiler check failed; see compiler output for details.")] else ds
       typeJSON (n,t)=case M.lookup n anchors of
         Just (f,l) | M.member f sources -> Just (object [("file",string (file f)),("name",string (takeWhile (/='@') n)),("type",string t),("start",pos l 1)])

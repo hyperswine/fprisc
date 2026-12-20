@@ -8,7 +8,7 @@ script ctx jit text = (root, work) = ctx; _ = unwrap (Proc.runNow (ProcessSpec [
 runs ctx text want = _ = List.map (fn jit -> ProcessResult c o e = script ctx jit text;
     must "JIT {jit}: {text}" (c == 0 and String.trim o == want) "exit {c}\n{o}{e}") ["0", "1"]; Unit.
 refused ctx text = ProcessResult c o e = script ctx "0" text;
-  must "not refused: {text}" (c != 0 and o == "" and String.contains "cannot unify" e) "exit {c}\n{o}{e}".
+  must "not refused: {text}" (c != 0 and o == "" and String.contains "Type mismatch" e) "exit {c}\n{o}{e}".
 >! root = H.root Unit; work = tempDir "fpr-sol-num-div"; ctx = (root, work);
   _ = runs ctx "> print (F64.str (Num.div 7 2 + 1.0)).\n" "4.5";
   _ = runs ctx "> print (F64.str (Num.div 1 0)).\n> print (F64.str (Numeric.div 0 0)).\n" "Inf\nNaN";

@@ -1,1 +1,1 @@
-cannot unify Inf Int with
+I expected Inf Int here, but this argument has type

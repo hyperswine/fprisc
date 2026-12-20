@@ -19,7 +19,6 @@ module Compiler.Compile.Support
 import Struct
 import Core.Syntax
 import Text.Megaparsec (parse)
-import Text.Megaparsec (errorBundlePretty, parse)
 import Data.List (isPrefixOf, isSuffixOf, isInfixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.ByteString as BS
@@ -97,8 +96,6 @@ import Frontend.Diagnostics
 import qualified Diagnostic.Render as Diagnostic
 import qualified Compiler.Editor as Editor
 import qualified Compiler.CallableReport as CallableReport
-import qualified Source.Span as Source
-import qualified Data.List.NonEmpty as NE
 import qualified Diagnostic.Remark as Remark
 import qualified Compiler.Remarks as Remarks
 import Type.Syntax (Scheme(..), Type(..))
@@ -123,7 +120,6 @@ import Data.IORef (newIORef, readIORef, writeIORef)
 import GHC.Clock (getMonotonicTimeNSec)
 import System.FilePath (takeDirectory, takeExtension, takeFileName, (</>))
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
-import Text.Megaparsec (errorBundlePretty, parse, bundleErrors, errorOffset)
 import Text.Printf (printf)
 
 -- compiled once (the cache) and linked twice (duplicate symbols, 2026-10-02).
@@ -166,8 +162,9 @@ parseFileSrcEditorWith flagged report p = do
   let grammar = programWith (if null defaults then flagged else defaults)
   case parse grammar p src of
     Left e -> do
-      Editor.problem report "parse" (errorBundlePretty e) (Just (Source.pointSpan p (Source.SourceOffset (errorOffset (NE.head (bundleErrors e))))))
-      putStrLn (errorBundlePretty e) >> exitFailure >> pure (src, [])
+      let (issues, rendered) = parseDiagnostics p src e
+      Editor.diagnostics report "parse" issues
+      Editor.refuse report rendered
     Right tops -> pure (src, tops)
 
 -- top-level bind name -> arity, for the extern-known-globals map:

@@ -1,1 +1,1 @@
-cannot unify Unit -> Int with Inf Int
+I expected Unit -> Int here, but this argument has type Inf Int.

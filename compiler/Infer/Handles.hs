@@ -7,21 +7,24 @@ module Infer.Handles (typedHandles, oldHandleNote) where
 
 import qualified Data.Map.Strict as M
 import Core.Syntax (Name)
-import Data.List (isInfixOf, isPrefixOf, stripPrefix, tails)
-import Data.Maybe (mapMaybe)
+import qualified Diagnostic.Syntax as D
 import Type.Syntax
 
 -- What to say once, after type errors that look like code written when a handle
 -- was an Int: `myself 0`, or an Int met where a handle is meant.
-oldHandleNote :: [String] -> [String]
+oldHandleNote :: [D.Diagnostic] -> [String]
 oldHandleNote errors
   | any old errors =
       [ "note: actor handles are typed: `spawn` answers an `Actor q`, its body gets a `Self q`, and main",
         "      takes a mailbox with std/typedactor's withMailbox (docs/2026-12-13-TYPED-ACTORS-T3.md)." ]
   | otherwise = []
   where
-    old e = "application of myself: cannot unify Unit with Int" `isInfixOf` e || any mixed (mapMaybe (stripPrefix "cannot unify ") (tails e))
-    mixed rest = (handle rest && " with Int" `isInfixOf` rest) || ("Int with " `isPrefixOf` rest && handle (drop 9 rest))
+    old e = case D.diagnosticFact e of
+      Just (D.ArgumentMismatch "application of myself" "Unit" "Int") -> True
+      Just (D.ArgumentMismatch _ a b) -> mixed a b
+      Just (D.ConflictingTypes _ a b) -> mixed a b
+      _ -> False
+    mixed a b = (handle a && b == "Int") || (a == "Int" && handle b)
     handle t = takeWhile (/= ' ') t `elem` ["Actor", "Self", "Me", "AnyActor"]
 
 -- Both builtin tables (Infer.Builtins, Sol.Infer) take their rows from here, and

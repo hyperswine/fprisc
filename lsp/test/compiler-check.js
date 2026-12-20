@@ -154,7 +154,7 @@ const span = (d) => d && `${d.range.start.line + 1}:${d.range.start.character + 
 
   const one = (n) => fromCompiler(s.diags.get(uris[n]))[0];
   let d = one('unbound.fpr');
-  ok(d && span(d) === '2:1-5' && /unbound name: foo/.test(d.message) && d.severity === 1, `unbound name: error on 'main', line 2 (${span(d)} ${d && d.message})`);
+  ok(d && span(d) === '2:15-18' && /find 'foo' in scope/.test(d.message) && d.severity === 1, `unbound name: error on 'foo', line 2 (${span(d)} ${d && d.message})`);
   d = one('parse.fpr');
   ok(d && d.code === 'parse' && span(d) === '1:18-19' && /unexpected/.test(d.message), `parse error at its column (${span(d)})`);
   d = one('import.fpr');
@@ -162,9 +162,9 @@ const span = (d) => d && `${d.range.start.line + 1}:${d.range.start.character + 
   d = one('safety.fpr');
   ok(d && d.code === 'safety' && span(d) === '1:1-5', `unsafe recursion on 'loop' (${span(d)})`);
   d = one('script.sol');
-  ok(d && span(d) === '2:10-11' && /cannot unify/.test(d.message), `.sol type error on the call it names (${span(d)} ${d && d.message})`);
+  ok(d && span(d) === '2:10-11' && /Type mismatch/.test(d.message), `.sol type error on the call it names (${span(d)} ${d && d.message})`);
   d = fromCompiler(s.diags.get(uris['module-type.fpr'])).find((x) => x.message.startsWith('in value:'));
-  ok(d && d.code === 'type-error' && span(d) === '1:1-6' && /cannot unify/.test(d.message),
+  ok(d && d.code === 'type-error' && span(d) === '1:1-6' && /Type mismatch/.test(d.message),
     `mainless module: declared type error on its signature (${span(d)} ${d && d.message})`);
   d = one('module-safety.fpr');
   ok(d && d.code === 'safety' && span(d) === '1:1-5', `mainless module: unsafe recursion on 'loop' (${span(d)})`);

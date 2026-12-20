@@ -69,7 +69,8 @@ import Home (beyondImporter, underHome)
 import StdDeprecations
 import System.Directory (canonicalizePath, doesFileExist)
 import System.FilePath (takeDirectory, (</>))
-import Text.Megaparsec (errorBundlePretty, parse)
+import Text.Megaparsec (parse)
+import Frontend.Diagnostics (renderParseFailure)
 
 -- one remote-callable export: hash, surface name, qualified program name
 data ModExport = ModExport
@@ -354,7 +355,7 @@ loadObserved observe cache stack path0 = do
               src <- readFile path
               grammar <- programFor path
               case parse grammar path src of
-                Left e -> pure (Left ("use: module " ++ path ++ " does not parse:\n" ++ errorBundlePretty e))
+                Left e -> pure (Left ("use: module " ++ path ++ " does not parse:\n" ++ renderParseFailure path src e))
                 Right tops -> do
                   r <- loadDeps observe path cache (path : stack) (takeDirectory path) tops
                   case r of

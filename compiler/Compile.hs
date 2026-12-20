@@ -165,7 +165,7 @@ compileWithReport opts0 accepted report = do
   lr <- timed "load-imports" (loadProgramReporting (Editor.resolvedImport report) checkGraph preludeTops inp rootTopsLoaded)
   solUnitHashes <- readIORef solUnits
   case lr of
-    Left e -> Editor.problem report "import" e Nothing >> putStrLn e >> exitFailure
+    Left e -> Editor.problem report "import" e Nothing >> Editor.refuse report (e ++ "\n")
     Right (LoadResult tops0RL exports notes units0L root0L rootHash unitAnchors rootAliases unitSources _) -> do
       mapM_ putStrLn notes
       -- spans steps 1-3: every "in NAME:" diagnostic below gets the
@@ -219,11 +219,9 @@ compileWithReport opts0 accepted report = do
         pure (inf, ts, ns, hs, ls, ifs)
       Editor.inferredTypes report terrs notes
       unless (null terrs) $ do
-        putStrLn "=== TYPE ERRORS ==="
-        mapM_ (putStrLn . ("  * " ++)) (anchoredDiagnostics terrs)
-        mapM_ putStrLn (oldHandleNote (anchoredDiagnostics terrs))
         Editor.diagnostics report "type-error" terrs
-        exitFailure
+        Editor.refuse report (unlines (["=== TYPE ERRORS ==="] ++
+          map ("  * " ++) (anchoredDiagnostics terrs) ++ oldHandleNote terrs))
       -- non-fatal inference findings (refutable block lets in 0.18)
       mapM_ (hPutStrLn stderr . ("warning: " ++)) (anchoredDiagnostics (inferenceWarnings inferred))
       validateHolesAndEvidence report holes inferred

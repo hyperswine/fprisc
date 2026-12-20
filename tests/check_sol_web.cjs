@@ -42,7 +42,7 @@ async function localStyles(page) {
   const bad=path.join(tmp,'bad-style.sol');
   fs.writeFileSync(bad,'ui = use "'+root+'/sol/lib/ui".\n> print (ui.div ["card"] []).\n');
   const refused=spawnSync(path.join(root,'fpr'),['sol',bad],{env:{...process.env,SOL_CACHE_DIR:path.join(tmp,'cache')},encoding:'utf8',timeout:30000});
-  assert.notEqual(refused.status,0);assert.match(refused.stderr,/cannot unify.*(?:Appearance|String)/);
+  assert.notEqual(refused.status,0);assert.match(refused.stderr,/Type mismatch.*(?:Appearance|String)/);
   browser=await chromium.launch({headless:true,...(process.env.CHROME_BIN?{executablePath:process.env.CHROME_BIN}:{})});
   let client,css;
   for(const name of ['blog','dash','pos','pos2','todo','todo2','terra']) {

@@ -37,7 +37,8 @@ import System.Directory
 import System.Exit (ExitCode, exitFailure)
 import System.FilePath
 import System.IO (hPutStrLn, stderr)
-import Text.Megaparsec (errorBundlePretty, parse)
+import Text.Megaparsec (parse)
+import Frontend.Diagnostics (renderParseFailure)
 
 import Blake3 (PinForm (..), pinForm, showModuleHash, storeBlobName)
 import Frontend.ProjectProfile (programFor)
@@ -318,7 +319,7 @@ legacyHash st era path = do
       _ <- evaluate (length src)
       grammar <- programFor path
       case parse grammar path src of
-        Left e -> pure (Left (errorBundlePretty e))
+        Left e -> pure (Left (renderParseFailure path src e))
         Right tops -> do
           let uses = [(a, s) | TUse a s <- tops]
           deps <- forM uses $ \(a, spec) -> do

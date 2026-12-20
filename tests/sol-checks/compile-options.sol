@@ -10,6 +10,11 @@ refused root work env name args needle =
   if code == 0 then _ = print "FAIL {name}: exit 0; the flag must be refused\n{out}{err}"; [name]
   else if not (String.contains needle err) then _ = print "FAIL {name}: stderr lacks {needle}\n{out}{err}"; [name]
   else _ = print "PASS {name}"; [].
+parseRefused root env name args =
+  (code, out, err) = fprCall root env args;
+  if code == 1 and out == "" and String.contains "I expected a period" err and String.contains "broken.fpr:1:18:" err
+  then _ = print "PASS {name}"; []
+  else _ = print "FAIL {name} (exit {code}) stdout={out} stderr={err}"; [name].
 >! root = H.root Unit; work = tempDir "fpr-compile-options"; e = env root work;
   src = "{work}/hi.fpr"; out = "{work}/hi.s";
   _ = H.writeFile src (unwrap (Utf8.encode "main = print \"hi\".\n"));
@@ -19,5 +24,21 @@ refused root work env name args needle =
   failed = List.append failed (refused root work e "trailing" ["compile",src,out,"--targt=x64"] "fpr compile: unknown option --targt=x64");
   failed = List.append failed (refused root work e "bare" ["--profle=base",src,out] "fpr compile: unknown option --profle=base");
   failed = List.append failed (refused root work e "stdcheck-usage" ["stdcheck"] "usage: fpr stdcheck");
+  broken = "{work}/broken.fpr";
+  _ = H.writeFile broken (unwrap (Utf8.encode "main = print \"hi\"  # missing terminator\n"));
+  failed = failed + parseRefused root e "parse-compile" ["compile",broken,out];
+  failed = failed + parseRefused root e "parse-check" ["check",broken];
+  failed = failed + parseRefused root e "parse-run" ["run",broken];
+  failed = failed + parseRefused root e "parse-build" ["build",broken,"-o","{work}/broken"];
+  _ = H.writeFile "{work}/importer.fpr" (unwrap (Utf8.encode "Broken = use \"broken\".\nmain = print 1.\n"));
+  failed = failed + parseRefused root e "parse-import" ["compile","{work}/importer.fpr",out];
+  names = "{work}/names.fpr";
+  _ = H.writeFile names (unwrap (Utf8.encode "double : Int -> Int.\ndouble x = x + x.\nmain = print (doubele (double \"x\")).\n"));
+  (code, stdout, stderr) = fprCall root e ["compile",names,out];
+  failed = if code == 1 and not (String.contains "TYPE ERRORS" stdout) and String.contains "Did you mean 'double'?" stderr and String.contains "I expected Int" stderr
+           then failed else _ = print "FAIL type errors on stderr: {stdout}{stderr}"; "type-errors" :: failed;
+  (code, stdout, json) = fprCall root e ["compile","--editor-json",names,out];
+  failed = if code == 1 and String.contains "\"suggestion\":\"double\"" json and String.contains "\"expected\":\"Int\"" json and String.contains "\"actual\":\"String\"" json
+           then failed else _ = print "FAIL structured diagnostic facts"; "editor-facts" :: failed;
   _ = print "compile-options: {List.len failed} failures";
   H.settle "compile-options" root failed.

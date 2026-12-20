@@ -40,9 +40,9 @@ refused = [
   ("capture", "owner : Self Int -> Unit .\nowner parent = child = spawn (fn mine -> print (receive parent + 1)); Unit.\nmain = _ = spawn owner; Unit.\n", "actor closure captures parent"),
   ("local-capture", "owner : Self Int -> Unit .\nowner parent = f mine = print (receive parent + 1); g = f; child = spawnOn 0 g; Unit.\nmain = _ = spawn owner; Unit.\n", "actor closure captures parent"),
   ("send-closure", "owner : Self Int -> Unit .\nowner parent = a = spawn (fn mine -> f = receive mine; print (f 1)); _ = send a (fn x -> receive parent + x); Unit.\nmain = _ = spawn owner; Unit.\n", "actor closure captures parent"),
-  ("wrong-message", "main = a = spawn (fn self -> print (receive self + 1)); _ = send a \"x\"; Unit.\n", "cannot unify Int with String"),
-  ("int-handle", "hear : Int -> Unit.\nhear a = _ = send a 1; Unit.\nmain = hear (myself 0).\n", "cannot unify"),
-  ("not-my-mailbox", "main = a = spawn (fn self -> print (receive self + 1)); print (receive a + 1).\n", "cannot unify"),
+  ("wrong-message", "main = a = spawn (fn self -> print (receive self + 1)); _ = send a \"x\"; Unit.\n", "I expected Int here, but this argument has type String."),
+  ("int-handle", "hear : Int -> Unit.\nhear a = _ = send a 1; Unit.\nmain = hear (myself 0).\n", "Type mismatch"),
+  ("not-my-mailbox", "main = a = spawn (fn self -> print (receive self + 1)); print (receive a + 1).\n", "Type mismatch"),
   ("old-style", "main = me = myself 0; _ = send me 1; print (receive me + 1).\n", "note: actor handles are typed"),
   ("self-sent", "Give = Type (Give (Self Int) | Other).\nmain = b = spawn (fn self -> case receive self of Give s -> print (receive s + 1) | Other -> Unit); _ = spawn (fn self -> _ = send b (Give self); print (receive self + 1)); Unit.\n", "holds a Self"),
   ("type-parameters", "T = use \"std/typedactor\".\nBox a = Type (Put a | Take).\nmain = print (T.mailboxName @Box.mailbox).\n", "has type parameters"),
@@ -59,7 +59,7 @@ solRefused = [
   ("capture", "owner : Self Int -> Unit .\nowner parent = child = spawn (fn mine -> print (receive parent + 1)); Unit.\n> _ = spawn owner; Unit.\n", "actor closure captures parent"),
   ("local-capture", "owner : Self Int -> Unit .\nowner parent = f mine = print (receive parent + 1); g = f; child = spawnOn 0 g; Unit.\n> _ = spawn owner; Unit.\n", "actor closure captures parent"),
   ("send-closure", "owner : Self Int -> Unit .\nowner parent = a = spawn (fn mine -> f = receive mine; print (f 1)); _ = send a (fn x -> receive parent + x); Unit.\n> _ = spawn owner; Unit.\n", "actor closure captures parent"),
-  ("wrong-message", "> a = spawn (fn self -> print (receive self + 1)); _ = send a \"x\"; Unit.\n", "cannot unify Int with String"),
+  ("wrong-message", "> a = spawn (fn self -> print (receive self + 1)); _ = send a \"x\"; Unit.\n", "I expected Int here, but this argument has type String."),
   ("old-style", "f u = me = myself 0; _ = send me 1; print (receive me + 1).\n> f 0.\n", "note: actor handles are typed"),
   ("self-sent", "f u = b = spawn (fn self -> print (receive (receive self) + 1)); _ = spawn (fn self -> _ = send b self; print (receive self + 1)); Unit.\n> f 0.\n", "holds a Self")].
 # a script may define a name the builtins have: its own definition is meant, in a

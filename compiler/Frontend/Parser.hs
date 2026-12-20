@@ -40,6 +40,7 @@ import Frontend.Lexer
       braces,
       brackets,
       dotTerm,
+      expressionTerm,
       pipeSep,
       eqSign,
       keyword )
@@ -918,7 +919,10 @@ program = programWith []
 programWith :: [String] -> Parsec Void String [STop]
 programWith defaults = do
   st <- getParserState
-  let ((st', res), gate) = runState (runParserT' programP st) (Gate ("effects" `elem` defaults || (solSource (sourceName (pstateSourcePos (statePosState st))) && "effects" `elem` profileDefaults "sol")) False)
+  let path = sourceName (pstateSourcePos (statePosState st))
+      enabled = "effects" `elem` defaults || (solSource path && "effects" `elem` profileDefaults "sol")
+      initial = Gate {gateEffects = enabled, gateUsed = False, trailingSpace = Nothing}
+      ((st', res), gate) = runState (runParserT' programP st) initial
   -- st' still holds the delayed errors the bundle reports; they are raised
   -- again below, once
   setParserState st' { stateParseErrors = [] }
@@ -1082,7 +1086,7 @@ coeffectFormer = gated "Coeffect" $ do
 evalDecl :: P STop
 evalDecl = do
   e <- statementBody
-  dotTerm
+  expressionTerm
   pure (TEval e)
 
 -- `> e` or `>! e`. `>!` is an IMMEDIATE statement (Sol): realtime effects
@@ -1507,7 +1511,7 @@ bindingDecls = do
   g <- option [] (pipeSep *> guardItem `sepBy1` symbol ",")
   eqSign
   body <- block
-  dotTerm
+  expressionTerm
   patCombos <- either fail pure (sequence <$> mapM expandOrP pats)
   mapM
     ( \ps -> do
