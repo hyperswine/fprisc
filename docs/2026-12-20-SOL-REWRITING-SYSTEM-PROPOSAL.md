@@ -81,6 +81,21 @@ remove the apple. A nonnegative balance invariant would miss that bug.
 To model a real payment, check affordability before removing the item and
 give insufficient funds an explicit outcome.
 
+## More examples
+
+| Model | Shows |
+| --- | --- |
+| [light.srs](../examples/srs/light.srs) | Every temporal operator on a three-state cycle. Two properties are false on purpose. |
+| [mutex.srs](../examples/srs/mutex.srs) | Mutual exclusion holds. Without fairness one process can starve. |
+| [river.srs](../examples/srs/river.srs) | Repeated variables in patterns. The counterexample to "no safe solution exists" is the solution. |
+| [dining.srs](../examples/srs/dining.srs) | A deadlock, shown as a terminal stutter. |
+| [queue.srs](../examples/srs/queue.srs) | Lists, a recursive length and Nat equality. |
+| [gcd.srs](../examples/srs/gcd.srs) | Equations only. `srs run` prints `6`. |
+
+[bool.srs](../examples/srs/bool.srs) holds the `not`, `and` and `or`
+tables these models import. Observation equations may not overlap, so a
+default case is written as a computed Boolean.
+
 ## Parsing and imports
 
 `import "shop.srs".` resolves relative to the importing file. A bare
@@ -178,6 +193,14 @@ structural equality and substitution. The host walks terms, enforces
 budgets and calls every applicable rule. Keeping the scheduler outside
 the generated code preserves all choices.
 
+Before calling an engine, the host compares the symbol and arity of a
+rule's root and of its direct children with the term. A rule that fails
+this index cannot match and is skipped. Everything deeper, and every
+repeated variable, is still decided by the engine. After an equation
+fires, only the nodes its right side builds are normalized again. A part
+bound to a variable is already normal, so `4096 - 4096` fits the default
+budgets.
+
 | Command | Behavior |
 | --- | --- |
 | `srs run MODEL` | Select the first edge until terminal and print the final state. |
@@ -199,6 +222,9 @@ is inconclusive. The checker has no simulation step limit.
 
 Exit status 0 means command success or all properties verified. Status 1
 means a validated violation, 2 means invalid input and 3 means inconclusive.
+A check prints one verdict per property. An inconclusive property prints
+`INCONCLUSIVE name: reason` and the others keep their verdicts. The status
+is 1 if any property is violated, otherwise 3 if any is inconclusive.
 A verified result depends on the chosen checker and the explored model.
 A sampled run or an incomplete graph cannot establish a property.
 

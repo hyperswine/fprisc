@@ -1,0 +1,18 @@
+# A traffic light cycle. Two of the seven properties are false on purpose.
+red light --> green light. [go]
+green light --> amber light. [slow]
+amber light --> red light. [stop]
+init = red light.
+red light isRed = true.
+green light isRed = false.
+amber light isRed = false.
+red light isGreen = false.
+green light isGreen = true.
+amber light isGreen = false.
+check always eventually isGreen. [live]
+check always (isRed -> next isGreen). [redThenGreen]
+check always (isGreen -> next isRed). [wrongOrder]
+check isRed until isGreen. [untilGreen]
+check eventually always isRed. [staysRed]
+check not isGreen and next isGreen and next next not isGreen. [exact]
+check always not (isRed and isGreen). [exclusive]

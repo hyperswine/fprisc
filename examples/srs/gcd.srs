@@ -1,0 +1,8 @@
+# Greatest common divisor by repeated subtraction, equations only.
+import Nat.
+X z gcd = X.
+z s(Y) gcd = s(Y).
+s(X) s(Y) gcd = (s(X) - s(Y)) (s(Y) - s(X)) s(X) s(Y) pick.
+z D A B pick = A D gcd.
+s(K) D A B pick = s(K) B gcd.
+init = 48 18 gcd.

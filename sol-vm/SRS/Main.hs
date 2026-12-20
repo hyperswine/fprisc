@@ -2,7 +2,7 @@ module SRS.Main (main, simulate, replayTrace) where
 
 import Control.Exception (IOException, catch, evaluate)
 import Control.Monad (forM, unless, when)
-import Control.Monad.Except (runExceptT, throwError)
+import Control.Monad.Except (catchError, runExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Data.Bits (shiftR,xor)
 import qualified Data.IntMap.Strict as IM
@@ -97,25 +97,36 @@ replayTrace eng text = case lines text of
     unless (lines text == expected) (throwError (Invalid "trace differs from the model or seed"))
   _ -> throwError (Invalid "invalid trace or recorded step limit exceeds --steps")
 
-dispatch :: String -> Options -> Maybe FilePath -> Engine -> Action (Bool,[String])
+dispatch :: String -> Options -> Maybe FilePath -> Engine -> Action (Int,[String])
 dispatch cmd opts file eng = case cmd of
   "check" -> do
     let checks = properties (model eng)
     when (null checks) (throwError (Invalid "no check clauses"))
     graph <- explore eng
     let summary = show (IM.size graph) ++ " states, " ++ show (sum (map (length . outgoing) (IM.elems graph))) ++ " edges"
+    -- An inconclusive property must not hide the verdicts of the others.
+    -- An invalid model still stops the whole check.
     answers <- forM checks $ \(name,f) -> do
-      result <- checkProperty eng graph f
-      pure $ case result of
-        Nothing -> (False,["VERIFIED " ++ name])
-        Just rows -> (True,("VIOLATED " ++ name):rows)
-    pure (any fst answers,summary:concatMap snd answers)
+      let verdict = do
+            result <- checkProperty eng graph f
+            pure $ case result of
+              Nothing -> (0,["VERIFIED " ++ name])
+              Just rows -> (1,("VIOLATED " ++ name):rows)
+      verdict `catchError` \problem -> case problem of
+        Inconclusive why -> pure (3,["INCONCLUSIVE " ++ name ++ ": " ++ why])
+        Invalid _ -> throwError problem
+    -- A validated violation is definite, so it decides the status first.
+    let codes = map fst answers
+        status | 1 `elem` codes = 1
+               | 3 `elem` codes = 3
+               | otherwise = 0 :: Int
+    pure (status,summary:concatMap snd answers)
   "replay" | Just path <- file -> do
     contents <- liftIO (readFile' path)
     replayTrace eng contents
-    pure (False,["REPLAY OK"])
-  "trace" -> (,) False <$> simulate eng (Just (seed opts))
-  "run" -> (,) False <$> simulate eng Nothing
+    pure (0,["REPLAY OK"])
+  "trace" -> (,) 0 <$> simulate eng (Just (seed opts))
+  "run" -> (,) 0 <$> simulate eng Nothing
   _ -> throwError (Invalid usage)
 
 main :: [String] -> IO ()
@@ -139,9 +150,9 @@ main args = catch startCommand ioProblem
       case result of
         Nothing -> abort (Inconclusive "time limit")
         Just (Left problem) -> abort problem
-        Just (Right (failed,rows)) -> do
+        Just (Right (status,rows)) -> do
           mapM_ putStrLn rows
-          when failed (exitWith (ExitFailure 1))
+          when (status /= 0) (exitWith (ExitFailure status))
     ioProblem :: IOException -> IO ()
     ioProblem err = abort (Invalid (show err))
     abort :: Problem -> IO a

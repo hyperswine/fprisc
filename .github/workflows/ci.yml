@@ -82,6 +82,16 @@ jobs:
           SRS_SPOT=/missing/srs-spot ./fpr srs check examples/srs/shop.srs > "$trace" 2>&1 || rc=$?
           test "$rc" -eq 3
           grep '^INCONCLUSIVE ' "$trace"
+          # One inconclusive property keeps the verdicts of the others.
+          fake=$(mktemp)
+          printf '#!/bin/sh\nreq=$(cat)\ncase "$req" in *"(1 U p0)") echo garbage;; *) echo verified;; esac\n' > "$fake"
+          chmod +x "$fake"
+          rc=0
+          SRS_SPOT="$fake" ./fpr srs check examples/srs/shop.srs > "$trace" 2>&1 || rc=$?
+          test "$rc" -eq 3
+          grep '^INCONCLUSIVE termination: ' "$trace"
+          grep '^VERIFIED staysDone' "$trace"
+          test "$(./fpr srs run examples/srs/gcd.srs)" = '6'
       - name: Native compiler unit suites and independent Maude checks
         run: SRS_MAUDE=maude make unit-tests
       - name: Replay Sol x86-64 JIT cases on ARM64

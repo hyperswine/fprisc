@@ -1,0 +1,22 @@
+# Two processes share one lock. State: P1 P2 Lock sys.
+import bool.
+idle Q L sys --> want Q L sys. [req1]
+want Q free sys --> crit Q held sys. [enter1]
+crit Q held sys --> idle Q free sys. [exit1]
+P idle L sys --> P want L sys. [req2]
+P want free sys --> P crit held sys. [enter2]
+P crit held sys --> P idle free sys. [exit2]
+init = idle idle free sys.
+
+crit isCrit = true.
+idle isCrit = false.
+want isCrit = false.
+want isWant = true.
+idle isWant = false.
+crit isWant = false.
+P Q L sys both = (P isCrit) (Q isCrit) and.
+P Q L sys waiting1 = P isWant.
+P Q L sys in1 = P isCrit.
+check always not both. [exclusion]
+check always (waiting1 -> eventually in1). [noStarvation]
+check always eventually not both. [trivial]
