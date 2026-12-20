@@ -61,7 +61,7 @@ usage =
       "  fpr doctor                             toolchain, C compiler, SDK, caches and the project",
       "  fpr build <prog.fpr> [-o out] [--module]          an executable for this machine (the posix system)",
       "  fpr run <prog.fpr> [args...]           build and run it; a `profile sol.` program runs on the VM",
-      "  fpr compile [flags] <in.fpr> <out.s>   AOT for a --system (bare-metal | qos-native | qos-portable | posix [--host=unix|esp-idf])",
+      "  fpr compile [flags] <in.fpr> <out.s>   AOT for a --system (bare-metal | qos-native | qos-portable | posix [--host=unix])",
       "    the file declares its profile: `profile builtin|base|extbase|sol.` (docs/2026-09-19-PROFILES.md)",
       "    --target riscv32imc              scalar RV32 assembly for RV32IMC/ILP32 firmware",
       "    --profile=builtin --raw             the raw ABI: allocation-free, the C ABI of --lib/--export",

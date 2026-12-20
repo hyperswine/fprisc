@@ -1,13 +1,9 @@
-/* Shared descriptor I/O for Unix and ESP-IDF VFS/lwIP. */
+/* Shared descriptor I/O for the Unix host (Linux and macOS). */
 #include "os_value.h"
 #include <fcntl.h>
 #include <limits.h>
-#ifdef FPR_ESP_IDF
-#include <sys/poll.h>
-#else
 #include <poll.h>
 #include <signal.h>
-#endif
 #include <unistd.h>
 
 /* ---- the reactor: descriptor waits off the harts (overhead plan R2) -------
@@ -18,7 +14,7 @@
  * waiter after it wakes.  Elsewhere hal_io_arm stays the runtime's weak "no
  * reactor" and a read waits in the kernel as it did. */
 int fpr_io_wait(int fd, int events);
-#if defined(__linux__) && !defined(FPR_ESP_IDF)
+#if defined(__linux__)
 #include <sys/epoll.h>
 #include <pthread.h>
 #include <errno.h>
@@ -66,7 +62,7 @@ int hal_io_arm(int fd, int events, uint64_t token) {
 void hal_io_disarm(int fd) {
   if (reactor_ep >= 0) (void)epoll_ctl(reactor_ep, EPOLL_CTL_DEL, fd, 0);
 }
-#elif defined(__APPLE__) && !defined(FPR_ESP_IDF)
+#elif defined(__APPLE__)
 #include <sys/event.h>
 #include <pthread.h>
 #include <errno.h>
@@ -160,7 +156,7 @@ void hal_io_disarm(int fd) {
 /* a blocking descriptor with nothing to read yet: park the actor until it has
  * (or until it hangs up), instead of the hart; a non-blocking one keeps its
  * "again" answer */
-#if (defined(__linux__) || defined(__APPLE__)) && !defined(FPR_ESP_IDF)
+#if (defined(__linux__) || defined(__APPLE__))
 /* descriptors Os.open opened on a regular file (until Os.close): a read of
  * one never waits, so it skips the readiness check (a system call a read).
  * A stale bit -- the descriptor closed some other way and reused -- only
@@ -184,7 +180,7 @@ static void reg_note(int fd) { (void)fd; }
 static void reg_forget(int fd) { (void)fd; }
 #endif
 static void wait_readable(int fd) {
-#if (defined(__linux__) || defined(__APPLE__)) && !defined(FPR_ESP_IDF)
+#if (defined(__linux__) || defined(__APPLE__))
   if (reg_is(fd)) return;
   struct pollfd p = {fd, POLLIN, 0};
   int r;
@@ -373,7 +369,7 @@ static V h_write(V fdv, V datav) {
   int fd = want_fd(fdv, "Os.write: the stream is not an Int");
   if (ISINT(datav) || TID(datav) != T_STR) fpr_cpanic("Os.write: the data is not a String");
   const str_t *d = (const str_t *)datav;
-#if !defined(FPR_ESP_IDF) && !defined(FPR_POSIX_EMBED)
+#if !defined(FPR_POSIX_EMBED)
   signal(SIGPIPE, SIG_IGN); /* a peer that has gone is an Err, not our death */
 #endif
   hal_console_flush(); /* printed lines first: a raw write to descriptor 1 follows them */

@@ -39,27 +39,21 @@ validateProfileMatrix
   -> CompileArguments
   -> String -- ^ resolved profile
   -> String -- ^ resolved system
-  -> Bool -- ^ esp-idf host
   -> Bool -- ^ checkOnly
   -> Maybe Integer -- ^ stackBudget
   -> Maybe Integer -- ^ heapBudget
   -> (String -> IO ()) -- ^ refuse callback
   -> IO ()
-validateProfileMatrix opts0 opts profile system espHost checkOnly stackBudget heapBudget refuse = do
+validateProfileMatrix opts0 opts profile system checkOnly stackBudget heapBudget refuse = do
   case oHost opts0 of
-    Just h | h /= "esp-idf" -> refuse ("--host=" ++ h ++ ": the posix system's hosts are unix (this machine, the default) and esp-idf")
-    Just h | system /= "posix" -> refuse ("--host=" ++ h ++ " is a kind of posix host: it goes with --system=posix, not " ++ system)
-    _ -> pure ()
+    Just h -> refuse ("--host=" ++ h ++ ": the posix system's only host is unix (this machine, the default)")
+    Nothing -> pure ()
   when (profile == "builtin" && system /= "bare-metal") $
     refuse ("profile builtin runs on the bare-metal system only, not " ++ system ++ " (--system=bare-metal)")
-  when (espHost && (oA64 opts0 || oX64 opts0 || oQosApp opts0 || oPlugin opts0 || oRvv opts0 || tgtName (oTarget opts0) /= "rv32")) $
-    refuse "--host=esp-idf is rv32 code for an ESP-IDF application: no other --target, QOS app image, plugin or RVV"
-  when (system == "posix" && not espHost && tgtName (oTarget opts0) /= "rv64") $
+  when (system == "posix" && tgtName (oTarget opts0) /= "rv64") $
     refuse "--system=posix on Unix requires a 64-bit target (a64, x64 or rv64)"
   when (profile == "sol" && system /= "posix") $
     refuse ("profile sol runs on the posix system (the VM: `fpr run`), not " ++ system)
-  when (profile == "sol" && espHost) $
-    refuse "profile sol runs on the VM (`fpr run`) on this machine, not on the esp-idf host"
   when (oBuiltin opts && (oA64 opts || oX64 opts || oQosApp opts || oRvv opts || tgtName (oTarget opts) `notElem` ["rv64", "rv32"])) $ do
     hPutStrLn stderr "profile builtin supports scalar RV64 or RV32 only"
     exitFailure
@@ -90,12 +84,11 @@ buildTargetConfig
   :: CompileArguments
   -> Options.CodegenOptions
   -> Options.DiagnosticOptions
-  -> Bool -- ^ espHost
   -> Maybe Integer -- ^ heapBudget
   -> M.Map String Int -- ^ halAr
   -> String -- ^ compilerStamp (executable fingerprint for cache invalidation)
   -> TargetConfig
-buildTargetConfig opts codegen diagnostic espHost heapBudget halAr compilerStamp =
+buildTargetConfig opts codegen diagnostic heapBudget halAr compilerStamp =
   TargetConfig
     { tcTarget = tgt,
       tcTargetName = tname,
@@ -151,7 +144,7 @@ buildTargetConfig opts codegen diagnostic espHost heapBudget halAr compilerStamp
                       else if not a64 && not x64 && tgtName (oTarget opts) `elem` ["rv32", "rv64"]
                               && (not qapp || tgtName (oTarget opts) == "rv64")
                         then Just (DirectRV (policyWidth irPolicy)
-                                     (if espHost then RV.HartTlsEsp else if qapp then RV.HartQos else if oBase opts && oPlugin opts then RV.HartTlsIe else if oBase opts then RV.HartTls else RV.HartTp))
+                                     (if qapp then RV.HartQos else if oBase opts && oPlugin opts then RV.HartTlsIe else if oBase opts then RV.HartTls else RV.HartTp))
                       else Nothing,
         nmSelfLoops = Options.nativeSelfLoops native,
         nmForwardParams = Options.nativeForwardParams native,
@@ -195,7 +188,6 @@ buildTargetConfig opts codegen diagnostic espHost heapBudget halAr compilerStamp
       | x64 && qapp = "qx64r" ++ show x64InterfaceRev
       | x64mac = (if oPlugin opts && oBase opts then "module-" else "") ++ "x64macr" ++ show x64InterfaceRev
       | x64 = "x64r" ++ show x64InterfaceRev
-      | espHost = "rv32-idftls1"
       | qapp = "qrv64r" ++ show RV.rvSelectionRev
       | oBase opts = "rv64posixr" ++ show RV.rvSelectionRev
       | otherwise = tgtName tgt

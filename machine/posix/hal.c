@@ -1,8 +1,7 @@
 /* hal.c -- the posix system's console, monotonic clock, host sleep and
- * task-raised IRQ bridge, shared by both of its hosts (docs/2026-09-19-PROFILES.md):
- * on unix beside machine/unix (boot, parking, the heap and stack guards), on
- * ESP-IDF beside machine/esp-idf (the same, over FreeRTOS).  Everything here
- * is the POSIX subset both have: stdio, clock_gettime, a pthread mutex.
+ * task-raised IRQ bridge (docs/2026-09-19-PROFILES.md), linked beside
+ * machine/unix (boot, parking, the heap and stack guards).  Everything here
+ * is the POSIX subset: stdio, clock_gettime, a pthread mutex.
  * hal_irq_open takes that mutex, so it must run in task context, never in an
  * ISR; hal_irq_raise is atomics only and may be called from anywhere.
  */
@@ -14,7 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 
-void hal_ipi_send(uw hart); /* park.c on unix, machine/esp-idf/hal.c on the board */
+void hal_ipi_send(uw hart); /* machine/unix/park.c */
 
 #ifdef FPR_COST_PROBE
 #include <time.h>
@@ -36,7 +35,7 @@ uw hal_block_spin_ns(void) {
 }
 
 /* Standard output is flushed at every newline when it is a terminal (or
- * $FPR_STDOUT_LINES=1, or on ESP-IDF, whose console is a UART): what a person
+ * $FPR_STDOUT_LINES=1): what a person
  * watches appears as it is printed.  Into a pipe or a file it is buffered,
  * as a C program's is, because a write(2) per printed line was most of the
  * running time of a program that prints many lines.  The buffer is written
@@ -49,7 +48,7 @@ uw hal_block_spin_ns(void) {
 #define OUT_LATENCY_US 50000
 static int out_lines = -1;
 static int out_dirty;
-#if !defined(FPR_ESP_IDF) && !defined(FPR_POSIX_EMBED)
+#if !defined(FPR_POSIX_EMBED)
 static pthread_mutex_t out_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t out_cv = PTHREAD_COND_INITIALIZER;
 static int out_flusher_started;
@@ -87,7 +86,7 @@ static void out_wake(void) {}
 static int line_mode(void) {
   int m = __atomic_load_n(&out_lines, __ATOMIC_RELAXED);
   if (m < 0) {
-#if defined(FPR_ESP_IDF) || defined(FPR_POSIX_EMBED)
+#if defined(FPR_POSIX_EMBED)
     /* In a host library, leave the host's stdout buffering policy alone.
      * A session can flush directly and needs no persistent flusher. */
     m = 1;
@@ -220,12 +219,8 @@ uint64_t hal_mtime(void) {
 }
 
 int fpr_hal_sleep_us(uw us) {
-#ifdef FPR_ESP_IDF
-  usleep(us); /* IDF's newlib has no nanosleep; its usleep busy-waits below a tick and yields above */
-#else
   struct timespec ts = {(time_t)(us / 1000000), (long)(us % 1000000) * 1000};
   nanosleep(&ts, 0);
-#endif
   return 1;
 }
 

@@ -58,9 +58,7 @@ rvvPreamble True =
 -- resolves against its host's cell (RV64.lowerPosixRV64's shared form)
 -- HartQos: a loaded QOS app or plugin borrows the host's thread-local cell
 -- through the displacement QOS publishes in fpr_g_tlsoff (RV64.lowerQosRV64)
--- HartTlsEsp: the ESP-IDF host's thread-local cell (fpr_esp_hart), local-exec
--- on the 32-bit word (Compile.espTls's form)
-data RVHart = HartTp | HartTls | HartTlsIe | HartQos | HartTlsEsp deriving (Eq, Show)
+data RVHart = HartTp | HartTls | HartTlsIe | HartQos deriving (Eq, Show)
 data RVConfig = RVConfig
   { cfgWidth :: Width, cfgPolicy :: Policy, cfgHart :: RVHart, cfgExports :: S.Set String,
     cfgWeak :: Bool, cfgSelfLoops :: Bool }
@@ -464,7 +462,6 @@ hartRead cfg = case cfgHart cfg of
   HartTls -> ["lui t3, %tprel_hi(fpr_posix_hart)", "add t3, t3, tp, %tprel_add(fpr_posix_hart)", ld ++ " t3, %tprel_lo(fpr_posix_hart)(t3)"]
   HartTlsIe -> ["la.tls.ie t3, fpr_posix_hart", "add t3, t3, tp", ld ++ " t3, 0(t3)"]
   HartQos -> ["lla t3, fpr_g_tlsoff", ld ++ " t3, 0(t3)", "add t3, t3, tp", ld ++ " t3, 0(t3)"]
-  HartTlsEsp -> ["lui t3, %tprel_hi(fpr_esp_hart)", "add t3, t3, tp, %tprel_add(fpr_esp_hart)", ld ++ " t3, %tprel_lo(fpr_esp_hart)(t3)"]
   where ld = if cfgWidth cfg == W32 then "lw" else "ld"
 
 render :: RVConfig -> Fn -> Layout -> Bool -> [String] -> BumpRefills -> Item -> [String]

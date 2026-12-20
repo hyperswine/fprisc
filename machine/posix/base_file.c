@@ -8,8 +8,8 @@
  *                  Ok (Some text); Ok None when nothing is at the path
  *
  * Apart from base.c (argv, exit, environment, stdin) because they need only
- * stdio and stat: ESP-IDF's newlib and VFS provide both once a filesystem is
- * mounted, and a board has no process for base.c to describe. */
+ * stdio and stat: a host with a filesystem but no process for base.c to
+ * describe can link this file alone. */
 #include "fpr.h"
 #include <errno.h>
 #include <stdio.h>

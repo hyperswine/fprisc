@@ -1,6 +1,6 @@
 /* Hosted calendar clock: seconds since the epoch and the local zone's offset.
  * Separate from the filesystem because a 31-bit Int cannot hold today's
- * epoch seconds (rv32: ESP-IDF), and newlib has no tm_gmtoff: a board links
+ * epoch seconds (rv32), and newlib has no tm_gmtoff: a board links
  * os_fs.c without this, and a program asking for the wall clock there fails
  * at link time by name rather than getting a wrong number. */
 #include "os_value.h"

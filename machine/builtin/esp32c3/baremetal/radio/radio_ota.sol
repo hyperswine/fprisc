@@ -11,8 +11,8 @@
 # The checker runs as a child process so that its failure still restores the flash.
 # The second form is the passive Wi-Fi scan check alone (the wifi profile's checker).
 #
-# Tools: ESPTOOL (default esptool.py, esptool 4.x from ESP-IDF's export.sh) for the
-# device, IDF_PATH's components/partition_table/gen_esp32part.py (run with python3)
+# Tools: ESPTOOL (default esptool.py, esptool 4.x) for the
+# device, an ESP-IDF checkout's (IDF_PATH) components/partition_table/gen_esp32part.py (run with python3)
 # for the expected partition table, and SOL (default: FPRISC_ROOT's fpr sol) for
 # ota_slot.sol and the checkers. Station and coex read the passphrase from
 # C3_TEST_AP_PASSPHRASE unless --open (check_station.sol).

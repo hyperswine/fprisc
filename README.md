@@ -141,15 +141,13 @@ On any Mac, `fpr build prog.fpr --target=macos-x86_64` builds an x86-64
 Mach-O executable or module with the system clang; Apple Silicon runs it
 under Rosetta. See [macOS x86-64](docs/archive/2026-10-24-X64-MACOS.md).
 
-The same system runs on an ESP32-P4: `fpr run prog.fpr --host=esp-idf`
-builds the program as an ESP-IDF application, flashes it, and is its console,
-with the same files, sockets, poller and std modules, and `std/wifi`,
-`std/ble` and `std/gpio` for what the board has beyond POSIX
-([machine/esp-idf/README.md](machine/esp-idf/README.md)).
-`tests/check_esp_board.py` is the conformance run on an attached board.
-
-The [ESP32-C3 Builtin target](machine/builtin/esp32c3/README.md) builds RV32IMC firmware
-with binary USB serial I/O and optional on-chip flash files through ESP-IDF.
+ESP32 boards run Builtin programs on our own bare-metal BSPs, with no
+ESP-IDF: the [ESP32-C3](machine/builtin/esp32c3/README.md) (RV32IMC, USB
+serial, flash journal, Wi-Fi and BLE in
+[baremetal/radio](machine/builtin/esp32c3/baremetal/radio/README.md)), the
+[ESP32-P4](machine/builtin/esp32p4/baremetal) and the shared drivers in
+[machine/builtin/esp32](machine/builtin/esp32). The ESP-IDF posix host was
+removed on 20 December 2026 ([why](docs/2026-12-20-ESP-IDF-REMOVED.md)).
 
 ## Working with QOS
 

@@ -18,22 +18,13 @@
  * "error<TAB>why" is a failure.  The libraries' std modules parse the rows
  * into typed values (std/wifi, std/ble).
  *
- * The broker is a pthread on both hosts (the watcher, os_watch.c, is the
- * same shape).  On ESP-IDF it takes what a FreeRTOS task would have been
- * given: an internal stack, since IDF calls that reach flash require one,
- * and priority 5, above the harts (1) and well below lwIP and the SDIO
- * transport.  Jobs run one at a time, in order (docs/2026-09-19-BOUNDS.md). */
+ * The broker is a pthread (the watcher, os_watch.c, is the same shape).
+ * Jobs run one at a time, in order (docs/2026-09-19-BOUNDS.md). */
 #include "os_value.h"
 #include "os_job.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <pthread.h>
-#ifdef FPR_ESP_IDF
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#include "esp_pthread.h"
-#include "esp_heap_caps.h"
-#endif
 
 void hal_irq_raise(uw src);
 void hal_irq_open(uw src);
@@ -118,23 +109,7 @@ static void broker_start(void) {
   pthread_t t;
   if (!bad) bad = pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
 #endif
-#ifdef FPR_ESP_IDF
-  /* IDF's pthread reads the stack size from the attribute, and the rest of a
-   * task's shape from a configuration the creating thread carries: set it
-   * for this one create, then put the defaults back for the caller's later
-   * threads (the watchers) */
-  esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
-  cfg.stack_size = 8192;
-  cfg.prio = 5;
-  cfg.thread_name = "fpr-broker";
-  cfg.pin_to_core = tskNO_AFFINITY;
-  cfg.stack_alloc_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
-  cfg.inherit_cfg = false;
-  if (esp_pthread_set_cfg(&cfg) != ESP_OK) fpr_cpanic("job: the broker's thread configuration was refused");
-  if (!bad) bad = pthread_attr_setstacksize(&a, 8192);
-#else
   if (!bad) bad = pthread_attr_setstacksize(&a, 256 * 1024);
-#endif
 #ifdef FPR_POSIX_EMBED
   if (!bad) bad = pthread_create(&broker_thread, &a, broker, 0);
   if (!bad) broker_started = 1;
@@ -142,10 +117,6 @@ static void broker_start(void) {
   if (!bad) bad = pthread_create(&t, &a, broker, 0);
 #endif
   pthread_attr_destroy(&a);
-#ifdef FPR_ESP_IDF
-  esp_pthread_cfg_t d = esp_pthread_get_default_config();
-  esp_pthread_set_cfg(&d);
-#endif
   if (bad) fpr_cpanic("job: the broker thread could not be started");
 }
 

@@ -88,7 +88,6 @@ data EmitInputs = EmitInputs
   { eiOpts :: CompileArguments,
     eiCodegen :: Options.CodegenOptions,
     eiDiagnostic :: Options.DiagnosticOptions,
-    eiEspHost :: Bool,
     eiTraceInputs :: ([(Name,String)], [PreNote]),
     eiRemarkMode :: Remark.Mode,
     eiStackBudget :: Maybe Integer,
@@ -142,7 +141,6 @@ emitNative ei = do
   let opts = eiOpts ei
       codegen = eiCodegen ei
       diagnostic = eiDiagnostic ei
-      espHost = eiEspHost ei
       remarkMode = eiRemarkMode ei
       stackBudget = eiStackBudget ei
       heapBudget = eiHeapBudget ei
@@ -269,7 +267,7 @@ emitNative ei = do
       extFor = M.union (if usesRawAbi opts then arcExterns else M.empty) sourceExt
       halAr = buildHalArities (oBase opts) preludeE' units' root'
       contracts = [(n,t) | t@(TSig n _ _) <- tops, M.member n preTab]
-      targetCfg = buildTargetConfig opts codegen diagnostic espHost heapBudget halAr compilerStamp
+      targetCfg = buildTargetConfig opts codegen diagnostic heapBudget halAr compilerStamp
       tgt = tcTarget targetCfg
       irPolicy = tgtPolicy tgt
       backend = nmBackend (tgtNative tgt)

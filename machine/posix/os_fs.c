@@ -1,8 +1,7 @@
 /* Hosted files and directories: whole-file reads, listings, facts, mkdir,
  * remove, rename and the working directory.  Descriptors are os_io.c, the
- * calendar clock os_clock.c: a board with a filesystem but no wall clock
- * (ESP-IDF, FAT on flash) links this file alone.  Everything here is plain
- * POSIX that newlib + ESP-IDF's VFS also provide. */
+ * calendar clock os_clock.c: a host with a filesystem but no wall clock can
+ * link this file alone.  Everything here is plain POSIX. */
 #include "os_value.h"
 #include <dirent.h>
 #include <fcntl.h>

@@ -1,7 +1,7 @@
 /* host.c -- facilities of a Unix process, not the common POSIX subset.
  * Exit, native first-context layout, virtual-memory reservation and guarded
  * stacks stay together here until another host supplies its own versions.
- * ESP-IDF must not link this file: it has different lifetime, memory and ABI.
+ * An embedded host must not link this file: it has different lifetime, memory and ABI.
  */
 #include "host.h"
 #include <stdio.h>

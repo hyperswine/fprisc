@@ -8,8 +8,8 @@
 # flash). SOURCE is the Builtin program for app (required) and ble (default
 # examples/ble.fpr). The output is BUILD/EXAMPLE.bin (EXAMPLE-flash.bin for flash).
 #
-# Environment: CC (default riscv32-esp-elf-gcc), ESPTOOL (default esptool.py, from
-# ESP-IDF's export.sh), FPRISC_ROOT (default: the repository holding the current
+# Environment: CC (default riscv32-esp-elf-gcc), ESPTOOL (default esptool.py,
+# esptool 4.x: `uv tool install "esptool<5"`), FPRISC_ROOT (default: the repository holding the current
 # directory), and for the radio examples C3_RADIO_SYS and C3_RADIO_REF (the pinned
 # esp-wifi-sys and esp-hal checkouts, radio/archives.json).
 A = use "radio/audit".

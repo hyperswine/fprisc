@@ -15,7 +15,6 @@ b3:ade217e35485e8dbd37b013698c6675a	decode	builtin	0.19.0-dev
 b3:ebfb978af73f9941e7104c590cc48d6d	effect	builtin	0.19.0-dev
 b3:b452afa40f0ffe375548dbde2d2e2cd0	geom	builtin	0.19.0-dev
 b3:567d072b5d4e589c4a373680318b92b4	glob	builtin	0.19.0-dev
-b3:1502484303a29f8b47db367f200167a0	gpio	builtin	0.19.0-dev
 b3:3da60b5589a8ff5aa5e6f330075a3b16	json	builtin	0.19.0-dev
 b3:ffe0deb5a71049afc44f22e0645cab36	jsondoc	builtin	0.19.0-dev
 b3:8669408caa554774c36b6ebc3ebf193b	keys	builtin	0.19.0-dev
@@ -43,7 +42,6 @@ b3:f308de1c71e9bfd777cd90aa6c705165	config	base	0.19.0-dev
 b3:42d0c01d2878f163f13a3549934c2e46	crypto	base	0.19.0-dev
 b3:35674fc392b2e528f40ef587a531d440	digest	base	0.19.0-dev
 b3:67db7cae97ceff29934e2925979563d4	encoding	base	0.19.0-dev
-b3:cc46a81d86425cd915473bf0ae0d0a33	esp	base	0.19.0-dev
 b3:e40c13919d93fa5fd1ce8d634dc70ee9	file	base	0.19.0-dev
 b3:26436b0ed336f472e6291ef58eac9030	fixedmap	base	0.19.0-dev
 b3:c1df1fd4f32d286692ff5acb419b5694	http	base	0.19.0-dev

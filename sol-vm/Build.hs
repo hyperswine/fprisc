@@ -2,17 +2,14 @@
 --
 --   fpr build prog.fpr [-o out] [--harts N] [--cc CC] [-v] [--keep]
 --   fpr run   prog.fpr [args...]
---   fpr build prog.fpr --host=esp-idf [-o dir]        an ESP32-P4 image
---   fpr run   prog.fpr --host=esp-idf [--port P]      flash it and be its console
 --
--- Both are the posix system.  On its unix host (the default) a program
+-- Both are the posix system, whose one host is unix (this machine; the
+-- ESP-IDF host was removed, docs/2026-12-20-ESP-IDF-REMOVED.md).  A program
 -- becomes an ordinary executable for THIS machine: the compiler lowers it
 -- for the host ISA, and the C compiler links the generated assembly with
 -- the shared core runtime (runtime) and the hosted HAL (machine/posix),
 -- both found beside the fpr binary (Home.hs).  No Makefile, no QOS: the
 -- same three parts a bare-metal image is made of, with libc as the board.
--- On the esp-idf host the same parts are built as an ESP-IDF project by
--- machine/esp-idf/build.sol (docs/2026-09-23-ESP-IDF.md).
 module Build (buildMain, runMain, runMainIn, isDiagnostic, checkKey, onlineCores) where
 
 import Data.List (isPrefixOf)
@@ -57,8 +54,6 @@ data Plan = Plan
     pWith :: [FilePath], -- the program's own HAL: C / asm sources linked beside the runtime
     pCFlags :: [String],
     pLink :: [String],
-    pHost :: String, -- the posix system's host: "unix" (this machine), or "esp-idf" (a board: machine/esp-idf)
-    pPort :: Maybe String, -- esp-idf: the board's serial port
     pCost :: Bool, -- --cost: print the root functions' work/alloc equations
     pManifest :: Maybe String, -- --manifest=FILE: judge them against a target manifest (passed through)
     pRemarks :: Maybe String, -- native advisory reporting; forwarded without affecting codegen keys
@@ -69,13 +64,13 @@ data Plan = Plan
   }
 
 usage :: String
-usage = "usage: fpr build --target=qos-portable [-v]  (installed QOS SDK project)\n       fpr build <prog.fpr> [-o out] [--harts N] [--cc CC] [-v] [--keep] [--module | --embed] [--release]\n                 [--target=linux-aarch64|linux-x86_64|linux-riscv64 --cc CROSS-GCC]\n                 [--target=macos-x86_64]  (on a Mac: x86-64 Mach-O, runs under Rosetta)\n                 [--with hal.c]... [--cflag F]... [--link F]...\n       fpr run <prog.fpr> [args...]\n       fpr build|run <prog.fpr> --host=esp-idf [-o dir] [--port P] [-v]"
+usage = "usage: fpr build --target=qos-portable [-v]  (installed QOS SDK project)\n       fpr build <prog.fpr> [-o out] [--harts N] [--cc CC] [-v] [--keep] [--module | --embed] [--release]\n                 [--target=linux-aarch64|linux-x86_64|linux-riscv64 --cc CROSS-GCC]\n                 [--target=macos-x86_64]  (on a Mac: x86-64 Mach-O, runs under Rosetta)\n                 [--with hal.c]... [--cflag F]... [--link F]...\n       fpr run <prog.fpr> [args...]"
 
 -- Zero selects boot-sized Unix tables. Explicit --harts and embedded
 -- hosts keep fixed storage and their compile-time single-hart fast paths.
 plan :: [String] -> IO Plan
 plan args =
-  go (Plan "" Nothing 0 False False False False Nothing [] [] [] "unix" Nothing False Nothing Nothing [] Nothing False Nothing) args
+  go (Plan "" Nothing 0 False False False False Nothing [] [] [] False Nothing Nothing [] Nothing False Nothing) args
   where
     go p ("-o" : o : rest) = go p {pOut = Just o} rest
     go p ("--harts" : n : rest) = case reads n of
@@ -99,10 +94,7 @@ plan args =
     go p ("--target=linux-riscv64" : rest) = go p {pTarget = Just ("linux", "riscv64")} rest
     go p ("--target=macos-x86_64" : rest) = go p {pTarget = Just ("darwin", "x86_64")} rest
     go p ("--system=posix" : rest) = go p rest -- the only system these commands build
-    go p ("--host=unix" : rest) = go p {pHost = "unix"} rest
-    go p ("--host=esp-idf" : rest) = go p {pHost = "esp-idf"} rest
-    go p ("--system=esp-idf" : rest) = go p {pHost = "esp-idf"} rest -- the 1.x spelling of --host=esp-idf
-    go p ("--port" : d : rest) = go p {pPort = Just d} rest
+    go p ("--host=unix" : rest) = go p rest -- the only host
     go p (a : rest)
       | null (pSource p) = go p {pSource = a} rest
       | otherwise = pure p {pRest = a : rest}
@@ -321,12 +313,10 @@ buildMain args = do
   when ("--target=qos-portable" `elem` args) $ qosPortable args
   input <- plan args
   let p = if pEmbed input then input {pHarts = 1} else input
-  when (pEmbed p && (pModule p || pHost p /= "unix" || pTarget p /= Nothing ||
+  when (pEmbed p && (pModule p || pTarget p /= Nothing ||
                     System.Info.os /= "darwin" || System.Info.arch /= "aarch64")) $
     hPutStrLn stderr "fpr build --embed needs the native Apple Silicon POSIX host and a program entry" >> exitFailure
   unless (null (pRest p)) $ hPutStrLn stderr usage >> exitFailure
-  when (pModule p && pHost p /= "unix") $ hPutStrLn stderr "host modules require --host=unix" >> exitFailure
-  when (pHost p == "esp-idf") $ espIdf "build.sol" p []
   prof <- profileOf (pSource p)
   when (prof == "sol") $ hPutStrLn stderr "fpr build: a sol program runs on the VM (`fpr run`, `fpr sol`); it is not built into an executable" >> exitFailure
   configuration <- Options.readCompilerOptions
@@ -389,9 +379,6 @@ runMainIn dir args = do
   let p = p0 {pCompileDir = dir}
   when (pEmbed p) $ hPutStrLn stderr "use fpr build --embed and link the resulting library from a host" >> exitFailure
   when (pModule p) $ hPutStrLn stderr "use fpr build --module, then Native.attach" >> exitFailure
-  when (pHost p == "esp-idf") $ do
-    unless (null (pRest p)) $ hPutStrLn stderr "fpr run: a board program is started with no arguments (Sys.args is [] there)" >> exitFailure
-    espIdf "run" p (maybe [] (: []) (pPort p))
   prof <- profileOf (pSource p)
   when (prof == "sol") $ withArgs (pSource p : pRest p) Sol.Main.main >> exitWith ExitSuccess
   when (pRelease p) $ Options.readCompilerOptions >>= releaseGuard "run"
@@ -529,28 +516,4 @@ fnvBytes = B.foldl' (\h c -> (h `xor` fromIntegral c) * 1099511628211) 146959810
 
 fnv64 :: String -> Word64
 fnv64 = foldl' (\h c -> (h `xor` fromIntegral (fromEnum c)) * 1099511628211) 14695981039346656037
-
--- ESP-IDF builds and board runs are Sol scripts in machine/esp-idf: build.sol
--- makes the image (vendor tools must already be on PATH), run.sol builds,
--- flashes and becomes the program's console (it finds ESP-IDF under
--- ~/.espressif when IDF_PATH is not set). FPR_ESP_TIMEOUT and --input are
--- run.sol's own; see its header.
-espIdf :: String -> Plan -> [String] -> IO ()
-espIdf action p port = do
-  home <- fprHome
-  source <- makeAbsolute (pSource p)
-  out <- makeAbsolute (fromMaybe (home </> "build" </> "esp-idf" </> takeBaseName (pSource p)) (pOut p))
-  self <- getExecutablePath
-  let script name = home </> "machine" </> "esp-idf" </> name
-      argv
-        | action == "build.sol" = ["sol", script "build.sol", source, out]
-        | otherwise =
-            ["sol", script "run.sol", source, "--out", out]
-              ++ concatMap (\d -> ["--port", d]) port
-              ++ ["--verbose" | pVerbose p]
-  (_, _, _, ph) <- createProcess (proc self argv) {cwd = Just home}
-  code <- waitForProcess ph
-  when (action == "build.sol" && code == ExitSuccess) $
-    hPutStrLn stderr ("fpr build: " ++ (out </> "idf" </> "fpr_esp.bin"))
-  exitWith code
 

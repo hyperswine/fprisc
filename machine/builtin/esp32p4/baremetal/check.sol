@@ -4,7 +4,7 @@
 #
 # esptool RAM-loads IMAGE (`$ESPTOOL --chip esp32p4 --port PORT --baud 115200
 # --before default_reset --after no_reset --no-stub load_ram IMAGE`; ESPTOOL
-# defaults to esptool.py, from ESP-IDF's export.sh, and is split on spaces, so
+# defaults to esptool.py (esptool 4.x), and is split on spaces, so
 # `python -m esptool` works). The check then opens the same port at 115,200
 # baud, sends the mode letter and reads the result. --button-dtr bounces the
 # board's BOOT input (GPIO35) through the CH343's DTR line. Sol's Serial API

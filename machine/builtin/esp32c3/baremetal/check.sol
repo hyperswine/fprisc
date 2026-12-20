@@ -4,8 +4,8 @@
 #   fpr sol machine/builtin/esp32c3/baremetal/check.sol PORT --flash [--button]
 #
 # The RAM path runs `$ESPTOOL --chip esp32c3 --port PORT --baud 115200 --before
-# default_reset --no-stub load_ram IMAGE` (ESPTOOL defaults to esptool.py, from
-# ESP-IDF's export.sh; esptool 4.x), then reads the result over the same port.
+# default_reset --no-stub load_ram IMAGE` (ESPTOOL defaults to esptool.py,
+# esptool 4.x), then reads the result over the same port.
 # --button verifies the clock and a physical BOOT press and release.
 CLI = use "../../../../sol/lib/cli".
 

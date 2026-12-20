@@ -2,18 +2,6 @@
  * drops the caller's lease; the uncancellable OS call owns its buffers until
  * completion and still occupies a pool slot. There is no unbounded queue. */
 #include "os_owned.h"
-#ifdef FPR_ESP_IDF
-static V unavailable_pool(V a0) { (void)a0; return os_err("DnsHost: native adapter unavailable on ESP-IDF"); }
-FPR_FN(fpr_g_DnsHost_x2epool, unavailable_pool, 1);
-static V unavailable_begin(V a0, V a1, V a2) { (void)a0; (void)a1; (void)a2; return os_err("DnsHost: native adapter unavailable on ESP-IDF"); }
-FPR_FN(fpr_g_DnsHost_x2ebegin, unavailable_begin, 3);
-static V unavailable_poll(V a0) { (void)a0; return os_err("DnsHost: native adapter unavailable on ESP-IDF"); }
-FPR_FN(fpr_g_DnsHost_x2epoll, unavailable_poll, 1);
-static V unavailable_abandon(V a0) { (void)a0; return os_err("DnsHost: native adapter unavailable on ESP-IDF"); }
-FPR_FN(fpr_g_DnsHost_x2eabandon, unavailable_abandon, 1);
-static V unavailable_close(V a0) { (void)a0; return os_err("DnsHost: native adapter unavailable on ESP-IDF"); }
-FPR_FN(fpr_g_DnsHost_x2eclose, unavailable_close, 1);
-#else
 
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -126,11 +114,7 @@ static V dns_poll(V id) {
   fpr_resource_t scratch; fpr_actor_resource_add(&scratch, snapshot_free, copy);
   V out = V_NIL;
   if (error) {
-#ifdef FPR_ESP_IDF
-    out = os_err("address lookup failed");
-#else
     out = os_err(gai_strerror(error));
-#endif
   } else {
     for (size_t i = n; i-- > 0;) {
       char text[INET6_ADDRSTRLEN + 24]; int family = copy[i].ss_family;
@@ -153,4 +137,3 @@ FPR_FN(fpr_g_DnsHost_x2eabandon, dns_abandon, 1);
 static V dns_close(V id) { const char *why; return fpr_owned_close(id, OWN_DNS_POOL, &why) ? os_ok(V_UNIT) : os_err(why); }
 FPR_FN(fpr_g_DnsHost_x2eclose, dns_close, 1);
 
-#endif

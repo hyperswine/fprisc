@@ -528,8 +528,7 @@ uw fpr_mem_cached_bytes(void);              /* actors.c: free blocks held in the
 extern void (*fpr_buddy_uncharge)(uw tag, uw bytes); /* a charged block went home */
 
 /* Saved actor context: integer slots, then callee-saved FP state where
- * required. Linux RV64 adds fs0..fs11 and fcsr; libc's gp/tp never migrate.
- * ESP-IDF supplies its own ILP32F layout. */
+ * required. Linux RV64 adds fs0..fs11 and fcsr; libc's gp/tp never migrate. */
 #if defined(FPR_POSIX) && defined(__riscv) && __riscv_xlen == 64 && !defined(__riscv_float_abi_double)
 #error "Linux RV64 requires the LP64D ABI (-march=rv64gc -mabi=lp64d)"
 #endif
@@ -715,20 +714,7 @@ extern uw fpr_live_harts;
  * selection) and the hart loop (drain gating). */
 extern uw fpr_irq_hart;
 
-#if defined(FPR_ESP_IDF)
-/* IDF owns tp. Reload the hart from its TLS slot on EVERY read: an actor
- * may resume on another task, so C must not cache a TLS address across yield.
- * Only the result register is clobbered, just like the generated lowering. */
-extern __thread fpr_hart_t *fpr_esp_hart;
-static inline fpr_hart_t *fpr_hart(void) {
-  fpr_hart_t *h;
-  __asm__ volatile("lui %0, %%tprel_hi(fpr_esp_hart)\n"
-                   "add %0, %0, tp, %%tprel_add(fpr_esp_hart)\n"
-                   "lw %0, %%tprel_lo(fpr_esp_hart)(%0)"
-                   : "=&r"(h) :: "memory");
-  return h;
-}
-#elif defined(FPR_QOSAPP_SINGLE)
+#if defined(FPR_QOSAPP_SINGLE)
 /* Darwin's TLV model has no stable displacement from TPIDR_EL0.  A
  * single-hart loaded image instead owns one plain hart cell. */
 #define FPR_TLS
@@ -874,7 +860,7 @@ static inline sw fpr_fuel_left(fpr_hart_t *h) { (void)h; sw n; __asm__ volatile(
 #elif defined(__riscv) && !defined(FPR_FUEL_CELL)
 /* RISC-V: s11, which is x27 there too.  The same three rules: RV.hs never
  * allocates it (s1..s10), every C file is compiled -ffixed-x27, and no
- * context switch saves it (machine/virt, machine/unix, machine/esp-idf). */
+ * context switch saves it (machine/virt, machine/unix). */
 #define FPR_FUEL_REGISTER 1
 static inline void fpr_fuel_set(fpr_hart_t *h, sw n) { (void)h; __asm__ volatile("mv s11, %0" :: "r"(n)); }
 static inline sw fpr_fuel_left(fpr_hart_t *h) { (void)h; sw n; __asm__ volatile("mv %0, s11" : "=r"(n)); return n; }
@@ -1271,20 +1257,11 @@ void hal_poweroff(int code); /* hal.c: terminate the machine if the
 #define FPR_FN_CALL_6(sym, cfn) \
   V sym##_call6(V a, V b, V c, V d, V e, V f) { return ((V(*)(V, V, V, V, V, V))(uintptr_t)(cfn))(a, b, c, d, e, f); }
 
-/* A primitive whose C work must run on an internal-RAM stack.  On ESP-IDF,
- * actor stacks are in PSRAM and flash operations (every FAT file call) assert
- * an internal stack: the wrapper moves the call onto the hart task's own
- * stack (machine/esp-idf/hal.c fpr_esp_cstack).  Everywhere else it is
- * FPR_FN.  The wrapper takes three arguments and passes them on; a primitive
+/* A primitive whose C work must run on an internal-RAM stack.  The removed
+ * ESP-IDF host moved such calls off its PSRAM actor stacks; every current
+ * host runs them in place, so it is FPR_FN.  The wrapper takes three arguments and passes them on; a primitive
  * of lower arity ignores the registers it does not read. */
-#if defined(FPR_ESP_IDF)
-V fpr_esp_cstack(void *fn, V a, V b, V c);
-#define FPR_FN_CSTACK(sym, cfn, ar) \
-  static V cfn##_on_cstack(V a, V b, V c) { return fpr_esp_cstack((void *)(cfn), a, b, c); } \
-  FPR_FN(sym, cfn##_on_cstack, ar)
-#else
 #define FPR_FN_CSTACK(sym, cfn, ar) FPR_FN(sym, cfn, ar)
-#endif
 
 
 #endif /* FPR_H */
