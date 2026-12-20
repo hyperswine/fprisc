@@ -12,7 +12,7 @@
 //   blackbox probes of pos1 behind and in front of
 //     Caddy (probe_success, probe_duration_seconds)   -> Prometheus
 //
-// Credentials: /etc/alloy/grafana-cloud.env (sudo set-grafana-cloud).  Until
+// Credentials: /etc/alloy/grafana-cloud.env (grafana-cloud.sol).  Until
 // it exists the writers point at a dead local port and only log errors.
 
 logging {

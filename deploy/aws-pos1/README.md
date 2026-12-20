@@ -12,17 +12,26 @@ browser ──https/wss──▶ Caddy :443 ──▶ pos1 127.0.0.1:6710 ──
 
 ## Scripts
 
-| Script | Runs on | Does |
-|---|---|---|
-| `sol deploy/aws-pos1/build.sol` | Mac | `fpr build --target=linux-aarch64 --cc aarch64-linux-gnu-gcc` into `out/pos1` |
-| `provision.sh` | Mac | key pair, security group, instance, Elastic IP; writes `state.env` (idempotent) |
-| `deploy.sh` | Mac | build, copy, run `server/install.sh` over SSH |
-| `server/install.sh` | instance | users, pos1 + Caddy + Alloy units and config, restart (idempotent) |
-| `grafana-cloud.sh` | Mac | reads `fprisc/secrets.env`, uploads the dashboard, finds the stack's endpoints and gives Alloy its credentials over ssh stdin, then checks data arrived |
-| `allow-my-ip.sh` | Mac | replaces the SSH rule with your current IP |
-| `server/set-grafana-cloud.sh` | instance | the manual alternative: `sudo set-grafana-cloud` prompts for URLs, users and token |
+All in Sol, run from the fprisc checkout's root with its own `./fpr` (the
+repository is Sol-only: docs/2026-11-13-SOL-ONLY.md). They need the AWS CLI
+signed in (`aws login --profile fprisc`) and, for Grafana, `secrets.env`.
 
-Redeploy after changing pos1: `./deploy.sh`. If SSH times out, your IP changed: `./allow-my-ip.sh`. SSH: `ssh -i ~/.ssh/pos1-key.pem ec2-user@<PUBLIC_IP>`.
+| Script | Does |
+|---|---|
+| `./fpr sol deploy/aws-pos1/build.sol` | `fpr build --target=linux-aarch64 --cc aarch64-linux-gnu-gcc` into `out/pos1` |
+| `./fpr sol deploy/aws-pos1/provision.sol` | finds or makes the key pair, security group, instance and Elastic IP (by tag), and writes `state.env`; idempotent, so it also rebuilds a lost `state.env` |
+| `./fpr sol deploy/aws-pos1/deploy.sol` | builds, copies, backs up the shop log, installs pos1, Caddy and Alloy and their config, restarts them, and checks loopback and the public URL (`SKIP_BUILD=1` to reuse `out/pos1`) |
+| `./fpr sol deploy/aws-pos1/grafana-cloud.sol` | uploads the dashboard, looks up the stack's Prometheus and Loki endpoints, gives Alloy its credentials over ssh stdin, then checks that data arrived |
+| `./fpr sol deploy/aws-pos1/allow-my-ip.sol` | replaces the SSH rule with this machine's current address |
+
+`kit.sol` holds what they share. The instance runs no script of ours: each
+install step is one structured command over one kept ssh connection, and
+anything secret or many-lined (Caddy's and Alloy's env files, the Grafana
+token) goes over a command's stdin. Caddy's release is downloaded and checked
+against its published SHA-512 on the Mac, then copied up.
+
+If SSH times out, your address changed: run `allow-my-ip.sol`. SSH by hand:
+`ssh -i ~/.ssh/pos1-key.pem ec2-user@<PUBLIC_IP>`.
 
 ## What Alloy collects
 
@@ -36,10 +45,10 @@ Redeploy after changing pos1: `./deploy.sh`. If SSH times out, your IP changed: 
 
 ## Grafana Cloud
 
-`fprisc/secrets.env` (gitignored) holds `GRAFANA_URL`, `GRAFANA_TOKEN` (a service
+`secrets.env` at the checkout's root (gitignored) holds `GRAFANA_URL`, `GRAFANA_TOKEN` (a service
 account token, for the dashboard and to look up endpoints) and
 `GRAFANA_WRITE_TOKEN` (an access policy token with `metrics:write` and
-`logs:write`, which Alloy pushes with). Then `./grafana-cloud.sh`.
+`logs:write`, which Alloy pushes with). Then `./fpr sol deploy/aws-pos1/grafana-cloud.sol`.
 
 The dashboard (`grafana/pos1-dashboard.json`, uid `pos1`) takes sales, revenue
 and voids from the shop log in **Loki**, e.g.
@@ -50,7 +59,7 @@ first sale per cashier and payment would be missing from them.
 
 ## A custom domain
 
-Add an `A` record for the Elastic IP, put `EXTRA_HOSTS=<name>` in `state.env`, then `SKIP_BUILD=1 ./deploy.sh`. Currently `pos.aws.cswine.cloud`.
+Add an `A` record for the Elastic IP, put `EXTRA_HOSTS=<name>` in `state.env`, then `SKIP_BUILD=1 ./fpr sol deploy/aws-pos1/deploy.sol`. Currently `pos.aws.cswine.cloud`.
 
 ## Tear down
 
