@@ -32,28 +32,61 @@ reference r ground = pure $ do
     instantiate env (Var v) = env M.! v
     instantiate env (Node n xs) = Node n (map (instantiate env) xs)
 
+-- A cheap index, never a verdict: compare the symbol and arity of the root
+-- and of its direct children. A rule that fails here cannot match, so the
+-- engine skips the call. Variables, deeper structure and repeated variables
+-- are left to the engine's own matcher.
+plausible :: Rule -> Term -> Bool
+plausible r = shape (2 :: Int) (lhs r)
+  where
+    shape _ (Var _) _ = True
+    shape depth (Node a ps) (Node b ts) =
+      a == b && length ps == length ts && (depth <= 1 || and (zipWith (shape (depth-1)) ps ts))
+    shape _ _ _ = False
+
+attempt :: Engine -> Rule -> Term -> IO (Maybe Term)
+attempt eng r t
+  | plausible r t = apply eng r t
+  | otherwise = pure Nothing
+
 -- An expansion can duplicate a very large subtree. Count visited nodes as
 -- well as successful reductions. Never treat a depleted budget as a leaf.
 normal :: Engine -> Term -> Action Term
 normal eng initial = evalStateT (go initial) (reductions lim,work lim)
   where
     lim = limits eng
-    go :: Term -> StateT (Int,Int) Action Term
-    go (Var v) = throwError (Invalid ("non-ground term: " ++ v))
-    go (Node n xs) = do
+    visit :: StateT (Int,Int) Action ()
+    visit = do
       (budget,left) <- get
       when (left <= 0) (throwError (Inconclusive "normalization work limit"))
       put (budget,left-1)
+    go :: Term -> StateT (Int,Int) Action Term
+    go (Var v) = throwError (Invalid ("non-ground term: " ++ v))
+    go (Node n xs) = do
+      visit
       t <- Node n <$> mapM go xs
       reduce t Nothing (equations (model eng))
+    -- The children of a redex are normal, and so is every part of them.
+    -- A variable on the right therefore stands for a normal term: only the
+    -- nodes the equation itself builds need another look. An equation
+    -- whose left side is a bare variable binds the redex and is walked whole.
+    rebuilt :: Term -> Term -> StateT (Int,Int) Action Term
+    rebuilt (Var _) value = visit >> pure value
+    rebuilt (Node _ ps) (Node n xs) | length ps == length xs = do
+      visit
+      t <- Node n <$> mapM (uncurry rebuilt) (zip ps xs)
+      reduce t Nothing (equations (model eng))
+    rebuilt _ value = go value
     reduce t Nothing [] = pure t
     reduce _ (Just (r,value)) [] = do
       (budget,left) <- get
       when (budget <= 0) (throwError (Inconclusive (site r ++ ": equation reduction limit")))
       put (budget-1,left)
-      go value
+      case lhs r of
+        Var _ -> go value
+        _ -> rebuilt (rhs r) value
     reduce t found (r:rs) = do
-      hit <- liftIO (apply eng r t)
+      hit <- liftIO (attempt eng r t)
       case (found,hit) of
         (_,Nothing) -> reduce t found rs
         (Nothing,Just x) -> reduce t (Just (r,x)) rs
@@ -65,7 +98,7 @@ initialState eng = normal eng (start (model eng))
 -- Keep each edge, even when multiple rules produce the same destination.
 successors :: Engine -> Term -> Action [(Rule,Term)]
 successors eng t = fmap concat $ forM (transitions (model eng)) $ \r -> do
-  result <- liftIO (apply eng r t)
+  result <- liftIO (attempt eng r t)
   case result of
     Nothing -> pure []
     Just u -> do next <- normal eng u; pure [(r,next)]

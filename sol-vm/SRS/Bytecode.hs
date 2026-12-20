@@ -7,6 +7,7 @@ module SRS.Bytecode (withVM) where
 import Control.Exception (bracket)
 import Data.IORef
 import qualified Data.Map.Strict as M
+import System.Mem.StableName (StableName, makeStableName)
 import SRS.Syntax
 import SRS.Engine (Apply)
 import Sol.Bytecode (compileProg)
@@ -56,12 +57,25 @@ withVM model action = bracket newTx txCleanup $ \tx ->
   bracket newActorRuntime shutdownActorRuntime $ \actors -> do
     fuel <- newIORef fuelQuantum
     ticks <- newIORef 0
+    lastTerm <- newIORef (Nothing :: Maybe (StableName Term, Value))
     let key r = "rule" ++ show (rid r)
         core = M.fromList [(key r, lower r) | r <- equations model ++ transitions model]
         code = compileProg M.empty core
         env = VMEnv "" "" M.empty M.empty code core Nothing Nothing Nothing M.empty fuel ticks tx actors Nothing
+        -- Several rules are tried on one term in a row: encode it once.
+        -- The stable name identifies the same heap object, never a copy.
+        encoded t = do
+          name <- t `seq` makeStableName t
+          cached <- readIORef lastTerm
+          case cached of
+            Just (prior,value) | prior == name -> pure value
+            _ -> do
+              let value = encode t
+              writeIORef lastTerm (Just (name,value))
+              pure value
         execute r t = do
-          result <- execFn env (key r) [encode t]
+          input <- encoded t
+          result <- execFn env (key r) [input]
           case result of
             VData k 0 [] | k==resultTag -> pure Nothing
             VData k 1 [value] | k==resultTag -> pure (Just (decode value))

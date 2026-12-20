@@ -1,0 +1,19 @@
+# A queue of at most two items with a separate count. State: Q N buf.
+import Nat.
+[] len = 0.
+(I::Q) len = s(Q len).
+z z eq = true.
+s(X) s(Y) eq = X Y eq.
+z s(Y) eq = false.
+s(X) z eq = false.
+Q 0 buf --> (item::Q) 1 buf. [put0]
+Q 1 buf --> (item::Q) 2 buf. [put1]
+(I::Q) s(N) buf --> Q N buf. [take]
+init = [] 0 buf.
+
+Q N buf consistent = (Q len) N eq.
+Q N buf full = N 2 eq.
+Q N buf empty = N 0 eq.
+check always consistent. [countMatches]
+check always (full -> next not full). [fullThenTake]
+check always eventually empty. [drains]

@@ -1,0 +1,19 @@
+# Farmer, wolf, goat, cabbage. State: F W G C river, each on side l or r.
+import bool.
+l flip = r.
+r flip = l.
+l l same = true.
+r r same = true.
+l r same = false.
+r l same = false.
+F W G C river --> (F flip) W G C river. [alone]
+F F G C river --> (F flip) (F flip) G C river. [wolf]
+F W F C river --> (F flip) W (F flip) C river. [goat]
+F W G F river --> (F flip) W G (F flip) river. [cabbage]
+init = l l l l river.
+
+F W G C river safe = (((W G same) ((F G same) not) and) ((G C same) ((F G same) not) and) or) not.
+F W G C river solved = ((F r same) (W r same) and) ((G r same) (C r same) and) and.
+# The counterexample to "no safe solution exists" is a solution.
+check not (safe until solved). [puzzle]
+check always safe. [neverEaten]

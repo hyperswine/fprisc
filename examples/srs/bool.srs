@@ -1,0 +1,10 @@
+true not = false.
+false not = true.
+true true and = true.
+true false and = false.
+false true and = false.
+false false and = false.
+true true or = true.
+true false or = true.
+false true or = true.
+false false or = false.

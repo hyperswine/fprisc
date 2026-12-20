@@ -1,0 +1,17 @@
+# Two philosophers, two forks, opposite pickup order. State: P1 P2 F1 F2 table.
+import bool.
+think P free F2 table --> has1 P taken F2 table. [p1first]
+has1 P F1 free table --> eat P F1 taken table. [p1second]
+eat P taken taken table --> think P free free table. [p1done]
+P think F1 free table --> P has1 F1 taken table. [p2first]
+P has1 free F2 table --> P eat taken F2 table. [p2second]
+P eat taken taken table --> P think free free table. [p2done]
+init = think think free free table.
+
+eat isEat = true.
+think isEat = false.
+has1 isEat = false.
+P Q F G table eating = (P isEat) (Q isEat) or.
+P Q F G table bothEat = (P isEat) (Q isEat) and.
+check always not bothEat. [oneAtATime]
+check always eventually eating. [progress]

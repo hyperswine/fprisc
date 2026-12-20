@@ -103,9 +103,51 @@ parity = do
         [(label r,u) | (r,u) <- edges] == expected)
   putStrLn "512 generated normal forms, observations and labeled successor lists passed on both engines"
 
+-- The example models: reachable graphs on both engines, without a checker.
+examples :: IO ()
+examples = do
+  forM_ [("light",3,3),("mutex",8,14),("river",16,40),("dining",6,8),("queue",3,4)] $ \(name,n,e) -> do
+    m <- load name
+    withVM m $ \vm -> forM_ [reference,vm] $ \fn -> do
+      graph <- ok (explore (Engine m fn defaults))
+      assert (name ++ " graph") (IM.size graph == n && sum (map (length . outgoing) (IM.elems graph)) == (e :: Int))
+  dining <- load "dining"
+  graph <- ok (explore (engine dining))
+  assert "dining deadlock" (["has1 has1 taken taken table"] ==
+    [render (termAt v) | v <- IM.elems graph, null (outgoing v)])
+  gcd' <- load "gcd"
+  withVM gcd' $ \vm -> forM_ [reference,vm] $ \fn ->
+    assert "gcd" . (==["6"]) =<< ok (simulate (Engine gcd' fn defaults) Nothing)
+
+-- Default budgets cover the largest numeral: parts bound to variables are
+-- already normal and are not walked again after each equation.
+budgets :: IO ()
+budgets = do
+  big <- inline "init = 4096 - 4000. X - z = X. s(X) - s(Y) = X - Y. z - s(Y) = z."
+  withVM big $ \vm -> forM_ [reference,vm] $ \fn -> do
+    t <- ok (initialState (Engine big fn defaults))
+    assert "large subtraction" (render t == "96")
+  -- A left side that is a bare variable binds the redex itself.
+  loop <- inline "init = a. X = X."
+  reject "bare variable equation" limited (initialState (Engine loop reference defaults {reductions=8}))
+
+-- The shape index may only skip rules that cannot match.
+index :: IO ()
+index = do
+  m <- inline $ unlines
+    [ "init = a.", "wrap X = X.", "X Y choose = X.", "(A::B) Y choose = A.", "s(X) = X."
+    , "pair X X = X.", "[] = z.", "X = X." ]
+  forM_ [0..511] $ \i -> forM_ (equations m) $ \r -> do
+    let t = fst (tree 4 i)
+    hit <- reference r t
+    assert ("index case " ++ show i) (plausible r t || hit == Nothing)
+
 main :: IO ()
 main = do
   frontend
+  examples
+  budgets
+  index
   shop <- load "shop"
   retry <- load "retry"
   forM_ [shop,retry] $ \m -> withVM m $ \vm -> do
