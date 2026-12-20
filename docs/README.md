@@ -1,5 +1,6 @@
 # docs/: a chronological record
 
+- [Sol Rewriting System (SRS)](2026-12-20-SOL-REWRITING-SYSTEM-PROPOSAL.md) proposes executable rewrite rules on the Sol VM and LTL checks with replayable counterexamples.
 - [ESP-IDF host and C3 ESP-IDF app removed](2026-12-20-ESP-IDF-REMOVED.md): `--host=esp-idf`, `machine/esp-idf`, `platform/esp-idf`, `std/esp`, `std/gpio` and the ESP32-C3 ESP-IDF application are gone; the bare-metal BSPs are the supported ESP path.
 - [Resumable Adam and GPU minibatches](2026-12-18-SOL-RESUMABLE-ADAM-PROPOSAL.md) proposes live training sessions, bounded streaming and checkpoint recovery.
 - [Sol GPU backpropagation and Adam](2026-12-18-SOL-GPU-ADAM.md) covers full-batch training, CPU comparisons and parameter checks on the RX 7600.
