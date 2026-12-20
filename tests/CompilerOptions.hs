@@ -63,14 +63,18 @@ main=do
   forM_ [("--remarks","hot"),("--remarks=all","all"),("--remarks=json","json")] $ \(flag,mode)->do
     let reported=parseCompileArguments [flag,"module.fpr","out.s"]
     require (oRemarks reported==Just mode && oFiles reported==["module.fpr","out.s"]) "remark flag became an input file"
-  forM_ [["--host=esp-idf","--system=posix"],["--system=posix","--host=esp-idf"]] $ \args -> do
+  -- unix is the posix system's only host (the ESP-IDF host was removed on
+  -- 2026-12-20); any other --host= is kept for compileMain to refuse by name
+  forM_ [["--host=unix","--system=posix"],["--system=posix","--host=unix"]] $ \args -> do
     let host=parseCompileArguments args
-    require (oSystem host==Just "posix" && oHost host==Just "esp-idf" && tgtName (oTarget host)=="rv32") "host flags depend on order"
+    require (oSystem host==Just "posix" && oHost host==Nothing) "host flags depend on order"
+  let other=parseCompileArguments ["--host=esp-idf"]
+  require (oSystem other==Just "posix" && oHost other==Just "esp-idf" && tgtName (oTarget other)/="rv32") "an unknown host must be kept for its refusal and choose no target"
   forM_ [["--target=riscv32imc"], ["--target","riscv32imc"], ["--target=rv32"]] $ \flags -> do
     let target = parseCompileArguments (flags ++ ["in.fpr","out.s"])
     require (oTargetFlag target && tgtName (oTarget target) == "rv32" && oFiles target == ["in.fpr","out.s"]) "RV32 target spelling"
   let cross=parseCompileArguments ["--system=posix","--target=x64mac"]
-      explicit=parseCompileArguments ["--host=esp-idf","--target=rv64"]
+      explicit=parseCompileArguments ["--host=unix","--target=rv64"]
   require (oBase cross && oX64 cross && oX64Mac cross && oTargetFlag cross) "explicit hosted cross target replaced"
   require (tgtName (oTarget explicit)=="rv64") "host resolution swallowed an explicit target before its diagnostic"
   require (oExports (parseCompileArguments ["--export=f,g:c,,"])==[("f","f"),("g","c")]) "export syntax changed"

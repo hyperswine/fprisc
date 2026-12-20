@@ -442,7 +442,7 @@ __attribute__((weak)) void hal_stack_guard(void *lo, uw size) { (void)lo; (void)
 __attribute__((weak)) void hal_stack_unguard(void *lo, uw size) { (void)lo; (void)size; }
 /* The RUNNING actor's current stack segment starts at `lo` (0: no actor runs
  * on this hart now).  For a machine without guard pages whose CPU has a
- * watchpoint (machine/esp-idf: no MMU), so a write into the segment's bottom
+ * watchpoint (the removed ESP-IDF host was one: no MMU), so a write into the segment's bottom
  * -- C code past the headroom -- is a named fault, not a quiet write into
  * the neighbouring heap block.  Told at switch-in, whenever the segment
  * changes, and on the way back to the hart loop. */

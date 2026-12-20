@@ -125,7 +125,7 @@ static V h_stderr(V s) {
 FPR_FN(fpr_g_Sys_x2estderr, h_stderr, 1);
 
 /* monotonic microseconds.  A 64-bit word holds centuries of them; a 32-bit
- * one (rv32: ESP-IDF) holds a 31-bit Int, so there the count is modulo 2^30
+ * one (rv32) holds a 31-bit Int, so there the count is modulo 2^30
  * (about 18 minutes): right for intervals, which is what it is for */
 static V h_time_us(V u) {
   (void)u;

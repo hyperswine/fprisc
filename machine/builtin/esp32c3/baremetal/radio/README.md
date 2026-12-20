@@ -292,9 +292,9 @@ partition table, slot images, OTA selector, and protected flash against
 the supplied 4 MiB backup. It selects slot 0 before staging the radio
 image in slot 1. On exit it restores the original slot bytes and
 selection, and verifies the journal digest from just before the test.
-It drives the board through the esptool 4.x command line (ESPTOOL, from
-ESP-IDF's export.sh, which also sets the IDF_PATH it needs for the
-partition table parser), stages the image with ../../ota_slot.sol, and
+It drives the board through the esptool 4.x command line (ESPTOOL), and
+needs IDF_PATH set to an ESP-IDF checkout for the partition table parser
+(gen_esp32part.py, through ota_slot.sol), stages the image with ../../ota_slot.sol, and
 runs the profile's checker as a child process, so a failed check still
 restores the flash. `radio_ota.sol scan PORT [SSID]` runs the passive
 scan check alone.

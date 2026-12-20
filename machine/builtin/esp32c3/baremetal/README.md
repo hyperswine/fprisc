@@ -1,8 +1,9 @@
 # ESP32-C3 bare-metal RAM self-check
 
 From the repository root, build the compiler with `make fpr`. Put CMake
-and the RV32 Espressif GCC cross-compiler on PATH, and source ESP-IDF's
-`export.sh` for esptool 4.x (`esptool.py`), or point ESPTOOL at it.
+and the RV32 Espressif GCC cross-compiler (riscv32-esp-elf) on PATH, with
+esptool 4.x (`uv tool install "esptool<5"`); set ESPTOOL if it is not
+`esptool.py`. ESP-IDF is not needed.
 
     ./fpr sol machine/builtin/esp32c3/baremetal/build.sol build/c3-baremetal
     ./fpr sol machine/builtin/esp32c3/baremetal/check.sol PORT build/c3-baremetal/selfcheck.bin
@@ -11,8 +12,7 @@ The builder accepts CC and ESPTOOL executable overrides, and finds the
 repository from the current directory or FPRISC_ROOT. The checker's RAM
 path runs `esptool.py --chip esp32c3 --no-stub load_ram IMAGE` through
 the same ESPTOOL override, then reads the result over the port. The CMake script
-invokes the same Builtin compiler and assembles the same selfcheck.fpr as
-the ESP-IDF port. Inspect selfcheck.map in the build directory for the
+invokes the Builtin compiler and assembles ../examples/selfcheck.fpr. Inspect selfcheck.map in the build directory for the
 linked objects. Firmware inputs are startup assembly, a polling USB
 Serial/JTAG console, the FP-RISC guest and runtime, and compiler support.
 
@@ -34,7 +34,7 @@ Verified on the physical C3 with GCC 13.2.0 and esptool 4.9.0:
 
 Start with BOOT released. When the checker reports GPIO9 high, hold BOOT
 briefly and release it. The FP-RISC program imports the board definition and
-the same GPIO library used by the IDF examples. It samples once per millisecond and requires a 20 ms debounce window.
+the GPIO library in ../lib. It samples once per millisecond and requires a 20 ms debounce window.
 It sends each accepted electrical level with an eight-byte little-endian
 millisecond timestamp over USB. The checker first compares a one-second
 device deadline with the host monotonic clock, then requires high, low,
@@ -46,7 +46,7 @@ already running at ROM handoff. Deadline waits arm SYSTIMER comparator 0 and idl
 
 The polling GPIO backend programs the C3 IO MUX and GPIO Matrix directly.
 It implements input with optional pull-up, level reads, push-pull and
-open-drain output, and level writes on the same header pins as the IDF
+open-drain output, and level writes on the same header pins as the former ESP-IDF
 backend. An invalid pin or operation for the configured direction returns
 -EINVAL. This hardware check exercises the input path.
 
@@ -77,8 +77,9 @@ resetting the board so the same command works after a cold boot.
 
 Use the adjacent ota_slot utility to inspect the live selection, back up
 the inactive slot, install button-flash.bin into that slot, and select the
-previous slot to roll back. The utility uses the ESP-IDF partition-table
-parser on the host. The flash application links the FP-RISC runtime and
+previous slot to roll back. The utility still uses ESP-IDF's partition-table
+parser (gen_esp32part.py, found through IDF_PATH) on the host, so it needs an
+ESP-IDF checkout until that parser is ported. The flash application links the FP-RISC runtime and
 compiler support, and uses the bootloader already installed on the board.
 
 The physical C3 cold-booted the 13,824-byte button image from OTA slot 1

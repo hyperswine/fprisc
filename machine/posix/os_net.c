@@ -10,35 +10,13 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-/* A host's socket layer may need starting.  On ESP-IDF lwIP runs in its own
- * task, started by esp_netif_init; a socket call before that asserts
- * ("Invalid mbox") and resets the board.  Only Wi-Fi used to start it, so a
- * loopback server without std/wifi crashed on its first socket.  Started here
- * once, on first use; a Unix kernel needs nothing. */
-#ifdef FPR_ESP_IDF
-#include <pthread.h>
-#include "esp_netif.h"
-static pthread_once_t net_once = PTHREAD_ONCE_INIT;
-static int net_ok;
-static void net_start(void) { net_ok = esp_netif_init() == ESP_OK; }
-/* the same once, for platform libraries that need lwIP too (wifi.c): two
- * first calls at once must not both start it */
-int fpr_esp_net_up(void) { pthread_once(&net_once, net_start); return net_ok; }
-#define NET_UP() do { pthread_once(&net_once, net_start); \
-    if (!net_ok) return os_err("the network stack (lwIP) could not be started"); } while (0)
-#else
+/* A host's socket layer may need starting before the first socket call
+ * (the removed ESP-IDF host started lwIP here).  A Unix kernel needs
+ * nothing, so this is empty; it stays as the one place a host would do it. */
 #define NET_UP() do { } while (0)
-#endif
 
-/* lwIP provides getaddrinfo but IDF 5.3.2 does not link gai_strerror. */
 static V os_gai_error(int code) {
-#ifdef FPR_ESP_IDF
-  char message[64];
-  snprintf(message, sizeof message, "address lookup failed (%d)", code);
-  return os_err(message);
-#else
   return os_err(gai_strerror(code));
-#endif
 }
 
 static void sock_tune(int fd) {

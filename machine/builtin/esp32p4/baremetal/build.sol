@@ -9,7 +9,7 @@
 # running it: the build runs its commands through the `Cmd` effect, and the
 # entry chooses the handler.
 # Environment: CC (default riscv32-esp-elf-gcc), ESPTOOL (default esptool.py,
-# from ESP-IDF's export.sh; see check.sol), P4_SOURCE (the Builtin program,
+# esptool 4.x; see check.sol), P4_SOURCE (the Builtin program,
 # default the ESP32-C3 self-check), P4_BLE_SAMPLE=1 (build ble_sample.fpr with
 # heap statistics), P4_FLASH_CHECK=1 (link for the flash bench; the program
 # defaults to flash_sample.fpr), and FPRISC_ROOT (default: the repository

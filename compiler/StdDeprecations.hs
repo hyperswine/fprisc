@@ -72,12 +72,11 @@ movedOut =
 
 stdDeprecations :: [StdDeprecation]
 stdDeprecations =
-  -- pass 3: merge bytes / dir / native / ble / wifi / viewcache
+  -- pass 3: merge bytes / dir / native / viewcache (ble / wifi went to std/esp,
+  -- removed with the ESP-IDF host on 2026-12-20)
   [ StdDeprecation "std/bytes" "std/binary" [],
     StdDeprecation "std/dir" "std/file" [],
     StdDeprecation "std/native" "std/reload" nativeRenames,
-    StdDeprecation "std/ble" "std/esp" bleRenames,
-    StdDeprecation "std/wifi" "std/esp" wifiRenames,
     StdDeprecation "std/viewcache" "std/view" viewcacheRenames,
     -- pass 2: merge log / durable
     StdDeprecation "std/logfile" "std/log" [],
@@ -115,20 +114,6 @@ nativeRenames =
     ("loadVersionAt", "nativeLoadVersionAt")
   ]
 
-bleRenames :: [(String, String)]
-bleRenames =
-  [ ("scan", "bleScan"),
-    ("advertise", "bleAdvertise")
-  ]
-
-wifiRenames :: [(String, String)]
-wifiRenames =
-  [ ("info", "wifiInfo"),
-    ("scan", "wifiScan"),
-    ("startAp", "wifiStartAp"),
-    ("stations", "wifiStations"),
-    ("stop", "wifiStop")
-  ]
 
 viewcacheRenames :: [(String, String)]
 viewcacheRenames =

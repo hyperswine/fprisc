@@ -85,7 +85,7 @@ compileMain = do
     [] -> compileWithArguments parsed (const (pure ()))
 
 compileUsage :: String
-compileUsage = "usage: fpr compile [--system=posix|bare-metal|qos-native|qos-portable] [--host=unix|esp-idf] [--profile=builtin|base|extbase|sol[,effects]] [--raw] [--lib] [--target=rv32|riscv32imc|rv64|a64|a64mac|x64|x64mac|qx64|qrv64|qa64|qa64single|qa64mac] [--plugin] [--rvv] [--stdcheck] [--prelude=FILE] <in.fpr> <out.s>"
+compileUsage = "usage: fpr compile [--system=posix|bare-metal|qos-native|qos-portable] [--host=unix] [--profile=builtin|base|extbase|sol[,effects]] [--raw] [--lib] [--target=rv32|riscv32imc|rv64|a64|a64mac|x64|x64mac|qx64|qrv64|qa64|qa64single|qa64mac] [--plugin] [--rvv] [--stdcheck] [--prelude=FILE] <in.fpr> <out.s>"
 
 -- Return interfaces only after the SAME normal checker has accepted the unit.
 -- No diagnostic parsing, alternate inference path, argv mutation, or code
@@ -150,9 +150,8 @@ compileWithReport opts0 accepted report = do
   (rootSrc0, rootTopsParsed) <- timed "parse-root" (parseFileSrcEditorWith (oFeaturesFlag opts0) report inp)
   (declared, profile, refuse) <- resolveProfile report opts0 inp rootTopsParsed
   let system = fromMaybe "bare-metal" (oSystem opts0)
-      espHost = oHost opts0 == Just "esp-idf" -- the posix system on an ESP-IDF board (docs/2026-09-23-ESP-IDF.md)
       opts = opts0 {oBuiltin = profile == "builtin", oSol = oSol opts0 || profile == "sol", oNoInline = not (Options.cgInline codegen)}
-  validateProfileMatrix opts0 opts profile system espHost checkOnly stackBudget heapBudget refuse
+  validateProfileMatrix opts0 opts profile system checkOnly stackBudget heapBudget refuse
   (preludeParsed, foreignTops, foreignSources, preludeTops) <- loadPreludeAndForeign report showTimings configuration opts
   -- a LIBRARY: the file is compiled as the one import of an empty root,
   -- so every name it defines is qualified by its module hash (no clash
@@ -349,7 +348,6 @@ compileWithReport opts0 accepted report = do
         { eiOpts = opts,
           eiCodegen = codegen,
           eiDiagnostic = diagnostic,
-          eiEspHost = espHost,
           eiRemarkMode = remarkMode, eiTraceInputs = (rootAliases, guardNotes),
           eiStackBudget = stackBudget,
           eiHeapBudget = heapBudget,

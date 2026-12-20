@@ -3,11 +3,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <time.h>
-#ifdef FPR_ESP_IDF
-#include <sys/poll.h>
-#else
 #include <poll.h>
-#endif
 #include <pthread.h>
 #include <unistd.h>
 #include "watch_wake.h"
@@ -52,8 +48,7 @@ typedef struct {
 /* the open watchers by interrupt source (hal_irq_host_alloc): a table indexed
  * from the top of the source space, which is where sources are handed out,
  * grown to the deepest one in use.  There is no watcher count of its own: a
- * host runs out of sources, or of wake descriptors (ESP-IDF registers 24
- * eventfds), and says which. */
+ * host runs out of sources, or of wake descriptors, and says which. */
 static watcher_t **watchers;
 static size_t nwatchers;
 static size_t wslot(uw irq) { return FPR_HOST_IRQ_MAX - 1 - irq; }
@@ -71,9 +66,6 @@ static int watcher_room(uw irq) { /* watch_mu held: make the table reach this so
   watchers = t; nwatchers = n;
   return 1;
 }
-#ifdef FPR_ESP_IO_SMOKE
-unsigned fpr_watch_raised;
-#endif
 static pthread_mutex_t watch_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static int grow_polls(struct pollfd **a, size_t *cap, size_t need) {
@@ -142,9 +134,6 @@ static void *watch_thread(void *arg) {
     if (got || expired) w->armed = 0; /* one-shot, including a timer-only wake */
     pthread_mutex_unlock(&w->mu);
     if (got || expired) {
-#ifdef FPR_ESP_IO_SMOKE
-      __atomic_add_fetch(&fpr_watch_raised, 1, __ATOMIC_RELAXED);
-#endif
       hal_irq_raise(w->irq);
     }
   }
@@ -196,11 +185,7 @@ static V h_watch_open(V u) {
   pthread_t t;
   bad = pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
 #endif
-#ifdef FPR_ESP_IDF
-  if (!bad) bad = pthread_attr_setstacksize(&a, 16384);
-#else
   if (!bad) bad = pthread_attr_setstacksize(&a, 256 * 1024);
-#endif
 #ifdef FPR_POSIX_EMBED
   if (!bad) bad = pthread_create(&w->thread, &a, watch_thread, w);
 #else

@@ -1,20 +1,4 @@
 #include "os_owned.h"
-#ifdef FPR_ESP_IDF
-static V unavailable_adopt(V a0) { (void)a0; return os_err("ConnHost: native adapter unavailable on ESP-IDF"); }
-FPR_FN(fpr_g_ConnHost_x2eadopt, unavailable_adopt, 1);
-static V unavailable_begin(V a0, V a1, V a2) { (void)a0; (void)a1; (void)a2; return os_err("ConnHost: native adapter unavailable on ESP-IDF"); }
-FPR_FN(fpr_g_ConnHost_x2ebegin, unavailable_begin, 3);
-static V unavailable_fd(V a0) { (void)a0; return os_err("ConnHost: native adapter unavailable on ESP-IDF"); }
-FPR_FN(fpr_g_ConnHost_x2efd, unavailable_fd, 1);
-static V unavailable_status(V a0) { (void)a0; return os_err("ConnHost: native adapter unavailable on ESP-IDF"); }
-FPR_FN(fpr_g_ConnHost_x2estatus, unavailable_status, 1);
-static V unavailable_read(V a0, V a1) { (void)a0; (void)a1; return os_err("ConnHost: native adapter unavailable on ESP-IDF"); }
-FPR_FN(fpr_g_ConnHost_x2eread, unavailable_read, 2);
-static V unavailable_write(V a0, V a1) { (void)a0; (void)a1; return os_err("ConnHost: native adapter unavailable on ESP-IDF"); }
-FPR_FN(fpr_g_ConnHost_x2ewrite, unavailable_write, 2);
-static V unavailable_close(V a0) { (void)a0; return os_err("ConnHost: native adapter unavailable on ESP-IDF"); }
-FPR_FN(fpr_g_ConnHost_x2eclose, unavailable_close, 1);
-#else
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -163,4 +147,3 @@ static V conn_close(V id) {
 }
 FPR_FN(fpr_g_ConnHost_x2eclose, conn_close, 1);
 
-#endif

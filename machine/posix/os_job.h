@@ -1,6 +1,6 @@
 /* os_job.h -- blocking host work, run off the harts (os_job.c).
  *
- * A platform library (platform/esp-idf/wifi.c, bluetooth.c) whose calls can
+ * A platform library whose calls can
  * block -- an RPC to the radio chip, a scan that takes seconds -- must not
  * run them on a hart: that would stall every actor on the core.  It
  * describes the call as a job and submits it; the broker thread runs it and

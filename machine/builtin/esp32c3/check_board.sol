@@ -6,8 +6,8 @@
 #
 # With IMAGE, esptool RAM-loads it; without, esptool resets the C3 into its
 # installed firmware. --attach reads an already running logger without a
-# reset. esptool is the ESP-IDF command line tool: ESPTOOL names it (default
-# `esptool.py`, which ESP-IDF's export.sh puts on PATH; split on spaces, so
+# reset. esptool (4.x) is Espressif's command line tool: ESPTOOL names it (default
+# `esptool.py`, as `uv tool install "esptool<5"` installs it; split on spaces, so
 # `python -m esptool` works). check_endurance, check_journal and check_power
 # use this file's helpers, as their Python originals imported check_board.
 # Exit status: 0 pass, 1 failure, 2 usage.

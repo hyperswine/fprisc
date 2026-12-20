@@ -12,7 +12,7 @@ data CompileArguments = CompileArguments
     oBuiltin :: Bool,
     oBase :: Bool, -- the posix SYSTEM: a hosted executable on this machine (machine/posix); the ISA is the build host's
     oSystem :: Maybe String, -- --system=bare-metal|qos-native|qos-portable|posix (docs/2026-09-19-PROFILES.md)
-    oHost :: Maybe String, -- the posix system's HOST: Nothing is this machine (unix); Just "esp-idf" an ESP32 board (--host=)
+    oHost :: Maybe String, -- the posix system's HOST (--host=): Nothing is this machine (unix), the only host; any other name is refused
     oProfileFlag :: Maybe String, -- --profile=builtin|base|extbase|sol, when the file does not say
     oFeaturesFlag :: [String], -- --profile=base,effects: the features after the profile name
     -- the raw ABI (profile builtin, RV64). Not a flag since the ARC amendment
@@ -83,15 +83,12 @@ parseCompileArguments = resolveHost . foldl step defaults . targetArgs
     step o "--system=bare-metal" = o {oTarget = rv64, oSystem = Just "bare-metal"}
     step o "--system=qos-native" = o {oTarget = rv64, oSystem = Just "qos-native"}
     step o "--system=qos-portable" = o {oTarget = rv64, oX64 = if oTargetFlag o then oX64 o else True, oQosApp = True, oSystem = Just "qos-portable"}
-    -- posix runs on more than one kind of HOST (docs/2026-09-19-PROFILES.md): this
-    -- machine (--host=unix, the default: the ISA is the build host's), or an
-    -- ESP-IDF board (--host=esp-idf: rv32imafc code around which
-    -- machine/esp-idf/build.sh builds an IDF project).  The host decides the
+    -- posix runs on one HOST, this machine (--host=unix, the default: the ISA
+    -- is the build host's; docs/2026-09-19-PROFILES.md).  The ESP-IDF host
+    -- was removed (docs/2026-12-20-ESP-IDF-REMOVED.md).  The host decides the
     -- ISA and the lowering, so it is resolved once every flag is read
     -- (resolveHost): --system= and --host= may come in either order.
     step o "--system=posix" = o {oSystem = Just "posix"}
-    -- the 1.x spelling of --system=posix --host=esp-idf, kept
-    step o "--system=esp-idf" = o {oSystem = Just "posix", oHost = Just "esp-idf"}
     -- the PROFILE: what the program is written against.  The file says
     -- it (`profile base.`); the flag is for files that do not.
     step o "--profile=builtin" = o {oProfileFlag = Just "builtin"}
@@ -152,15 +149,13 @@ parseCompileArguments = resolveHost . foldl step defaults . targetArgs
       | otherwise = o {oFiles = oFiles o ++ [a]}
 
 -- the posix system's host decides the ISA and the lowering: this machine's
--- native x64/a64/rv64 selection, or rv32 for an ESP-IDF
--- board.  A --host= with no --system= means posix; a host the tree does not
--- have, or one asked for with another system, is refused in compileMain,
--- as is a --target= the esp-idf host cannot be (it is left as given here).
+-- native x64/a64/rv64 selection.  A --host= with no --system= means posix; a
+-- host the tree does not have, or one asked for with another system, is
+-- refused in compileMain.
 resolveHost :: CompileArguments -> CompileArguments
 resolveHost o
   | oSystem o == Nothing && oHost o /= Nothing = resolveHost o {oSystem = Just "posix"}
   | oSystem o /= Just "posix" = o
-  | oHost o == Just "esp-idf" = if oTargetFlag o then o else o {oTarget = rv32}
   | oHost o /= Nothing = o
   -- an explicit hosted target (--target=a64 | x64) is a CROSS build: it wins over
   -- this machine's lowering, so a Mac can emit ELF for a Linux server
