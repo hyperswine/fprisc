@@ -1576,12 +1576,12 @@ runChecks tmpDir = do
   writeFile (projDir </> "off.fpr") ("profile base.\n" ++ gatedSrc)
   (ecP1, outP1, errP1) <- compileCheck [] (projDir </> "main.fpr")
   expect ("the manifest default serves a file with no line: " ++ outP1 ++ errP1) (ecP1 == ExitSuccess)
-  (ecP2, outP2, _) <- compileCheck [] (projDir </> "off.fpr")
-  expect "the file wins over the manifest" (ecP2 /= ExitSuccess && needsFeature `isInfixOf` outP2)
+  (ecP2, outP2, errP2) <- compileCheck [] (projDir </> "off.fpr")
+  expect "the file wins over the manifest" (ecP2 /= ExitSuccess && needsFeature `isInfixOf` (outP2 ++ errP2))
   -- outside a project: the command line serves a file that says nothing
   writeFile (gateDir </> "bare.fpr") gatedSrc
-  (ecF0, outF0, _) <- compileCheck [] (gateDir </> "bare.fpr")
-  expect "no line, no project, no flag: off" (ecF0 /= ExitSuccess && needsFeature `isInfixOf` outF0)
+  (ecF0, outF0, errF0) <- compileCheck [] (gateDir </> "bare.fpr")
+  expect "no line, no project, no flag: off" (ecF0 /= ExitSuccess && needsFeature `isInfixOf` (outF0 ++ errF0))
   (ecF1, outF1, errF1) <- compileCheck ["--profile=base,effects"] (gateDir </> "bare.fpr")
   expect ("--profile=base,effects serves a file that says nothing: " ++ outF1 ++ errF1) (ecF1 == ExitSuccess)
   writeFile (gateDir </> "plain.fpr") "profile base.\nmain = print 1.\n"

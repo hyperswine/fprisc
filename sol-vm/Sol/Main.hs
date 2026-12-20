@@ -656,6 +656,7 @@ sliceSensitive held =
   any
     (\m -> any (m `isInfixOf`) held)
     [ "unbound",
+      "I can't find '",
       "unknown constructor",
       "unresolved",
       "no operator",

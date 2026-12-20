@@ -161,7 +161,8 @@ main=do
      && any ((==Just "owned").D.diagnosticOwner) (linearityDiagnostics chainResult))
   let src = unlines ["double : Int -> Int.", "double x = x + x.",
                      "typo = doubele 3.", "local totalPrice = totalPirce.",
-                     "ambiguous cold cord = coed.", "wrong = double \"x\"."]
+                     "ambiguous cold cord = coed.", "wrong = double \"x\".",
+                     "early = tripel 2.", "triple x = x * 3."]
       tree = either (error . errorBundlePretty) id (parse program "names.fpr" src)
       sig = sigTable tree
       st = structTable tree
@@ -170,7 +171,8 @@ main=do
         facts = [f | d <- ds, Just f <- [D.diagnosticFact d]]
     check ("unique visible suggestions and ambiguous refusal " ++ show facts)
       (all (`elem` facts) [D.UnknownName "doubele" (Just "double"),
-         D.UnknownName "totalPirce" (Just "totalPrice"), D.UnknownName "coed" Nothing])
+         D.UnknownName "totalPirce" (Just "totalPrice"), D.UnknownName "coed" Nothing,
+         D.UnknownName "tripel" (Just "triple")])
     check "argument mismatch preserves expected and actual types"
       (D.ArgumentMismatch "application of double" "Int" "String" `elem` facts &&
        any (isInfixOf "I expected Int here, but this argument has type String." . D.diagnosticMessage) ds)

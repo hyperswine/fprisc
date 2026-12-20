@@ -16,13 +16,14 @@ app n=foldl CApp (CVar n)
 v=CVar
 -- Swapping loop-carried values exercises parallel assignment; limit and
 -- divisor are invariant, while both branches are independent back edges.
+-- The branches step by different amounts: identical arms would be merged.
 prog=M.fromList
   [("loop",(["i","limit","a","b","divisor"],
      CIf (app ">=" [v "i",v "limit"]) (v "a")
        (CLet "q" (app "/" [v "a",v "divisor"])
          (CIf (app "<" [v "i",CInt 2])
            (app "loop" [app "+" [v "i",CInt 1],v "limit",v "b",v "a",v "divisor"])
-           (app "loop" [app "+" [v "i",CInt 1],v "limit",v "b",v "a",v "divisor"]))))),
+           (app "loop" [app "+" [v "i",CInt 2],v "limit",v "b",v "a",v "divisor"]))))),
    ("over",(["i","limit"],CIf (app ">" [v "i",v "limit"]) (v "i")
      (app "over" [app "+" [v "i",CInt 1],v "limit"]))),
    ("fib",(["n"],CIf (app "<" [v "n",CInt 2]) (v "n")
@@ -69,5 +70,7 @@ main=do
   putStrLn "Early loops: verified preheaders, invariant parameters, parallel swaps, two latches, width boundaries, ordered traps, fuel and conservative fallback PASS"
   where
     whenSuccess n divisor result
-      | divisor/=0 || n==0=check "independent swap answer" (ocResult result==Right (RInt (if even n then 7 else 11)))
+      | divisor/=0 || n==0=check "independent swap answer" (ocResult result==Right (RInt (if even (swaps n) then 7 else 11)))
       | otherwise=check "division trap retained" (case ocResult result of Left (Trap _)->True;_->False)
+    -- each step swaps a and b; the first branch steps by 1, the second by 2
+    swaps n=length (takeWhile (<n) (iterate (\i->if i<2 then i+1 else i+2) (0::Integer)))
