@@ -1,0 +1,16 @@
+[
+  {"name":"not_in","source":"not x in S","ast":[["unary","not",["relation",["name","x"],"in",["name","S"]]]]},
+  {"name":"not_and","source":"not x in S and p","ast":[["binary","and",["unary","not",["relation",["name","x"],"in",["name","S"]]],["name","p"]]]},
+  {"name":"not_not","source":"not not p","ast":[["unary","not",["unary","not",["name","p"]]]]},
+  {"name":"comparison_chain","source":"a = b = c","ast":[["relation",["name","a"],"=",["name","b"],"=",["name","c"]]]},
+  {"name":"neg_power","source":"-x^2","ast":[["unary","-",["binary","^",["name","x"],["number","2"]]]]},
+  {"name":"power_right","source":"a^b^c","ast":[["binary","^",["name","a"],["binary","^",["name","b"],["name","c"]]]]},
+  {"name":"negative_exponent","source":"x^-2","ast":[["binary","^",["name","x"],["unary","-",["number","2"]]]]},
+  {"name":"mul_div_left","source":"a/b*c","ast":[["binary","*",["binary","/",["name","a"],["name","b"]],["name","c"]]]},
+  {"name":"arrow_right","source":"a -> b -> c","ast":[["binary","->",["name","a"],["binary","->",["name","b"],["name","c"]]]]},
+  {"name":"range","source":"1..10","ast":[["binary","..",["number","1"],["number","10"]]]},
+  {"name": "quantifier", "source": "forall x in S: p(x) -> q(x)", "ast": [["quantifier", "forall", ["name", "x"], ["name", "S"], ["binary", "->", ["call", ["name", "p"], ["name", "x"]], ["call", ["name", "q"], ["name", "x"]]]]]},
+  {"name": "declaration", "source": "vec(p_1), vec(p_2) : Vector(3,Real)", "ast": [["declaration", ["vec", ["index", ["name", "p"], "1"]], ["vec", ["index", ["name", "p"], "2"]], ["call", ["name", "Vector"], ["number", "3"], ["name", "Real"]]]]},
+  {"name":"unit_postfix","source":"a+b unit(m)","ast":[["binary","+",["name","a"],["quantity",["name","b"],["unit",["name","m"]]]]]},
+  {"name":"grouped_unit","source":"(a+b) unit(m)","ast":[["quantity",["group",["binary","+",["name","a"],["name","b"]]],["unit",["name","m"]]]]}
+]
