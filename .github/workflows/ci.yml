@@ -129,7 +129,7 @@ jobs:
           retention-days: 14
           path: |
             build/asm-ci/
-            !build/asm-ci/cache/**
+            !build/asm-ci/**/cache/**
             !build/asm-ci/**/units/**
             !build/asm-ci/**/*.o
       - name: Sol regression checks

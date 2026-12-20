@@ -61,7 +61,7 @@ import Core.Opt.ProductParameters
 -- bump on ANY change to emitted code: it keys the build/units cache
 -- (a unit's content hash names its SOURCE, not its compilation)
 codegenRev :: Int
-codegenRev = 319 -- local exact-Int identities, value numbering and dead results
+codegenRev = 321 -- share exact expressions across branches and merge identical arms
 -- 317: carry post-simplification region cost hints to the native runtime
 -- 315: expose constructor-bound callbacks before specialization
 -- 314: private imports and native reachability follow scoped Core references

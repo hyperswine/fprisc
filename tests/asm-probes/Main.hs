@@ -4,6 +4,7 @@ import Assembly
 import Cases
 import Checks
 import Report
+import qualified Wcet.Json as J
 import Control.Exception (bracket, try, IOException, displayException)
 import Control.Monad
 import Data.List (intercalate, isPrefixOf, sort, stripPrefix)
@@ -18,7 +19,7 @@ import System.Process
 import System.Timeout
 import Text.Read (readMaybe)
 
-data Config = Config {compiler :: FilePath, baseline :: Maybe FilePath,
+data Config = Config {family :: Family, compiler :: FilePath, baseline :: Maybe FilePath,
                       targets :: [String], shrink :: Bool, cycles :: Bool, root :: FilePath}
 
 run :: FilePath -> FilePath -> [String] -> IO (String,String)
@@ -56,8 +57,11 @@ type Finding = (String,String,String)
 inspectCase :: Config -> FilePath -> Int -> Expr -> IO [Finding]
 inspectCase cfg dir seed e = do
   createDirectoryIfMissing True dir
-  let (source,answer) = program seed e
+  let (source,answer) = program (family cfg) seed e
   writeFile (dir </> "case.fpr") source
+  writeFile (dir </> "case.tsv") $ unlines
+    ["family\tversion\tseed\trule\toperations\ttargets",
+     intercalate "\t" [show (family cfg),"1",show seed,rule seed,unwords (map show (operations e)),unwords (targets cfg)]]
   writeFile (dir </> "expected.txt") answer
   (out,_) <- run dir (compiler cfg) ["run","case.fpr"]
   writeFile (dir </> "actual.txt") out
@@ -74,6 +78,41 @@ inspectCase cfg dir seed e = do
       "comparison\tmetric\tbefore\tafter\tdelta" :
       [intercalate "\t" [kind,k,show u,show v,show d] | (kind,k,u,v,d) <- metrics]
     pure findings
+
+-- Mutate only a program that already ran correctly. Require exit 1 and
+-- exactly the requested diagnostic at the deletion, independently of prose.
+checkMutation :: Config -> FilePath -> Int -> String -> IO ()
+checkMutation cfg dir seed source = do
+  let rows = lines source
+      (kind,broken,col) = case reverse (last rows) of
+        '.':')':rest | odd seed -> ("MissingClosingParen", reverse rest ++ ".", length rest)
+        '.':rest | even seed -> ("MissingPeriod", reverse rest, length rest)
+        _ -> error "expected a generated main with its terminator"
+      line = length rows - 1
+      expected = (False, [("parse",kind,toInteger line,toInteger col)])
+      issue d = do
+        code <- J.field "code" d >>= J.text
+        name <- J.field "kind" d >>= J.text
+        pos <- J.field "start" d
+        l <- J.field "line" pos >>= J.natural
+        c <- J.field "character" pos >>= J.natural
+        pure (code,name,l,c)
+      readReport raw = do
+        r <- J.parse raw
+        ok <- J.field "ok" r >>= J.bool
+        ds <- J.field "diagnostics" r >>= J.list issue
+        pure (ok,ds)
+  writeFile (dir </> "invalid.fpr") (unlines (init rows ++ [broken]))
+  writeFile (dir </> "invalid.expected") (show expected)
+  let cmd = (proc (compiler cfg) ["compile","--editor-json","invalid.fpr","invalid.s"]){cwd=Just dir}
+  result <- timeout 90000000 $ readCreateProcessWithExitCode cmd ""
+  case result of
+    Nothing -> fail "timeout checking invalid.fpr"
+    Just (status,out,err) -> do
+      writeFile (dir </> "invalid.json") err
+      writeFile (dir </> "invalid.txt") out
+      unless (status == ExitFailure 1 && readReport err == Right expected) $
+        fail ("wrong refusal: " ++ show (status, readReport err) ++ ", expected " ++ show expected)
 
 minimize :: Config -> FilePath -> Int -> Finding -> Expr -> IO Expr
 minimize cfg dir seed wanted = go
@@ -111,8 +150,9 @@ bench cfg dir source = do
 one :: Config -> FilePath -> Int -> IO ()
 one cfg out seed = do
   let dir = out </> show seed
-      e = generate seed
+      e = generate (family cfg) seed
   hits <- inspectCase cfg dir seed e
+  when (family cfg == Composed) $ checkMutation cfg dir seed (fst (program Composed seed e))
   writeCase dir (targets cfg) (isJust (baseline cfg))
   writeFile (dir </> "warnings.txt") (unlines (map show hits))
   putStrLn $ unwords [show seed,rule seed,show hits]
@@ -129,10 +169,11 @@ one cfg out seed = do
         writeFile (dest </> "warnings.txt") (unlines (map show final))
         doesDirectoryExist (dir </> "trial") >>= flip when (removeDirectoryRecursive (dir </> "trial"))
         putStrLn $ render e ++ " -> " ++ render reduced ++ " preserving " ++ show wanted
-  when (cycles cfg) $ bench cfg dir (fst (program seed e))
+  when (cycles cfg) $ bench cfg dir (fst (program (family cfg) seed e))
   let link suffix label = "<a href='" ++ show seed ++ "/" ++ suffix ++ "'>" ++ label ++ "</a> "
   appendFile (out </> "index.html") $ "<p>" ++ link "index.html" (show seed ++ " " ++ rule seed)
     ++ (if shrink cfg && not (null hits) then link "minimal/index.html" "Reduced" else "")
+    ++ (if family cfg == Composed then link "invalid.fpr" "Mutation" ++ link "invalid.txt" "Diagnostic" else "")
     ++ (if cycles cfg then link "cycles.tsv" "Cycles" else "")
     ++ show hits ++ "</p>\n"
   appendFile (out </> "results.tsv") $ intercalate "\t" [show seed,rule seed,show hits] ++ "\n"
@@ -143,7 +184,7 @@ main = do
   hSetBuffering stdout LineBuffering
   args <- getArgs
   let validate [] = pure ()
-      validate (k:xs) | k `elem` ["--cycles","--shrink","--all-targets"] = validate xs
+      validate (k:xs) | k `elem` ["--cycles","--shrink","--all-targets","--composed"] = validate xs
       validate (k:v:xs) | k `elem` ["--compiler","--baseline","--out","--seed","--count"]
                             && not ("--" `isPrefixOf` v) = validate xs
       validate xs = die ("unknown or incomplete arguments: " ++ show xs)
@@ -157,7 +198,8 @@ main = do
   here <- getCurrentDirectory
   exe <- makeAbsolute (opt "--compiler" "./fpr")
   old <- traverse makeAbsolute (lookup "--baseline" (zip args (drop 1 args)))
-  let cfg = Config exe old ts ("--shrink" `elem` args) ("--cycles" `elem` args) here
+  let suite = if "--composed" `elem` args then Composed else Classic
+      cfg = Config suite exe old ts ("--shrink" `elem` args) ("--cycles" `elem` args) here
   out <- makeAbsolute (opt "--out" "build/asm-check")
   createDirectoryIfMissing True out
   entries <- listDirectory out

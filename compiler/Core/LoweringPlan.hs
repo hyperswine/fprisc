@@ -1,6 +1,6 @@
 -- Expression plans consumed by native lowering. Source binders keep their
 -- checked identity; compiler-generated entries may use reserved names.
-module Core.LoweringPlan (Key(..), TE(..), keyName, ownershipExpression, planSpine, traversePlanChildren, foldPlanChildren, planOccurs, substitutePlan) where
+module Core.LoweringPlan (Key(..), TE(..), keyName, samePlan, ownershipExpression, planSpine, traversePlanChildren, foldPlanChildren, planOccurs, substitutePlan) where
 
 import Core.Syntax (Core(..), Name, spineOf)
 import qualified Data.Set as S
@@ -42,6 +42,33 @@ keyName k = case k of
   KScrut n -> "%typed.scrut." ++ show n
   KField (BinderId (Namespace ns) i) -> "%typed.field." ++ ns ++ "." ++ show i
   KFact s -> s
+
+-- Compare two arms under the same outer environment. A renamed local must
+-- refer to the same lexical depth in both arms. Free references must match
+-- exactly, even when one side shadows a name used by the other.
+samePlan :: TE -> TE -> Bool
+samePlan = go (0::Int) M.empty M.empty
+  where
+    go depth left right a b = case (a,b) of
+      (PRef x,PRef y) -> case (M.lookup x left,M.lookup y right) of
+        (Nothing,Nothing) -> x == y
+        (l,r) -> l == r
+      (PLet x u v,PLet y w z) -> same u w &&
+        go (depth+1) (M.insert x depth left) (M.insert y depth right) v z
+      (PIf c t f,PIf d u v) -> same c d && same t u && same f v
+      (PApp h xs,PApp k ys) -> h == k && args xs ys
+      (PCall f xs,PCall g ys) -> same f g && args xs ys
+      (PTag i j u,PTag k l v) -> i == k && j == l && same u v
+      (PMk i j xs,PMk k l ys) -> i == k && j == l && args xs ys
+      (PProj i u,PProj j v) -> i == j && same u v
+      (PEqInt u i,PEqInt v j) -> i == j && same u v
+      (PStrEq u i,PStrEq v j) -> i == j && same u v
+      (PList xs,PList ys) -> args xs ys
+      (PLam{},_) -> False
+      _ -> a == b
+      where
+        same = go depth left right
+        args xs ys = length xs == length ys && and (zipWith same xs ys)
 
 -- Ownership instrumentation produces named Core. Resolve its lexical locals
 -- once before kernel analysis or SSA emission, including local call heads.

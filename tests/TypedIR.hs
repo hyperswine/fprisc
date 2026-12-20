@@ -16,6 +16,7 @@ import Control.Monad (unless, forM_)
 import Data.List (isInfixOf)
 import qualified Data.Map.Strict as M
 import FPRISC (Core (..))
+import qualified Core.LoweringPlan as Plan
 
 check :: String -> Bool -> IO ()
 check name yes = unless yes (error ("FAIL: " ++ name))
@@ -89,7 +90,11 @@ exactIntChecks = do
   test "dead exact chain" [ar 6 Add 0 1,ar 7 Mul 6 1] 0 []
   test "commuted nested share" [ar 6 Add 0 1,ar 7 Add 1 0,ar 8 Mul 6 1,ar 9 Mul 1 7,ar 10 Add 8 9] 10 [Add,Mul,Add]
   test "subtraction order" [ar 6 Sub 0 1,ar 7 Sub 1 0,ar 8 Add 6 7] 8 [Sub,Sub,Add]
-  test "safepoint barrier" [ar 6 Add 0 1,tick,ar 7 Add 0 1,ar 8 Add 6 7] 8 [Add,Add,Add]
+  -- A fuel tick can suspend execution but cannot mutate exact Ints. The
+  -- outcome comparison above also requires its event to survive, even for
+  -- promoted numbers. In contrast, a division still blocks the path proof.
+  test "share exact sum across tick" [ar 6 Add 0 1,tick,ar 7 Add 0 1,ar 8 Add 6 7] 8 [Add,Add]
+  test "trapping path barrier" [ar 6 Add 0 1,tick,ar 7 Div 0 1,ar 8 Add 0 1,ar 9 Add 6 8] 9 [Add,Div,Add,Add]
   test "strict zero product" [tick,ar 6 Div 0 1,ar 7 Mul 3 6,tick] 7 [Div]
   test "dead division" [ar 6 Div 0 1,ar 7 Add 6 0] 0 [Div]
 
@@ -509,6 +514,62 @@ main = do
       joinD = dumpFn (simplH M.! "join")
   check "tag/untag pairs fold and the untags are shared" (M.lookup "pair" removedH == Just 3 && length (filter ("untag" `isInfixOf`) (lines pairD)) == 1 && not ("tag v1" `isInfixOf` pairD))
   check "the materialised Bool is gone: the join block is threaded away" (M.lookup "join" removedH == Just 3 && not ("truth" `isInfixOf` joinD) && not ("boolof" `isInfixOf` joinD) && not ("b3(" `isInfixOf` joinD))
+  -- Composed assembly seed 2. The two selections agree even when x*x
+  -- promotes. Each false edge still owes its own constructor entry tick.
+  let repeated name second extra rhs = Fn name ["x","y"] TVal (BId 0)
+        [Block (BId 0) [(VId 0,TVal),(VId 1,TVal)]
+           [Instr Nothing OStackCheck,Instr Nothing OSafepoint,
+            Instr (Just (VId 2,TPred)) (OEqVal True (VId 0) (VId 1))]
+           (TCondBr (VId 2) (BId 1) [VId 0] (BId 2) []),
+         Block (BId 2) [] [Instr Nothing OSafepoint] (TBr (BId 1) [VId 1]),
+         Block (BId 1) [(VId 3,TVal)]
+           ([Instr (Just (VId 4,TVal)) (OArithVal Mul (VId 3) (VId 0))] ++ extra ++
+            [Instr (Just (VId 5,TPred)) (OEqVal second (VId 0) (VId 1))])
+           (TCondBr (VId 5) (BId 3) [VId 0] (BId 4) []),
+         Block (BId 4) [] [Instr Nothing OSafepoint] (TBr (BId 3) [rhs]),
+         Block (BId 3) [(VId 6,TVal)]
+           [Instr (Just (VId 7,TVal)) (OArithVal Mul (VId 6) (VId 0)),
+            Instr (Just (VId 8,TVal)) (OArithVal Sub (VId 4) (VId 7))] (TRet (VId 8))]
+      examples = M.fromList [(fnName f,f) | f <-
+        [repeated "same" True [] (VId 1), repeated "inverted" False [] (VId 1),
+         repeated "different" True [] (VId 0),
+         repeated "divide" True [Instr (Just (VId 9,TVal)) (OArithVal Div (VId 0) (VId 1))] (VId 1)]]
+      samples = [(1,1),(3,4),(3,0),(intMax,intMax),(intMin,intMax)]
+  (folded,_) <- differential "repeated tests" examples
+    [(n,[RInt x,RInt y]) | n <- M.keys examples, (x,y) <- samples]
+  let ops n = [op | b <- fnBlocks (folded M.! n), Instr _ op <- bInstrs b]
+  check "one comparison, no redundant exact arithmetic"
+    (length [() | OEqVal{} <- ops "same"] == 1 && null [() | OArithVal{} <- ops "same"])
+  forM_ samples $ \(x,y) -> do
+    let result = evalProgram folded "same" [RInt x,RInt y]
+    check "constant result preserves path-dependent fuel"
+      (ocResult result == Right (RInt 0) &&
+       length [() | EvSafepoint _ <- ocEvents result] == (if x == y then 1 else 3))
+  check "division by zero still traps" (case ocResult (evalProgram folded "divide" [RInt 3,RInt 0]) of
+    Left (Trap _) -> True; _ -> False)
+  let x = var "x"; y = var "y"
+      square = app "*" [x,x]
+      select fallback = CIf (app "<" [x,y]) square (CIf (app "==" [x,y]) y fallback)
+      diff rhs = app "-" [select x,select rhs]
+      common = CLet "a" square (CIf (app "<" [x,y]) (app "+" [square,var "a"]) (var "a"))
+      trap = CIf (app "<" [app "/" [x,y],x]) (CLet "a" x (var "a")) (CLet "b" x (var "b"))
+      fixtures = M.fromList [(name,(["x","y"],body)) | (name,body) <-
+        [("multi",diff x),("oneDifferent",diff y),("across",common),("trap",trap)]]
+      (paths,failures) = lowerProgram m2Policy fixtures fixtures M.empty M.empty
+      a = Plan.KFact "a"; b = Plan.KFact "b"
+      local k r = Plan.PLet k (Plan.PInt 1) (Plan.PRef r)
+  check "alpha equivalence respects shadowing"
+    (Plan.samePlan (local a a) (local b b) && not (Plan.samePlan (local a a) (local b a)))
+  check ("path fixtures lower " ++ show failures) (null failures && verifyProgram paths == Right ())
+  (shared,_) <- differential "path agreement" paths
+    [(n,[RInt i,RInt j]) | n <- M.keys fixtures, (i,j) <- samples ++ [(8,3),(intMax,0)]]
+  let arithmetic n = [op | block <- fnBlocks (shared M.! n), Instr _ (OArithVal op _ _) <- bInstrs block]
+  check "exact expressions shared across two decisions" (null (arithmetic "multi"))
+  check "a dominating product is reused in a child" (length (filter (== Mul) (arithmetic "across")) == 1)
+  check "different path still matters" (ocResult (evalProgram shared "oneDifferent" [RInt 8,RInt 3]) == Right (RInt 5))
+  check "identical arms remove the branch but evaluate its condition"
+    (null [() | block <- fnBlocks (shared M.! "trap"), TCondBr{} <- [bTerm block]] &&
+      case ocResult (evalProgram shared "trap" [RInt 2,RInt 0]) of Left (Trap _) -> True; _ -> False)
   -- the constant edge's block, left empty by the threading, is forwarded:
   -- the first test goes straight to the arm
   check ("the constant edge jumps to its arm, the boolof edge branches on its predicate\n" ++ joinD) ("condbr v3 -> b4() | b2()" `isInfixOf` joinD && "condbr v6 -> b4() | b5()" `isInfixOf` joinD)

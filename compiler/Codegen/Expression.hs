@@ -566,6 +566,8 @@ emitTail cx env expr = ended (go (form env expr)) >> pure ()
   where
     go node = case node of
       Binding n a b -> bindExpression cx env n a >>= \env' -> emitTail cx env' b
+      -- Always evaluate the condition, even when both arms are identical.
+      Branch c t f | Plan.samePlan t f -> condition cx env c >> emitTail cx env t
       Branch c t f -> condition cx env c >>= \p -> branchTail p (emitTail cx env t) (emitTail cx env f)
       Trap msg -> close (TUnreachable msg)
       GlobalName h | Just term <- nullaryTail cx h -> close term
@@ -659,6 +661,7 @@ lowerProduct cx env width expr = case form env expr of
   Binding x a b -> bindExpression cx env x a >>= \env' -> lowerProduct cx env' width b
   Trap msg -> close (TUnreachable msg) >> throwError ()
   Construct _ _ fields | length fields==width -> mapM (\e -> emitValue cx env e >>= asVal) fields
+  Branch c t f | Plan.samePlan t f -> condition cx env c >> lowerProduct cx env width t
   Branch c t f -> do
     predicate <- condition cx env c
     (yes,_) <- newBlock []
@@ -913,6 +916,7 @@ valueForm cx env node = case node of
   Lambda -> refuse "a lambda"
   Trap msg -> close (TUnreachable msg) >> throwError ()
   Binding n a b -> bindExpression cx env n a >>= \env' -> emitValue cx env' b
+  Branch c t f | Plan.samePlan t f -> condition cx env c >> value t
   Branch c t f -> condition cx env c >>= \p -> branchValue p (value t) (value f)
   Apply hd args -> applicationValue cx env hd args
   where value = emitValue cx env

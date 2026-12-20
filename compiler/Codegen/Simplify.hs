@@ -31,6 +31,7 @@ module Codegen.Simplify (regionCostNotes, Options(..),defaultOptions,policyOptio
 
 import Codegen.IR
 import Core.Syntax (isAssumption)
+import Control.Monad (guard, foldM)
 import Data.Bits ((.&.))
 import Data.Int (Int64)
 import Data.List (foldl', isPrefixOf, mapAccumL)
@@ -106,6 +107,7 @@ passesWith options=
     ++ [("fold-constant-divisors", cleanAfter foldDivisionConversions)]
     ++ [("fuse-float-trees", cleanAfter fuseFloatTrees)]
     ++ [("forward-empty-blocks-again", on forwardEmptyBlocks)]
+    ++ [("share-exact-paths", shareExactPaths), ("fold-repeated-test", foldRepeatedTest)]
     ++ [("hoist-variant-dispatch", hoistVariantDispatch)]
     -- last: a vector view is one operation for every pass above (shared,
     -- moved out of loops) and its tests and loads for the targets
@@ -873,6 +875,149 @@ simplifyExact s
                 | otherwise -> ((n,M.insert key v seen,aliases,zero),[i])
       _ | opEffect op == Pure -> (state,[i])
         | otherwise -> ((n,M.empty,aliases,zero),[i])
+
+-- Explore at most 16 paths in a small, acyclic exact-Int function. A
+-- repeated comparison of unchanged inputs takes the same edge. Within
+-- each path, number expressions and give parameters the numbers of their
+-- incoming arguments. A replacement must be available (dominate) AND
+-- agree on every path reaching its definition. Nothing is hoisted. The
+-- allocator still sees every call and keeps reused values live over ticks.
+shareExactPaths :: Summary -> Fn
+shareExactPaths s
+  | length blocks <= 32, sum (map (length . bInstrs) blocks) <= 128,
+    any exactTotal (M.elems defs), not (summaryCyclic s),
+    Just candidates <- walk M.empty M.empty M.empty (fnEntry fn) (map fst (bParams entry)),
+    let aliases = M.mapMaybe S.lookupMin candidates, not (M.null aliases)
+  = let out = clean (simplifyExact (summarize (substitute aliases fn)))
+        -- Merely forwarding a block argument can extend live ranges and
+        -- cost extra moves. Require removal of real arithmetic or a test.
+        work f = length [() | b <- fnBlocks f, Instr _ op <- bInstrs b, exactTotal op || comparison op]
+    in if work out < work fn then out else fn
+  | otherwise = fn
+  where
+    fn = summaryFn s
+    blocks = fnBlocks fn
+    entry = summaryBlocks s M.! fnEntry fn
+    defs = instructionDefs s
+    doms = dominators (summaryFlow s)
+    home = definitionBlocks s
+    -- Keep the original SSA identifier as the number of the first occurrence.
+    -- Aliases are facts local to a path until intersected at the split.
+    resolve env x = M.findWithDefault x x env
+    walk env seen facts label args = do
+      block <- M.lookup label (summaryBlocks s)
+      let params = zip (bParams block) args
+          bind (values,table,proof) ((v,ty),number) =
+            let available u = maybe False (\bid -> S.member bid (doms M.! label)) (M.lookup u home)
+                matches = M.keysSet (M.filterWithKey (\u r -> r == number && available u) values)
+                -- Literals participate in equality proofs but rematerializing
+                -- one in a branch is cheaper than keeping it live across calls.
+                proof' | ty == TVal, maybe True exactTotal (M.lookup v defs) = M.insert v matches proof
+                       | otherwise = proof
+            in (M.insert v number values,table,proof')
+          step st (Instr Nothing OSafepoint) = Just st
+          step st (Instr Nothing OStackCheck) | label == fnEntry fn = Just st
+          step (values,table,proof) (Instr (Just dest@(v,_)) op)
+            | comparison op = Just (M.insert v v values,table,proof)
+            | exactTotal op || literal op =
+                let key = mapOpUses (resolve values) op
+                    number = M.findWithDefault v key table
+                in Just (bind (values,M.insert key number table,proof) (dest,number))
+          step _ _ = Nothing
+      (values,table,proof) <- foldM step (foldl' bind (env,seen,M.empty) params) (bInstrs block)
+      let next = walk values table
+      rest <- case mapTermUses (resolve values) (bTerm block) of
+        TRet _ -> Just M.empty
+        TBr dest xs -> next facts dest xs
+        TCondBr p y ys n ns | Just test <- M.lookup p defs, comparison test ->
+          case M.lookup test facts of
+            Just True -> next facts y ys
+            Just False -> next facts n ns
+            Nothing | M.size facts < 4 -> M.unionWith S.intersection
+              <$> next (M.insert test True facts) y ys
+              <*> next (M.insert test False facts) n ns
+            _ -> Nothing
+        _ -> Nothing
+      pure (M.union proof rest)
+    comparison OEqVal{} = True
+    comparison OCmpVal{} = True
+    comparison _ = False
+    literal OConstInt{} = True
+    literal OTag{} = True
+    literal _ = False
+    -- A dead join parameter can free its producers and then a whole test.
+    clean f =
+      let discard op = exactTotal op || opEffect op == Pure
+          trimmed = forwardEmptyBlocks (dropDeadWhere discard (summarize (dropUnusedParameters f)))
+          collapse b = case bTerm b of
+            TCondBr _ y ys n ns | y == n && ys == ns -> b {bTerm=TBr y ys}
+            _ -> b
+          out = dropDeadComparisons (trimmed {fnBlocks=map collapse (fnBlocks trimmed)})
+      in if out == f then f else clean out
+
+-- Inlining a constructor followed by a match can leave a conditional tick
+-- even after the payload has been forwarded. Two copies of the match then
+-- test the same inputs twice. Prove the answer separately on the two paths
+-- of the entry test. Only commit if both reduce to the same tagged literal.
+-- The path numbers are proof facts, never physical values reused across a
+-- safepoint. Keep each path's ticks in order, including their multiplicity.
+foldRepeatedTest :: Summary -> Fn
+foldRepeatedTest s
+  | entry:rest <- fnBlocks fn, bId entry == fnEntry fn,
+    TCondBr p t ts f fs <- bTerm entry,
+    Instr (Just (tested,TPred)) test : _ <- reverse (bInstrs entry),
+    tested == p, comparison test, any conditional rest,
+    length rest <= 16, sum (map (length . bInstrs) rest) <= 96, not (summaryCyclic s),
+    Just (a,yes) <- follow test True t ts,
+    Just (b,no) <- follow test False f fs, a == b,
+    length yes + length no <= sum (map (length . bInstrs) rest)
+  = let exit = BId (nextBlock s)
+        raw = VId (nextValue s)
+        val = VId (nextValue s + 1)
+        result = Block exit [] [Instr (Just (raw,TInt)) (OConstInt a),
+                                Instr (Just (val,TVal)) (OTag raw)] (TRet val)
+        arm _ [] = (exit,[])
+        arm n ticks = let label = BId (nextBlock s + n)
+                      in (label,[Block label [] ticks (TBr exit [])])
+        (y,ys) = arm 1 yes
+        (n,ns) = arm 2 no
+        branch | yes == no = TBr y []
+               | otherwise = TCondBr p y [] n []
+        blocks = entry {bTerm=branch} : ys ++ (if yes==no then [] else ns) ++ [result]
+    in dropDeadComparisons (fn {fnBlocks=blocks})
+  | otherwise = fn
+  where
+    fn = summaryFn s
+    comparison OEqVal{} = True
+    comparison OCmpVal{} = True
+    comparison _ = False
+    conditional b = case bTerm b of TCondBr{} -> True; _ -> False
+    -- Follow only the very same comparison on the same SSA inputs. No
+    -- loads, mutation, regions, arbitrary calls, division or checked ops.
+    follow test choice = walk M.empty M.empty [] False
+      where
+        walk values seen ticks repeated label args = do
+          b <- M.lookup label (summaryBlocks s)
+          let bound = M.union (M.fromList (zip (map fst (bParams b)) args)) values
+          (env,table,events) <- foldM number (bound,seen,ticks) (bInstrs b)
+          let get v = M.findWithDefault v v env
+              next = walk env table events
+          case mapTermUses get (bTerm b) of
+            TBr dest xs -> next repeated dest xs
+            TCondBr v y ys n ns | M.lookup v (instructionDefs s) == Just test ->
+              if choice then next True y ys else next True n ns
+            TRet v | repeated -> case M.lookup v (instructionDefs s) of
+              Just (OArithVal Sub x y) | get x == get y -> Just (0,reverse events)
+              Just (OTag u) | Just (OConstInt k) <- M.lookup u (instructionDefs s) -> Just (k,reverse events)
+              _ -> Nothing
+            _ -> Nothing
+        number (env,seen,ticks) i@(Instr Nothing OSafepoint) = Just (env,seen,i:ticks)
+        number (env,seen,ticks) (Instr (Just (v,_)) op) = do
+          guard (op == test || exactTotal op || case op of OTag{} -> True; OConstInt{} -> True; _ -> False)
+          let key = mapOpUses (\u -> M.findWithDefault u u env) op
+              rep = M.findWithDefault v key seen
+          pure (M.insert v rep env,M.insert key rep seen,ticks)
+        number _ _ = Nothing
 
 -- ---- pass 3b: share non-constant pure operations across dominating blocks ---
 -- Reuses a pure non-constant computation from a strictly dominating block `d`

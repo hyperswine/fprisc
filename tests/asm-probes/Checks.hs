@@ -21,7 +21,13 @@ selfTest = do
   check "revision regression" $ warnings (changes [("insns",1)] [("insns",5)]) == ["insns"]
   check "missing metadata" $ case measure "probe" "" of Left _ -> True; _ -> False
   check "template coverage" $ sort (nub (map rule [0..15])) == sort rules
-  forM_ [0..127] $ \seed -> do
-    let e = generate seed
+  let example = Bin Match (Bin Capture (Bin Fields X Y) Y) (Bin Unpack (Lit 1) X)
+  check "match and shadowing" (eval 3 7 example == 11 && eval 3 3 example == -2)
+  check "exact multiplication" (eval (2^(61::Int)) 8 (Bin Mul X Y) == 2^(64::Int))
+  check "composed roots" ([op | seed <- [0..4], Bin op _ _ <- [generate Composed seed]] == compositeOps)
+  forM_ [0..127] $ \seed -> forM_ [Classic,Composed] $ \family -> do
+    let e = generate family seed
+        size = length (operations e)
+    check "composed size" (family == Classic || (size >= 4 && size <= 9))
     check "non-decreasing shrink step" $ all ((<length (render e)) . length . render) (smaller e)
-    check "oracle arity" $ length (words (snd (program seed e))) == 10
+    check "oracle arity" $ length (words (snd (program family seed e))) == (if family == Classic then 10 else 16)
