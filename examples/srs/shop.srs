@@ -1,0 +1,14 @@
+# Ordered items and saturating Nat subtraction. This model deliberately
+# allows underpayment. A payment model should guard affordability.
+import Nat.
+(Id Price) Bal buy = Bal - Price.
+
+(Item::Items) Bal purchase --> Items (Item Bal buy) purchase. [purchase]
+[] Bal purchase --> Bal done. [complete]
+
+init = [(apple 3) (milk 5)] 20 purchase.
+
+Items Bal purchase finished = false.
+Bal done finished = true.
+check eventually finished. [termination]
+check always (finished -> next finished). [staysDone]

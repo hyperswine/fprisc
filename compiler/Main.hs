@@ -33,6 +33,7 @@ import qualified Commit
 import qualified Repin
 import qualified Compile
 import qualified Wcet
+import qualified SRS.Main
 import qualified Sol.Main
 import qualified Sol.Http
 import System.Environment (getArgs, getProgName, withArgs)
@@ -73,6 +74,7 @@ usage =
       "    --stack-report                      include native stack facts in assembly (automatic for C exports)",
       "    --stack-budget=BYTES                require bounded stack at every builtin RV64 --lib C export",
       "  fpr compile --target=bytecode <f>      the VM as a target: bytecode listing",
+      "  fpr srs run|trace|replay|check MODEL.srs  simulate or verify a rewriting system",
       "  fpr sol <script.sol> [args]            HostedBytecode profile (the sol VM)",
       "  fpr stdcheck <file.fpr>                the std proof pass (intervals, measures, WCET); not `fpr check`",
       "  fpr wcet --target-manifest=M.json <p.fpr>  clock-cycle bounds of its Int functions on one RV32 machine",
@@ -98,6 +100,8 @@ main = do
   invoked <- getProgName
   case args of
     ["sol-http-worker",request] -> Sol.Http.worker request
+    _ | invoked == "srs" -> SRS.Main.main args
+    ("srs" : rest) -> SRS.Main.main rest
     ("sol" : rest) -> withArgs rest Sol.Main.main
     _ | invoked `elem` ["sol", "launch-sol"] -> Sol.Main.main
     -- the VM as a TARGET: `fpr compile --target=bytecode f` (or the

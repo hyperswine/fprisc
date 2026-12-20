@@ -1,15 +1,42 @@
 # Sol Rewriting System (SRS)
 
-**Proposal · 20 December 2026**
+**Proposal and first implementation · 20 December 2026**
 
 Write a model as a set of rewrite rules, run it on the Sol bytecode VM,
 then ask whether every execution satisfies a property. The first useful
 milestone is a checkout model where simulation can succeed and verification
 can still find a way for the customer to wait forever.
 
-SRS would have its own `.srs` frontend. The syntax, commands and interfaces
-below are proposed. Ordinary simulation should work in process without
-installing a model checker.
+The `.srs` frontend ships in `fpr`. Simulation and replay need no external
+checker. Build the [optional Spot adapter](../tools/srs/README.md) for LTL.
+
+```sh
+make srs
+./fpr srs run examples/srs/shop.srs
+./srs trace examples/srs/retry.srs --seed 7 > /tmp/retry.trace
+./srs replay examples/srs/retry.srs /tmp/retry.trace --engine ref
+make srs-spot
+./srs check examples/srs/shop.srs
+./srs check examples/srs/retry.srs
+```
+
+The last command exits with status 1 because retry can run forever.
+
+## Implementation stages
+
+| Stage | Deliverable | Acceptance |
+| --- | --- | --- |
+| 1 | Frontend | Parse located terms, rules and LTL. Expand imports and Nat. Reject invalid bindings, cycles and duplicate labels. |
+| 2 | Reference semantics | Normalize inside out with bounded reductions. Preserve all enabled root transitions in source order. |
+| 3 | Simulation | Run deterministically, sample by seed and replay a saved trace against the model. |
+| 4 | Sol bytecode | Compile matching and substitution to the existing VM. Compare normal forms, observations and labeled edges on generated terms. |
+| 5 | Spot | Explore complete explicit graphs and check negated LTL with an optional out-of-process Spot helper. |
+| 6 | Evidence and limits | Validate every counterexample against the model and the formula. Distinguish invalid models, truncated checks and actual violations. |
+| 7 | Qualification | Cross-check small graphs with Maude, exercise both build configurations in CI and document packaging. |
+
+The [implementation](../sol-vm/SRS/) uses Spot as the primary LTL
+engine. A separate executable keeps the ordinary compiler independent of
+the C++ library and lets the command deadline cover verification too.
 
 ## A checkout in five clauses
 
@@ -31,7 +58,7 @@ line comment. Uppercase names in patterns bind variables. Lowercase names
 are symbols. Parentheses group a term of fixed arity. A list such as
 `[a b]` expands to `a::(b::[])`.
 
-The proposed `Nat` module can define subtraction entirely with equations.
+The built-in `Nat` module defines subtraction entirely with equations.
 Numerals abbreviate repeated applications of `s` to `z`.
 
 ```text
@@ -54,6 +81,20 @@ remove the apple. A nonnegative balance invariant would miss that bug.
 To model a real payment, check affordability before removing the item and
 give insufficient funds an explicit outcome.
 
+## Parsing and imports
+
+`import "shop.srs".` resolves relative to the importing file. A bare
+`import shop.` adds the `.srs` extension. Imports expand in source order,
+once per canonical path. The expanded model needs exactly one `init`.
+Put a label after the period on the same line as the rule or check. Start
+the next clause on a new line when it begins with a single-item list.
+
+Cons (`::`) binds more tightly than juxtaposition and associates to the
+right. Substituting a sequence for a variable preserves its grouping.
+Group a multi-symbol list item in parentheses. `z` denotes zero and
+`s(X)` denotes successor. A numeric literal is limited to 4096 because
+the representation is unary. Subtraction requires `import Nat.`
+
 ## What counts as one step?
 
 1. Expand imports and syntax sugar. Reject import cycles, unbound variables
@@ -66,9 +107,9 @@ give insufficient funds an explicit outcome.
    into each result and normalize it before exposing the successor.
 4. Retain the rule and source location on each edge, even when two rules
    produce the same state. Intern equal states once and compare full terms
-   on hash collisions.
+   in an ordered map.
 
-Root-only transitions are a proposed first restriction. Equations can
+Transitions match only at the root. Equations can
 reduce inside `(Item Bal buy)` while the next purchase waits. An actor
 model can expose scheduling choices with separate rules on the whole
 system. Arbitrary nested transitions would introduce additional interleavings
@@ -99,11 +140,11 @@ a retry that can defer any nonempty checkout.
 (Item::Items) Bal purchase --> (Item::Items) Bal purchase. [retry]
 ```
 
-A runner choosing the first rule still prints `12 done`. The checker
-should report the following possible execution.
+A runner choosing the first rule still prints `12 done`. One possible counterexample
+is an immediate retry. The checker can also find a loop after a purchase.
 
 ```text
-FAIL termination
+VIOLATED termination
   0  [(apple 3) (milk 5)] 20 purchase
   1  [(apple 3) (milk 5)] 20 purchase   [retry]
      repeat from step 0
@@ -119,71 +160,80 @@ For LTL only, repeat a terminal state forever. Preserve its original
 zero out-degree for deadlock diagnostics. A stuck checkout therefore
 fails the property even though it has no further steps.
 
+From highest to lowest precedence the property operators are unary
+`not`, `next`, `always` and `eventually`, then `until`, `and`, `or` and
+`->`. Binary operators associate to the right. `until` requires its
+right operand to become true. Constants `true` and `false` need no
+observation equations. An observation on a sequence appends its name
+as one more field before normalization.
+
 ## One execution interface
 
-```haskell
-data Model s = Model
-  { initial    :: s
-  , successors :: s -> Either ModelError [(RuleId, s)]
-  , observe    :: s -> Predicate -> Either ModelError Bool
-  }
-```
+[Engine.hs](../sol-vm/SRS/Engine.hs) supplies the same `initialState`,
+`successors` and `observe` operations to every command. `--engine ref`
+uses the reference matcher over immutable terms. The default `--engine vm`
+lowers each equation and transition to its own closed Sol function via
+[Bytecode.hs](../sol-vm/SRS/Bytecode.hs). The existing VM executes matching,
+structural equality and substitution. The host walks terms, enforces
+budgets and calls every applicable rule. Keeping the scheduler outside
+the generated code preserves all choices.
 
-Start with a small reference interpreter over immutable terms. Lower the
-same patterns, substitutions and equation reductions to Sol bytecode
-under `compiler/`. Compile matches so the caller can enumerate all enabled
-rules. Committing to the first successful match inside the VM would lose
-the retry counterexample. Keep I/O, randomness and scheduling policy in
-the driver so a state determines its successors.
-
-| Proposed command | Behavior |
+| Command | Behavior |
 | --- | --- |
-| `srs run shop.srs` | Choose the first enabled rule in source order and print the result. |
-| `srs trace shop.srs --seed 7` | Sample enabled edges and record the seed, rule IDs and states for replay. |
-| `srs check shop.srs` | Check each property and print a counterexample when one exists. |
+| `srs run MODEL` | Select the first edge until terminal and print the final state. |
+| `srs trace MODEL --seed 7` | Sample edges with SplitMix64, recording the seed, cap, rule IDs, labels and states. The default seed is 0. |
+| `srs replay MODEL TRACE` | Recompute the recorded sample and compare every line. The recorded cap must fit the current limit. |
+| `srs check MODEL` | Explore all reachable states and check every property. Print a replayed witness for each violation. |
 
-## Native LTL checking from Haskell
+Use `fpr srs` directly or `make srs` for the alias. A trace ending in
+`sample limit` is a bounded sample. A run that exhausts its step budget
+is inconclusive. The checker has no simulation step limit.
 
-Prototype [Spot](https://spot.lre.epita.fr/) as an optional verifier.
-Start with its [explicit Kripke graph](https://spot.lre.epita.fr/tut52.html)
-so the first integration needs no callbacks into Haskell.
+| Option | Default | Scope |
+| --- | ---: | --- |
+| `--steps` | 1,000 | Transitions per run or trace, maximum recorded cap for replay |
+| `--states` | 10,000 | Distinct reachable terms in a check |
+| `--reductions` | 10,000 | Successful equations per normalization |
+| `--work` | 200,000 | Term nodes visited per normalization, including substitutions |
+| `--timeout-ms` | 10,000 | Model loading, execution and verification together |
 
-1. Explore reachable states in Haskell. Assign dense IDs and retain the
-   mapping back to terms and labeled edges. Evaluate each atomic predicate
-   into a bit vector per state, with a shared table of proposition names.
-2. Pass the initial ID, adjacency arrays, predicate bits and formula to
-   a small C++ wrapper through an `extern "C"` ABI. Keep C++ objects
-   private, catch exceptions at the boundary and provide a result destructor.
-   Use a safe Haskell FFI call and bracket the result lifetime.
-3. Build the graph and translate the **negated** property with the same
-   proposition dictionary. Ask Spot for an intersecting accepting run.
-   Project it onto model IDs and return a finite prefix and a repeating
-   cycle. Recover a matching rule for each edge and replay it in SRS.
-4. Return **verified** only after a complete check, **violated** for a
-   validated counterexample and **inconclusive** for resource limits,
-   missing backend or backend failure. Report malformed models separately.
-   Verification covers the supplied model and initial state. A sampled
-   run or truncated graph cannot establish the property.
+Exit status 0 means command success or all properties verified. Status 1
+means a validated violation, 2 means invalid input and 3 means inconclusive.
+A verified result depends on the chosen checker and the explored model.
+A sampled run or an incomplete graph cannot establish a property.
 
-If graph storage dominates, try Spot's [on-demand successor interface](https://spot.lre.epita.fr/tut51.html).
-Measure callback overhead and memory before adopting it. Review Spot's
-license and packaging against the repository's [MIT license](../LICENSE)
-before distributing a linked checker. Keep the normal Sol build independent.
+## LTL checking with Spot
 
-### Alternative backend and cross-check
+1. [Graph.hs](../sol-vm/SRS/Graph.hs) explores the reachable graph in
+   breadth-first order and assigns dense IDs. It evaluates every required
+   observation at every state.
+2. [Spot.hs](../sol-vm/SRS/Spot.hs) sends the graph, bit vectors and a
+   formula over numbered propositions to `srs-spot`. The [protocol and build
+   guide](../tools/srs/README.md) covers discovery, limits and distribution.
+3. The helper constructs an [explicit Kripke graph](https://spot.lre.epita.fr/tut52.html)
+   and translates the negated property using the same proposition dictionary.
+   Spot checks for an accepting run and returns a prefix and repeating
+   cycle of state IDs if one exists.
+4. The host replays every edge, including the loop closure, with the
+   reference interpreter. It recovers the first matching source label
+   for parallel edges and independently evaluates the original formula
+   on that path. Strong until uses a least fixed point. A false witness,
+   truncated reply or failed checker makes the result inconclusive.
 
-A [Maude LTL](https://maude.cs.illinois.edu/manual/maude-manualch12.html)
-exporter could provide the first verifier if native packaging is awkward.
-Wrap the state in a dedicated constructor so transition rules match only
-at the root. Translate predicates to satisfaction equations and preserve
-rule labels. Use direct Maude equations only for a supported terminating,
-confluent subset coherent with the rules. Reject unsupported translations
-or encode the SRS evaluation order explicitly. Comparing successor sets
-on small models catches translation errors that a shared verdict can hide.
+### Independent cross-check
+
+[The verification suite](../tests/SRSVerify.hs) specifies the expected
+graphs separately for checkout, retry, a stuck state and parallel edges.
+It compares the actual labeled edges and observations against those
+specifications. Maude checks six separately written LTL properties per
+graph. Spot checks the same 24 verdicts plus constant and multi-predicate
+cases. Maude is a test oracle for finite examples. A general translation
+of arbitrary user equations would also need to preserve the exact
+normalization order and root-only transitions.
 
 ## Acceptance tests and scope
 
-- Compare the interpreter and Sol VM on generated small ground terms.
+- [Compare the interpreter and Sol VM](../tests/SRS.hs) on 512 generated small ground terms.
   Check normal forms, complete labeled successor sets and observations.
 - Check the four checkout states above, the empty cart and underpayment.
   Add retry, replay its cycle and verify that removing retry restores progress.

@@ -35,3 +35,6 @@ dist-prof/
 
 # Nested agent worktrees are separate Git checkouts.
 .claude/worktrees/
+
+/srs
+/srs-spot

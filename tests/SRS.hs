@@ -1,0 +1,147 @@
+module Main where
+
+import Control.Exception (bracket)
+import Control.Monad (forM_, unless)
+import Control.Monad.Except (runExceptT)
+import Data.Either (isLeft)
+import qualified Data.IntMap.Strict as IM
+import Data.List (isInfixOf)
+import Data.Word (Word64)
+import System.Directory (getTemporaryDirectory, removeFile)
+import System.FilePath (takeFileName)
+import System.IO (openTempFile, hClose, hPutStrLn)
+import SRS.Syntax
+import SRS.Engine
+import SRS.Graph
+import SRS.Main (simulate, replayTrace)
+import SRS.Spot (parseReply)
+import SRS.Bytecode (withVM)
+
+assert :: String -> Bool -> IO ()
+assert msg pass = unless pass (fail msg)
+
+ok :: Action a -> IO a
+ok a = runExceptT a >>= either (fail . show) pure
+
+reject :: String -> (Problem -> Bool) -> Action a -> IO ()
+reject name p action = runExceptT action >>= \result ->
+  assert name (either p (const False) result)
+
+invalid, limited :: Problem -> Bool
+invalid (Invalid _) = True
+invalid _ = False
+limited (Inconclusive _) = True
+limited _ = False
+
+parseModel :: String -> Either String Model
+parseModel s = parseClauses "inline.srs" s >>= validate
+
+load :: String -> IO Model
+load path = loadModel ("examples/srs/" ++ path ++ ".srs") >>= either fail pure
+
+inline :: String -> IO Model
+inline = either fail pure . parseModel
+
+engine :: Model -> Engine
+engine m = Engine m reference defaults
+
+frontend :: IO ()
+frontend = do
+  forM_ [("init = X.", "ground"),("init = a. a --> X.", "unbound"),
+         ("a --> a.", "missing init"),("init = a. init = b.", "multiple"),
+         ("init = a. a --> b. [a] check next ready. [a]","duplicate"),
+         ("init = 4097.", "4096"), ("init = a. check always (.", "inline.srs"),
+         ("init = a. # comment\nbad = X.", "inline.srs:2:1")] $ \(src,msg) ->
+    assert src (either (isInfixOf msg) (const False) (parseModel src))
+  grouped <- inline "init = a::b::[] (c d) s(1). check not a and b or c -> next d until e."
+  assert "term grouping" (render (start grouped) == "[a b] (c d) 2")
+  assert "LTL precedence" (map snd (properties grouped) ==
+    [Or (Not (Or (And (Not (AP "a")) (AP "b")) (AP "c"))) (Until (Next (AP "d")) (AP "e"))])
+  tmp <- getTemporaryDirectory
+  bracket (openTempFile tmp "srs-cycle.srs") (removeFile . fst) $ \(path,h) -> do
+    hPutStrLn h ("import \"" ++ takeFileName path ++ "\".")
+    hClose h
+    result <- loadModel path
+    assert "import cycle" (either (isInfixOf "import cycle") (const False) result)
+
+-- Generate trees paired with their independently known normal forms.
+-- Equal operands deliberately enable both transitions to the same state.
+tree :: Int -> Word64 -> (Term,Term)
+tree depth s
+  | depth == 0 = (leaf,leaf)
+  | otherwise = case s `mod` 5 of
+      0 -> (sequenceTerm [atom "wrap",x],a)
+      1 -> (sequenceTerm [atom "pair",x,y],sequenceTerm [atom "pair",a,b])
+      2 -> (Node "$cons" [x,y],Node "$cons" [a,b])
+      3 -> (Node "s" [x],Node "s" [a])
+      _ -> (leaf,leaf)
+  where
+    leaf = atom (["z","blue","green","$nil","δ"] !! fromIntegral (s `mod` 5))
+    (x,a) = tree (depth-1) (advance s)
+    (y,b) = tree (depth-1) (advance (s+47))
+    advance n = n * 6364136223846793005 + 1442695040888963407
+
+parity :: IO ()
+parity = do
+  m <- inline $ unlines
+    [ "init = a b choose."
+    , "wrap X = X."
+    , "X Y choose ready = true."
+    , "X Y choose --> Y X choose. [swap]"
+    , "X X choose --> X X choose. [same]" ]
+  let state x y = sequenceTerm [x,y,atom "choose"]
+  withVM m $ \vm -> forM_ [0..511] $ \i -> do
+    let (x,a) = tree 4 i
+        (y,b) = if i `mod` 3 == 0 then (x,a) else tree 4 (i*43+9)
+        expected = [("swap",state b a)] ++ [("same",state a b) | a == b]
+    forM_ [("ref",reference),("vm",vm)] $ \(name,fn) -> do
+      let eng = Engine m fn defaults
+      t <- ok (normal eng (state x y))
+      edges <- ok (successors eng t)
+      ready <- ok (observe eng t "ready")
+      assert (name ++ " case " ++ show i) (t==state a b && ready &&
+        [(label r,u) | (r,u) <- edges] == expected)
+  putStrLn "512 generated normal forms, observations and labeled successor lists passed on both engines"
+
+main :: IO ()
+main = do
+  frontend
+  shop <- load "shop"
+  retry <- load "retry"
+  forM_ [shop,retry] $ \m -> withVM m $ \vm -> do
+    let eng = Engine m vm defaults
+    graph <- ok (explore eng)
+    assert "checkout states" (map (render . termAt) (IM.elems graph) ==
+      ["[(apple 3) (milk 5)] 20 purchase","[(milk 5)] 17 purchase","[] 12 purchase","12 done"])
+    assert "deterministic checkout" . (==["12 done"]) =<< ok (simulate eng Nothing)
+    forM_ [("[] 20 purchase","20 done"),("[(apple 3)] 2 purchase","0 done")] $ \(src,expected) -> do
+      t <- start <$> inline ("init = " ++ src ++ ".")
+      result <- ok (simulate (eng {model=m {start=t}}) Nothing)
+      assert src (result == [expected])
+    reject "missing predicate" invalid (observe eng (start m) "unknown")
+    reject "state limit" limited (explore (eng {limits=defaults {states=1}}))
+    reject "work limit" limited (initialState (eng {limits=defaults {work=1}}))
+    let short = eng {limits=defaults {steps=1}}
+    reject "run truncated" limited (simulate short Nothing)
+    sampleRows <- ok (simulate short (Just 7))
+    assert "bounded trace" (last sampleRows=="sample limit")
+    ok (replayTrace (engine m) (unlines sampleRows))
+  let eng = engine retry
+  rows <- ok (simulate eng (Just 7))
+  assert "retry sampled" ("[retry]" `isInfixOf` unlines rows && last rows=="terminal")
+  withVM retry $ \vm -> ok (replayTrace (eng {apply=vm}) (unlines rows))
+  reject "tampering" invalid (replayTrace eng (unlines (init rows ++ ["sample limit"])))
+  reject "different model" invalid (replayTrace (engine shop) (unlines rows))
+  graph <- ok (explore eng)
+  let f = snd (head (properties retry))
+  _ <- ok (replay eng graph f (Lasso [] [0]))
+  forM_ [Lasso [0] [],Lasso [1] [1],Lasso [0] [99],Lasso [0] [2],
+         Lasso [] [0,1],Lasso [0,1,2] [3]] $ \bad ->
+    reject (show bad) limited (replay eng graph f bad)
+  forM_ ["","verified garbage","violated 0 0","violated 1 2 0 1","violated 0 1 18446744073709551616"] $ \s ->
+    assert ("Spot protocol " ++ s) (isLeft (parseReply s))
+  forM_ [("a = a.",limited),("a = b. a = b.",invalid)] $ \(src,expected) -> do
+    m <- inline ("init = a. " ++ src)
+    withVM m $ \vm -> forM_ [reference,vm] $ \fn ->
+      reject src expected (initialState (Engine m fn defaults {reductions=4}))
+  parity

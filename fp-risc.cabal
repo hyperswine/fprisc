@@ -17,6 +17,7 @@ license:            MIT
 license-file:       LICENSE
 author:             Jasen Qin (hyperswine)
 build-type:         Simple
+extra-source-files: examples/srs/*.srs, tools/srs/spot.cc, tools/srs/README.md
 
 -- `make fpr-dev` (docs/2026-10-19-COMPILER-DEFAULTS.md): the same
 -- compiler built with -O0, in its own cabal build dir (dist-dev) so it
@@ -308,6 +309,12 @@ library sol-vm
       BuildCache
       Pkg
       Project
+      SRS.Syntax
+      SRS.Engine
+      SRS.Bytecode
+      SRS.Graph
+      SRS.Spot
+      SRS.Main
       Sol.Cache
       Sol.Diagnostic
       Sol.Bytecode
@@ -726,6 +733,18 @@ test-suite ArtifactCache
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            ArtifactCache.hs
+  build-depends:      sol-vm
+
+test-suite SRS
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            SRS.hs
+  build-depends:      sol-vm
+
+test-suite SRSVerify
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            SRSVerify.hs
   build-depends:      sol-vm
 
 test-suite SolFrames

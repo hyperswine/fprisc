@@ -13,6 +13,29 @@ on:
 permissions:
   contents: read
 jobs:
+  # Exercise the real optional checker without pulling native compiler
+  # dependencies into this job. The Linux job checks the same cases in Maude.
+  srs-spot:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: haskell-actions/setup@v2
+        with:
+          ghc-version: '9.8.2'
+          cabal-version: '3.12.1.0'
+      - name: Build optional checker and verify counterexamples
+        run: |
+          brew install spot pkgconf
+          make srs-spot
+          tmp="$RUNNER_TEMP/srs"
+          mkdir -p "$tmp"
+          cabal update
+          (cd "$tmp" && cabal install --ignore-project --lib megaparsec mtl --package-env "$tmp/test.env")
+          ghc -package-env "$tmp/test.env" -package containers -package directory -package filepath -package process \
+            -isol-vm -outputdir "$tmp" tests/SRSVerify.hs -o "$tmp/test"
+          SRS_SPOT="$PWD/srs-spot" "$tmp/test"
+
   sol-native:
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -36,7 +59,7 @@ jobs:
           # cabal update fetches https through curl; without it the step can fail with "https not supported"
           apt-get install -y --no-install-recommends curl
           # the EncodingContract unit suite assembles A64 with the cross pair on x86-64
-          apt-get install -y --no-install-recommends binutils-aarch64-linux-gnu
+          apt-get install -y --no-install-recommends binutils-aarch64-linux-gnu maude
       - name: Build compiler
         run: |
           rm -f cabal.project.freeze
@@ -49,8 +72,18 @@ jobs:
           ./fpr sol tests/check_posix_embed.sol
       - name: Compile host examples and link both printer services
         run: ./fpr sol tests/sol-checks/host-examples.sol
-      - name: Native compiler unit suites
-        run: make unit-tests
+      - name: SRS simulation, replay and missing backend
+        run: |
+          test "$(./fpr srs run examples/srs/shop.srs)" = '12 done'
+          trace=$(mktemp)
+          ./fpr srs trace examples/srs/retry.srs --seed 7 > "$trace"
+          ./fpr srs replay examples/srs/retry.srs "$trace" --engine ref
+          rc=0
+          SRS_SPOT=/missing/srs-spot ./fpr srs check examples/srs/shop.srs > "$trace" 2>&1 || rc=$?
+          test "$rc" -eq 3
+          grep '^INCONCLUSIVE ' "$trace"
+      - name: Native compiler unit suites and independent Maude checks
+        run: SRS_MAUDE=maude make unit-tests
       - name: Replay Sol x86-64 JIT cases on ARM64
         run: |
           set -eu

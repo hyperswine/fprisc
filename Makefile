@@ -316,7 +316,7 @@ clean-cabal:
 	rm -rf dist dist-newstyle dist-dev dist-opt-O* build/Setup
 
 clean:
-	rm -rf build image.elf app.qa fpr fprc compiler/*.o compiler/*.hi sol-vm/*.o sol-vm/*.hi sol-vm/Sol/*.o sol-vm/Sol/*.hi compiler/cbits/*.o
+	rm -rf build image.elf app.qa fpr fprc srs srs-spot compiler/*.o compiler/*.hi sol-vm/*.o sol-vm/*.hi sol-vm/Sol/*.o sol-vm/Sol/*.hi sol-vm/SRS/*.o sol-vm/SRS/*.hi compiler/cbits/*.o
 
 FORCE:
 .PHONY: all stdcheck bare-metal bare-metal-run sol clean FORCE pipeline-baseline pipeline-baseline-check pipeline-baseline-rv64 pipeline-reference-audit
@@ -448,3 +448,11 @@ sol-bundle: fpr
 	$(if $(SOL),"$(SOL)",./fpr sol) tools/sol-install.sol "$(CURDIR)" --output "$(SOL_BUNDLE)"
 sol-install: fpr
 	$(if $(SOL),"$(SOL)",./fpr sol) tools/sol-install.sol "$(CURDIR)" --prefix "$(SOL_PREFIX)"
+
+# Optional verifier stays out of fpr's build and runtime dependencies.
+srs: fpr
+	ln -sf fpr srs
+
+srs-spot: tools/srs/spot.cc
+	pkg-config --exists libspot
+	$(CXX) -std=c++20 -O2 $$(pkg-config --cflags libspot) $< $$(pkg-config --libs libspot) -o $@

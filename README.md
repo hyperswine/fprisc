@@ -16,6 +16,10 @@ make stdcheck
 make bare-metal PROG=tests/fmath.fpr
 ```
 
+Run a [Sol rewriting model](docs/2026-12-20-SOL-REWRITING-SYSTEM-PROPOSAL.md)
+with `./fpr srs run examples/srs/shop.srs`. LTL checking uses the
+[optional Spot helper](tools/srs/README.md).
+
 ## Quickstart (Linux)
 
 Checked on Debian trixie x86-64 with GHC 9.8.2 and cabal 3.12 from
