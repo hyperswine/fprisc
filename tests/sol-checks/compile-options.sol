@@ -40,5 +40,12 @@ parseRefused root env name args =
   (code, stdout, json) = fprCall root e ["compile","--editor-json",names,out];
   failed = if code == 1 and String.contains "\"suggestion\":\"double\"" json and String.contains "\"expected\":\"Int\"" json and String.contains "\"actual\":\"String\"" json
            then failed else _ = print "FAIL structured diagnostic facts"; "editor-facts" :: failed;
+  # A module member is suggested from that module, shown as written, at its column.
+  _ = H.writeFile "{work}/shapes.fpr" (unwrap (Utf8.encode "helper : Int -> Int.\nhelper x = x * 2.\n"));
+  member = "{work}/member.fpr";
+  _ = H.writeFile member (unwrap (Utf8.encode "Shapes = use \"shapes\".\nmain = print (Shapes.helpr 3).\n"));
+  (code, stdout, stderr) = fprCall root e ["compile",member,out];
+  failed = if code == 1 and String.contains "member.fpr:2:15:" stderr and String.contains "I can't find 'helpr' in scope. Did you mean 'helper'?" stderr and not (String.contains "@" stderr)
+           then failed else _ = print "FAIL module member suggestion: {stdout}{stderr}"; "member-suggestion" :: failed;
   _ = print "compile-options: {List.len failed} failures";
   H.settle "compile-options" root failed.

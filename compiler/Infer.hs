@@ -387,15 +387,17 @@ inferERaw ctx e0 = case e0 of
         Nothing -> case M.lookup n (icCons ctx) of
           Just sc -> (,SVar n) <$> instantiate sc
           Nothing -> do
+            tops <- gets iTopNames
             let removed = lookup n removedBuiltins
                 guess = case removed of
                   Just _ -> Nothing
-                  Nothing -> suggestName n (M.keysSet (icEnv ctx) `S.union` M.keysSet (icCons ctx))
+                  Nothing -> suggestName n (S.unions [M.keysSet (icEnv ctx), M.keysSet (icCons ctx), tops])
+                shown = visibleName n
                 message = case removed of
-                  Just why -> "unbound name: " ++ n ++ " (" ++ why ++ ")"
-                  Nothing -> "I can't find '" ++ n ++ "' in scope." ++
+                  Just why -> "unbound name: " ++ shown ++ " (" ++ why ++ ")"
+                  Nothing -> "I can't find '" ++ shown ++ "' in scope." ++
                     maybe " Check the spelling and imports." (\x -> " Did you mean '" ++ x ++ "'?") guess
-            reportFact Diag.UnboundName (Just (Diag.UnknownName n guess)) message
+            reportFact Diag.UnboundName (Just (Diag.UnknownName shown guess)) message
             (,SVar n) <$> freshT
     -- constructor with a ?? field: the VALUE types normally; CALLING it
     -- traps at runtime (eta-wrapped, so earlier args still evaluate)
@@ -574,15 +576,20 @@ inferERaw ctx e0 = case e0 of
 
 -- Offer one unambiguous spelling correction, within the same namespace.
 -- Exclude generated names and avoid guessing at short variable names.
+-- A module member is renamed to `name@hash`: compare it only with the
+-- members of that same module, and answer with the name as written.
 suggestName :: Name -> S.Set Name -> Maybe Name
 suggestName name scope
-  | length leaf >= 3, [candidate] <- take 2 matches = Just candidate
+  | length leaf >= 3, [candidate] <- take 2 (nub matches) = Just candidate
   | otherwise = Nothing
   where
     split = break (== '.') . reverse
-    (leaf,prefix) = split name
-    matches = [n | n <- S.toList scope, all (\c -> isAlphaNum c || c `elem` "_.'") n,
-                   let (other,ns) = split n, ns == prefix, near leaf other]
+    (base,tag) = break (== '@') name
+    (leaf,prefix) = split base
+    matches = [visibleName n | n <- S.toList scope, n /= name,
+                   let (b,t) = break (== '@') n, t == tag,
+                   all (\c -> isAlphaNum c || c `elem` "_.'") b,
+                   let (other,ns) = split b, ns == prefix, near leaf other]
     near (a:as) (b:bs)
       | a == b = near as bs
       | otherwise = as == bs || as == b:bs || a:as == bs ||
@@ -591,9 +598,13 @@ suggestName name scope
             _ -> False
     near xs ys = length xs + length ys == 1
 
+-- The name as the programmer wrote it, without a module's hash.
+visibleName :: Name -> Name
+visibleName = takeWhile (/= '@')
+
 describe :: SExpr -> String
 describe = \case
-  SVar n -> "application of " ++ takeWhile (/= '@') n
+  SVar n -> "application of " ++ visibleName n
   SApp f _ -> describe f
   _ -> "application"
 
@@ -809,6 +820,9 @@ sessionRun se0 = do
           | n <- bindNames, M.notMember n (seSeeds se)
         ]
       sccs = stronglyConnComp nodes
+  -- A definition in a later SCC is not in scope yet, but it is still a
+  -- name the programmer can see: offer it as a spelling correction.
+  modify (\st -> st {iTopNames = availableGlobals})
   (env, rwChunks) <-
     foldM
       (\(e, acc) ns -> do (e', rws) <- sessionInferSCC se cons (M.keysSet declared) e ns; pure (e', rws : acc))

@@ -13,7 +13,7 @@ module Diagnostic.Render
   (Sources,Anchors,LocatedDiagnostic,resolveDiagnostic,diagnosticLocation,locatedSpan,renderLocated,renderSourceDiagnostic,anchorLegacyMessage,legacyDiagnostic) where
 import Diagnostic.Syntax
 import Source.Span
-import Data.List (isPrefixOf)
+import Data.List (dropWhileEnd, isPrefixOf)
 import Text.Read (readMaybe)
 import qualified Data.Map.Strict as M
 
@@ -81,7 +81,7 @@ legacyDiagnostic text=d
 tokenPosition :: Sources -> Anchors -> FilePath -> Int -> Diagnostic -> Maybe (Int,Int)
 tokenPosition sources anchors file line d=do
   source<-M.lookup file sources
-  token<-case diagnosticFact d of
+  token<-takeWhile (/='@') <$> case diagnosticFact d of
     Just (UnknownName name _) -> Just name
     Just (ArgumentMismatch ctx _ _) -> messageToken ctx
     Just (ConflictingTypes ctx _ _) -> messageToken ctx
@@ -89,7 +89,10 @@ tokenPosition sources anchors file line d=do
   let end=case [l | (_, (f,l))<-M.toList anchors,f==file,l>line] of
         []->length (lines source); ls->minimum ls-1
       slice=take (end-line+1) (drop (line-1) (lines source))
-  case [(line+i,c) | (i,text)<-zip [0..] slice,c<-take 1 (wordHits token text)] of
+  -- A standalone occurrence first; then a module member written `M.name`,
+  -- reported at the start of its qualifier.
+  case [(line+i,c) | (i,text)<-zip [0..] slice,c<-take 1 (wordHits token text)] ++
+       [(line+i,c) | (i,text)<-zip [0..] slice,c<-take 1 (qualifiedHits token text)] of
     p:_->Just p; []->Nothing
   where
     messageToken text=case break (=='\'') text of
@@ -102,4 +105,9 @@ tokenPosition sources anchors file line d=do
     wordHits token text=[i+1 | i<-[0..length text-length token],take (length token) (drop i text)==token,
       i==0 || not (identChar (text!!(i-1))),
       i+length token>=length text || not (identChar (text!!(i+length token)))]
+    qualifiedHits token text=[start+1 | i<-[1..length text-length token],text!!(i-1)=='.',
+      take (length token) (drop i text)==token,
+      i+length token>=length text || not (identChar (text!!(i+length token))),
+      let start=length (dropWhileEnd identChar (take (i-1) text)),
+      start<i-1]
     identChar c=c `elem` ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.'@" :: String)

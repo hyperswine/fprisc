@@ -92,6 +92,7 @@ data IEnv = IEnv
     iBinderTargets :: M.Map BinderId Name,
     iConstructorSchemes :: M.Map Name Scheme,
     iTypeConstructors :: M.Map Name [Type], -- each nominal type's constructor types, for the print guard
+    iTopNames :: S.Set Name, -- every top-level definition, for spelling suggestions only
     iLinSigs :: [(Name, ([LShape], LShape))] -- INFERRED linearity shapes
       -- per user bind (zonked types -> LShape): the linearity checker
       -- consumes these for functions WITHOUT an explicit sig, closing
@@ -139,7 +140,7 @@ initialIEnv capture = IEnv
     iLocalLayoutSchemes=M.empty, iLocalLayoutBindings=M.empty, iLayoutContracts=M.empty,
     iOperatorScopes=IM.empty, iCarrierChoices=IM.empty,
     iInterfaces=[], iEvidenceBuilder=Evidence.emptyBuilder <$> capture,
-    iDeferredDeclarations=[], iLinSigs=[], iPatterns=M.empty, iBinderTargets=M.empty, iConstructorSchemes=M.empty, iTypeConstructors=M.empty }
+    iDeferredDeclarations=[], iLinSigs=[], iPatterns=M.empty, iBinderTargets=M.empty, iConstructorSchemes=M.empty, iTypeConstructors=M.empty, iTopNames=S.empty }
 
 -- Pattern derivation sites (formerly Infer.Pattern)
 data PatternSite = ParameterOf String Int Int | GuardOf String Int Int
