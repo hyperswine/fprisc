@@ -7,14 +7,16 @@ import Data.Either (isLeft)
 import qualified Data.IntMap.Strict as IM
 import Data.List (isInfixOf)
 import Data.Word (Word64)
-import System.Directory (getTemporaryDirectory, removeFile)
+import System.Directory (getTemporaryDirectory, removeFile, setPermissions, emptyPermissions, setOwnerReadable, setOwnerExecutable)
+import System.Environment (lookupEnv, setEnv, unsetEnv)
 import System.FilePath (takeFileName)
 import System.IO (openTempFile, hClose, hPutStrLn)
+import System.Timeout (timeout)
 import SRS.Syntax
 import SRS.Engine
 import SRS.Graph
 import SRS.Main (simulate, replayTrace)
-import SRS.Spot (parseReply)
+import SRS.Spot (checkProperty, parseReply)
 import SRS.Bytecode (withVM)
 
 assert :: String -> Bool -> IO ()
@@ -57,12 +59,24 @@ frontend = do
   assert "term grouping" (render (start grouped) == "[a b] (c d) 2")
   assert "LTL precedence" (map snd (properties grouped) ==
     [Or (Not (Or (And (Not (AP "a")) (AP "b")) (AP "c"))) (Until (Next (AP "d")) (AP "e"))])
+  -- Same-line list-headed rule must not be stolen as a label for the prior rule.
+  sameLine <- inline "init = a. a --> [x]. [x] --> [y]."
+  assert "same-line list lhs" (length (transitions sameLine) == 2 && map label (transitions sameLine) == ["@1","@2"])
+  -- Keywords at LHS start backtrack cleanly when followed by rule syntax.
+  kwRules <- inline "init = init ready. init ready --> check ok. check ok --> import done. import done = done."
+  assert "keyword-headed rules" . (==["done"]) =<< ok (simulate (engine kwRules) Nothing)
   tmp <- getTemporaryDirectory
   bracket (openTempFile tmp "srs-cycle.srs") (removeFile . fst) $ \(path,h) -> do
     hPutStrLn h ("import \"" ++ takeFileName path ++ "\".")
     hClose h
     result <- loadModel path
     assert "import cycle" (either (isInfixOf "import cycle") (const False) result)
+  -- Missing import returns Left rather than throwing an uncaught IOException.
+  bracket (openTempFile tmp "srs-missing.srs") (removeFile . fst) $ \(path,h) -> do
+    hPutStrLn h "import \"definitely-missing-srs-file.srs\"."
+    hClose h
+    result <- loadModel path
+    assert "missing import returns Left" (isLeft result)
 
 -- Generate trees paired with their independently known normal forms.
 -- Equal operands deliberately enable both transitions to the same state.
@@ -130,6 +144,24 @@ budgets = do
   -- A left side that is a bare variable binds the redex itself.
   loop <- inline "init = a. X = X."
   reject "bare variable equation" limited (initialState (Engine loop reference defaults {reductions=8}))
+  -- Exponential variable duplication is charged against the work budget.
+  blowup <- inline "init = dup 30 a. dup z X = X. dup s(N) X = dup N (pair X X)."
+  reject "exponential duplication work limit" limited (initialState (Engine blowup reference defaults))
+  -- Spot helper is terminated cleanly when a timeout fires.
+  tmp <- getTemporaryDirectory
+  bracket (openTempFile tmp "srs-sleep.sh") (removeFile . fst) $ \(script, h) -> do
+    hPutStrLn h "#!/bin/sh"
+    hPutStrLn h "sleep 30"
+    hClose h
+    setPermissions script (setOwnerExecutable True (setOwnerReadable True emptyPermissions))
+    prev <- lookupEnv "SRS_SPOT"
+    let restore = maybe (unsetEnv "SRS_SPOT") (setEnv "SRS_SPOT") prev
+    bracket (setEnv "SRS_SPOT" script) (const restore) $ \() -> do
+      m <- inline "init = a. a ok = true. check always ok."
+      let eng = engine m
+      g <- ok (explore eng)
+      res <- timeout 100000 (runExceptT (checkProperty eng g (snd (head (properties m)))))
+      assert "spot helper terminates on timeout" (res == Nothing)
 
 -- The shape index may only skip rules that cannot match.
 index :: IO ()

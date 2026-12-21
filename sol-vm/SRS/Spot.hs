@@ -2,7 +2,8 @@
 -- A subprocess failure, a truncated response or a bad witness is inconclusive.
 module SRS.Spot (checkProperty, request, parseReply) where
 
-import Control.Exception (try, IOException)
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
+import Control.Exception (IOException, evaluate, finally, onException, try)
 import Control.Monad (when)
 import Control.Monad.Except (throwError)
 import Control.Monad.IO.Class (liftIO)
@@ -13,7 +14,8 @@ import System.Directory (doesFileExist)
 import System.Environment (getExecutablePath, lookupEnv)
 import System.Exit (ExitCode(..))
 import System.FilePath ((</>),takeDirectory)
-import System.Process (readProcessWithExitCode)
+import System.IO (hClose, hGetContents', hPutStr)
+import System.Process (CreateProcess(..), StdStream(..), proc, terminateProcess, waitForProcess, withCreateProcess)
 import Text.Read (readMaybe)
 import SRS.Engine
 import SRS.Graph
@@ -74,10 +76,32 @@ checkProperty eng graph f = do
     (throwError (Inconclusive "Spot graph or proposition limit"))
   obs <- valuation eng graph names
   binary <- liftIO helper
-  response <- liftIO (try (readProcessWithExitCode binary [] (request graph obs names f)))
+  response <- liftIO (try (runHelper binary (request graph obs names f)))
   case response of
     Left err -> throwError (Inconclusive ("cannot run srs-spot (set SRS_SPOT): " ++ show (err :: IOException)))
     Right (ExitFailure n,_,err) -> throwError (Inconclusive ("Spot exited " ++ show n ++ ": " ++ take 512 err))
     Right (ExitSuccess,out,_) -> do
       result <- either throwError pure (parseReply out)
       mapM (replay eng graph f) result
+
+-- Run the Spot helper and terminate/reap it if an async exception (such as
+-- --timeout-ms) aborts the check.
+runHelper :: FilePath -> String -> IO (ExitCode, String, String)
+runHelper binary input =
+  withCreateProcess (proc binary []) { std_in = CreatePipe, std_out = CreatePipe, std_err = CreatePipe } $ \mIn mOut mErr ph ->
+    case (mIn, mOut, mErr) of
+      (Just hIn, Just hOut, Just hErr) ->
+        (do
+          outVar <- newEmptyMVar
+          errVar <- newEmptyMVar
+          _ <- forkIO (hGetContents' hOut >>= evaluate >>= putMVar outVar)
+          _ <- forkIO (hGetContents' hErr >>= evaluate >>= putMVar errVar)
+          _ <- try (hPutStr hIn input) :: IO (Either IOException ())
+          _ <- try (hClose hIn) :: IO (Either IOException ())
+          out <- takeMVar outVar
+          err <- takeMVar errVar
+          code <- waitForProcess ph
+          pure (code, out, err))
+        `onException` (terminateProcess ph >> waitForProcess ph)
+        `finally` (mapM_ (\h -> try (hClose h) :: IO (Either IOException ())) [hIn, hOut, hErr])
+      _ -> ioError (userError "failed to open pipes for srs-spot")

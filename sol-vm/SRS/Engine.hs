@@ -5,6 +5,7 @@ import Control.Monad (foldM, guard, when, forM)
 import Control.Monad.Except
 import Control.Monad.State.Strict
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import SRS.Syntax
 
 data Problem = Invalid String | Inconclusive String deriving (Eq,Show)
@@ -60,6 +61,11 @@ normal eng initial = evalStateT (go initial) (reductions lim,work lim)
       (budget,left) <- get
       when (left <= 0) (throwError (Inconclusive "normalization work limit"))
       put (budget,left-1)
+    -- Charge the full node count of a duplicated subtree so nonlinear rules
+    -- (e.g. dup X = pair X X) cannot build an exponential DAG under the budget.
+    chargeTree :: Term -> StateT (Int,Int) Action ()
+    chargeTree (Var _) = visit
+    chargeTree (Node _ xs) = visit >> mapM_ chargeTree xs
     go :: Term -> StateT (Int,Int) Action Term
     go (Var v) = throwError (Invalid ("non-ground term: " ++ v))
     go (Node n xs) = do
@@ -68,15 +74,20 @@ normal eng initial = evalStateT (go initial) (reductions lim,work lim)
       reduce t Nothing (equations (model eng))
     -- The children of a redex are normal, and so is every part of them.
     -- A variable on the right therefore stands for a normal term: only the
-    -- nodes the equation itself builds need another look. An equation
-    -- whose left side is a bare variable binds the redex and is walked whole.
-    rebuilt :: Term -> Term -> StateT (Int,Int) Action Term
-    rebuilt (Var _) value = visit >> pure value
-    rebuilt (Node _ ps) (Node n xs) | length ps == length xs = do
+    -- nodes the equation itself builds need another look. Nonlinear copies
+    -- still pay for the duplicated subtree's nodes against the work budget.
+    -- An equation whose left side is a bare variable binds the redex and is
+    -- walked whole.
+    rebuilt :: S.Set String -> Term -> Term -> StateT (Int,Int) Action (Term, S.Set String)
+    rebuilt seen (Var v) value
+      | S.member v seen = chargeTree value >> pure (value, seen)
+      | otherwise = visit >> pure (value, S.insert v seen)
+    rebuilt seen (Node _ ps) (Node n xs) | length ps == length xs = do
       visit
-      t <- Node n <$> mapM (uncurry rebuilt) (zip ps xs)
-      reduce t Nothing (equations (model eng))
-    rebuilt _ value = go value
+      (ys, seen') <- foldM (\(acc, s) (p, x) -> do (y, s') <- rebuilt s p x; pure (y:acc, s')) ([], seen) (zip ps xs)
+      t <- reduce (Node n (reverse ys)) Nothing (equations (model eng))
+      pure (t, seen')
+    rebuilt seen _ value = (,) <$> go value <*> pure seen
     reduce t Nothing [] = pure t
     reduce _ (Just (r,value)) [] = do
       (budget,left) <- get
@@ -84,7 +95,7 @@ normal eng initial = evalStateT (go initial) (reductions lim,work lim)
       put (budget-1,left)
       case lhs r of
         Var _ -> go value
-        _ -> rebuilt (rhs r) value
+        _ -> fst <$> rebuilt S.empty (rhs r) value
     reduce t found (r:rs) = do
       hit <- liftIO (attempt eng r t)
       case (found,hit) of
