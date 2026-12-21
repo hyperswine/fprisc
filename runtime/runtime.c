@@ -162,13 +162,30 @@ static fpr_image_t *img_pid_hit; /* first matching registry entry at last lookup
 static fpr_image_t *img_recent; /* protected by img_lock */
 static uw img_count; /* writers serialized by img_lock */
 static fpr_lock_t img_lock;
+#ifdef FPR_IMAGE_WINDOW_START
+/* An optional, separately reserved single-hart executable region. It
+ * never belongs to buddy. A positive range test still requires the
+ * ordinary registry lookup to determine the actual image and owner. */
+_Static_assert(FPR_NHARTS == 1 && FPR_IMAGE_WINDOW_START < FPR_IMAGE_WINDOW_END, "bad reserved window");
+static int external_image(fpr_image_t *im) {
+  return (uw)im->lo >= FPR_IMAGE_WINDOW_START && (uw)im->hi > (uw)im->lo &&
+         (uw)im->hi <= FPR_IMAGE_WINDOW_END &&
+         FPR_IMAGE_WINDOW_START >= (uw)img_base + (img_units << img_shift);
+}
+#endif
 static int in_image(const void *p) {
+#ifdef FPR_IMAGE_WINDOW_START
+  if ((uw)p >= FPR_IMAGE_WINDOW_START && (uw)p < FPR_IMAGE_WINDOW_END) return 1;
+#endif
   uint8_t *b = __atomic_load_n(&img_bits, __ATOMIC_ACQUIRE);
   if (!b || (const char *)p < img_base) return 0;
   uw u = (uw)((const char *)p - img_base) >> img_shift;
   return u < img_units && ((__atomic_load_n(&b[u >> 3], __ATOMIC_RELAXED) >> (u & 7)) & 1);
 }
 static void img_mark(fpr_image_t *im, int on) {
+#ifdef FPR_IMAGE_WINDOW_START
+  if (external_image(im)) return;
+#endif
   uw u0 = (uw)(im->lo - img_base) >> img_shift;
   uw u1 = (uw)(im->hi - img_base + ((uw)1 << img_shift) - 1) >> img_shift;
   if (u1 > img_units) u1 = img_units;
@@ -198,8 +215,21 @@ void fpr_image_add(fpr_image_t *im) {
     img_base = base; img_units = units; img_shift = shift;
     __atomic_store_n(&img_bits, b, __ATOMIC_RELEASE);
   }
-  if (im->lo < img_base || (uw)(im->hi - img_base) > (img_units << img_shift))
+  if (
+#ifdef FPR_IMAGE_WINDOW_START
+      !external_image(im) &&
+#endif
+      ((uw)im->lo < (uw)img_base || (uw)im->hi <= (uw)im->lo ||
+       (uw)im->hi - (uw)img_base > (img_units << img_shift)))
     fpr_cpanic("images: an image block outside the buddy span");
+#ifdef FPR_IMAGE_WINDOW_START
+  /* Several disjoint images can share a reserved range. Never allow
+   * two live owners for a static value. */
+  if (external_image(im))
+    for (fpr_image_t *it=img_list; it; it=it->next)
+      if ((uw)im->lo < (uw)it->hi && (uw)it->lo < (uw)im->hi)
+        fpr_cpanic("images: overlapping reserved images");
+#endif
   im->next = img_list;
   img_list = im;
   img_pid_hit = 0;

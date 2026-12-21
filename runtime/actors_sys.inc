@@ -23,12 +23,12 @@ static V a_send_arc(V av, V m) {
   if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("sendFrozen: target is not an actor");
   if (!ISINT(m) && fpr_in_heap(m) && TID(m) == T_VEC)
     fpr_cpanic("sendFrozen: a Vector is linear bulk -- sendLinear moves it, send copies it");
-  acb_t *a = (acb_t *)av;
+  acb_t *a = actor_lookup(av);
   if (__atomic_load_n(&a->var, __ATOMIC_ACQUIRE) == ST_DEAD)
     return send_err("dead actor"); /* no promotion happened; sender keeps sole ownership */
   /* sharing across processes would let the receiver hold the sender's
    * image statics past its end: across processes, a share is a copy */
-  if (a->pid != fpr_current_pid()) return fpr_send_as((uw)fpr_hart()->current, av, m);
+  if (a->pid != fpr_current_pid()) return fpr_send_as(actor_value(fpr_hart()->current), av, m);
   if (a->inbox_max_messages) {
     uw charge;
     const char *why = inbox_reserve(a, m, 1, &charge);
@@ -46,8 +46,8 @@ static V a_send_arc(V av, V m) {
   acb_t *sender = fpr_hart()->current;
   int pushed = -1;
   if (__atomic_load_n(&a->var, __ATOMIC_ACQUIRE) != ST_DEAD) {
-    c = chan_for(a, (uw)fpr_hart()->current, 1);
-    pushed = ring_push(a, c, (uw)fpr_hart()->current, m, 0);
+    c = chan_for(a, actor_value(fpr_hart()->current), 1);
+    pushed = ring_push(a, c, actor_value(fpr_hart()->current), m, 0);
   }
   if (pushed != 1) {
     fpr_arc_decref(m); /* the receiver's share, returned */
@@ -233,12 +233,15 @@ static void *accept_carve(uw bytes) {
 }
 static acb_t *accept_actor(V av) {
   if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("typed actor: not an actor handle");
-  return (acb_t *)av;
+  return actor_lookup(av);
 }
 
 /* Sys.actorAccept who text -> False if it was registered with another text */
 static V g_actorAccept(V av, V sv) {
   acb_t *a = accept_actor(av);
+#ifdef FPR_PROCESS_HANDLES
+  if (a == &expired_actor) return V_FALSE;
+#endif
   str_t *s = (str_t *)sv;
   accept_room(((sizeof(accept_row_t) + 15) & ~(uw)15) + ((sizeof(accept_text_t) + s->len + 15) & ~(uw)15));
   accept_row_t *r = accept_find(a);
@@ -503,7 +506,7 @@ void *fpr_mem_take(uw bytes) {
     if (p) { __atomic_add_fetch(&fpr_mem_inline, 1, __ATOMIC_RELAXED); return p; }
   }
   __atomic_store_n(&a->mem_reply, MEM_PENDING, __ATOMIC_RELEASE);
-  if (!mem_post((uw)a, TAG((sw)((bytes << 1) | 1)))) {
+  if (!mem_post(actor_value(a), TAG((sw)((bytes << 1) | 1)))) {
     __atomic_store_n(&a->mem_reply, 0, __ATOMIC_RELEASE);
     return fpr_mem_take_direct(bytes);
   }
@@ -522,7 +525,7 @@ void fpr_mem_give(void *p) {
   if (cache_put(h, p)) return; /* kept for this hart's next take of the size */
   if (!mem_act || a == mem_act) { buddy_free(p); return; }
   if (buddy_free_try(p)) return; /* uncontended: done on the spot */
-  uw key = a ? (uw)a : (uw)&mem_hart_key[h ? h->id : 0];
+  uw key = a ? actor_value(a) : (uw)&mem_hart_key[h ? h->id : 0];
   if (!mem_post(key, TAG((sw)((uw)p >> 1)))) buddy_free(p); /* could not queue */
 }
 /* the body: the next request from any channel, with its sender */
@@ -548,7 +551,7 @@ static V mem_body(V me) {
     if (ISINT(m) == 0) continue; /* not a request: ignored */
     uw x = (uw)UNTAG(m);
     if (x & 1) {
-      acb_t *r = (acb_t *)from;
+      acb_t *r = actor_lookup(from);
       /* Cancellation can reach the slot before the queued request is serviced.
        * The reply CAS below still handles cancellation during allocation. */
       if (__atomic_load_n(&r->mem_reply, __ATOMIC_ACQUIRE) != MEM_PENDING) continue;
@@ -614,8 +617,22 @@ V fpr_receive_res_c(V me) { return a_receive_res(me); } /* process.c's syscall w
 V fpr_receive_from_res_c(V me, V from) { return a_receive_from_res(me, from); }
 V fpr_receive_from_now_c(V me, V from) { return a_receive_from_now(me, from); }
 static uw sched_arc_live(void) { return fpr_arc_live_count(); }
+/* The shared plane invokes the kernel directly for process pool growth.
+ * Charge here, before handing the slab to the process. Failure must run
+ * on the kernel side, which owns the process ledger and its cleanup. */
+static fpr_slab_t *plane_slab_new(uw want) {
+  fpr_slab_t *sl = fpr_slab_new(want);
+#ifdef FPR_PROCESS_HANDLES
+  if (sl && !fpr_charge(sl)) fpr_exhausted("growing a process heap");
+  if (!sl && fpr_actor_confined()) fpr_exhausted("no free process slab");
+#endif
+  return sl;
+}
 void fpr_plane_export(fpr_plane_actors_t *actors, fpr_plane_memory_t *memory) {
   actors->abi = FPR_PLANE_ACTORS_ABI;
+#ifdef FPR_PROCESS_HANDLES
+  actors->lookup_actor = actor_lookup;
+#endif
   actors->send_as = fpr_send_as;
   actors->receive = sched_receive;
   actors->receive_now = sched_receive_now;
@@ -648,7 +665,7 @@ void fpr_plane_export(fpr_plane_actors_t *actors, fpr_plane_memory_t *memory) {
   memory->arc_incref = fpr_arc_incref;
   memory->arc_decref = fpr_arc_decref;
   memory->arc_live = sched_arc_live;
-  memory->slab_new = fpr_slab_new;
+  memory->slab_new = plane_slab_new;
   memory->slab_release = fpr_slab_release;
   memory->pool_reset = fpr_pool_reset_c;
   memory->stack_grow = stack_grow_at;
@@ -765,18 +782,26 @@ static void pol_uncharge(uw tag, uw bytes) {
 }
 
 /* would fpr_charge tag a block the running actor takes now? */
+static int policy_fits_tag(pidpol_t *p) {
+#ifdef FPR_PROCESS_HANDLES
+  (void)p;
+  return 1;
+#else
+  return !((uw)p >> (8 * (sizeof(uw) - 1)));
+#endif
+}
 static int spawner_charged(void) {
   fpr_hart_t *h = fpr_hart();
   acb_t *a = h ? h->current : 0;
   pidpol_t *p = a ? a->pol : 0;
-  return p && p->budget && !((uw)p >> (8 * (sizeof(uw) - 1)));
+  return p && p->budget && policy_fits_tag(p);
 }
 void *fpr_charge_sized(void *blk, uw usable) {
   if (!blk || !fpr_mem_own) return blk; /* only this image's own buddy blocks carry tags */
   fpr_hart_t *h = fpr_hart();
   acb_t *a = h ? h->current : 0;
   pidpol_t *p = a ? a->pol : 0;
-  if (!p || !p->budget || ((uw)p >> (8 * (sizeof(uw) - 1)))) return blk;
+  if (!p || !p->budget || !policy_fits_tag(p)) return blk;
   if (!fpr_buddy_uncharge) fpr_buddy_uncharge = pol_uncharge;
   uw bytes = (usable ? usable : buddy_block_usable_size(blk)) + FPR_BUDDY_HEADER; /* the whole block, as it goes home */
   uw charged = __atomic_load_n(&p->charged, __ATOMIC_RELAXED);
@@ -838,8 +863,13 @@ void fpr_exhausted(const char *what) {
     if (a->budget_refused) {
       a->budget_refused = 0;
       put_str(&w, end, "memory: this program's budget of ");
-      put_dec(&w, end, p->budget >> 20);
-      put_str(&w, end, " MiB is used up (");
+      if (p->budget < (1u << 20)) {
+        put_dec(&w, end, p->budget);
+        put_str(&w, end, " bytes is used up (");
+      } else {
+        put_dec(&w, end, p->budget >> 20);
+        put_str(&w, end, " MiB is used up (");
+      }
       put_str(&w, end, what);
       put_str(&w, end, ")");
     } else
@@ -1040,5 +1070,41 @@ void fpr_embed_reset_actors(void) {
   fpr_ring_grows = fpr_send_full = 0;
   fpr_mem_reqs = fpr_mem_waits = fpr_mem_direct = 0;
   fpr_mem_frees = fpr_mem_denied = fpr_mem_inline = 0;
+}
+#endif
+
+#ifdef FPR_PROCESS_HANDLES
+/* The owner explicitly closes a process after its last image and grants
+ * have gone. No waits or allocator calls during the ledger walk. Keep
+ * failure reasons, watcher links and system registrations intact. */
+uw fpr_retire_process(uw pid) {
+  if (!pid || fpr_plane_actors || fpr_current_pid() || fpr_pid_has_live(pid))
+    return 0;
+  uw retired = 0;
+  /* A parked sender can hold the direct target pointer across a memory
+   * allocation. Defer recycling until it is safe to forget that pointer. */
+  for (acb_t *s = g_all; s; s = s->all_nx) {
+    if ((s->var != ST_DEAD && s->mem_reply) ||
+        (s->send_to && s->send_to->pid == pid)) return 0;
+#if FPR_SENDER_CREDITS
+    if (s->credit_to && s->credit_to->pid == pid) return 0;
+#endif
+  }
+  acb_t **link = &g_all;
+  while (*link) {
+    acb_t *a = *link;
+    if (a->pid != pid || !ISIMM(actor_value(a)) || a->var != ST_DEAD ||
+        !a->reaping || a->ch || a->stack || a->running || a->in_rq ||
+        a->in_bl || a->slp_on || a->watchers || a->watch || a->why[0] ||
+        a == par_owner || a == par_workers[0] || a->irq_target || a == tmr_act || a == irq_router || accept_find(a)) {
+      link = &a->all_nx;
+      continue;
+    }
+    *link = a->all_nx;
+    __builtin_memset(a, 0, sizeof *a);
+    fpr_fl_put(&acb_unpublished, a, sizeof *a);
+    retired++;
+  }
+  return retired;
 }
 #endif
