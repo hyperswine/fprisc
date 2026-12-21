@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Small CLI; Markdown by default, --source for an isolated raw block."""
 import argparse
+import re
 from pathlib import Path
 import sys
 
@@ -15,6 +16,8 @@ def main(argv=None):
     parser.add_argument("--source", action="store_true", help="Treat input as raw NeoMath")
     parser.add_argument("--draft-not", action="store_true", help="Compare against literal §10 unary not")
     parser.add_argument("--slash", action="store_true", help="Use slash rather than fraction typography")
+    parser.add_argument("--vector-style", choices=("arrow", "bold", "overline"), default=None,
+                        help="Override document typography (arrow by default); matrices are always boldface")
     parser.add_argument("--format", choices=("latex",), default="latex")
     args = parser.parse_args(argv)
     try:
@@ -49,7 +52,16 @@ def main(argv=None):
     if args.command == "check":
         print(f"{args.file}: {len(parsed)} block(s) checked; no syntax errors.")
     else:
-        renderer = Renderer(fractions=not args.slash)
+        style = args.vector_style
+        if style is None and not args.source:
+            first = next((line.strip() for line in contents.splitlines() if line.strip()), "")
+            setting = re.fullmatch(r"<!--\s*neomath:\s*vectors=([a-z]+)\s*-->", first)
+            if setting:
+                style = setting[1]
+                if style not in {"arrow", "bold", "overline"}:
+                    print(f"{args.file}: Unknown NeoMath vector style {style!r}.", file=sys.stderr)
+                    return 2
+        renderer = Renderer(fractions=not args.slash, vector_style=style or "arrow")
         for line, nodes in parsed:
             print(f"% {args.file.name}:{line}\n\\[\n{renderer.block(nodes)}\n\\]")
     return 0

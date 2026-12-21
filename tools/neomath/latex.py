@@ -13,6 +13,14 @@ def name(value):
     return value if len(value) == 1 else upright(value)
 
 
+def italic(value):
+    return value if len(value) == 1 else r"\mathit{" + value.replace("_", r"\_") + "}"
+
+
+def bold(value):
+    return r"\mathbf{" + value.replace("_", r"\_") + "}"
+
+
 def parentheses(value):
     return r"\left(" + value + r"\right)"
 
@@ -38,8 +46,52 @@ def literal_number(value):
 
 
 class Renderer:
-    def __init__(self, *, fractions=True):
+    def __init__(self, *, fractions=True, vector_style="arrow"):
+        if vector_style not in {"arrow", "bold", "overline"}:
+            raise ValueError(f"Unknown vector style: {vector_style}")
         self.fractions = fractions
+        self.vector_style = vector_style
+
+    def marked(self, kind, base, *, estimate=False):
+        # Only the base identifier carries typography; literal indices stay outside.
+        if base.kind == "index":
+            return indexed(self.marked(kind, base.args[0], estimate=estimate), base.args[1])
+        word = base.args[0]
+        if kind == "mat" or (kind == "vec" and self.vector_style == "bold"):
+            label = bold(word)
+        elif kind == "vec":
+            accent = (r"\overline" if self.vector_style == "overline" else
+                      r"\vec" if len(word) == 1 else r"\overrightarrow")
+            label = accent + "{" + name(word) + "}"
+        else:
+            label = name(word)
+        hat = r"\hat" if len(word) == 1 else r"\widehat"
+        return hat + "{" + label + "}" if estimate else label
+
+    def estimate(self, value):
+        # The named est call is a typesetting convention, not a new AST form.
+        if value.kind in {"vec", "mat"}:
+            return self.marked(value.kind, value.args[0], estimate=True)
+        if value.kind == "name" or (value.kind == "index" and value.args[0].kind == "name"):
+            return self.marked(None, value, estimate=True)
+        return None  # Keep compound estimates as explicit function calls.
+
+    def callee(self, n):
+        if n.kind == "name":
+            word = n.args[0]
+            if match := re.fullmatch(r"D([0-9]+)", word):
+                return indexed("D", match[1])
+            return italic(word)
+        if n.kind == "qualified":
+            return italic(".".join(n.args))
+        if n.kind == "index" and n.args[0].kind in {"name", "qualified"}:
+            base = n.args[0]
+            # Explicit indexing on a name such as D2 must not become D_2_1.
+            label = italic(base.args[0]) if base.kind == "name" else self.callee(base)
+            return indexed(label, n.args[1])
+        if n.kind == "prime":
+            return self.callee(n.args[0]) + "'"
+        return self.render(n)
 
     def render(self, n: Node, *, units=False):
         k, a = n.kind, n.args
@@ -62,16 +114,13 @@ class Renderer:
             base = r(a[0])
             # A second subscript must not become an invalid TeX double subscript.
             if a[0].kind not in {"name", "qualified", "number", "group",
-                                 "list", "tuple", "set", "call"}:
+                                 "list", "tuple", "set"}:
                 base = parentheses(base)
             return indexed(base, a[1])
         if k == "prime":
             return r(a[0]) + "'"
         if k in {"vec", "mat"}:
-            base = a[0]
-            if base.kind == "index":
-                return indexed(r"\overline{" + r(base.args[0]) + "}", base.args[1])
-            return r"\overline{" + r(base) + "}"
+            return self.marked(k, a[0])
         if k == "unit":
             return r"\underline{" + self.render(a[0], units=True) + "}"
         if k == "quantity":
@@ -82,18 +131,11 @@ class Renderer:
                 word = callee.args[0]
                 if word == "sqrt" and len(args) == 1 and args[0].kind in {"name", "number"}:
                     return r"\sqrt{" + r(args[0]) + "}"
-                if word in {"exp", "ln"}:
-                    label = "\\" + word
-                elif match := re.fullmatch(r"D([0-9]+)", word):
-                    # Typography preference: numbered derivative calls only.
-                    label = indexed(upright("D"), match[1])
-                elif word == "D":
-                    label = upright("D")
-                else:
-                    label = (r"\operatorname{" + word.replace("_", r"\_") + "}"
-                             if len(word) > 1 else name(word))
-            else:
-                label = r(callee)
+                if word == "est" and len(args) == 1:
+                    estimate = self.estimate(args[0])
+                    if estimate is not None:
+                        return estimate
+            label = self.callee(callee)
             return label + parentheses(", ".join(map(r, args)))
         if k == "unary":
             op, value = a

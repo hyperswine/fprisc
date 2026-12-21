@@ -169,10 +169,30 @@ x = 3
         nodes = parse_source("diff wrt x\n  f'=D2(f,x)\nvec(p_1)=vec(v)*2")
         expected = ("\\begin{aligned}\n"
                     "&\\text{diff wrt }x \\\\\n"
-                    "&\\quad f'=\\mathrm{D}_{2}\\left(f, x\\right) \\\\\n"
-                    "&\\overline{p}_{1}=\\overline{v}\\cdot 2\n"
+                    "&\\quad f'=D_{2}\\left(f, x\\right) \\\\\n"
+                    "&\\vec{p}_{1}=\\vec{v}\\cdot 2\n"
                     "\\end{aligned}")
         self.assertEqual(Renderer().block(nodes), expected)
+
+    def test_document_profile(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "doc.md"
+            path.write_text("<!-- neomath: vectors=bold -->\n# Using boldface vectors and matrices\n"
+                            "```neomath\nvec(v)=mat(A)*vec(p_1)\n```\n")
+            cmd = [sys.executable, str(HERE / "neomath.py"), "render", str(path)]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertIn(r"\mathbf{v}=\mathbf{A}\cdot \mathbf{p}_{1}", result.stdout)
+            result = subprocess.run(cmd + ["--vector-style", "arrow"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertIn(r"\vec{v}=\mathbf{A}\cdot \vec{p}_{1}", result.stdout)
+
+    def test_profiles_preserve_ast(self):
+        node = parse_source("est(vec(v_1))=mat(A)*vec(p)")[0]
+        before = node.shape()
+        for style in ("arrow", "bold", "overline"):
+            Renderer(vector_style=style).render(node)
+            self.assertEqual(node.shape(), before)
 
     def test_cli(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -189,7 +209,7 @@ x = 3
             self.assertIn("1 block(s) checked", result.stdout)
             result = subprocess.run(cmd + ["render", str(path)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0)
-            self.assertIn(r"\operatorname{unknown}", result.stdout)
+            self.assertIn(r"\mathit{unknown}", result.stdout)
             result = subprocess.run(cmd + ["check", str(path / 'missing')], capture_output=True, text=True)
             self.assertEqual(result.returncode, 2)
 
@@ -207,6 +227,9 @@ def make_fixture(case):
                 self.assertEqual([n.shape() for n in nodes], case["ast"])
             if "latex" in case:
                 self.assertEqual(Renderer().render(nodes[0]), case["latex"])
+            for profile in ("bold", "overline"):
+                if profile in case:
+                    self.assertEqual(Renderer(vector_style=profile).render(nodes[0]), case[profile])
             if "slash" in case:
                 self.assertEqual(Renderer(fractions=False).render(nodes[0]), case["slash"])
     return test

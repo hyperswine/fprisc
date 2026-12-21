@@ -21,10 +21,13 @@ def main():
     fences, errors = extract_fences(spec.read_text())
     if errors:
         raise errors[0]
-    render = Renderer()
-    blocks = [render.block(parse_lines(f.lines)[0]) for f in fences]
+    styles = ("arrow", "bold", "overline")
     fixtures = json.loads((HERE / "fixtures/latex.json").read_text())
-    expressions = [render.render(parse_source(case["source"])[0]) for case in fixtures]
+    blocks, expressions = [], []
+    for style in styles:
+        render = Renderer(vector_style=style)
+        blocks.extend(render.block(parse_lines(f.lines)[0]) for f in fences)
+        expressions.extend(render.render(parse_source(case["source"])[0]) for case in fixtures)
     source = (r"\documentclass{article}" + "\n" + r"\usepackage{amsmath}" + "\n" +
               r"\begin{document}" + "\n" +
               "\n".join(r"\[" + s + r"\]" for s in blocks + expressions) +
@@ -40,7 +43,7 @@ def main():
             return 1
         assert Path(tmp, "smoke.pdf").stat().st_size > 0
         print(f"Compiled {len(blocks)} specification blocks + {len(expressions)} "
-              f"LaTeX fixture expressions with pdflatex.")
+              f"LaTeX fixture expressions with pdflatex across {len(styles)} profiles.")
         log = Path(tmp, "smoke.log").read_text(errors="replace")
         print(f"TeX layout warnings: {log.count('Overfull')} overfull, "
               f"{log.count('Underfull')} underfull (not a visual layout test).")
