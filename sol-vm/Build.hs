@@ -60,7 +60,8 @@ data Plan = Plan
     pRest :: [String],
     pTarget :: Maybe (String, String), -- --target=linux-aarch64|linux-x86_64|linux-riscv64|macos-x86_64: a cross build (os, arch); Nothing is this machine
     pRelease :: Bool, -- --release: the toolchain's default code generation only (releaseGuard)
-    pCompileDir :: Maybe FilePath -- where the compiler runs (a project's root: its .fpr/store); Nothing is here
+    pCompileDir :: Maybe FilePath, -- where the compiler runs (a project's root: its .fpr/store); Nothing is here
+    pRunEnv :: Maybe [(String, String)] -- the environment the program is started in; Nothing is this process's
   }
 
 usage :: String
@@ -70,7 +71,7 @@ usage = "usage: fpr build --target=qos-portable [-v]  (installed QOS SDK project
 -- hosts keep fixed storage and their compile-time single-hart fast paths.
 plan :: [String] -> IO Plan
 plan args =
-  go (Plan "" Nothing 0 False False False False Nothing [] [] [] False Nothing Nothing [] Nothing False Nothing) args
+  go (Plan "" Nothing 0 False False False False Nothing [] [] [] False Nothing Nothing [] Nothing False Nothing Nothing) args
   where
     go p ("-o" : o : rest) = go p {pOut = Just o} rest
     go p ("--harts" : n : rest) = case reads n of
@@ -367,16 +368,18 @@ releaseGuard cmd configured = do
     exitWith (ExitFailure 2)
 
 runMain :: [String] -> IO ()
-runMain = runMainIn Nothing
+runMain = runMainIn Nothing Nothing
 
 -- `fpr run` in a project: the program keeps the caller's working directory,
 -- but its source is compiled in the project's root, where a pinned
 -- `use "NAME#HASH"` finds .fpr/store (Modules.hs looks for it from the
--- compiler's working directory)
-runMainIn :: Maybe FilePath -> [String] -> IO ()
-runMainIn dir args = do
+-- compiler's working directory).  The project's module roots and aliases are
+-- set in this process's environment for the build; `env` is the caller's own
+-- environment, which the program is started in, so they do not leak into it.
+runMainIn :: Maybe FilePath -> Maybe [(String, String)] -> [String] -> IO ()
+runMainIn dir env args = do
   p0 <- plan args
-  let p = p0 {pCompileDir = dir}
+  let p = p0 {pCompileDir = dir, pRunEnv = env}
   when (pEmbed p) $ hPutStrLn stderr "use fpr build --embed and link the resulting library from a host" >> exitFailure
   when (pModule p) $ hPutStrLn stderr "use fpr build --module, then Native.attach" >> exitFailure
   prof <- profileOf (pSource p)
@@ -411,7 +414,7 @@ runNative configuration p = do
   -- `fpr run` (a supervisor's SIGTERM, a test harness stopping a server) then
   -- reaches the program itself.  As a child it outlived its killed parent and
   -- ran on as an orphan -- a server still holding its port.
-  executeFile exe False (pRest p) Nothing
+  executeFile exe False (pRest p) (pRunEnv p)
 
 -- Everything a run's executable is made from: the program and every module it
 -- `use`s (transitively, resolved as Modules.hs resolves them: beside the
@@ -446,7 +449,7 @@ runKey configuration p = do
 
 -- Everything `fpr compile --check-only FILE` reads, as a key: the file and
 -- every module it uses (sourceClosure), the prelude and this compiler (their
--- stamps), the --foreign declarations, FPR_PATH, the working directory (it
+-- stamps), the --foreign declarations, FPR_PATH and FPR_ALIASES, the working directory (it
 -- holds .fpr/store) and the flags.  `fpr check` skips a file whose key last
 -- passed.
 checkKey :: [String] -> FilePath -> IO String
@@ -463,7 +466,8 @@ checkKey flags file = do
   let foreignDecls = Options.driverForeign (Options.driverOptions configuration)
   foreignBodies <- mapM readFileStrict foreignDecls
   path <- System.Environment.lookupEnv "FPR_PATH"
-  pure (showHex (fnv64 (unlines (srcs ++ bodies ++ stamps ++ foreignDecls ++ foreignBodies ++ [show path, here, home] ++ flags))) "")
+  aliases <- System.Environment.lookupEnv "FPR_ALIASES"
+  pure (showHex (fnv64 (unlines (srcs ++ bodies ++ stamps ++ foreignDecls ++ foreignBodies ++ [show path, show aliases, here, home] ++ flags))) "")
   where
     getCurrentDirectory' = makeAbsolute "."
 

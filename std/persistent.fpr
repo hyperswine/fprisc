@@ -9,6 +9,10 @@
 #     101 dirty for the next flush.
 #   - `failFlush` keeps the field dirty and records the error; `retryFlush`
 #     schedules an immediate retry with the latest revision and value.
+#   - Acks and failures are answers to a flush `pollFlush` started. One that
+#     names a revision never handed out, or a flush no longer in flight, cannot
+#     hide an edit or start the same flush twice: an ack counts only up to the
+#     highest revision issued, and a failure only for the flush in flight.
 
 Policy = Type (
     Every Int
@@ -27,6 +31,7 @@ make policy initial =
     policy = policy,
     revision = 0,
     durable = 0,
+    issued = 0,
     turnDirty = False,
     dirtyTurns = 0,
     dirtySinceMs = 0 - 1,
@@ -60,13 +65,15 @@ commitTurn nowMs p =
           dirtyTurns = p.dirtyTurns + 1,
           dirtySinceMs = since }.
 
-# Request an explicit flush regardless of the batch threshold.
-requestFlush p = { p | forceFlush = True }.
+# Request an explicit flush regardless of the batch threshold. A clean field
+# has nothing to flush, and the request does not wait for its next edit: that
+# edit is batched by the policy like any other.
+requestFlush p = if isDirty p then { p | forceFlush = True } else p.
 
 # Clear a failed flush state and immediately request a retry.
 retryFlush p = case p.state of
     Failed _ _ -> { p | state = Idle, forceFlush = True }
-  | _ -> { p | forceFlush = True }.
+  | _ -> requestFlush p.
 
 due nowMs p =
   if p.revision <= p.durable then False
@@ -83,25 +90,39 @@ pollFlush nowMs p = case p.state of
   | Failed _ _ -> (p, None)
   | Idle ->
       if due nowMs p then
-        ({ p | state = Flushing p.revision, forceFlush = False }, Some (p.revision, p.val))
+        ({ p | state = Flushing p.revision, issued = p.revision, forceFlush = False }, Some (p.revision, p.val))
       else (p, None).
 
 # Acknowledge that `rev` is durable. If newer edits arrived while `rev` was in
 # flight, the field stays dirty with the remaining unflushed turn count.
+# `rev` counts only up to the highest revision `pollFlush` handed out: an ack
+# for a revision that was never flushed cannot make a later edit look durable.
+# A late ack for an older revision advances `durable` and leaves a newer
+# flush in flight, so that flush is not started a second time.
 ackFlush rev p =
-  nextDurable = if rev > p.durable then rev else p.durable;
+  known = if rev > p.issued then p.issued else rev;
+  nextDurable = if known > p.durable then known else p.durable;
   remaining = p.revision - nextDurable;
+  settled = case p.state of
+      Flushing r -> r <= nextDurable
+    | Failed r _ -> r <= nextDurable
+    | Idle -> True;
+  nextState = if settled then Idle else p.state;
   if remaining <= 0 then
     { p | durable = nextDurable,
           dirtyTurns = 0,
           dirtySinceMs = 0 - 1,
-          state = Idle }
+          forceFlush = False,
+          state = nextState }
   else
     { p | durable = nextDurable,
           dirtyTurns = remaining,
-          state = Idle }.
+          state = nextState }.
 
 # Record a failed flush without advancing durable revision; the field stays
-# dirty so `retryFlush` can re-attempt flushing the latest revision.
-failFlush rev reason p =
-  { p | state = Failed rev reason }.
+# dirty so `retryFlush` can re-attempt flushing the latest revision. Only the
+# flush in flight can fail: a late failure for an older revision does not
+# replace a newer flush's state.
+failFlush rev reason p = case p.state of
+    Flushing r -> if r == rev then { p | state = Failed rev reason } else p
+  | _ -> p.

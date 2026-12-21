@@ -56,6 +56,8 @@ usage =
       "  fpr check [FILE...]                    type and safety check every module of the project (no main needed)",
       "  fpr build [--release]                  in a project: its entry point into build/ (build/release/)",
       "  fpr run [-- args...]                   in a project: build and run its entry point",
+      "  fpr describe [--json] [--write]        in a project: its resolved roots, aliases, features, flags and target",
+      "    check, build, run, test and describe take --feature=NAME=true|false for a feature of fpr.toml's [features]",
       "  fpr test [-v] [FILE...]                in a project: run tests/*.fpr|*.sol; exit 0 passes each",
       "  fpr pkg add|install|list|remove|pack   manage source-only library packages (.fpr/deps, fpr.lock)",
       "  fpr cache stats|doctor|compact|gc [--dry-run] [--max-mib=N]",

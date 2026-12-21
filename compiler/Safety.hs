@@ -198,6 +198,7 @@ approvedLibraries =
     "std/os.fpr",
     "std/parse.fpr",
     "std/path.fpr",
+    "std/persistent.fpr",
     "std/poller.fpr",
     "std/proc.fpr",
     "std/program.fpr",

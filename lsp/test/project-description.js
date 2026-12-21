@@ -175,13 +175,67 @@ async function main() {
     assert.strictEqual(staleRes.stale, true);
     assert.ok(staleRes.description.diagnostics.some(d => d.code === 'stale-project-description'));
 
+    // 6. A published file is believed only as far as it can be checked.
+    // 6a. The stale-file fallback is still there on later calls with a
+    //     compiler that has no `describe` (it used to work once, then return null).
+    const oldCompiler = path.join(tmp, 'old-fpr');
+    writeFile(oldCompiler, '#!/bin/sh\nexit 1\n');
+    fs.chmodSync(oldCompiler, 0o755);
+    projectDescription.clear();
+    for (const attempt of [1, 2, 3]) {
+      const again = projectDescription.resolveProjectDescription({ root: tmp, compiler: oldCompiler, env: {} });
+      assert.ok(again, `fallback lost on call ${attempt}`);
+      assert.strictEqual(again.source, 'stale-file', `call ${attempt}`);
+      assert.ok(again.description.diagnostics.some(d => d.code === 'stale-project-description'));
+    }
+    // 6b. A file that lists no inputs is still stale once fpr.toml is newer.
+    const publishedData = JSON.parse(fs.readFileSync(publishedPath, 'utf8'));
+    writeFile(publishedPath, JSON.stringify({ ...publishedData, inputs: [] }));
+    const past = new Date(Date.now() - 60000);
+    fs.utimesSync(publishedPath, past, past);
+    const noInputs = projectDescription.resolveProjectDescription({ root: tmp, compiler: null, env: {} });
+    assert.strictEqual(noInputs.source, 'stale-file');
+    // 6c. Only flags that select what is checked reach the command line, and
+    //     a description made by another compiler is not used as fresh.
+    const later = new Date(Date.now() + 60000);
+    writeFile(publishedPath, JSON.stringify({ ...publishedData, flags: ['--system=posix', '--evil-flag', '-o', '/tmp/x'] }));
+    fs.utimesSync(publishedPath, later, later);
+    const filtered = projectDescription.resolveProjectDescription({ root: tmp, compiler: null, env: {} });
+    assert.strictEqual(filtered.source, 'file');
+    assert.deepStrictEqual(filtered.description.flags, ['--system=posix']);
+    assert.ok(filtered.description.diagnostics.some(d => d.code === 'project-description-flags'));
+    projectDescription.clear();
+    const otherCompiler = projectDescription.resolveProjectDescription({ root: tmp, compiler: oldCompiler, env: {} });
+    assert.strictEqual(otherCompiler.source, 'stale-file', 'a description made by another compiler is not fresh');
+    // 6d. A file that describes another project is not used at all.
+    writeFile(publishedPath, JSON.stringify({ ...publishedData, project: { ...publishedData.project, root: path.join(os.tmpdir(), 'somewhere-else') } }));
+    fs.utimesSync(publishedPath, later, later);
+    const foreign = projectDescription.resolveProjectDescription({ root: tmp, compiler: null, env: {} });
+    assert.strictEqual(foreign.source, 'invalid-file');
+    assert.ok(foreign.diagnostics.some(d => d.code === 'invalid-project-description'));
+    fs.rmSync(publishedPath);
+    projectDescription.clear();
+
+    // 7. [aliases] resolve the same way in `fpr check` and in the editor.
+    writeFile(path.join(tmp, 'vendor', 'ui.fpr'), 'title = "vendor-ui".\n');
+    writeFile(manifestPath, makeManifest({ preview: true }).replace('ui = "std/ui"\n\n[providers]', 'ui = "vendor/ui"\nlist = "std/list"\n\n[providers]'));
+    writeFile(mainFpr, 'Ui = use "ui".\nL = use "list".\nmain = print "{Ui.title} {L.sum [1, 2]}".\n');
+    const aliasCli = runFpr(tmp, ['check']);
+    assert.strictEqual(aliasCli.status, 0, aliasCli.stdout + aliasCli.stderr);
+    const aliasLsp = await waitCheck(checker, mainFpr);
+    assert.strictEqual((aliasLsp.get(mainFpr) || []).filter(d => d.severity === 1).length, 0, JSON.stringify(aliasLsp.get(mainFpr)));
+    const aliasCtx = compilerContext(mainFpr, { home: repoRoot, compilerPath: fprBin }, tmp);
+    assert.ok(/(^|[:;])ui=.*vendor[\\/]ui/.test(aliasCtx.env.FPR_ALIASES || ''), `FPR_ALIASES: ${aliasCtx.env.FPR_ALIASES}`);
+    writeFile(previewMod, 'banner = "preview-ready".\n');
+    writeFile(mainFpr, 'Preview = use "preview_mod".\nmain = print Preview.banner.\n');
+
     // Also verify compilerContext exposes the resolved project description and extraRoots
     const ctx = compilerContext(mainFpr, { home: repoRoot, compilerPath: fprBin }, tmp);
     assert.ok(ctx.project && ctx.project.schemaVersion === 1);
     assert.ok(ctx.modulePaths.some(p => p.endsWith(path.join('features', 'preview'))));
 
     await checker.dispose();
-    console.log('project-description: ok (CLI + LSP agreement, feature toggle, missing generator, unsupported toolchain, published file staleness)');
+    console.log('project-description: ok (CLI + LSP agreement, feature toggle, missing generator, unsupported toolchain, published file staleness and trust, aliases)');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

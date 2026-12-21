@@ -59,6 +59,7 @@ publish-release-index	120	tests/sol-checks/publish-release-index.sol	push
 wcet	300	tests/sol-checks/wcet.sol	push
 rv32-buddy	120	tests/sol-checks/rv32-buddy.sol	push
 fpr-pkg	600	tests/sol-checks/fpr-pkg.sol	push
+project-describe	600	tests/sol-checks/project-describe.sol	push
 sol-preconds	300	tests/sol-checks/sol-preconds.sol	push
 map-cores	300	tests/sol-checks/map-cores.sol	push
 sol-ml	300	tests/sol-checks/ml.sol	push

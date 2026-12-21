@@ -533,7 +533,7 @@ compilePreparedSession session path src ptops utops expanded trusted = do
   cacheOff <- (== Just "0") <$> lookupEnv "SOL_CACHE"
   noSafety <- (== Just "1") <$> lookupEnv "SOL_NO_SAFETY"
   envNoTypes <- (== Just "1") <$> lookupEnv "SOL_NOTYPES"
-  options <- mapM lookupEnv ["SOL_NOTYPES", "SOL_NO_SAFETY", "FPR_HOME", "FPR_PATH", "FPR_NO_SPEC", "SOL_TYPED_CORE"]
+  options <- mapM lookupEnv ["SOL_NOTYPES", "SOL_NO_SAFETY", "FPR_HOME", "FPR_PATH", "FPR_ALIASES", "FPR_NO_SPEC", "SOL_TYPED_CORE"]
   let pragmaNoTypes = any ("sol:notypes" `isPrefixOf`) (map (dropWhile (`elem` "# \t")) (take 20 (lines src)))
       libEligible = nLib > 0 && not cacheOff && libMode /= Just "0" && mode /= Just "0" && not noSafety && not envNoTypes && not pragmaNoTypes
   digest <- if not libEligible then pure "" else do

@@ -377,6 +377,13 @@ function compilerContext(file, settings, cwd = projectRoot(file, '')) {
           const current = (env.FPR_PATH || '').split(path.delimiter).filter(Boolean);
           env.FPR_PATH = [...new Set([...extraRoots, ...current])].join(path.delimiter);
         }
+        // fpr.toml [aliases], as the project commands hand them to the resolver
+        const moduleAliases = project.moduleAliases && typeof project.moduleAliases === 'object' ? Object.entries(project.moduleAliases) : [];
+        const aliasEntries = moduleAliases.filter(([k, v]) => /^[^=\/]+$/.test(k) && typeof v === 'string' && v && !v.includes(path.delimiter)).map(([k, v]) => `${k}=${v}`);
+        if (aliasEntries.length) {
+          const current = (env.FPR_ALIASES || '').split(path.delimiter).filter(Boolean);
+          env.FPR_ALIASES = [...aliasEntries, ...current].join(path.delimiter);
+        }
         if (!effective.checkArgs?.length && !file.endsWith('.sol') && Array.isArray(project.flags) && project.flags.length) {
           const sysFlags = project.flags.filter(f => f !== '--target=bytecode');
           if (sysFlags.length) effective = { ...effective, checkArgs: sysFlags };

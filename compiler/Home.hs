@@ -17,12 +17,13 @@
 -- finds "../std/mvu" first, exactly as before.
 --
 -- A `use` that misses beside its importer is `beyondImporter`'s: the toolchain's
--- own files, then the project's installed packages (`fpr pkg`,
+-- own files, then the project's module aliases (fpr.toml [aliases], handed
+-- over in FPR_ALIASES), then its installed packages (`fpr pkg`,
 -- docs/2026-11-30-FPR-PKG.md), then the FPR_PATH roots.  The toolchain comes
 -- first, so no package can stand in for a module the toolchain ships.  Every
 -- resolver (Modules, and Build's cache keys) asks here: one that missed the
 -- packages would call a program unchanged after its package changed.
-module Home (fprHome, underHome, inHome, inPackages, beyondImporter, reservedPackage, preludeParts) where
+module Home (fprHome, underHome, inHome, inAliases, inPackages, beyondImporter, reservedPackage, preludeParts) where
 
 import Control.Exception (SomeException, try)
 import Data.Char (isSpace)
@@ -74,7 +75,7 @@ firstExisting (p:ps) = do
 beyondImporter :: FilePath -> String -> IO (Maybe FilePath)
 beyondImporter dir name
   | take 1 name == "/" = pure Nothing
-  | otherwise = inHome file >>= orElse (inPackages [".fpr"] dir name >>= orElse (underHome file))
+  | otherwise = inHome file >>= orElse (inAliases [".fpr"] dir name >>= orElse (inPackages [".fpr"] dir name >>= orElse (underHome file)))
   where
     file = withExtension [".fpr"] ".fpr" name
     orElse next = maybe next (pure . Just)
@@ -85,6 +86,33 @@ inHome file = do
   home <- fprHome
   ok <- doesFileExist (home </> file)
   pure (if ok then Just (home </> file) else Nothing)
+
+-- A project's module aliases: fpr.toml's `[aliases] ui = "vendor/ui"` makes
+-- `use "ui"` the file vendor/ui.fpr and `use "ui/button"` vendor/ui/button.fpr.
+-- The project commands and the editor resolve the manifest and hand the
+-- result over in FPR_ALIASES, NAME=TARGET entries in a path list; the
+-- resolver itself reads no manifest.  An absolute TARGET is a file or folder
+-- of the project; any other is a module name (`ui = "std/ui"`), looked for
+-- where a `use` of that name is: the toolchain, the packages, the FPR_PATH
+-- roots.  An alias is not looked up again in the aliases.  The toolchain's
+-- own files come first (beyondImporter), so an alias cannot stand in for a
+-- module it ships.
+inAliases :: [String] -> FilePath -> String -> IO (Maybe FilePath)
+inAliases exts dir name = do
+  env <- lookupEnv "FPR_ALIASES"
+  let table = [(k, drop 1 v) | entry <- maybe [] splitSearchPath env, let (k, v) = break (== '=') entry, not (null k), take 1 v == "="]
+      (alias, rest) = break (== '/') name
+  case lookup alias table of
+    Just target | not (null target), not (any (`elem` [".", ".."]) (splitDirectories name)) -> do
+      let spec = if null rest then target else target </> drop 1 rest
+          files = [withExtension exts e spec | e <- exts]
+      if take 1 target == "/"
+        then firstExisting files
+        else firstJust (map inHome files ++ [inPackages exts dir spec] ++ map underHome files)
+    _ -> pure Nothing
+  where
+    firstJust [] = pure Nothing
+    firstJust (a : as) = a >>= maybe (firstJust as) (pure . Just)
 
 withExtension :: [String] -> String -> FilePath -> FilePath
 withExtension known e f = if takeExtension f `elem` known then f else f ++ e

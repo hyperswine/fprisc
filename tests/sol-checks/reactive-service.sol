@@ -10,5 +10,5 @@ check ok why = if ok then Unit else error why.
   _ = check (built == 0) "{out}{err}";
   ProcessResult code stdout stderr = H.call [bin] [] 10000;
   _ = check (code == 0) "reactive-service failed ({code}): {stdout}{stderr}";
-  _ = check (String.contains "5 passed" stdout) "unexpected output: {stdout}";
+  _ = check (String.contains "6 passed" stdout) "unexpected output: {stdout}";
   print "Reactive service (MU) and Persistent.Every N checks passed".

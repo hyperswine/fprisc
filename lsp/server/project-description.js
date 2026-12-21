@@ -7,6 +7,12 @@
 // Never executes arbitrary build scripts on file open. Tracks manifest and
 // lockfile inputs so toggling a feature or fixing a generator updates the
 // editor immediately without a restart.
+//
+// A published file is data from the project folder, not from the toolchain,
+// so it is believed only as far as it can be checked: it must describe this
+// root, be newer than fpr.toml and fpr.lock whatever inputs it lists itself,
+// and name the compiler in use. Of its flags only the ones that select what
+// is checked (--system, --target, --host) reach the compiler's command line.
 
 const fs = require('fs');
 const path = require('path');
@@ -15,6 +21,7 @@ const { spawnSync } = require('child_process');
 
 const SCHEMA_VERSION = 1;
 const cache = new Map();
+const UNAVAILABLE = Symbol('describe unavailable');
 
 function hashText(s) {
   return crypto.createHash('sha256').update(s).digest('hex');
@@ -35,6 +42,17 @@ function validateDescription(data) {
   if (!Array.isArray(data.roots) || !Array.isArray(data.flags)) return false;
   if (!data.toolchain || typeof data.toolchain.version !== 'string') return false;
   return true;
+}
+
+// The flags a description may put on the check command.
+const CHECK_FLAG = /^--(system|target|host)=[A-Za-z0-9_.-]+$/;
+
+function checkFlags(flags) {
+  return (Array.isArray(flags) ? flags : []).filter(f => typeof f === 'string' && CHECK_FLAG.test(f));
+}
+
+function realSafe(p) {
+  try { return fs.realpathSync(p); } catch (_) { return path.resolve(p); }
 }
 
 function isFresh(fileStat, inputs) {
@@ -67,9 +85,35 @@ function loadPublishedFile(root) {
         },
       };
     }
-    const inputs = Array.isArray(data.inputs) ? data.inputs : [path.join(root, 'fpr.toml')];
+    if (realSafe(data.project.root) !== realSafe(root)) {
+      return {
+        stale: true,
+        descPath,
+        data: null,
+        warning: {
+          code: 'invalid-project-description',
+          severity: 'warning',
+          message: `${path.relative(root, descPath)} describes another project (${data.project.root}); falling back to direct resolution.`,
+          file: descPath,
+        },
+      };
+    }
+    // The manifest and the lock always count, whatever the file lists itself.
+    const listed = (Array.isArray(data.inputs) ? data.inputs : []).filter(x => typeof x === 'string');
+    const inputs = [...new Set([path.join(root, 'fpr.toml'), path.join(root, 'fpr.lock'), ...listed])];
     const fresh = isFresh(st, inputs);
-    return { stale: !fresh, descPath, data };
+    const dropped = data.flags.filter(f => !checkFlags([f]).length);
+    const clean = { ...data, inputs, flags: checkFlags(data.flags),
+      extraRoots: (Array.isArray(data.extraRoots) ? data.extraRoots : []).filter(r => typeof r === 'string' && path.isAbsolute(r)) };
+    if (dropped.length) {
+      clean.diagnostics = [...(Array.isArray(data.diagnostics) ? data.diagnostics : []), {
+        code: 'project-description-flags',
+        severity: 'warning',
+        message: `${path.relative(root, descPath)} lists flags the editor does not pass to the compiler: ${dropped.map(String).join(' ')}`,
+        file: descPath,
+      }];
+    }
+    return { stale: !fresh, descPath, data: clean };
   } catch (_) {
     return {
       stale: true,
@@ -94,9 +138,12 @@ function resolveProjectDescription({ root, compiler, env }) {
 
   if (!hasManifest && !published) return null;
 
-  // If a published description exists and is fresh against all declared inputs,
-  // use it directly without spawning anything.
-  if (published && published.data && !published.stale) {
+  // If a published description exists, is fresh against the manifest, the lock
+  // and its declared inputs, and was made by the compiler in use, use it
+  // directly without spawning anything.
+  const madeBy = published?.data?.toolchain?.compiler;
+  const sameCompiler = !compiler || !path.isAbsolute(compiler) || !madeBy || realSafe(madeBy) === realSafe(compiler);
+  if (published && published.data && !published.stale && sameCompiler) {
     const controls = [...new Set([descPath, ...(published.data.inputs || [])])];
     return { description: published.data, source: 'file', controls, stale: false };
   }
@@ -133,9 +180,12 @@ function resolveProjectDescription({ root, compiler, env }) {
       env?.FPR_HOME || '',
       env?.FPR_PATH || '',
     ]);
-    if (cache.has(key)) return cache.get(key);
+    // A compiler with no `describe` is remembered as such (UNAVAILABLE), and
+    // every later call still reaches the published-file fallback below.
+    const cached = cache.get(key);
+    if (cached && cached !== UNAVAILABLE) return cached;
 
-    const run = spawnSync(compiler, ['describe', '--json'], {
+    const run = cached === UNAVAILABLE ? { error: new Error('unavailable') } : spawnSync(compiler, ['describe', '--json'], {
       cwd: root,
       env: env || process.env,
       encoding: 'utf8',
@@ -147,7 +197,7 @@ function resolveProjectDescription({ root, compiler, env }) {
         const data = JSON.parse(run.stdout);
         if (validateDescription(data)) {
           const controls = [...new Set([manifestPath, descPath, ...(data.inputs || [])])];
-          const res = { description: data, source: 'cli', controls, stale: false };
+          const res = { description: { ...data, flags: checkFlags(data.flags) }, source: 'cli', controls, stale: false };
           if (cache.size >= 64) cache.clear();
           cache.set(key, res);
           return res;
@@ -155,7 +205,7 @@ function resolveProjectDescription({ root, compiler, env }) {
       } catch (_) { /* fall through */ }
     }
     // If `fpr describe --json` failed (e.g. manifest parse error or older compiler):
-    const errText = (run.stderr || run.stdout || run.error?.message || '').trim();
+    const errText = cached === UNAVAILABLE ? '' : (run.stderr || run.stdout || run.error?.message || '').trim();
     if (errText && /fpr describe:/.test(errText)) {
       const res = {
         description: null,
@@ -175,7 +225,7 @@ function resolveProjectDescription({ root, compiler, env }) {
     }
     // Cache negative result when an older/mock compiler doesn't support `describe --json`
     if (cache.size >= 64) cache.clear();
-    cache.set(key, null);
+    cache.set(key, UNAVAILABLE);
   }
 
   // Fallback: stale published description when compiler describe is unavailable.
@@ -183,7 +233,7 @@ function resolveProjectDescription({ root, compiler, env }) {
     const staleDiag = {
       code: 'stale-project-description',
       severity: 'warning',
-      message: `${path.relative(root, descPath)} is older than fpr.toml; re-run \`fpr describe --write\` or your build script to refresh.`,
+      message: `${path.relative(root, descPath)} is out of date (older than fpr.toml or fpr.lock, or made by another compiler); re-run \`fpr describe --write\` or your build script to refresh.`,
       file: descPath,
     };
     return {

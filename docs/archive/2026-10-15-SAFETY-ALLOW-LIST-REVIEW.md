@@ -167,3 +167,6 @@ code should not add a dependency on these paths.
 - `std/txn.fpr` runs a pure transaction body and passes retry delays to the
   explicit IO timer. Attempts decrease and the driver retains the owner
   throughout the decision. No local unsafe declarations.
+- `std/persistent.fpr` ([2026-12-19-REACTIVE-SERVICES-PROPOSAL.md](../2026-12-19-REACTIVE-SERVICES-PROPOSAL.md))
+  is record updates and comparisons on a field's revision counters. It has no
+  recursion, no IO and no local unsafe declarations.

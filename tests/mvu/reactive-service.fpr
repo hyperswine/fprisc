@@ -187,10 +187,39 @@ checkQuietTimeLimit =
   p4 = P.ackFlush 1 p3;
   notYet and firedOnTime and (not (P.isDirty p4)).
 
+# ---- 6. Acks and failures that do not match the flush in flight -------------
+flushed r = case r of Some (rev, _) -> rev | None -> 0 - 1.
+
+checkStrayAcks =
+  # an ack for a revision never handed out does not hide the next edit
+  a1 = P.commitTurn 0 (P.set [1] (P.every 1 Nil));
+  a2 = P.ackFlush 5 a1;
+  unissued = (P.durableRevision a2 == 0) and (P.isDirty a2);
+  (a3, ra) = P.pollFlush 0 a2;
+  a4 = P.commitTurn 0 (P.set [2] (P.ackFlush 9 a3));
+  capped = (flushed ra == 1) and (P.durableRevision a4 == 1) and (P.isDirty a4);
+  # a late ack for a failed revision leaves the newer flush in flight
+  (b1, _) = P.pollFlush 0 (P.commitTurn 0 (P.set [1] (P.every 1 Nil)));
+  b2 = P.commitTurn 0 (P.set [2] (P.failFlush 1 "disk full" b1));
+  (b3, rb) = P.pollFlush 0 (P.retryFlush b2);
+  b4 = P.ackFlush 1 b3;
+  (b5, rb2) = P.pollFlush 0 b4;
+  oneFlush = (flushed rb == 2) and (P.durableRevision b4 == 1) and (P.isFlushing b4) and (flushed rb2 == 0 - 1);
+  # a late failure for an older revision does not replace the newer flush
+  lateFail = P.isFlushing (P.failFlush 1 "late" b5);
+  done = P.ackFlush 2 b5;
+  settled = (not (P.isDirty done)) and (not (P.isFlushing done));
+  # a flush asked of a clean field does not make the next edit skip its batch
+  c1 = P.commitTurn 0 (P.set [1] (P.requestFlush (P.every 100 Nil)));
+  (_, rc) = P.pollFlush 0 c1;
+  batched = flushed rc == 0 - 1;
+  unissued and capped and oneFlush and lateFail and settled and batched.
+
 main = Test.run [
   Test.that "headless MU and graphical MVU replay match identically" checkParity,
   Test.that "unrelated edits skip dirty tracking and same-turn edits coalesce" checkDirtyTracking,
   Test.that "Every 100 delayed ack across revision 101 leaves 101 dirty" checkDelayedAck101,
   Test.that "injected flush failure stays dirty and retry flushes latest rev" checkFailureAndRetry,
-  Test.that "EveryOrMs flushes quiet service after time limit" checkQuietTimeLimit
+  Test.that "EveryOrMs flushes quiet service after time limit" checkQuietTimeLimit,
+  Test.that "stray acks and failures neither hide edits nor repeat a flush" checkStrayAcks
 ].

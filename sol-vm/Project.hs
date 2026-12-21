@@ -6,7 +6,10 @@
 --   fpr build [--release] [flags]               build the entry point into build/
 --   fpr run [flags] [-- args]                   build and run it (Sol: on the VM)
 --   fpr test [-v] [FILE...]                     run the programs in tests/
+--   check, build, run and test take --feature=NAME=true|false (a [features] name)
 --   fpr doctor                                  report toolchain, C tools, SDK, caches
+--   fpr describe [--json] [--write]             the resolved project: roots, aliases, features, flags
+--                                               (docs/2026-12-21-PROJECT-DESCRIPTION.md)
 --
 -- A project is the directory holding fpr.toml, found by walking up from
 -- the current directory.  The name is not QOS's qos.toml, and the walk
@@ -18,16 +21,16 @@ module Project
   ( Kind (..), Manifest (..), ManifestExtras (..), ProjectDescription (..), Template (..),
     manifestFile, parseManifest, parseManifestExtras, renderManifest, compatible, parseVersion,
     projectMode, templateFiles,
-    describeProject, renderProjectDescriptionJson,
+    describeProject, renderProjectDescriptionJson, takeFeatures, compileTargetFlag,
     newMain, checkMain, buildMain, runMain, testMain, doctorMain, describeMain
   ) where
 
 import Blake3 (readModuleHash, storeBlobName)
 import Control.Exception (SomeException, try)
 import Control.Monad (forM, forM_, unless, when)
-import Data.Char (isAlphaNum, isDigit, isHexDigit, isLower, isSpace)
+import Data.Char (isAlphaNum, isControl, isDigit, isHexDigit, isLower, isSpace, ord)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort)
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import qualified Build
 import qualified BuildCache
 import qualified Compile
@@ -35,7 +38,7 @@ import qualified Compiler.Options as Options
 import Frontend.ProjectProfile (parseProfileString)
 import Frontend.Syntax (STop (..))
 import Frontend.Traverse (stripPosTops)
-import Home (fprHome)
+import Home (fprHome, reservedPackage)
 import qualified Data.IORef
 import Control.Concurrent (forkIO)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, readMVar)
@@ -48,15 +51,15 @@ import qualified Sol.Txn
 import System.Directory
   ( XdgDirectory (..), canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist,
     findExecutable, getCurrentDirectory, getXdgDirectory, listDirectory, makeAbsolute,
-    setCurrentDirectory )
-import System.Environment (getExecutablePath, lookupEnv, setEnv)
+    renameFile, setCurrentDirectory )
+import System.Environment (getEnvironment, getExecutablePath, lookupEnv, setEnv)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (isRelative, joinPath, makeRelative, normalise, searchPathSeparator, splitDirectories, takeDirectory, takeExtension, takeFileName, (</>))
 import System.IO (hFlush, hPutStrLn, readFile', stderr, stdout)
 import qualified System.Info
 import System.Process (proc, readCreateProcessWithExitCode, readProcessWithExitCode)
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
-import Numeric (showFFloat)
+import Numeric (showFFloat, showHex)
 import Text.Read (readMaybe)
 
 -- ---- the manifest ---------------------------------------------------------
@@ -638,10 +641,13 @@ checkFile f = do
 checkMain :: String -> [String] -> IO ()
 checkMain version args0 = do
   let fresh = "--fresh" `elem` args0
-      args = filter (/= "--fresh") args0
+      usage = "usage: fpr check [--fresh] [--feature=NAME=true|false] [FILE...]   (no FILE: the project's entry, src/ and tests/)"
+  (overrides, args) <- either (\why -> usageError "check" (why ++ "\n" ++ usage)) pure (takeFeatures (filter (/= "--fresh") args0))
   case [a | a <- args, "-" `isPrefixOf` a] of
     [] -> pure ()
-    a : _ -> usageError "check" ("unknown option " ++ a ++ "\nusage: fpr check [--fresh] [FILE...]   (no FILE: the project's entry, src/ and tests/)")
+    a : _ -> usageError "check" ("unknown option " ++ a ++ "\n" ++ usage)
+  when (not (null args) && not (null overrides)) $
+    usageError "check" ("--feature selects a project's features; it does not apply to named files\n" ++ usage)
   if not (null args)
     then do
       results <- checkInOrder fresh args
@@ -650,8 +656,7 @@ checkMain version args0 = do
     else do
       p <- loadProject version "check"
       setCurrentDirectory (pRoot p)
-      desc <- describeProject version (pRoot p) []
-      either (const (pure ())) applyProjectPaths desc
+      applyProject version "check" (pRoot p) overrides
       let m = pManifest p
       entryExists <- doesFileExist (mEntry m)
       unless entryExists $ usageError "check" (manifestFile ++ ": the entry " ++ mEntry m ++ " does not exist")
@@ -771,7 +776,8 @@ dependencyProblems p = fmap concat $ forM (mDeps (pManifest p)) $ \(name, ident)
 -- ---- fpr build / fpr run in a project ----------------------------------------
 
 buildMain :: String -> [String] -> IO ()
-buildMain version args = do
+buildMain version args0 = do
+  (overrides, args) <- either (usageError "build") pure (takeFeatures args0)
   p <- loadProject version "build"
   let m = pManifest p
   when (mKind m == SolScript) $
@@ -780,8 +786,7 @@ buildMain version args = do
       out = pRoot p </> "build" </> (if release then "release" else "") </> mName m
   flags <- absoluteFlags args
   setCurrentDirectory (pRoot p)
-  desc <- describeProject version (pRoot p) []
-  either (const (pure ())) applyProjectPaths desc
+  applyProject version "build" (pRoot p) overrides
   createDirectoryIfMissing True (takeDirectory out)
   Build.buildMain ([mEntry m, "-o", out] ++ targetFlag m flags ++ flags)
 
@@ -789,14 +794,17 @@ runMain :: String -> [String] -> IO ()
 runMain version args = do
   p <- loadProject version "run"
   let m = pManifest p
-      (flags, rest) = break (== "--") args
+      (flags0, rest) = break (== "--") args
+  (overrides, flags) <- either (usageError "run") pure (takeFeatures flags0)
   when (mTarget m /= "host" && not (any ("--target=" `isPrefixOf`) flags)) $
     usageError "run" ("the project targets " ++ mTarget m ++ ", which does not run here: `fpr build` builds it")
-  desc <- describeProject version (pRoot p) []
-  either (const (pure ())) applyProjectPaths desc
+  -- the project's roots and aliases are for the build: the program is started
+  -- in the environment `fpr run` itself was given
+  callerEnv <- getEnvironment
+  applyProject version "run" (pRoot p) overrides
   -- the program keeps the caller's working directory; it is compiled in the
   -- root, where a pinned use finds .fpr/store
-  Build.runMainIn (Just (pRoot p)) (flags ++ [pRoot p </> mEntry m] ++ drop 1 rest)
+  Build.runMainIn (Just (pRoot p)) (Just callerEnv) (flags ++ [pRoot p </> mEntry m] ++ drop 1 rest)
 
 -- the manifest's target unless the command line names one
 targetFlag :: Manifest -> [String] -> [String]
@@ -824,14 +832,20 @@ absoluteFlags as = case as of
 testMain :: String -> [String] -> IO ()
 testMain version args = do
   let verbose = "-v" `elem` args
-      named = filter (/= "-v") args
+      usage = "usage: fpr test [-v] [--feature=NAME=true|false] [FILE...]   (no FILE: every .fpr and .sol under tests/)"
+  (overrides, named) <- either (\why -> usageError "test" (why ++ "\n" ++ usage)) pure (takeFeatures (filter (/= "-v") args))
   case [a | a <- named, "-" `isPrefixOf` a] of
     [] -> pure ()
-    a : _ -> usageError "test" ("unknown option " ++ a ++ "\nusage: fpr test [-v] [FILE...]   (no FILE: every .fpr and .sol under tests/)")
+    a : _ -> usageError "test" ("unknown option " ++ a ++ "\n" ++ usage)
+  when (not (null named) && not (null overrides)) $
+    usageError "test" ("--feature selects a project's features; it does not apply to named files\n" ++ usage)
   files <-
     if not (null named) then pure named else do
       p <- loadProject version "test"
       setCurrentDirectory (pRoot p)
+      -- the tests see the modules `fpr check` checked them against: the
+      -- project's roots and aliases, inherited by each `fpr run`
+      applyProject version "test" (pRoot p) overrides
       filesIn (pRoot p) "tests"
   when (null files) $ do
     putStrLn "fpr test: no tests (a test is a .fpr or .sol program under tests/)"
@@ -1016,9 +1030,16 @@ parseExtrasFromKvs kvs = do
   featureRoots <- forM [(k, v) | (("feature_roots", k), v) <- kvs] $ \(k, (n, v)) -> case v of
     VList xs -> (,) k <$> mapM (relPath n) xs
     _ -> Left (manifestFile ++ ":" ++ show n ++ ": `" ++ k ++ "` in [feature_roots] is a list of quoted relative paths")
+  -- an alias names a module file or folder inside the project, or a module by
+  -- its `use` name (`ui = "std/ui"`); the alias itself is one `use` segment,
+  -- and never one of the toolchain's own roots, which the resolver looks in
+  -- first (Home.inAliases)
   aliases <- forM [(k, v) | (("aliases", k), v) <- kvs] $ \(k, (n, v)) -> case v of
-    VStr s | not (null s) -> Right (k, s)
-    _ -> Left (manifestFile ++ ":" ++ show n ++ ": alias `" ++ k ++ "` in [aliases] must be a non-empty quoted string")
+    VStr s
+      | '/' `elem` k || k `elem` [".", ".."] || reservedPackage k ->
+          Left (manifestFile ++ ":" ++ show n ++ ": alias `" ++ k ++ "` in [aliases] cannot be used: an alias is one name with no `/`, and not std, core, sol, runtime or machine")
+      | not (null s) -> (,) k <$> relPath n s
+    _ -> Left (manifestFile ++ ":" ++ show n ++ ": alias `" ++ k ++ "` in [aliases] must be a quoted relative path inside the project, or a module name such as \"std/ui\"")
   providers <- forM [(k, v) | (("providers", k), v) <- kvs] $ \(k, (n, v)) -> case v of
     VStr s | not (null s) -> Right (k, s)
     _ -> Left (manifestFile ++ ":" ++ show n ++ ": provider `" ++ k ++ "` in [providers] must be a non-empty quoted string")
@@ -1046,7 +1067,8 @@ data ProjectDescription = ProjectDescription
     pdSystem :: String,
     pdRoots :: [FilePath],
     pdExtraRoots :: [FilePath],
-    pdAliases :: [(String, String)],
+    pdAliases :: [(String, String)], -- fpr.toml [aliases] as written, and the installed packages' entries
+    pdModuleAliases :: [(String, String)], -- [aliases] resolved, as FPR_ALIASES carries them: a project path made absolute, or a module name
     pdGenerated :: [(FilePath, FilePath, Bool)],
     pdFeatures :: [(String, Bool)],
     pdFlags :: [String],
@@ -1091,6 +1113,10 @@ describeProject version dir0 overrides = do
       case (parseManifest text, parseManifestExtras text) of
         (Left why, _) -> pure (Left (root </> why))
         (_, Left why) -> pure (Left (root </> why))
+        (Right _, Right extras)
+          | k : _ <- nub [k | (k, _) <- overrides, isNothing (lookup k (meFeatures extras))] ->
+              pure (Left ("--feature=" ++ k ++ ": " ++ manifestPath ++ " declares no feature `" ++ k ++ "`"
+                ++ (if null (meFeatures extras) then " (it has no [features])" else " (its [features]: " ++ intercalate ", " (map fst (meFeatures extras)) ++ ")")))
         (Right m, Right extras) -> do
           self <- getExecutablePath
           compiler <- either (const self) id <$> (try (canonicalizePath self) :: IO (Either SomeException FilePath))
@@ -1117,10 +1143,16 @@ describeProject version dir0 overrides = do
           let envRoots = filter (not . null) (splitOnSep searchPathSeparator envPath)
               allRoots = nub (extraRoots ++ [root </> "src" | srcExists] ++ envRoots ++ [home])
           installedAliases <- resolveInstalledDeps root
+          -- an alias that names a file or folder of the project is that path;
+          -- any other is a module name for the usual search
+          moduleAliases <- forM (meAliases extras) $ \(k, v) -> do
+            inProject <- (||) <$> doesDirectoryExist (absOf v) <*> anyM doesFileExist [absOf v, absOf v ++ ".fpr", absOf v ++ ".sol"]
+            pure (k, if inProject then absOf v else v)
           let allAliases = meAliases extras ++ [(k, v) | (k, v) <- installedAliases, isNothing (lookup k (meAliases extras))]
-              isNothing x = case x of Nothing -> True; Just _ -> False
+              -- every native target is the posix system; a cross target also
+              -- names the machine the compiler checks and generates for
               sys = if mKind m == SolScript then "sol" else "posix"
-              flags = if mKind m == SolScript then ["--target=bytecode"] else ["--system=" ++ sys]
+              flags = if mKind m == SolScript then ["--target=bytecode"] else ("--system=" ++ sys) : [f | Just f <- [compileTargetFlag (mTarget m)]]
           lockExists <- doesFileExist (root </> "fpr.lock")
           versionsExists <- doesFileExist (root </> ".fpr" </> "versions.db")
           let inputs = [manifestPath] ++ [root </> "fpr.lock" | lockExists] ++ [root </> ".fpr" </> "versions.db" | versionsExists]
@@ -1131,26 +1163,58 @@ describeProject version dir0 overrides = do
               unknownFeatDiags =
                 [("unknown-feature-root", "warning", "[feature_roots] references undeclared feature `" ++ k ++ "`", manifestPath) | (k, _) <- meFeatureRoots extras, isNothing (lookup k (meFeatures extras))]
               diags = toolchainDiags ++ genDiags ++ unknownFeatDiags
-          pure (Right (ProjectDescription projectDescriptionSchemaVersion root manifestPath m extras profLang profFeats profId compiler identity compat home sys allRoots extraRoots allAliases genEntries mergedFeatures flags inputs diags))
-  where
-    splitOnSep sep s = case break (== sep) s of
-      (a, _ : rest) -> a : splitOnSep sep rest
-      (a, []) -> [a]
+          pure (Right (ProjectDescription projectDescriptionSchemaVersion root manifestPath m extras profLang profFeats profId compiler identity compat home sys allRoots extraRoots allAliases moduleAliases genEntries mergedFeatures flags inputs diags))
+
+anyM :: (a -> IO Bool) -> [a] -> IO Bool
+anyM _ [] = pure False
+anyM f (x : xs) = f x >>= \b -> if b then pure True else anyM f xs
+
+splitOnSep :: Char -> String -> [String]
+splitOnSep sep s = case break (== sep) s of
+  (a, _ : rest) -> a : splitOnSep sep rest
+  (a, []) -> [a]
+
+-- The `fpr compile --target` of a manifest target: the one table Build.hs
+-- applies to its own --target names.
+compileTargetFlag :: String -> Maybe String
+compileTargetFlag t = case t of
+  "linux-aarch64" -> Just "--target=a64"
+  "linux-riscv64" -> Just "--target=rv64"
+  "linux-x86_64" -> Just "--target=x64"
+  "macos-x86_64" -> Just "--target=x64mac"
+  _ -> Nothing
+
+-- `--feature=NAME=true|false`, taken out of a project command's arguments.
+takeFeatures :: [String] -> Either String ([(String, Bool)], [String])
+takeFeatures as = case as of
+  [] -> Right ([], [])
+  a : rest
+    | "--feature=" `isPrefixOf` a -> do
+        ov <- parseFeatureOverride (drop (length "--feature=") a)
+        (ovs, others) <- takeFeatures rest
+        Right (ov : ovs, others)
+    | otherwise -> fmap (a :) <$> takeFeatures rest
+
+-- The project as check, build and run see it: the description's module roots
+-- and aliases, set for this process.  A manifest the description refuses (a
+-- bad [features] value, an undeclared --feature) ends the command.
+applyProject :: String -> String -> FilePath -> [(String, Bool)] -> IO ()
+applyProject version cmd root overrides =
+  describeProject version root overrides >>= either (usageError cmd) applyProjectPaths
 
 -- Apply the project's resolved extra roots (including enabled feature_roots and
--- existing generated paths) to FPR_PATH so CLI check/build/run match the LSP.
+-- existing generated paths) to FPR_PATH, and its module aliases to FPR_ALIASES
+-- (Home.inAliases), so CLI check/build/run match the LSP.
 applyProjectPaths :: ProjectDescription -> IO ()
-applyProjectPaths pd
-  | null (pdExtraRoots pd) = pure ()
-  | otherwise = do
-      existing <- fromMaybe "" <$> lookupEnv "FPR_PATH"
-      let current = filter (not . null) (splitOnSep searchPathSeparator existing)
-          merged = nub (pdExtraRoots pd ++ current)
-      setEnv "FPR_PATH" (intercalate [searchPathSeparator] merged)
-  where
-    splitOnSep sep s = case break (== sep) s of
-      (a, _ : rest) -> a : splitOnSep sep rest
-      (a, []) -> [a]
+applyProjectPaths pd = do
+  unless (null (pdExtraRoots pd)) $ do
+    existing <- fromMaybe "" <$> lookupEnv "FPR_PATH"
+    let current = filter (not . null) (splitOnSep searchPathSeparator existing)
+    setEnv "FPR_PATH" (intercalate [searchPathSeparator] (nub (pdExtraRoots pd ++ current)))
+  unless (null (pdModuleAliases pd)) $ do
+    existing <- fromMaybe "" <$> lookupEnv "FPR_ALIASES"
+    let current = filter (not . null) (splitOnSep searchPathSeparator existing)
+    setEnv "FPR_ALIASES" (intercalate [searchPathSeparator] ([k ++ "=" ++ v | (k, v) <- pdModuleAliases pd] ++ current))
 
 jsonEscape :: String -> String
 jsonEscape s = "\"" ++ concatMap esc s ++ "\""
@@ -1160,7 +1224,10 @@ jsonEscape s = "\"" ++ concatMap esc s ++ "\""
     esc '\n' = "\\n"
     esc '\r' = "\\r"
     esc '\t' = "\\t"
-    esc c = [c]
+    esc c
+      | isControl c && ord c < 0x20 = "\\u" ++ replicate (4 - length h) '0' ++ h
+      | otherwise = [c]
+      where h = showHex (ord c) ""
 
 jsonBool :: Bool -> String
 jsonBool b = if b then "true" else "false"
@@ -1207,9 +1274,11 @@ renderProjectDescriptionJson pd =
           ("roots", jsonList (map jsonEscape (pdRoots pd))),
           ("extraRoots", jsonList (map jsonEscape (pdExtraRoots pd))),
           ("aliases", jsonObj [(k, jsonEscape v) | (k, v) <- pdAliases pd]),
+          ("moduleAliases", jsonObj [(k, jsonEscape v) | (k, v) <- pdModuleAliases pd]),
           ("generatedPaths", jsonList (map genObj (pdGenerated pd))),
           ("features", jsonObj [(k, jsonBool b) | (k, b) <- pdFeatures pd]),
           ("providers", jsonObj [(k, jsonEscape v) | (k, v) <- meProviders e]),
+          ("metadata", jsonObj [(k, jsonEscape v) | (k, v) <- meMetadata e]),
           ("flags", jsonList (map jsonEscape (pdFlags pd))),
           ("inputs", jsonList (map jsonEscape (pdInputs pd))),
           ("diagnostics", jsonList (map diagObj (pdDiagnostics pd)))
@@ -1227,7 +1296,9 @@ describeMain version args = do
   when writeOut $ do
     let outPath = pdRoot pd </> ".fpr" </> "project-description.json"
     createDirectoryIfMissing True (takeDirectory outPath)
-    writeFile outPath (payload ++ "\n")
+    -- written whole beside it and renamed: an editor never reads half a file
+    writeFile (outPath ++ ".tmp") (payload ++ "\n")
+    renameFile (outPath ++ ".tmp") outPath
   if asJson
     then putStrLn payload
     else do
