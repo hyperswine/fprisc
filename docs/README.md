@@ -737,3 +737,7 @@ they began.
 - [The resolved project description: `fpr describe`](2026-12-21-PROJECT-DESCRIPTION.md) — reference: the manifest sections it resolves (paths, features, aliases), `--feature` on the project commands, `FPR_ALIASES`, and how far the editor believes a published description.
 - [FP-RISC 1.0 assurance suite and semantic transparency](2026-12-18-V1-ASSURANCE-SUITE-PROPOSAL.md) — proposal for independently generated composite programs, property and cross-target differential testing, code quality, modeled actor concurrency, small-model interpretation experiments, direct and honest diagnostics, reproducible evidence and staged 1.0 qualification.
 - [Reactive services with an optional view](2026-12-19-REACTIVE-SERVICES-PROPOSAL.md) — proposal for headless updates, field persistence and FPRLive tasks.
+
+## 21 December: Live client initialization
+
+- [FPRLive client initialization and the first visible frame](2026-12-21-LIVE-CLIENT-INITIALIZATION-PROPOSAL.md) covers Inventory's login flash, an opt-in initialization handshake and render gate, typed client restoration, compatibility and browser-level acceptance checks.
