@@ -49,7 +49,7 @@ const WANT = {
   'spawnCap': 'fpr', 'spawnCapOn': 'fpr', 'timeNow': 'sol', 'Sys.memInfo': 'fpr',
   'Sys.spawnApp': 'fpr', 'Mem.read64': 'fpr', 'Mem.compareExchange': 'fpr', 'receiveNow': 'fpr',
   'Addr.symbol': 'fpr', 'Mod.findAt': 'fpr', 'F64.pow': 'fpr', 'CPU.irqSave': 'fpr',
-  'Str.cmp': 'sol', 'Str.codes': 'sol', 'Str.split': 'sol', 'List.groupby': 'sol',
+  'String.cmp': 'sol', 'String.codes': 'sol', 'String.split': 'sol', 'List.groupby': 'sol',
   'Try.parseNum': 'sol', 'Proc.query': 'sol', 'readPath': 'sol', 'shq': 'sol',
   'unsafe': 'both', '?name': 'both', '??': 'both',
 };
@@ -59,7 +59,7 @@ for (const [name, profile] of Object.entries(WANT)) {
   ok(e && e.sig && okProfile, `${name} present (${profile})`, e ? `profile ${e.profile}` : 'missing');
 }
 for (const name of ['glMesh', 'glRenderUi', 'sndMusic', 'Sys.attachQa', 'Pin.wire', '$cast']) ok(!db[name], `${name} is not a compiler builtin`);
-ok(db['Int.max'] && db['Str.len'], 'AOT prelude record members are included');
+ok(db['Int.max'] && db['String.len'], 'AOT prelude record members are included');
 // types come from the tables, so they must look like types
 ok(/^send : Actor a -> a -> Result Unit String/.test(db.send.sig), 'send is typed Result (not the old Unit)', db.send.sig);
 ok(db['Sys.memInfo'].sig.includes('List Int'), 'Sys.memInfo returns a List Int', db['Sys.memInfo'].sig);

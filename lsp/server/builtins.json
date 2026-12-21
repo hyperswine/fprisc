@@ -731,38 +731,20 @@
    }
   }
  },
- "strcat": {
-  "sig": "strcat : String -> String -> String",
+ "String.cat": {
+  "sig": "String.cat : String -> String -> String",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Concatenate two byte strings, in argument order.",
+  "doc": "Concatenate two strings, in argument order.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "strcat : String -> String -> String",
-    "doc": "Concatenate two byte strings, in argument order.",
+    "sig": "String.cat : String -> String -> String",
+    "doc": "Concatenate two strings, in argument order.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "strcat : String -> String -> String",
-    "doc": "Concatenate two byte strings, in argument order.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "strlen": {
-  "sig": "strlen : String -> Int",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Return the length of a string in bytes, not Unicode code points.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "strlen : String -> Int",
-    "doc": "Return the length of a string in bytes, not Unicode code points.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "strlen : String -> Int",
-    "doc": "Return the length of a string in bytes, not Unicode code points.",
+    "sig": "String.cat : String -> String -> String",
+    "doc": "Concatenate two strings, in argument order.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
@@ -785,38 +767,38 @@
    }
   }
  },
- "charAt": {
-  "sig": "charAt : String -> Int -> Int",
+ "String.at": {
+  "sig": "String.at : String -> Int -> Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Read the byte code at a zero-based string offset.",
+  "doc": "returns the char CODE",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "charAt : String -> Int -> Int",
-    "doc": "Read the byte code at a zero-based string offset.",
+    "sig": "String.at : String -> Int -> Int",
+    "doc": "returns the char CODE",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "charAt : String -> Int -> Int",
-    "doc": "Read the byte code at a zero-based string offset.",
+    "sig": "String.at : String -> Int -> Int",
+    "doc": "returns the char CODE",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
- "chr": {
-  "sig": "chr : Int -> String",
+ "String.fromCode": {
+  "sig": "String.fromCode : Int -> String",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Construct a single-byte string from a character code.",
+  "doc": "Construct a single-byte string from a byte character code.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "chr : Int -> String",
-    "doc": "Construct a single-byte string from a character code.",
+    "sig": "String.fromCode : Int -> String",
+    "doc": "Construct a single-byte string from a byte character code.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "chr : Int -> String",
-    "doc": "Construct a single-byte string from a character code.",
+    "sig": "String.fromCode : Int -> String",
+    "doc": "Construct a single-byte string from a byte character code.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
@@ -2521,12 +2503,12 @@
  "Vector.Lin.Experimental.iota": {
   "sig": "Vector.Lin.Experimental.iota : Int -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Construct the integer vector 0 through n-1. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Construct the integer vector 0 through n-1. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.iota : Int -> Vector 1 Int",
-    "doc": "Construct the integer vector 0 through n-1. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Construct the integer vector 0 through n-1. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -2534,12 +2516,12 @@
  "Vector.Lin.Experimental.axpb": {
   "sig": "Vector.Lin.Experimental.axpb : Int -> Int -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Transform every integer lane x to a*x+b, with a and b supplied before the vector. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Transform every integer lane x to a*x+b, with a and b supplied before the vector. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.axpb : Int -> Int -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Transform every integer lane x to a*x+b, with a and b supplied before the vector. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Transform every integer lane x to a*x+b, with a and b supplied before the vector. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -2547,12 +2529,12 @@
  "Vector.Lin.Experimental.shr": {
   "sig": "Vector.Lin.Experimental.shr : Int -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Apply an arithmetic right shift by the supplied count to each integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Apply an arithmetic right shift by the supplied count to each integer lane. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.shr : Int -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Apply an arithmetic right shift by the supplied count to each integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Apply an arithmetic right shift by the supplied count to each integer lane. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -2560,12 +2542,12 @@
  "Vector.Lin.Experimental.minS": {
   "sig": "Vector.Lin.Experimental.minS : Int -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Take the minimum of the scalar and each integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Take the minimum of the scalar and each integer lane. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.minS : Int -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Take the minimum of the scalar and each integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Take the minimum of the scalar and each integer lane. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -2573,12 +2555,12 @@
  "Vector.Lin.Experimental.maxS": {
   "sig": "Vector.Lin.Experimental.maxS : Int -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Take the maximum of the scalar and each integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Take the maximum of the scalar and each integer lane. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.maxS : Int -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Take the maximum of the scalar and each integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Take the maximum of the scalar and each integer lane. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -2586,12 +2568,12 @@
  "Vector.Lin.Experimental.ges": {
   "sig": "Vector.Lin.Experimental.ges : Int -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Compare each integer lane against the scalar with greater-than-or-equal, producing mask lanes. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Compare each integer lane against the scalar with greater-than-or-equal, producing mask lanes. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.ges : Int -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Compare each integer lane against the scalar with greater-than-or-equal, producing mask lanes. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Compare each integer lane against the scalar with greater-than-or-equal, producing mask lanes. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -2599,17 +2581,17 @@
  "Vector.Lin.Experimental.zipAdd": {
   "sig": "Vector.Lin.Experimental.zipAdd : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Add corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Add corresponding integer lanes of two vectors. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "both",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.zipAdd : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Add corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Add corresponding integer lanes of two vectors. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
     "sig": "Vector.Lin.Experimental.zipAdd : Vector 1 a -> Vector 1 a -> Vector 1 a",
-    "doc": "Add corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Add corresponding integer lanes of two vectors. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -2617,17 +2599,17 @@
  "Vector.Lin.Experimental.dot": {
   "sig": "Vector.Lin.Experimental.dot : (Vector 1 Int) -> (Vector 1 Int) -> Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Multiply corresponding integer lanes and sum the products. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Multiply corresponding integer lanes and sum the products. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "both",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.dot : (Vector 1 Int) -> (Vector 1 Int) -> Int",
-    "doc": "Multiply corresponding integer lanes and sum the products. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Multiply corresponding integer lanes and sum the products. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
     "sig": "Vector.Lin.Experimental.dot : Vector 1 a -> Vector 1 a -> a",
-    "doc": "Multiply corresponding integer lanes and sum the products. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Multiply corresponding integer lanes and sum the products. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -2635,17 +2617,17 @@
  "Vector.Lin.Experimental.scale": {
   "sig": "Vector.Lin.Experimental.scale : Int -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Multiply every integer lane by the supplied scalar. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Multiply every integer lane by the supplied scalar. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "both",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.scale : Int -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Multiply every integer lane by the supplied scalar. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Multiply every integer lane by the supplied scalar. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
     "sig": "Vector.Lin.Experimental.scale : a -> Vector 1 a -> Vector 1 a",
-    "doc": "Multiply every integer lane by the supplied scalar. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Multiply every integer lane by the supplied scalar. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -2653,17 +2635,17 @@
  "Vector.Lin.Experimental.zipMul": {
   "sig": "Vector.Lin.Experimental.zipMul : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Multiply corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Multiply corresponding integer lanes of two vectors. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "both",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.zipMul : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Multiply corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Multiply corresponding integer lanes of two vectors. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
     "sig": "Vector.Lin.Experimental.zipMul : Vector 1 a -> Vector 1 a -> Vector 1 a",
-    "doc": "Multiply corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Multiply corresponding integer lanes of two vectors. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -2671,12 +2653,12 @@
  "Vector.Lin.Experimental.zipMin": {
   "sig": "Vector.Lin.Experimental.zipMin : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Take the pairwise minimum of two integer vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Take the pairwise minimum of two integer vectors. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.zipMin : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Take the pairwise minimum of two integer vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Take the pairwise minimum of two integer vectors. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -2684,12 +2666,12 @@
  "Vector.Lin.Experimental.zipLt": {
   "sig": "Vector.Lin.Experimental.zipLt : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Compare corresponding integer lanes with less-than, producing mask lanes. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Compare corresponding integer lanes with less-than, producing mask lanes. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.zipLt : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Compare corresponding integer lanes with less-than, producing mask lanes. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Compare corresponding integer lanes with less-than, producing mask lanes. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -2697,12 +2679,12 @@
  "Vector.Lin.Experimental.zipDiv": {
   "sig": "Vector.Lin.Experimental.zipDiv : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Divide corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Divide corresponding integer lanes of two vectors. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.zipDiv : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Divide corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Divide corresponding integer lanes of two vectors. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -2710,12 +2692,12 @@
  "Vector.Lin.Experimental.gather": {
   "sig": "Vector.Lin.Experimental.gather : (Vector 1 Int) -> (Vector 1 Int) -> (Vector 1 Int, Vector 1 Int)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Gather lanes by an index vector; return the gathered vector and the retained source owner. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Gather lanes by an index vector; return the gathered vector and the retained source owner. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.gather : (Vector 1 Int) -> (Vector 1 Int) -> (Vector 1 Int, Vector 1 Int)",
-    "doc": "Gather lanes by an index vector; return the gathered vector and the retained source owner. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Gather lanes by an index vector; return the gathered vector and the retained source owner. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -2723,12 +2705,12 @@
  "Vector.Lin.Experimental.blend": {
   "sig": "Vector.Lin.Experimental.blend : (Vector 1 Int) -> (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Select lanes from two integer vectors using a mask vector. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Select lanes from two integer vectors using a mask vector. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.blend : (Vector 1 Int) -> (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Select lanes from two integer vectors using a mask vector. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Select lanes from two integer vectors using a mask vector. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -2736,12 +2718,12 @@
  "Vector.Lin.Experimental.slice": {
   "sig": "Vector.Lin.Experimental.slice : Int -> Int -> (Vector 1 Int) -> (Vector 1 Int, Vector 1 Int)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Extract a slice by offset and length, returning its vector and the retained source owner. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Extract a slice by offset and length, returning its vector and the retained source owner. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.slice : Int -> Int -> (Vector 1 Int) -> (Vector 1 Int, Vector 1 Int)",
-    "doc": "Extract a slice by offset and length, returning its vector and the retained source owner. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Extract a slice by offset and length, returning its vector and the retained source owner. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -2749,12 +2731,12 @@
  "Vector.Lin.Experimental.burst": {
   "sig": "Vector.Lin.Experimental.burst : Int -> (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Copy a source vector into a destination vector at the supplied offset. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Copy a source vector into a destination vector at the supplied offset. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.burst : Int -> (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Copy a source vector into a destination vector at the supplied offset. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Copy a source vector into a destination vector at the supplied offset. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -2762,17 +2744,17 @@
  "Vector.Lin.Experimental.zipSub": {
   "sig": "Vector.Lin.Experimental.zipSub : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Subtract corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Subtract corresponding integer lanes of two vectors. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "both",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.zipSub : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Subtract corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Subtract corresponding integer lanes of two vectors. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
     "sig": "Vector.Lin.Experimental.zipSub : Vector 1 a -> Vector 1 a -> Vector 1 a",
-    "doc": "Subtract corresponding integer lanes of two vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Subtract corresponding integer lanes of two vectors. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -2780,12 +2762,12 @@
  "Vector.Lin.Experimental.zipEq": {
   "sig": "Vector.Lin.Experimental.zipEq : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Compare corresponding integer lanes for equality, producing mask lanes. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Compare corresponding integer lanes for equality, producing mask lanes. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.zipEq : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Compare corresponding integer lanes for equality, producing mask lanes. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Compare corresponding integer lanes for equality, producing mask lanes. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -2793,12 +2775,12 @@
  "Vector.Lin.Experimental.zipMax": {
   "sig": "Vector.Lin.Experimental.zipMax : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Take the pairwise maximum of two integer vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Take the pairwise maximum of two integer vectors. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.zipMax : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Take the pairwise maximum of two integer vectors. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Take the pairwise maximum of two integer vectors. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -2806,12 +2788,12 @@
  "Vector.Lin.Experimental.absv": {
   "sig": "Vector.Lin.Experimental.absv : (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Take the absolute value of every integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Take the absolute value of every integer lane. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.absv : (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Take the absolute value of every integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Take the absolute value of every integer lane. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -2819,12 +2801,12 @@
  "Vector.Lin.Experimental.eqS": {
   "sig": "Vector.Lin.Experimental.eqS : Int -> (Vector 1 Int) -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Compare each integer lane with the scalar for equality, producing mask lanes. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+  "doc": "Compare each integer lane with the scalar for equality, producing mask lanes. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.eqS : Int -> (Vector 1 Int) -> Vector 1 Int",
-    "doc": "Compare each integer lane with the scalar for equality, producing mask lanes. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "doc": "Compare each integer lane with the scalar for equality, producing mask lanes. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -3624,26 +3606,26 @@
   }
  },
  "I32.toInt": {
-  "sig": "I32.toInt : I32 -> Result Int String",
+  "sig": "I32.toInt : I32 -> Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Convert the signed value to Int; return Err where it does not fit the target’s Int. Uses the distinct 32-bit I32 type; no implicit mixing with Int.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "I32.toInt : I32 -> Result Int String",
+    "sig": "I32.toInt : I32 -> Int",
     "doc": "Convert the signed value to Int; return Err where it does not fit the target’s Int. Uses the distinct 32-bit I32 type; no implicit mixing with Int.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
  "I32.toIntU": {
-  "sig": "I32.toIntU : I32 -> Result Int String",
+  "sig": "I32.toIntU : I32 -> Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Convert the unsigned bit pattern to Int; return Err where it does not fit the target’s Int. Uses the distinct 32-bit I32 type; no implicit mixing with Int.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "I32.toIntU : I32 -> Result Int String",
+    "sig": "I32.toIntU : I32 -> Int",
     "doc": "Convert the unsigned bit pattern to Int; return Err where it does not fit the target’s Int. Uses the distinct 32-bit I32 type; no implicit mixing with Int.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
@@ -3741,52 +3723,52 @@
   }
  },
  "I32.ofF32": {
-  "sig": "I32.ofF32 : F32 -> Result I32 String",
+  "sig": "I32.ofF32 : F32 -> Option I32",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Truncate the float toward zero and check the signed 32-bit range. Return Err for NaN, infinity or out-of-range values.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "I32.ofF32 : F32 -> Result I32 String",
+    "sig": "I32.ofF32 : F32 -> Option I32",
     "doc": "Truncate the float toward zero and check the signed 32-bit range. Return Err for NaN, infinity or out-of-range values.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
  "I32.ofF32U": {
-  "sig": "I32.ofF32U : F32 -> Result I32 String",
+  "sig": "I32.ofF32U : F32 -> Option I32",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Truncate the float toward zero and check the unsigned 32-bit range. Return Err for NaN, infinity or out-of-range values.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "I32.ofF32U : F32 -> Result I32 String",
+    "sig": "I32.ofF32U : F32 -> Option I32",
     "doc": "Truncate the float toward zero and check the unsigned 32-bit range. Return Err for NaN, infinity or out-of-range values.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
  "I32.ofF64": {
-  "sig": "I32.ofF64 : F64 -> Result I32 String",
+  "sig": "I32.ofF64 : F64 -> Option I32",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Truncate the float toward zero and check the signed 32-bit range. Return Err for NaN, infinity or out-of-range values.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "I32.ofF64 : F64 -> Result I32 String",
+    "sig": "I32.ofF64 : F64 -> Option I32",
     "doc": "Truncate the float toward zero and check the signed 32-bit range. Return Err for NaN, infinity or out-of-range values.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
  "I32.ofF64U": {
-  "sig": "I32.ofF64U : F64 -> Result I32 String",
+  "sig": "I32.ofF64U : F64 -> Option I32",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Truncate the float toward zero and check the unsigned 32-bit range. Return Err for NaN, infinity or out-of-range values.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "I32.ofF64U : F64 -> Result I32 String",
+    "sig": "I32.ofF64U : F64 -> Option I32",
     "doc": "Truncate the float toward zero and check the unsigned 32-bit range. Return Err for NaN, infinity or out-of-range values.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
@@ -4364,27 +4346,53 @@
    }
   }
  },
- "I64.ofF64": {
-  "sig": "I64.ofF64 : F64 -> Result I64 String",
+ "I64.ofF32": {
+  "sig": "I64.ofF32 : F32 -> Option I64",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Truncate the float toward zero and check the signed 64-bit range. Return Err for NaN, infinity or out-of-range values.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "I64.ofF64 : F64 -> Result I64 String",
+    "sig": "I64.ofF32 : F32 -> Option I64",
+    "doc": "Truncate the float toward zero and check the signed 64-bit range. Return Err for NaN, infinity or out-of-range values.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   }
+  }
+ },
+ "I64.ofF32U": {
+  "sig": "I64.ofF32U : F32 -> Option I64",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Truncate the float toward zero and check the unsigned 64-bit range. Return Err for NaN, infinity or out-of-range values.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "I64.ofF32U : F32 -> Option I64",
+    "doc": "Truncate the float toward zero and check the unsigned 64-bit range. Return Err for NaN, infinity or out-of-range values.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   }
+  }
+ },
+ "I64.ofF64": {
+  "sig": "I64.ofF64 : F64 -> Option I64",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Truncate the float toward zero and check the signed 64-bit range. Return Err for NaN, infinity or out-of-range values.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "I64.ofF64 : F64 -> Option I64",
     "doc": "Truncate the float toward zero and check the signed 64-bit range. Return Err for NaN, infinity or out-of-range values.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
  "I64.ofF64U": {
-  "sig": "I64.ofF64U : F64 -> Result I64 String",
+  "sig": "I64.ofF64U : F64 -> Option I64",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Truncate the float toward zero and check the unsigned 64-bit range. Return Err for NaN, infinity or out-of-range values.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "I64.ofF64U : F64 -> Result I64 String",
+    "sig": "I64.ofF64U : F64 -> Option I64",
     "doc": "Truncate the float toward zero and check the unsigned 64-bit range. Return Err for NaN, infinity or out-of-range values.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
@@ -5359,20 +5367,20 @@
    }
   }
  },
- "substr": {
-  "sig": "substr : String -> Int -> Int -> String",
+ "String.sub": {
+  "sig": "String.sub : String -> Int -> Int -> String",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Take a substring: string, zero-based byte offset, byte length.",
+  "doc": "Use `String.*` for the remaining former structure members. Sol's `String.slice s i j` takes an exclusive end. `String.sub` takes a count. Positions and lengths are zero-based byte offsets and byte counts. Explicit members of a module imported as `String` take precedence. A project can still declare its own `Str`. Leave C symbols, user-defined identifiers and immutable historical sources alone.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "substr : String -> Int -> Int -> String",
-    "doc": "Take a substring: string, zero-based byte offset, byte length.",
+    "sig": "String.sub : String -> Int -> Int -> String",
+    "doc": "Use `String.*` for the remaining former structure members. Sol's `String.slice s i j` takes an exclusive end. `String.sub` takes a count. Positions and lengths are zero-based byte offsets and byte counts. Explicit members of a module imported as `String` take precedence. A project can still declare its own `Str`. Leave C symbols, user-defined identifiers and immutable historical sources alone.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "substr : String -> Int -> Int -> String",
-    "doc": "Take a substring: string, zero-based byte offset, byte length.",
+    "sig": "String.sub : String -> Int -> Int -> String",
+    "doc": "Use `String.*` for the remaining former structure members. Sol's `String.slice s i j` takes an exclusive end. `String.sub` takes a count. Positions and lengths are zero-based byte offsets and byte counts. Explicit members of a module imported as `String` take precedence. A project can still declare its own `Str`. Leave C symbols, user-defined identifiers and immutable historical sources alone.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
@@ -5539,119 +5547,15 @@
    }
   }
  },
- "Mod.fn": {
-  "sig": "Mod.fn : String -> String -> a",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "block device + net (bytes/words; loosely typed payloads) GPU tier (runtime/posix/gfx.c: scene-driven render function) Mod runtime resolution (remote calling).  runtime/mod.c is the registry and a row reader (table -1 = the image's own); the lookup and compatibility policy (Mod.find, findAt, resolve, has, compatAt) is core/prelude.fpr",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Mod.fn : String -> String -> a",
-    "doc": "block device + net (bytes/words; loosely typed payloads) GPU tier (runtime/posix/gfx.c: scene-driven render function) Mod runtime resolution (remote calling).  runtime/mod.c is the registry and a row reader (table -1 = the image's own); the lookup and compatibility policy (Mod.find, findAt, resolve, has, compatAt) is core/prelude.fpr",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
- "Mod.rows": {
-  "sig": "Mod.rows : Int -> Int",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Return the number of exported rows in a module table. Table -1 denotes the current image.",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Mod.rows : Int -> Int",
-    "doc": "Return the number of exported rows in a module table. Table -1 denotes the current image.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
- "Mod.rowHash": {
-  "sig": "Mod.rowHash : Int -> Int -> String",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Read the identity hash of a module export row, given table and row indexes.",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Mod.rowHash : Int -> Int -> String",
-    "doc": "Read the identity hash of a module export row, given table and row indexes.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
- "Mod.rowName": {
-  "sig": "Mod.rowName : Int -> Int -> String",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Read the name of a module export row, given table and row indexes.",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Mod.rowName : Int -> Int -> String",
-    "doc": "Read the name of a module export row, given table and row indexes.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
- "Mod.rowIface": {
-  "sig": "Mod.rowIface : Int -> Int -> String",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Read the interface description of a module export row, given table and row indexes.",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Mod.rowIface : Int -> Int -> String",
-    "doc": "Read the interface description of a module export row, given table and row indexes.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
- "Mod.rowFn": {
-  "sig": "Mod.rowFn : Int -> Int -> a",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Read the callable value of a module export row. Its use must agree with that row’s interface.",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Mod.rowFn : Int -> Int -> a",
-    "doc": "Read the callable value of a module export row. Its use must agree with that row’s interface.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
- "Mod.rowArity": {
-  "sig": "Mod.rowArity : Int -> Int -> Int",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Read the argument count of a module export row, given table and row indexes.",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Mod.rowArity : Int -> Int -> Int",
-    "doc": "Read the argument count of a module export row, given table and row indexes.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
- "Mod.plugs": {
-  "sig": "Mod.plugs : Int -> Int",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "`runtime/mod.c` registers attached tables and reads rows: `Mod.plugs`,\n`Mod.hashAt`, `Mod.rows t`, `Mod.rowHash/rowName/rowIface/rowFn/rowArity t\ni` (table -1 is the image's own). `Mod.find` (newest attachment wins),\n`Mod.findAt`, `Mod.resolve`, `Mod.has` and the live-reload gate\n`Mod.compatAt` are a `Mod` structure in the prelude, with the same refusal\ntexts. `Mod.fn` stays C only because `fn` is a keyword and cannot be a field\nname. Attach and detach take a writer lock, an attach publishes the slot before\nthe count, and readers load the count with acquire. Row counts are taken once\nat attach, so a row index is bounds-checked in O(1). …",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Mod.plugs : Int -> Int",
-    "doc": "`runtime/mod.c` registers attached tables and reads rows: `Mod.plugs`,\n`Mod.hashAt`, `Mod.rows t`, `Mod.rowHash/rowName/rowIface/rowFn/rowArity t\ni` (table -1 is the image's own). `Mod.find` (newest attachment wins),\n`Mod.findAt`, `Mod.resolve`, `Mod.has` and the live-reload gate\n`Mod.compatAt` are a `Mod` structure in the prelude, with the same refusal\ntexts. `Mod.fn` stays C only because `fn` is a keyword and cannot be a field\nname. Attach and detach take a writer lock, an attach publishes the slot before\nthe count, and readers load the count with acquire. Row counts are taken once\nat attach, so a row index is bounds-checked in O(1). …",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
  "Sys.mtime": {
   "sig": "Sys.mtime : Unit -> Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "- **dedup ratchet**: `compiler/Sol/Infer.hs` had grown to 131 lines, all\n  primitive declarations (`Sys.mtime`, `receiveFromNow`, `intMax`,\n  `intMin`), which the ratchet's own comment admits; with `Sys.loop` below\n  it is 132, and `tools/dedup-ratchet.sh` says so with the reason.\n- **sketch tier**: std/mvu runs its turns on `Sys.loop`, which `fpr sol`\n  did not have. The Sol profile has it now (its type in Sol/Infer.hs, the\n  VM applies the step until it answers `False`), and QOS's\n  `tests/sketch-mvutick.sol` runs again.\n- **Vec record folds**: the leg expected x64 to say its specialization tier\n  is off; it has been on since `28dcacc` (2026-10-03). …",
+  "doc": "block device + net (bytes/words; loosely typed payloads) GPU tier (runtime/posix/gfx.c: scene-driven render function)",
   "profile": "both",
   "variants": {
    "fpr": {
     "sig": "Sys.mtime : Unit -> Int",
-    "doc": "- **dedup ratchet**: `compiler/Sol/Infer.hs` had grown to 131 lines, all\n  primitive declarations (`Sys.mtime`, `receiveFromNow`, `intMax`,\n  `intMin`), which the ratchet's own comment admits; with `Sys.loop` below\n  it is 132, and `tools/dedup-ratchet.sh` says so with the reason.\n- **sketch tier**: std/mvu runs its turns on `Sys.loop`, which `fpr sol`\n  did not have. The Sol profile has it now (its type in Sol/Infer.hs, the\n  VM applies the step until it answers `False`), and QOS's\n  `tests/sketch-mvutick.sol` runs again.\n- **Vec record folds**: the leg expected x64 to say its specialization tier\n  is off; it has been on since `28dcacc` (2026-10-03). …",
+    "doc": "block device + net (bytes/words; loosely typed payloads) GPU tier (runtime/posix/gfx.c: scene-driven render function)",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
@@ -5676,19 +5580,6 @@
     "sig": "Sys.uptimeMs : Unit -> Int",
     "doc": "1. **grapher's desktop app does not build on the released SDK.** grapher's\n   README says it builds with only the installed SDK, but `desktop-v0.6.0`\n   has neither `D.Log` nor `D.key*`. Type-checking the generated adapter\n   against the `desktop-v0.6.0` SDK fails with `unbound name: Log`,\n   `keySpace`, `key1`, …; against qos `main` it passes.\n2. **Named keys from another module are not zero-cost.** The compiler does\n   not fold a nullary `Int` definition from another module, or a constant\n   call such as `ctrl keyC`, into the dispatch. Measured below.\n3. …",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "Mod.hashAt": {
-  "sig": "Mod.hashAt : Int -> String",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "`runtime/mod.c` registers attached tables and reads rows: `Mod.plugs`,\n`Mod.hashAt`, `Mod.rows t`, `Mod.rowHash/rowName/rowIface/rowFn/rowArity t\ni` (table -1 is the image's own). `Mod.find` (newest attachment wins),\n`Mod.findAt`, `Mod.resolve`, `Mod.has` and the live-reload gate\n`Mod.compatAt` are a `Mod` structure in the prelude, with the same refusal\ntexts. `Mod.fn` stays C only because `fn` is a keyword and cannot be a field\nname. Attach and detach take a writer lock, an attach publishes the slot before\nthe count, and readers load the count with acquire. Row counts are taken once\nat attach, so a row index is bounds-checked in O(1). …",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Mod.hashAt : Int -> String",
-    "doc": "`runtime/mod.c` registers attached tables and reads rows: `Mod.plugs`,\n`Mod.hashAt`, `Mod.rows t`, `Mod.rowHash/rowName/rowIface/rowFn/rowArity t\ni` (table -1 is the image's own). `Mod.find` (newest attachment wins),\n`Mod.findAt`, `Mod.resolve`, `Mod.has` and the live-reload gate\n`Mod.compatAt` are a `Mod` structure in the prelude, with the same refusal\ntexts. `Mod.fn` stays C only because `fn` is a keyword and cannot be a field\nname. Attach and detach take a writer lock, an attach publishes the slot before\nthe count, and readers load the count with acquire. Row counts are taken once\nat attach, so a row index is bounds-checked in O(1). …",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
@@ -5772,58 +5663,6 @@
    }
   }
  },
- "Sys.logStage": {
-  "sig": "Sys.logStage : Int -> String -> Unit",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "the logs: the rings, echo and Sys.logAt/logSeq/logSnap/logKeep and log/logWarn/logErr are a log actor in core/prelude.fpr; these are C's staged lines (panics, failures, host threads) and its slot",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Sys.logStage : Int -> String -> Unit",
-    "doc": "the logs: the rings, echo and Sys.logAt/logSeq/logSnap/logKeep and log/logWarn/logErr are a log actor in core/prelude.fpr; these are C's staged lines (panics, failures, host threads) and its slot",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
- "Sys.logStaged": {
-  "sig": "Sys.logStaged : Unit -> (Int, List (Int, String))",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Some writers cannot message an actor: a panic, an actor failing, a hosted\nprogram's host threads (QOS Portable's `entry.c`, severity 3). For them C\nkeeps `fpr_logput`, which STAGES the line in a 32 KiB byte area and echoes\nit at once under C's own copy of the rate rule -- the console never waits on\nan actor, and a panic's last words print as before. (Decided with the user:\n\"echo now, ring later\" over routing every echo through the actor, which\nwould print a host thread's line late, or never if the system is stuck.)\nThe log actor takes what is staged before every answer, so C's lines are\ncounted and snapshotted with everyone else's. …",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Sys.logStaged : Unit -> (Int, List (Int, String))",
-    "doc": "Some writers cannot message an actor: a panic, an actor failing, a hosted\nprogram's host threads (QOS Portable's `entry.c`, severity 3). For them C\nkeeps `fpr_logput`, which STAGES the line in a 32 KiB byte area and echoes\nit at once under C's own copy of the rate rule -- the console never waits on\nan actor, and a panic's last words print as before. (Decided with the user:\n\"echo now, ring later\" over routing every echo through the actor, which\nwould print a host thread's line late, or never if the system is stuck.)\nThe log actor takes what is staged before every answer, so C's lines are\ncounted and snapshotted with everyone else's. …",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
- "Sys.logInstall": {
-  "sig": "Sys.logInstall : Int -> Bool",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Some writers cannot message an actor: a panic, an actor failing, a hosted\nprogram's host threads (QOS Portable's `entry.c`, severity 3). For them C\nkeeps `fpr_logput`, which STAGES the line in a 32 KiB byte area and echoes\nit at once under C's own copy of the rate rule -- the console never waits on\nan actor, and a panic's last words print as before. (Decided with the user:\n\"echo now, ring later\" over routing every echo through the actor, which\nwould print a host thread's line late, or never if the system is stuck.)\nThe log actor takes what is staged before every answer, so C's lines are\ncounted and snapshotted with everyone else's. …",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Sys.logInstall : Int -> Bool",
-    "doc": "Some writers cannot message an actor: a panic, an actor failing, a hosted\nprogram's host threads (QOS Portable's `entry.c`, severity 3). For them C\nkeeps `fpr_logput`, which STAGES the line in a 32 KiB byte area and echoes\nit at once under C's own copy of the rate rule -- the console never waits on\nan actor, and a panic's last words print as before. (Decided with the user:\n\"echo now, ring later\" over routing every echo through the actor, which\nwould print a host thread's line late, or never if the system is stuck.)\nThe log actor takes what is staged before every answer, so C's lines are\ncounted and snapshotted with everyone else's. …",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
- "Sys.logger": {
-  "sig": "Sys.logger : Unit -> Int",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Some writers cannot message an actor: a panic, an actor failing, a hosted\nprogram's host threads (QOS Portable's `entry.c`, severity 3). For them C\nkeeps `fpr_logput`, which STAGES the line in a 32 KiB byte area and echoes\nit at once under C's own copy of the rate rule -- the console never waits on\nan actor, and a panic's last words print as before. (Decided with the user:\n\"echo now, ring later\" over routing every echo through the actor, which\nwould print a host thread's line late, or never if the system is stuck.)\nThe log actor takes what is staged before every answer, so C's lines are\ncounted and snapshotted with everyone else's. …",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Sys.logger : Unit -> Int",
-    "doc": "Some writers cannot message an actor: a panic, an actor failing, a hosted\nprogram's host threads (QOS Portable's `entry.c`, severity 3). For them C\nkeeps `fpr_logput`, which STAGES the line in a 32 KiB byte area and echoes\nit at once under C's own copy of the rate rule -- the console never waits on\nan actor, and a panic's last words print as before. (Decided with the user:\n\"echo now, ring later\" over routing every echo through the actor, which\nwould print a host thread's line late, or never if the system is stuck.)\nThe log actor takes what is staged before every answer, so C's lines are\ncounted and snapshotted with everyone else's. …",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
  "Sys.memStats": {
   "sig": "Sys.memStats : Int -> a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
@@ -5873,19 +5712,6 @@
    }
   }
  },
- "Sys.growLog": {
-  "sig": "Sys.growLog : Int -> a",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "* **Buddy, owned by the memory actor (Memory.qa, stage 1 -- LIVE).**\n  The image that runs `buddy_init` -- a machine boot, or the qosp app\n  over the arena the host hands it whole (ABI v12: nothing past the\n  loaded image belongs to the host any more) -- spawns ONE actor that\n  owns the buddy, second in hart 0's queue after actor 0.  Every block\n  the runtime needs from actor context is a message to it: pool\n  slabs, message slabs, stacks, the acb and channel-block carves, a\n  ring that doubles, the ARC table's next size. …",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Sys.growLog : Int -> a",
-    "doc": "* **Buddy, owned by the memory actor (Memory.qa, stage 1 -- LIVE).**\n  The image that runs `buddy_init` -- a machine boot, or the qosp app\n  over the arena the host hands it whole (ABI v12: nothing past the\n  loaded image belongs to the host any more) -- spawns ONE actor that\n  owns the buddy, second in hart 0's queue after actor 0.  Every block\n  the runtime needs from actor context is a message to it: pool\n  slabs, message slabs, stacks, the acb and channel-block carves, a\n  ring that doubles, the ARC table's next size. …",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
  "Sys.poolReset": {
   "sig": "Sys.poolReset : Int -> a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
@@ -5901,19 +5727,6 @@
     "sig": "Sys.poolReset : Int -> a",
     "doc": "The REVISED decision (docs/2026-08-25-MEMORY.md v2): conditional operations\nshould not branch per element.  The end-state filter writes a MASK\ncolumn — the predicate evaluated branchlessly, cmov/SIMD-select\nlanes — scans FUSE the mask as a lane select, and density is restored\nby an explicit `Vec.compact` or automatically at `Sys.poolReset`:\ncompaction becomes a frame-boundary event, one branch-light pass,\ninstead of a data-dependent branch inside the hot loop.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "Mod.detachLast": {
-  "sig": "Mod.detachLast : Unit -> Unit",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "- std/livereload.fpr 33-37: `initialIdentity` takes the refusal branch for\n  a plug-count mismatch as well as a hash mismatch, and `rollback` always\n  calls `Mod.detachLast` -- if this call attached nothing, it detaches\n  another caller's table.\n- std/reload.fpr 20-21 and 63-64: a wrong table count returns Err without\n  detaching; right when none was attached, a leak when two were.\n- std/file.fpr 78-84 `File.withOpen`: the close Result is discarded (the\n  draft: keep the primary error and attach the cleanup error), and a\n  raising `f` skips the close. …",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Mod.detachLast : Unit -> Unit",
-    "doc": "- std/livereload.fpr 33-37: `initialIdentity` takes the refusal branch for\n  a plug-count mismatch as well as a hash mismatch, and `rollback` always\n  calls `Mod.detachLast` -- if this call attached nothing, it detaches\n  another caller's table.\n- std/reload.fpr 20-21 and 63-64: a wrong table count returns Err without\n  detaching; right when none was attached, a leak when two were.\n- std/file.fpr 78-84 `File.withOpen`: the close Result is discarded (the\n  draft: keep the primary error and attach the cleanup error), and a\n  raising `f` skips the close. …",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
@@ -6377,12 +6190,12 @@
  "strSplit": {
   "sig": "strSplit : Int -> String -> List String",
   "section": "Sol builtins (sol-vm/Sol/Infer.hs)",
-  "doc": "the O(n) string tier (VM.hs): what Str.split / indexOf / replace / upper / lower / trim / join dispatch to -- the preamble versions re-sliced the rest of the string per separator, which made Str.lines of a 100 KB file a minute's work",
+  "doc": "the O(n) string tier (VM.hs): what String.split / indexOf / replace / upper / lower / trim / join dispatch to -- the preamble versions re-sliced the rest of the string per separator, which made String.lines of a 100 KB file a minute's work",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "strSplit : Int -> String -> List String",
-    "doc": "the O(n) string tier (VM.hs): what Str.split / indexOf / replace / upper / lower / trim / join dispatch to -- the preamble versions re-sliced the rest of the string per separator, which made Str.lines of a 100 KB file a minute's work",
+    "doc": "the O(n) string tier (VM.hs): what String.split / indexOf / replace / upper / lower / trim / join dispatch to -- the preamble versions re-sliced the rest of the string per separator, which made String.lines of a 100 KB file a minute's work",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
@@ -7256,564 +7069,484 @@
    }
   }
  },
- "Str.(+)": {
-  "sig": "Str.(+) a b",
+ "String.(+)": {
+  "sig": "String.(+) a b",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.(+) = fn a b -> strcat a b\n```",
+  "doc": "```\nString.(+) = fn a b -> String.cat a b\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "Str.(+) a b",
-    "doc": "```\nStr.(+) = fn a b -> strcat a b\n```",
+    "sig": "String.(+) a b",
+    "doc": "```\nString.(+) = fn a b -> String.cat a b\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "Str.(+) a b",
-    "doc": "```\nStr.(+) = fn a b -> strcat a b\n```",
+    "sig": "String.(+) a b",
+    "doc": "```\nString.(+) = fn a b -> String.cat a b\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
- "Str.(-)": {
-  "sig": "Str.(-) a b",
+ "String.(-)": {
+  "sig": "String.(-) a b",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.(-) = fn a b -> case Str.endsWith b a of True -> substr a 0 (strlen a - strlen b) | False -> a\n```",
+  "doc": "```\nString.(-) = fn a b -> case String.endsWith b a of True -> String.sub a 0 (String.len a - String.len b) | False -> a\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "Str.(-) a b",
-    "doc": "```\nStr.(-) = fn a b -> case Str.endsWith b a of True -> substr a 0 (strlen a - strlen b) | False -> a\n```",
+    "sig": "String.(-) a b",
+    "doc": "```\nString.(-) = fn a b -> case String.endsWith b a of True -> String.sub a 0 (String.len a - String.len b) | False -> a\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "Str.(-) a b",
-    "doc": "```\nStr.(-) = fn a b -> strSub a b\n```",
+    "sig": "String.(-) a b",
+    "doc": "```\nString.(-) = fn a b -> strSub a b\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
- "Str.zero": {
-  "sig": "Str.zero",
+ "String.zero": {
+  "sig": "String.zero",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.zero = \"\"\n```",
+  "doc": "```\nString.zero = \"\"\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "Str.zero",
-    "doc": "```\nStr.zero = \"\"\n```",
+    "sig": "String.zero",
+    "doc": "```\nString.zero = \"\"\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "Str.zero",
-    "doc": "```\nStr.zero = \"\"\n```",
+    "sig": "String.zero",
+    "doc": "```\nString.zero = \"\"\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
- "Str.(<)": {
-  "sig": "Str.(<) a b",
+ "String.(<)": {
+  "sig": "String.(<) a b",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.(<) = fn a b -> strCompare a b < 0\n```",
+  "doc": "```\nString.(<) = fn a b -> strCompare a b < 0\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "Str.(<) a b",
-    "doc": "```\nStr.(<) = fn a b -> strCompare a b < 0\n```",
+    "sig": "String.(<) a b",
+    "doc": "```\nString.(<) = fn a b -> strCompare a b < 0\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "Str.(<) a b",
-    "doc": "```\nStr.(<) = fn a b -> strCompare a b < 0\n```",
+    "sig": "String.(<) a b",
+    "doc": "```\nString.(<) = fn a b -> strCompare a b < 0\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
- "Str.(<=)": {
-  "sig": "Str.(<=) a b",
+ "String.(<=)": {
+  "sig": "String.(<=) a b",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.(<=) = fn a b -> strCompare a b <= 0\n```",
+  "doc": "```\nString.(<=) = fn a b -> strCompare a b <= 0\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "Str.(<=) a b",
-    "doc": "```\nStr.(<=) = fn a b -> strCompare a b <= 0\n```",
+    "sig": "String.(<=) a b",
+    "doc": "```\nString.(<=) = fn a b -> strCompare a b <= 0\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "Str.(<=) a b",
-    "doc": "```\nStr.(<=) = fn a b -> strCompare a b <= 0\n```",
+    "sig": "String.(<=) a b",
+    "doc": "```\nString.(<=) = fn a b -> strCompare a b <= 0\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
- "Str.(>)": {
-  "sig": "Str.(>) a b",
+ "String.(>)": {
+  "sig": "String.(>) a b",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.(>) = fn a b -> strCompare a b > 0\n```",
+  "doc": "```\nString.(>) = fn a b -> strCompare a b > 0\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "Str.(>) a b",
-    "doc": "```\nStr.(>) = fn a b -> strCompare a b > 0\n```",
+    "sig": "String.(>) a b",
+    "doc": "```\nString.(>) = fn a b -> strCompare a b > 0\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "Str.(>) a b",
-    "doc": "```\nStr.(>) = fn a b -> strCompare a b > 0\n```",
+    "sig": "String.(>) a b",
+    "doc": "```\nString.(>) = fn a b -> strCompare a b > 0\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
- "Str.(>=)": {
-  "sig": "Str.(>=) a b",
+ "String.(>=)": {
+  "sig": "String.(>=) a b",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.(>=) = fn a b -> strCompare a b >= 0\n```",
+  "doc": "```\nString.(>=) = fn a b -> strCompare a b >= 0\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "Str.(>=) a b",
-    "doc": "```\nStr.(>=) = fn a b -> strCompare a b >= 0\n```",
+    "sig": "String.(>=) a b",
+    "doc": "```\nString.(>=) = fn a b -> strCompare a b >= 0\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "Str.(>=) a b",
-    "doc": "```\nStr.(>=) = fn a b -> strCompare a b >= 0\n```",
+    "sig": "String.(>=) a b",
+    "doc": "```\nString.(>=) = fn a b -> strCompare a b >= 0\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
- "Str.len": {
-  "sig": "Str.len s",
+ "String.parse": {
+  "sig": "String.parse s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.len = fn s -> strlen s\n```",
+  "doc": "```\nString.parse = fn s -> parseInt s\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "Str.len s",
-    "doc": "```\nStr.len = fn s -> strlen s\n```",
+    "sig": "String.parse s",
+    "doc": "```\nString.parse = fn s -> parseInt s\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "Str.len s",
-    "doc": "```\nStr.len = fn s -> strlen s\n```",
+    "sig": "String.parse s",
+    "doc": "```\nString.parse = fn s -> parseInt s\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
- "Str.cat": {
-  "sig": "Str.cat a b",
+ "String.slice": {
+  "sig": "String.slice s i j",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.cat = fn a b -> strcat a b\n```",
+  "doc": "```\nString.slice = fn s i j -> String.sub s i (j - i)\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.cat a b",
-    "doc": "```\nStr.cat = fn a b -> strcat a b\n```",
+    "sig": "String.slice s i j",
+    "doc": "```\nString.slice = fn s i j -> String.sub s i (j - i)\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.at": {
-  "sig": "Str.at s i",
+ "String.find": {
+  "sig": "String.find c s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.at = fn s i -> charAt s i\n```",
-  "profile": "both",
-  "variants": {
-   "sol": {
-    "sig": "Str.at s i",
-    "doc": "```\nStr.at = fn s i -> charAt s i\n```",
-    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
-   },
-   "fpr": {
-    "sig": "Str.at s i",
-    "doc": "```\nStr.at = fn s i -> charAt s i\n```",
-    "section": "FP-RISC prelude (core/builtin.fpr)"
-   }
-  }
- },
- "Str.fromCode": {
-  "sig": "Str.fromCode c",
-  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.fromCode = fn c -> chr c\n```",
-  "profile": "both",
-  "variants": {
-   "sol": {
-    "sig": "Str.fromCode c",
-    "doc": "```\nStr.fromCode = fn c -> chr c\n```",
-    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
-   },
-   "fpr": {
-    "sig": "Str.fromCode c",
-    "doc": "```\nStr.fromCode = fn c -> chr c\n```",
-    "section": "FP-RISC prelude (core/builtin.fpr)"
-   }
-  }
- },
- "Str.parse": {
-  "sig": "Str.parse s",
-  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.parse = fn s -> parseInt s\n```",
-  "profile": "both",
-  "variants": {
-   "sol": {
-    "sig": "Str.parse s",
-    "doc": "```\nStr.parse = fn s -> parseInt s\n```",
-    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
-   },
-   "fpr": {
-    "sig": "Str.parse s",
-    "doc": "```\nStr.parse = fn s -> parseInt s\n```",
-    "section": "FP-RISC prelude (core/builtin.fpr)"
-   }
-  }
- },
- "Str.sub": {
-  "sig": "Str.sub s i n",
-  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.sub = fn s i n -> substr s i n\n```",
+  "doc": "```\nString.find = fn c s -> String.findFrom c s 0\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.sub s i n",
-    "doc": "```\nStr.sub = fn s i n -> substr s i n\n```",
+    "sig": "String.find c s",
+    "doc": "```\nString.find = fn c s -> String.findFrom c s 0\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.slice": {
-  "sig": "Str.slice s i j",
+ "String.findFrom": {
+  "sig": "String.findFrom c s i",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.slice = fn s i j -> substr s i (j - i)\n```",
+  "doc": "```\nString.findFrom = fn c s i -> solStrFindFrom c s i (String.len s)\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.slice s i j",
-    "doc": "```\nStr.slice = fn s i j -> substr s i (j - i)\n```",
+    "sig": "String.findFrom c s i",
+    "doc": "```\nString.findFrom = fn c s i -> solStrFindFrom c s i (String.len s)\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.find": {
-  "sig": "Str.find c s",
+ "String.indexOf": {
+  "sig": "String.indexOf p s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.find = fn c s -> Str.findFrom c s 0\n```",
+  "doc": "```\nString.indexOf = fn p s -> strIndexOf p s\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.find c s",
-    "doc": "```\nStr.find = fn c s -> Str.findFrom c s 0\n```",
+    "sig": "String.indexOf p s",
+    "doc": "```\nString.indexOf = fn p s -> strIndexOf p s\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.findFrom": {
-  "sig": "Str.findFrom c s i",
+ "String.indexFrom": {
+  "sig": "String.indexFrom p s i",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.findFrom = fn c s i -> solStrFindFrom c s i (strlen s)\n```",
+  "doc": "```\nString.indexFrom = fn p s i -> solStrIndexFrom p s i (String.len s)\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.findFrom c s i",
-    "doc": "```\nStr.findFrom = fn c s i -> solStrFindFrom c s i (strlen s)\n```",
+    "sig": "String.indexFrom p s i",
+    "doc": "```\nString.indexFrom = fn p s i -> solStrIndexFrom p s i (String.len s)\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.indexOf": {
-  "sig": "Str.indexOf p s",
+ "String.contains": {
+  "sig": "String.contains p s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.indexOf = fn p s -> strIndexOf p s\n```",
+  "doc": "```\nString.contains = fn p s -> String.indexOf p s >= 0\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.indexOf p s",
-    "doc": "```\nStr.indexOf = fn p s -> strIndexOf p s\n```",
+    "sig": "String.contains p s",
+    "doc": "```\nString.contains = fn p s -> String.indexOf p s >= 0\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.indexFrom": {
-  "sig": "Str.indexFrom p s i",
+ "String.startsWith": {
+  "sig": "String.startsWith p s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.indexFrom = fn p s i -> solStrIndexFrom p s i (strlen s)\n```",
+  "doc": "```\nString.startsWith = fn p s -> case String.len p > String.len s of True -> False | False -> String.sub s 0 (String.len p) == p\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.indexFrom p s i",
-    "doc": "```\nStr.indexFrom = fn p s i -> solStrIndexFrom p s i (strlen s)\n```",
+    "sig": "String.startsWith p s",
+    "doc": "```\nString.startsWith = fn p s -> case String.len p > String.len s of True -> False | False -> String.sub s 0 (String.len p) == p\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.contains": {
-  "sig": "Str.contains p s",
+ "String.endsWith": {
+  "sig": "String.endsWith p s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.contains = fn p s -> Str.indexOf p s >= 0\n```",
+  "doc": "```\nString.endsWith = fn p s -> case String.len p > String.len s of True -> False | False -> String.sub s (String.len s - String.len p) (String.len p) == p\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.contains p s",
-    "doc": "```\nStr.contains = fn p s -> Str.indexOf p s >= 0\n```",
+    "sig": "String.endsWith p s",
+    "doc": "```\nString.endsWith = fn p s -> case String.len p > String.len s of True -> False | False -> String.sub s (String.len s - String.len p) (String.len p) == p\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.startsWith": {
-  "sig": "Str.startsWith p s",
+ "String.split": {
+  "sig": "String.split c s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.startsWith = fn p s -> case strlen p > strlen s of True -> False | False -> substr s 0 (strlen p) == p\n```",
+  "doc": "```\nString.split = fn c s -> strSplit c s\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.startsWith p s",
-    "doc": "```\nStr.startsWith = fn p s -> case strlen p > strlen s of True -> False | False -> substr s 0 (strlen p) == p\n```",
+    "sig": "String.split c s",
+    "doc": "```\nString.split = fn c s -> strSplit c s\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.endsWith": {
-  "sig": "Str.endsWith p s",
+ "String.lines": {
+  "sig": "String.lines s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.endsWith = fn p s -> case strlen p > strlen s of True -> False | False -> substr s (strlen s - strlen p) (strlen p) == p\n```",
+  "doc": "```\nString.lines = fn s -> String.split 10 s\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.endsWith p s",
-    "doc": "```\nStr.endsWith = fn p s -> case strlen p > strlen s of True -> False | False -> substr s (strlen s - strlen p) (strlen p) == p\n```",
+    "sig": "String.lines s",
+    "doc": "```\nString.lines = fn s -> String.split 10 s\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.split": {
-  "sig": "Str.split c s",
+ "String.words": {
+  "sig": "String.words s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.split = fn c s -> strSplit c s\n```",
+  "doc": "```\nString.words = fn s -> String.wordsGo s 0 (String.len s) []\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.split c s",
-    "doc": "```\nStr.split = fn c s -> strSplit c s\n```",
+    "sig": "String.words s",
+    "doc": "```\nString.words = fn s -> String.wordsGo s 0 (String.len s) []\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.lines": {
-  "sig": "Str.lines s",
+ "String.wordsGo": {
+  "sig": "String.wordsGo s i n acc",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.lines = fn s -> Str.split 10 s\n```",
+  "doc": "```\nString.wordsGo = fn s i n acc -> solStrWordsAt s i n (0 - 1) acc\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.lines s",
-    "doc": "```\nStr.lines = fn s -> Str.split 10 s\n```",
+    "sig": "String.wordsGo s i n acc",
+    "doc": "```\nString.wordsGo = fn s i n acc -> solStrWordsAt s i n (0 - 1) acc\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.words": {
-  "sig": "Str.words s",
+ "String.wordsRun": {
+  "sig": "String.wordsRun s start i n acc",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.words = fn s -> Str.wordsGo s 0 (strlen s) []\n```",
+  "doc": "```\nString.wordsRun = fn s start i n acc -> solStrWordsAt s i n start acc\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.words s",
-    "doc": "```\nStr.words = fn s -> Str.wordsGo s 0 (strlen s) []\n```",
+    "sig": "String.wordsRun s start i n acc",
+    "doc": "```\nString.wordsRun = fn s start i n acc -> solStrWordsAt s i n start acc\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.wordsGo": {
-  "sig": "Str.wordsGo s i n acc",
+ "String.join": {
+  "sig": "String.join sep xs",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.wordsGo = fn s i n acc -> solStrWordsAt s i n (0 - 1) acc\n```",
+  "doc": "```\nString.join = fn sep xs -> strJoin sep xs\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.wordsGo s i n acc",
-    "doc": "```\nStr.wordsGo = fn s i n acc -> solStrWordsAt s i n (0 - 1) acc\n```",
+    "sig": "String.join sep xs",
+    "doc": "```\nString.join = fn sep xs -> strJoin sep xs\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.wordsRun": {
-  "sig": "Str.wordsRun s start i n acc",
+ "String.cmp": {
+  "sig": "String.cmp a b",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.wordsRun = fn s start i n acc -> solStrWordsAt s i n start acc\n```",
+  "doc": "```\nString.cmp = fn a b -> strCmp a b\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.wordsRun s start i n acc",
-    "doc": "```\nStr.wordsRun = fn s start i n acc -> solStrWordsAt s i n start acc\n```",
+    "sig": "String.cmp a b",
+    "doc": "```\nString.cmp = fn a b -> strCmp a b\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.join": {
-  "sig": "Str.join sep xs",
+ "String.codes": {
+  "sig": "String.codes s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.join = fn sep xs -> strJoin sep xs\n```",
+  "doc": "```\nString.codes = fn s -> strCodes s\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.join sep xs",
-    "doc": "```\nStr.join = fn sep xs -> strJoin sep xs\n```",
+    "sig": "String.codes s",
+    "doc": "```\nString.codes = fn s -> strCodes s\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.cmp": {
-  "sig": "Str.cmp a b",
+ "String.isSpace": {
+  "sig": "String.isSpace c",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.cmp = fn a b -> strCmp a b\n```",
+  "doc": "```\nString.isSpace = fn c -> or (c == 32) (or (c == 9) (or (c == 10) (c == 13)))\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.cmp a b",
-    "doc": "```\nStr.cmp = fn a b -> strCmp a b\n```",
+    "sig": "String.isSpace c",
+    "doc": "```\nString.isSpace = fn c -> or (c == 32) (or (c == 9) (or (c == 10) (c == 13)))\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.codes": {
-  "sig": "Str.codes s",
+ "String.trimL": {
+  "sig": "String.trimL s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.codes = fn s -> strCodes s\n```",
+  "doc": "```\nString.trimL = fn s -> solStrTrimL s\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.codes s",
-    "doc": "```\nStr.codes = fn s -> strCodes s\n```",
+    "sig": "String.trimL s",
+    "doc": "```\nString.trimL = fn s -> solStrTrimL s\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.isSpace": {
-  "sig": "Str.isSpace c",
+ "String.trimR": {
+  "sig": "String.trimR s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.isSpace = fn c -> or (c == 32) (or (c == 9) (or (c == 10) (c == 13)))\n```",
+  "doc": "```\nString.trimR = fn s -> solStrTrimR s\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.isSpace c",
-    "doc": "```\nStr.isSpace = fn c -> or (c == 32) (or (c == 9) (or (c == 10) (c == 13)))\n```",
+    "sig": "String.trimR s",
+    "doc": "```\nString.trimR = fn s -> solStrTrimR s\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.trimL": {
-  "sig": "Str.trimL s",
+ "String.trim": {
+  "sig": "String.trim s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.trimL = fn s -> solStrTrimL s\n```",
+  "doc": "```\nString.trim = fn s -> strTrim s\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.trimL s",
-    "doc": "```\nStr.trimL = fn s -> solStrTrimL s\n```",
+    "sig": "String.trim s",
+    "doc": "```\nString.trim = fn s -> strTrim s\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.trimR": {
-  "sig": "Str.trimR s",
+ "String.replace": {
+  "sig": "String.replace old new s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.trimR = fn s -> solStrTrimR s\n```",
+  "doc": "```\nString.replace = fn old new s -> strReplace old new s\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.trimR s",
-    "doc": "```\nStr.trimR = fn s -> solStrTrimR s\n```",
+    "sig": "String.replace old new s",
+    "doc": "```\nString.replace = fn old new s -> strReplace old new s\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.trim": {
-  "sig": "Str.trim s",
+ "String.mapCodes": {
+  "sig": "String.mapCodes f s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.trim = fn s -> strTrim s\n```",
+  "doc": "```\nString.mapCodes = fn f s -> String.mapGo f s 0 \"\"\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.trim s",
-    "doc": "```\nStr.trim = fn s -> strTrim s\n```",
+    "sig": "String.mapCodes f s",
+    "doc": "```\nString.mapCodes = fn f s -> String.mapGo f s 0 \"\"\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.replace": {
-  "sig": "Str.replace old new s",
+ "String.mapGo": {
+  "sig": "String.mapGo f s i acc",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.replace = fn old new s -> strReplace old new s\n```",
+  "doc": "```\nString.mapGo = fn f s i acc -> solStrMapGo f s i (String.len s) acc\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.replace old new s",
-    "doc": "```\nStr.replace = fn old new s -> strReplace old new s\n```",
+    "sig": "String.mapGo f s i acc",
+    "doc": "```\nString.mapGo = fn f s i acc -> solStrMapGo f s i (String.len s) acc\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.mapCodes": {
-  "sig": "Str.mapCodes f s",
+ "String.upper": {
+  "sig": "String.upper s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.mapCodes = fn f s -> Str.mapGo f s 0 \"\"\n```",
+  "doc": "```\nString.upper = fn s -> strUpper s\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.mapCodes f s",
-    "doc": "```\nStr.mapCodes = fn f s -> Str.mapGo f s 0 \"\"\n```",
+    "sig": "String.upper s",
+    "doc": "```\nString.upper = fn s -> strUpper s\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.mapGo": {
-  "sig": "Str.mapGo f s i acc",
+ "String.lower": {
+  "sig": "String.lower s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.mapGo = fn f s i acc -> solStrMapGo f s i (strlen s) acc\n```",
+  "doc": "```\nString.lower = fn s -> strLower s\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.mapGo f s i acc",
-    "doc": "```\nStr.mapGo = fn f s i acc -> solStrMapGo f s i (strlen s) acc\n```",
+    "sig": "String.lower s",
+    "doc": "```\nString.lower = fn s -> strLower s\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "Str.upper": {
-  "sig": "Str.upper s",
+ "String.repeat": {
+  "sig": "String.repeat n s",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.upper = fn s -> strUpper s\n```",
+  "doc": "```\nString.repeat = fn n s -> solStrRepeat n s\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Str.upper s",
-    "doc": "```\nStr.upper = fn s -> strUpper s\n```",
-    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
-   }
-  }
- },
- "Str.lower": {
-  "sig": "Str.lower s",
-  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.lower = fn s -> strLower s\n```",
-  "profile": "sol",
-  "variants": {
-   "sol": {
-    "sig": "Str.lower s",
-    "doc": "```\nStr.lower = fn s -> strLower s\n```",
-    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
-   }
-  }
- },
- "Str.repeat": {
-  "sig": "Str.repeat n s",
-  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.repeat = fn n s -> solStrRepeat n s\n```",
-  "profile": "sol",
-  "variants": {
-   "sol": {
-    "sig": "Str.repeat n s",
-    "doc": "```\nStr.repeat = fn n s -> solStrRepeat n s\n```",
+    "sig": "String.repeat n s",
+    "doc": "```\nString.repeat = fn n s -> solStrRepeat n s\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -8648,6 +8381,201 @@
     "sig": "Http.download : HttpOptions -> HttpRequest -> String -> Bool -> Result HttpInfo HttpError",
     "doc": "| Token-free | Takes a capability | Checked |\n|---|---|---|\n| `Serial.open` | `Serial.openWith : Cap.Serial -> Int -> ...` | opens the token's port |\n| `Http.request`, `Http.download` | `Http.requestWith`, `Http.downloadWith : Cap.Net -> ...` | the URL's host, and port when narrowed |\n| `Proc.runNow`, `Proc.streamNow`, `Proc.inheritNow` | `Proc.runWith`, `Proc.streamWith`, `Proc.inheritWith : Cap.Proc -> ...` | the first word of the command |\n| `Fs.copyNow`, `Fs.renameNow` | `Fs.copyWith`, `Fs.renameWith : Cap.Fs -> ...` | written paths are under the prefix; not read only |",
     "section": "Sol host primitives (sol-vm/Sol/Http.hs)"
+   }
+  }
+ },
+ "Packed.bfloat": {
+  "sig": "Packed.bfloat : F32 -> Int",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Convert floating-point values into a packed BF16 buffer.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.bfloat : F32 -> Int",
+    "doc": "Convert floating-point values into a packed BF16 buffer.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
+ "Packed.widen": {
+  "sig": "Packed.widen : Int -> F32",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Widen a packed BF16 buffer into F32 values.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.widen : Int -> F32",
+    "doc": "Widen a packed BF16 buffer into F32 values.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
+ "Packed.floats": {
+  "sig": "Packed.floats : List F32 -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Construct a packed floating-point buffer from numeric values.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.floats : List F32 -> Bytes",
+    "doc": "Construct a packed floating-point buffer from numeric values.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
+ "Packed.values": {
+  "sig": "Packed.values : Bytes -> List F32",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Read the numeric values of a packed buffer.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.values : Bytes -> List F32",
+    "doc": "Read the numeric values of a packed buffer.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
+ "Packed.pack": {
+  "sig": "Packed.pack : Bytes -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Pack numeric values into a compact packed buffer.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.pack : Bytes -> Bytes",
+    "doc": "Pack numeric values into a compact packed buffer.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
+ "Packed.unpack": {
+  "sig": "Packed.unpack : Bytes -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Unpack a compact packed buffer into scalar values.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.unpack : Bytes -> Bytes",
+    "doc": "Unpack a compact packed buffer into scalar values.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
+ "Packed.fill": {
+  "sig": "Packed.fill : Int -> F32 -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Fill a packed buffer with a constant scalar value.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.fill : Int -> F32 -> Bytes",
+    "doc": "Fill a packed buffer with a constant scalar value.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
+ "Packed.bias": {
+  "sig": "Packed.bias : Int -> Int -> Bytes -> Bytes -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Add a bias vector across rows of a packed matrix buffer.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.bias : Int -> Int -> Bytes -> Bytes -> Bytes",
+    "doc": "Add a bias vector across rows of a packed matrix buffer.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
+ "Packed.sum": {
+  "sig": "Packed.sum : Bytes -> F32",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Sum the elements of a packed buffer.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.sum : Bytes -> F32",
+    "doc": "Sum the elements of a packed buffer.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
+ "Packed.trainAdam": {
+  "sig": "Packed.trainAdam : Int -> Int -> Int -> Int -> Int -> Int -> F32 -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Perform an Adam optimizer update step on packed parameter, gradient, and moment buffers.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.trainAdam : Int -> Int -> Int -> Int -> Int -> Int -> F32 -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes",
+    "doc": "Perform an Adam optimizer update step on packed parameter, gradient, and moment buffers.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
+ "Packed.dense": {
+  "sig": "Packed.dense : Int -> Int -> Int -> Int -> Int -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Compute a dense linear layer over packed weight, input, and bias buffers.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.dense : Int -> Int -> Int -> Int -> Int -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes",
+    "doc": "Compute a dense linear layer over packed weight, input, and bias buffers.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
+ "Packed.mm": {
+  "sig": "Packed.mm : Int -> Int -> Int -> Bytes -> Bytes -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Multiply two packed matrix buffers.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.mm : Int -> Int -> Int -> Bytes -> Bytes -> Bytes",
+    "doc": "Multiply two packed matrix buffers.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
+ "Packed.unary": {
+  "sig": "Packed.unary : Int -> F32 -> Bytes -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Apply an elementwise unary operation to a packed buffer.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.unary : Int -> F32 -> Bytes -> Bytes",
+    "doc": "Apply an elementwise unary operation to a packed buffer.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
+ "Packed.binary": {
+  "sig": "Packed.binary : Int -> Bytes -> Bytes -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Apply an elementwise binary operation to two packed buffers.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.binary : Int -> Bytes -> Bytes -> Bytes",
+    "doc": "Apply an elementwise binary operation to two packed buffers.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
+ "Packed.rows": {
+  "sig": "Packed.rows : Int -> Int -> Int -> Bytes -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Select or slice rows from a packed matrix buffer.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.rows : Int -> Int -> Int -> Bytes -> Bytes",
+    "doc": "Select or slice rows from a packed matrix buffer.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
    }
   }
  },
@@ -9768,7 +9696,7 @@
    },
    "fpr": {
     "sig": "Bytes = Type (BytesOf String).",
-    "doc": "---- Bytes: any octets (D10), and the UTF-8 seam ---------------------------\nNative `Bytes` is a byte string kept apart from `String` by its type. The\noperations are Sol's (sol-vm/Sol/ScriptIO.hs `api`), with Sol's results and\nmessages, so one source means the same on both sides (Q6; checked by\ntests/shared/bytes.fpr). In 1.0 a `String` is also a byte sequence: `chr`\nmakes one byte and slicing counts bytes (docs/2026-12-09-NATIVE-BYTES.md).",
+    "doc": "---- Bytes: any octets (D10), and the UTF-8 seam ---------------------------\nNative `Bytes` is a byte string kept apart from `String` by its type. The\noperations are Sol's (sol-vm/Sol/ScriptIO.hs `api`), with Sol's results and\nmessages, so one source means the same on both sides (Q6; checked by\ntests/shared/bytes.fpr). In 1.0 a `String` is also a byte sequence: `String.fromCode`\nmakes one byte and slicing counts bytes (docs/2026-12-09-NATIVE-BYTES.md).",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -10496,12 +10424,12 @@
  "shErrorText": {
   "sig": "shErrorText e",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nshErrorText e = case e of ShError cmd code out err -> \"sh: `{cmd}` exited {code}: {Str.trim err}\".\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nshErrorText e = case e of ShError cmd code out err -> \"sh: `{cmd}` exited {code}: {String.trim err}\".\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "shErrorText e",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nshErrorText e = case e of ShError cmd code out err -> \"sh: `{cmd}` exited {code}: {Str.trim err}\".\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nshErrorText e = case e of ShError cmd code out err -> \"sh: `{cmd}` exited {code}: {String.trim err}\".\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -11829,12 +11757,12 @@
  "solStrFindFrom": {
   "sig": "solStrFindFrom : Int -> String -> (i : Int | measure (n - i)) -> (n : Int) -> Int",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrFindFrom c s i n = case i >= n of True -> 0 - 1 | False -> (case charAt s i == c of True -> i | False -> solStrFindFrom c s (i + 1) n).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrFindFrom c s i n = case i >= n of True -> 0 - 1 | False -> (case String.at s i == c of True -> i | False -> solStrFindFrom c s (i + 1) n).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "solStrFindFrom : Int -> String -> (i : Int | measure (n - i)) -> (n : Int) -> Int",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrFindFrom c s i n = case i >= n of True -> 0 - 1 | False -> (case charAt s i == c of True -> i | False -> solStrFindFrom c s (i + 1) n).\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrFindFrom c s i n = case i >= n of True -> 0 - 1 | False -> (case String.at s i == c of True -> i | False -> solStrFindFrom c s (i + 1) n).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -11842,12 +11770,12 @@
  "solStrIndexFrom": {
   "sig": "solStrIndexFrom : String -> String -> (i : Int | measure (n - i)) -> (n : Int) -> Int",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrIndexFrom p s i n = case or (p == \"\") (i + strlen p > n) of True -> 0 - 1 | False -> (case i >= n of True -> 0 - 1 | False -> (case substr s i (strlen p) == p of True -> i | False -> solStrIndexFrom p s (i + 1) n)).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrIndexFrom p s i n = case or (p == \"\") (i + String.len p > n) of True -> 0 - 1 | False -> (case i >= n of True -> 0 - 1 | False -> (case String.sub s i (String.len p) == p of True -> i | False -> solStrIndexFrom p s (i + 1) n)).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "solStrIndexFrom : String -> String -> (i : Int | measure (n - i)) -> (n : Int) -> Int",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrIndexFrom p s i n = case or (p == \"\") (i + strlen p > n) of True -> 0 - 1 | False -> (case i >= n of True -> 0 - 1 | False -> (case substr s i (strlen p) == p of True -> i | False -> solStrIndexFrom p s (i + 1) n)).\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrIndexFrom p s i n = case or (p == \"\") (i + String.len p > n) of True -> 0 - 1 | False -> (case i >= n of True -> 0 - 1 | False -> (case String.sub s i (String.len p) == p of True -> i | False -> solStrIndexFrom p s (i + 1) n)).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -11855,12 +11783,12 @@
  "solStrWordsAt": {
   "sig": "solStrWordsAt : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> List String -> List String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrWordsAt s i n start acc = case i >= n of True -> List.rev (solStrWordsCut s start i acc) | False -> (case Str.isSpace (charAt s i) of True -> solStrWordsAt s (i + 1) n (0 - 1) (solStrWordsCut s start i acc) | False -> solStrWordsAt s (i + 1) n (case start < 0 of True -> i | False -> start) acc).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrWordsAt s i n start acc = case i >= n of True -> List.rev (solStrWordsCut s start i acc) | False -> (case String.isSpace (String.at s i) of True -> solStrWordsAt s (i + 1) n (0 - 1) (solStrWordsCut s start i acc) | False -> solStrWordsAt s (i + 1) n (case start < 0 of True -> i | False -> start) acc).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "solStrWordsAt : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> List String -> List String",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrWordsAt s i n start acc = case i >= n of True -> List.rev (solStrWordsCut s start i acc) | False -> (case Str.isSpace (charAt s i) of True -> solStrWordsAt s (i + 1) n (0 - 1) (solStrWordsCut s start i acc) | False -> solStrWordsAt s (i + 1) n (case start < 0 of True -> i | False -> start) acc).\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrWordsAt s i n start acc = case i >= n of True -> List.rev (solStrWordsCut s start i acc) | False -> (case String.isSpace (String.at s i) of True -> solStrWordsAt s (i + 1) n (0 - 1) (solStrWordsCut s start i acc) | False -> solStrWordsAt s (i + 1) n (case start < 0 of True -> i | False -> start) acc).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -11868,12 +11796,12 @@
  "solStrWordsCut": {
   "sig": "solStrWordsCut : String -> Int -> Int -> List String -> List String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrWordsCut s start i acc = case start < 0 of True -> acc | False -> substr s start (i - start) :: acc.\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrWordsCut s start i acc = case start < 0 of True -> acc | False -> String.sub s start (i - start) :: acc.\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "solStrWordsCut : String -> Int -> Int -> List String -> List String",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrWordsCut s start i acc = case start < 0 of True -> acc | False -> substr s start (i - start) :: acc.\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrWordsCut s start i acc = case start < 0 of True -> acc | False -> String.sub s start (i - start) :: acc.\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -11881,12 +11809,12 @@
  "solStrTrimL": {
   "sig": "solStrTrimL : String -> String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrTrimL s = (k = solStrSkipL s 0 (strlen s); substr s k (strlen s - k)).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrTrimL s = (k = solStrSkipL s 0 (String.len s); String.sub s k (String.len s - k)).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "solStrTrimL : String -> String",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrTrimL s = (k = solStrSkipL s 0 (strlen s); substr s k (strlen s - k)).\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrTrimL s = (k = solStrSkipL s 0 (String.len s); String.sub s k (String.len s - k)).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -11894,12 +11822,12 @@
  "solStrSkipL": {
   "sig": "solStrSkipL : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrSkipL s i n = case i >= n of True -> i | False -> (case Str.isSpace (charAt s i) of True -> solStrSkipL s (i + 1) n | False -> i).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrSkipL s i n = case i >= n of True -> i | False -> (case String.isSpace (String.at s i) of True -> solStrSkipL s (i + 1) n | False -> i).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "solStrSkipL : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrSkipL s i n = case i >= n of True -> i | False -> (case Str.isSpace (charAt s i) of True -> solStrSkipL s (i + 1) n | False -> i).\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrSkipL s i n = case i >= n of True -> i | False -> (case String.isSpace (String.at s i) of True -> solStrSkipL s (i + 1) n | False -> i).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -11907,12 +11835,12 @@
  "solStrTrimR": {
   "sig": "solStrTrimR : String -> String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrTrimR s = substr s 0 (solStrKeepR s (strlen s)).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrTrimR s = String.sub s 0 (solStrKeepR s (String.len s)).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "solStrTrimR : String -> String",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrTrimR s = substr s 0 (solStrKeepR s (strlen s)).\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrTrimR s = String.sub s 0 (solStrKeepR s (String.len s)).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -11920,12 +11848,12 @@
  "solStrKeepR": {
   "sig": "solStrKeepR : String -> (j : Int | measure j) -> Int",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrKeepR s j = case j <= 0 of True -> 0 | False -> (case Str.isSpace (charAt s (j - 1)) of True -> solStrKeepR s (j - 1) | False -> j).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrKeepR s j = case j <= 0 of True -> 0 | False -> (case String.isSpace (String.at s (j - 1)) of True -> solStrKeepR s (j - 1) | False -> j).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "solStrKeepR : String -> (j : Int | measure j) -> Int",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrKeepR s j = case j <= 0 of True -> 0 | False -> (case Str.isSpace (charAt s (j - 1)) of True -> solStrKeepR s (j - 1) | False -> j).\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrKeepR s j = case j <= 0 of True -> 0 | False -> (case String.isSpace (String.at s (j - 1)) of True -> solStrKeepR s (j - 1) | False -> j).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -11933,12 +11861,12 @@
  "solStrMapGo": {
   "sig": "solStrMapGo : (Int -> Int) -> String -> (i : Int | measure (n - i)) -> (n : Int) -> String -> String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrMapGo f s i n acc = case i >= n of True -> acc | False -> solStrMapGo f s (i + 1) n \"{acc}{chr (f (charAt s i))}\".\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrMapGo f s i n acc = case i >= n of True -> acc | False -> solStrMapGo f s (i + 1) n \"{acc}{String.fromCode (f (String.at s i))}\".\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "solStrMapGo : (Int -> Int) -> String -> (i : Int | measure (n - i)) -> (n : Int) -> String -> String",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrMapGo f s i n acc = case i >= n of True -> acc | False -> solStrMapGo f s (i + 1) n \"{acc}{chr (f (charAt s i))}\".\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrMapGo f s i n acc = case i >= n of True -> acc | False -> solStrMapGo f s (i + 1) n \"{acc}{String.fromCode (f (String.at s i))}\".\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -11956,23 +11884,11 @@
    }
   }
  },
- "Str": {
-  "sig": "Str ",
-  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nStr = Struct Add {\n  (+) = fn a b -> strcat a b,\n  (-) = fn a b -> case Str.endsWith b a of True -> substr a 0 (strlen a - strlen b) | False -> a,\n  zero = \"\",\n  (<) = fn a b -> strCompare a b < 0,\n  (<=) = fn a b -> strCompare a b <= 0,\n  (>) = fn a b -> strCompare a b > 0,\n  (>=) = fn a b -> strCompare a b >= 0,\n  len = fn s -> strlen s,\n  cat = fn a b -> strcat a b,\n  at = fn s i -> charAt s i,\n  fromCode = fn c -> chr c,\n  parse = fn s -> parseInt s,\n  sub = fn s i n -> substr s i n,\n  slice = fn s i j -> substr s i (j - i),\n  find = fn c s -> Str.findFrom c s 0,\n  findFrom = fn c s i -> solStrFindFrom c s i (strlen s),\n  indexOf = fn p s -> strIndexOf p s,\n  indexFrom = fn p s i -> solS …\n```",
+ "String": {
+  "sig": "String",
+  "section": "Types",
   "profile": "both",
-  "variants": {
-   "sol": {
-    "sig": "Str ",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nStr = Struct Add {\n  (+) = fn a b -> strcat a b,\n  (-) = fn a b -> case Str.endsWith b a of True -> substr a 0 (strlen a - strlen b) | False -> a,\n  zero = \"\",\n  (<) = fn a b -> strCompare a b < 0,\n  (<=) = fn a b -> strCompare a b <= 0,\n  (>) = fn a b -> strCompare a b > 0,\n  (>=) = fn a b -> strCompare a b >= 0,\n  len = fn s -> strlen s,\n  cat = fn a b -> strcat a b,\n  at = fn s i -> charAt s i,\n  fromCode = fn c -> chr c,\n  parse = fn s -> parseInt s,\n  sub = fn s i n -> substr s i n,\n  slice = fn s i j -> substr s i (j - i),\n  find = fn c s -> Str.findFrom c s 0,\n  findFrom = fn c s i -> solStrFindFrom c s i (strlen s),\n  indexOf = fn p s -> strIndexOf p s,\n  indexFrom = fn p s i -> solS …\n```",
-    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
-   },
-   "fpr": {
-    "sig": "Str ",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nStr = Struct Add Eq {\n  (+) = fn a b -> strcat a b,\n  (-) = fn a b -> strSub a b,\n  zero = \"\",\n  (==) = fn a b -> a == b,\n  # byte order, as std/order's Order.string: a prefix sorts first\n  (<) = fn a b -> strCompare a b < 0,\n  (<=) = fn a b -> strCompare a b <= 0,\n  (>) = fn a b -> strCompare a b > 0,\n  (>=) = fn a b -> strCompare a b >= 0,\n  len = fn s -> strlen s,\n  at = fn s i -> charAt s i,\n  fromCode = fn c -> chr c,\n  parse = fn s -> parseInt s\n}.\n```",
-    "section": "FP-RISC prelude (core/builtin.fpr)"
-   }
-  }
+  "doc": "Byte string. Lengths and indexes in the primitive string APIs count bytes rather than Unicode characters."
  },
  "not": {
   "sig": "not b",
@@ -12044,12 +11960,12 @@
  "wireInt": {
   "sig": "wireInt : String -> Result Int String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireInt s = case strlen s == 0 of\n    True -> Err \"not a number\"\n  | False -> (case charAt s 0 == 45 of\n      True -> (case strlen s == 1 of True -> Err \"not a number\" | False -> wireDigits s 1 (strlen s) 0 True)\n    | False -> wireDigits s 0 (strlen s) 0 False).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireInt s = case String.len s == 0 of\n    True -> Err \"not a number\"\n  | False -> (case String.at s 0 == 45 of\n      True -> (case String.len s == 1 of True -> Err \"not a number\" | False -> wireDigits s 1 (String.len s) 0 True)\n    | False -> wireDigits s 0 (String.len s) 0 False).\n```",
   "profile": "both",
   "variants": {
    "sol": {
     "sig": "wireInt : String -> Result Int String",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireInt s = case strlen s == 0 of\n    True -> Err \"not a number\"\n  | False -> (case charAt s 0 == 45 of\n      True -> (case strlen s == 1 of True -> Err \"not a number\" | False -> wireDigits s 1 (strlen s) 0 True)\n    | False -> wireDigits s 0 (strlen s) 0 False).\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireInt s = case String.len s == 0 of\n    True -> Err \"not a number\"\n  | False -> (case String.at s 0 == 45 of\n      True -> (case String.len s == 1 of True -> Err \"not a number\" | False -> wireDigits s 1 (String.len s) 0 True)\n    | False -> wireDigits s 0 (String.len s) 0 False).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
@@ -12062,12 +11978,12 @@
  "wireDigits": {
   "sig": "wireDigits : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Bool -> Result Int String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireDigits s i n acc neg = case i >= n of\n    True -> Ok (case neg of True -> 0 - acc | False -> acc)\n  | False -> (case charAt s i >= 48 and charAt s i <= 57 of\n      True -> wireDigits s (i + 1) n (acc * 10 + (charAt s i - 48)) neg\n    | False -> Err \"not a number\").\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireDigits s i n acc neg = case i >= n of\n    True -> Ok (case neg of True -> 0 - acc | False -> acc)\n  | False -> (case String.at s i >= 48 and String.at s i <= 57 of\n      True -> wireDigits s (i + 1) n (acc * 10 + (String.at s i - 48)) neg\n    | False -> Err \"not a number\").\n```",
   "profile": "both",
   "variants": {
    "sol": {
     "sig": "wireDigits : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Bool -> Result Int String",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireDigits s i n acc neg = case i >= n of\n    True -> Ok (case neg of True -> 0 - acc | False -> acc)\n  | False -> (case charAt s i >= 48 and charAt s i <= 57 of\n      True -> wireDigits s (i + 1) n (acc * 10 + (charAt s i - 48)) neg\n    | False -> Err \"not a number\").\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireDigits s i n acc neg = case i >= n of\n    True -> Ok (case neg of True -> 0 - acc | False -> acc)\n  | False -> (case String.at s i >= 48 and String.at s i <= 57 of\n      True -> wireDigits s (i + 1) n (acc * 10 + (String.at s i - 48)) neg\n    | False -> Err \"not a number\").\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
@@ -12092,6 +12008,114 @@
     "sig": "Wire = Type (WInt Int | WStr String | WBool Bool | WList (List Wire) | WRec (List (String, Wire)) | WCon String (List Wire)).",
     "doc": "---- Wire: the neutral tree a generated codec speaks (FPRISC.hs encE / decE) --------\n`@Msg` and `@Model.field` literals carry `enc : a -> Wire` and\n`dec : Wire -> Result a String`, generated from the type's declaration out of\nthese names.  std/json turns a Wire into text and back.  A decoder is LENIENT\nabout text where a number, a boolean or a bare constructor is wanted (\"10\",\n\"true\", \"Receipts\"): what a page holds for its client state is text.",
     "section": "FP-RISC prelude (core/builtin.fpr)"
+   }
+  }
+ },
+ "listLen": {
+  "sig": "listLen xs",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nlistLen xs = List.len xs.\n```",
+  "profile": "both",
+  "variants": {
+   "sol": {
+    "sig": "listLen xs",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nlistLen xs = List.len xs.\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   },
+   "fpr": {
+    "sig": "listLen : (l : List d29 | measure l) -> Int",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistLen l = case l of Nil -> 0 | _ :: r -> 1 + listLen r.\n```",
+    "section": "FP-RISC prelude (core/builtin.fpr)"
+   }
+  }
+ },
+ "serve": {
+  "sig": "serve : unsafe Self q -> (st -> q -> st) -> st -> a",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nserve self h st =\n  _ = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
+  "profile": "both",
+  "variants": {
+   "sol": {
+    "sig": "serve : unsafe Self q -> (st -> q -> st) -> st -> a",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nserve self h st =\n  _ = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   },
+   "fpr": {
+    "sig": "serve : unsafe Self q -> (st -> q -> st) -> st -> a",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nserve self h st =\n  _ = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "serveTurn": {
+  "sig": "serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st)",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nserveTurn self h st = (True, h st (receive self)).\n```",
+  "profile": "both",
+  "variants": {
+   "sol": {
+    "sig": "serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st)",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nserveTurn self h st = (True, h st (receive self)).\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   },
+   "fpr": {
+    "sig": "serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st)",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nserveTurn self h st = (True, h st (receive self)).\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "handleBox": {
+  "sig": "handleBox : Me -> Self r",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nhandleBox me = Handle.toSelf (Handle.ofMe me).\n```",
+  "profile": "both",
+  "variants": {
+   "sol": {
+    "sig": "handleBox : Me -> Self r",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nhandleBox me = Handle.toSelf (Handle.ofMe me).\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   },
+   "fpr": {
+    "sig": "handleBox : Me -> Self r",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleBox me = Handle.toSelf (Handle.ofMe me).\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "handleNext": {
+  "sig": "handleNext : Int -> Actor q",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nhandleNext who = Handle.toActor who.\n```",
+  "profile": "both",
+  "variants": {
+   "sol": {
+    "sig": "handleNext : Int -> Actor q",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nhandleNext who = Handle.toActor who.\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   },
+   "fpr": {
+    "sig": "handleNext : Int -> Actor q",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleNext who = Handle.toActor who.\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "ask": {
+  "sig": "ask : unsafe Me -> Actor q -> (Reply r -> q) -> r",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nask me a request =\n  id = Sys.nextId Unit;\n  m = request (Handle.toReply (Handle.ofMe me, id, Handle.ofActor a));\n  inbox = handleBox me;\n  _ = Sys.loop Unit (fn _ -> case send a m of\n      Ok u -> (False, u)\n    | Err why -> if why == \"mailbox full\" then _ = yield inbox; (True, Unit) else error \"ask: {why}\");\n  case Sys.loop (a, Err \"\") (fn st ->\n    (holder, _) = st;\n    case receiveFromRes inbox holder of\n        Err why -> (False, (holder, Err why))\n      | Ok answer ->\n          (rid, r) = answer;\n          v = (if rid == id then Ok (keep r) else Err \"\");\n          _ = drop answer;\n          if rid >= 0 then (rid != id, (holder, v)) else\n          case receiveFromRes (handleBox me) hold …\n```",
+  "profile": "both",
+  "variants": {
+   "sol": {
+    "sig": "ask : unsafe Me -> Actor q -> (Reply r -> q) -> r",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nask me a request =\n  id = Sys.nextId Unit;\n  m = request (Handle.toReply (Handle.ofMe me, id, Handle.ofActor a));\n  inbox = handleBox me;\n  _ = Sys.loop Unit (fn _ -> case send a m of\n      Ok u -> (False, u)\n    | Err why -> if why == \"mailbox full\" then _ = yield inbox; (True, Unit) else error \"ask: {why}\");\n  case Sys.loop (a, Err \"\") (fn st ->\n    (holder, _) = st;\n    case receiveFromRes inbox holder of\n        Err why -> (False, (holder, Err why))\n      | Ok answer ->\n          (rid, r) = answer;\n          v = (if rid == id then Ok (keep r) else Err \"\");\n          _ = drop answer;\n          if rid >= 0 then (rid != id, (holder, v)) else\n          case receiveFromRes (handleBox me) hold …\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   },
+   "fpr": {
+    "sig": "ask : unsafe Me -> Actor q -> (Reply r -> q) -> r",
+    "doc": "the calling half, on std/typedactor call's wire.  The request is a constructor\nwithout its last field, the Reply: `ask me a Count`, `ask me a (Get k)`.  It\nwaits for room in a full mailbox, skips an answer to an earlier request, and\nends the program if the service is gone.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
@@ -12152,12 +12176,12 @@
  "wireAt": {
   "sig": "wireAt : String -> Result a String -> Result a String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireAt place r = case r of Ok x -> Ok x | Err e -> Err (strcat place (strcat \": \" e)).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireAt place r = case r of Ok x -> Ok x | Err e -> Err (String.cat place (String.cat \": \" e)).\n```",
   "profile": "both",
   "variants": {
    "sol": {
     "sig": "wireAt : String -> Result a String -> Result a String",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireAt place r = case r of Ok x -> Ok x | Err e -> Err (strcat place (strcat \": \" e)).\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireAt place r = case r of Ok x -> Ok x | Err e -> Err (String.cat place (String.cat \": \" e)).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
@@ -12242,17 +12266,17 @@
  "wireListGo": {
   "sig": "wireListGo : (Wire -> Result a String) -> (xs : List Wire | measure xs) -> Int -> List a -> Result (List a) String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireListGo dec xs i acc = case xs of\n    Nil -> Ok (wireRev acc Nil)\n  | x :: r -> (case dec x of Ok v -> wireListGo dec r (i + 1) (v :: acc) | Err e -> Err (strcat (str i) (strcat \": \" e))).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireListGo dec xs i acc = case xs of\n    Nil -> Ok (wireRev acc Nil)\n  | x :: r -> (case dec x of Ok v -> wireListGo dec r (i + 1) (v :: acc) | Err e -> Err (String.cat (str i) (String.cat \": \" e))).\n```",
   "profile": "both",
   "variants": {
    "sol": {
     "sig": "wireListGo : (Wire -> Result a String) -> (xs : List Wire | measure xs) -> Int -> List a -> Result (List a) String",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireListGo dec xs i acc = case xs of\n    Nil -> Ok (wireRev acc Nil)\n  | x :: r -> (case dec x of Ok v -> wireListGo dec r (i + 1) (v :: acc) | Err e -> Err (strcat (str i) (strcat \": \" e))).\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireListGo dec xs i acc = case xs of\n    Nil -> Ok (wireRev acc Nil)\n  | x :: r -> (case dec x of Ok v -> wireListGo dec r (i + 1) (v :: acc) | Err e -> Err (String.cat (str i) (String.cat \": \" e))).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
     "sig": "wireListGo : (Wire -> Result a String) -> (xs : List Wire | measure xs) -> Int -> List a -> Result (List a) String",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nwireListGo dec xs i acc = case xs of\n    Nil -> Ok (wireRev acc Nil)\n  | x :: r -> (case dec x of Ok v -> wireListGo dec r (i + 1) (v :: acc) | Err e -> Err (strcat (str i) (strcat \": \" e))).\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nwireListGo dec xs i acc = case xs of\n    Nil -> Ok (wireRev acc Nil)\n  | x :: r -> (case dec x of Ok v -> wireListGo dec r (i + 1) (v :: acc) | Err e -> Err (String.cat (str i) (String.cat \": \" e))).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14051,15 +14075,15 @@
    }
   }
  },
- "Str.(==)": {
-  "sig": "Str.(==) a b",
+ "String.(==)": {
+  "sig": "String.(==) a b",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "```\nStr.(==) = fn a b -> a == b\n```",
+  "doc": "```\nString.(==) = fn a b -> a == b\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Str.(==) a b",
-    "doc": "```\nStr.(==) = fn a b -> a == b\n```",
+    "sig": "String.(==) a b",
+    "doc": "```\nString.(==) = fn a b -> a == b\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14223,12 +14247,12 @@
  "strTake": {
   "sig": "strTake s n",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "---- Str: (+) concatenates; (-) is DEconcatenation --------------------------\n(a + b) - b == a: removes b when it is a suffix of a, else a unchanged.",
+  "doc": "---- String: (+) concatenates; (-) is DEconcatenation --------------------------\n(a + b) - b == a: removes b when it is a suffix of a, else a unchanged.",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "strTake s n",
-    "doc": "---- Str: (+) concatenates; (-) is DEconcatenation --------------------------\n(a + b) - b == a: removes b when it is a suffix of a, else a unchanged.",
+    "doc": "---- String: (+) concatenates; (-) is DEconcatenation --------------------------\n(a + b) - b == a: removes b when it is a suffix of a, else a unchanged.",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14236,12 +14260,12 @@
  "strTakeGo": {
   "sig": "strTakeGo : String -> (n : Int) -> (i : Int | measure (n - i)) -> String -> String",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrTakeGo s n i acc = case i >= n of True -> acc | False -> strTakeGo s n (i + 1) (strcat acc (chr (charAt s i))).\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrTakeGo s n i acc = case i >= n of True -> acc | False -> strTakeGo s n (i + 1) (String.cat acc (String.fromCode (String.at s i))).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "strTakeGo : String -> (n : Int) -> (i : Int | measure (n - i)) -> String -> String",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrTakeGo s n i acc = case i >= n of True -> acc | False -> strTakeGo s n (i + 1) (strcat acc (chr (charAt s i))).\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrTakeGo s n i acc = case i >= n of True -> acc | False -> strTakeGo s n (i + 1) (String.cat acc (String.fromCode (String.at s i))).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14262,12 +14286,12 @@
  "strSub": {
   "sig": "strSub a b",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrSub a b =\n  la = strlen a;\n  lb = strlen b;\n  case lb > la of\n    True -> a\n  | False -> strSubGo a b la lb.\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrSub a b =\n  la = String.len a;\n  lb = String.len b;\n  case lb > la of\n    True -> a\n  | False -> strSubGo a b la lb.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "strSub a b",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrSub a b =\n  la = strlen a;\n  lb = strlen b;\n  case lb > la of\n    True -> a\n  | False -> strSubGo a b la lb.\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrSub a b =\n  la = String.len a;\n  lb = String.len b;\n  case lb > la of\n    True -> a\n  | False -> strSubGo a b la lb.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14333,19 +14357,6 @@
    "fpr": {
     "sig": "listAppend : (a : List c29 | measure a) -> List c29 -> List c29",
     "doc": "---- List: (+) appends; (-) removes a matching suffix -----------------------",
-    "section": "FP-RISC prelude (core/builtin.fpr)"
-   }
-  }
- },
- "listLen": {
-  "sig": "listLen : (l : List d29 | measure l) -> Int",
-  "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistLen l = case l of Nil -> 0 | _ :: r -> 1 + listLen r.\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "listLen : (l : List d29 | measure l) -> Int",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistLen l = case l of Nil -> 0 | _ :: r -> 1 + listLen r.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14561,12 +14572,12 @@
  "bytesFromList": {
   "sig": "bytesFromList : List Int -> Result Bytes String",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesFromList xs = case bytesAllOctets xs of\n    True -> Ok (BytesOf (strJoin \"\" (mapV chr xs)))\n  | False -> Err \"byte values must be integers in 0..255\".\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesFromList xs = case bytesAllOctets xs of\n    True -> Ok (BytesOf (strJoin \"\" (mapV String.fromCode xs)))\n  | False -> Err \"byte values must be integers in 0..255\".\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "bytesFromList : List Int -> Result Bytes String",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesFromList xs = case bytesAllOctets xs of\n    True -> Ok (BytesOf (strJoin \"\" (mapV chr xs)))\n  | False -> Err \"byte values must be integers in 0..255\".\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesFromList xs = case bytesAllOctets xs of\n    True -> Ok (BytesOf (strJoin \"\" (mapV String.fromCode xs)))\n  | False -> Err \"byte values must be integers in 0..255\".\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14587,12 +14598,12 @@
  "bytesToList": {
   "sig": "bytesToList : Bytes -> List Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesToList b = s = bytesStr b; bytesCodes s (strlen s - 1) Nil.\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesToList b = s = bytesStr b; bytesCodes s (String.len s - 1) Nil.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "bytesToList : Bytes -> List Int",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesToList b = s = bytesStr b; bytesCodes s (strlen s - 1) Nil.\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesToList b = s = bytesStr b; bytesCodes s (String.len s - 1) Nil.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14600,12 +14611,12 @@
  "bytesCodes": {
   "sig": "bytesCodes : String -> (i : Int | measure i) -> List Int -> List Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesCodes s i acc = case i < 0 of True -> acc | False -> bytesCodes s (i - 1) (charAt s i :: acc).\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesCodes s i acc = case i < 0 of True -> acc | False -> bytesCodes s (i - 1) (String.at s i :: acc).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "bytesCodes : String -> (i : Int | measure i) -> List Int -> List Int",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesCodes s i acc = case i < 0 of True -> acc | False -> bytesCodes s (i - 1) (charAt s i :: acc).\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesCodes s i acc = case i < 0 of True -> acc | False -> bytesCodes s (i - 1) (String.at s i :: acc).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14613,12 +14624,12 @@
  "bytesAt": {
   "sig": "bytesAt : Int -> Bytes -> Result Int String",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesAt i b = s = bytesStr b;\n  case i >= 0 and i < strlen s of True -> Ok (charAt s i) | False -> Err \"byte index out of range\".\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesAt i b = s = bytesStr b;\n  case i >= 0 and i < String.len s of True -> Ok (String.at s i) | False -> Err \"byte index out of range\".\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "bytesAt : Int -> Bytes -> Result Int String",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesAt i b = s = bytesStr b;\n  case i >= 0 and i < strlen s of True -> Ok (charAt s i) | False -> Err \"byte index out of range\".\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesAt i b = s = bytesStr b;\n  case i >= 0 and i < String.len s of True -> Ok (String.at s i) | False -> Err \"byte index out of range\".\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14626,12 +14637,12 @@
  "bytesSlice": {
   "sig": "bytesSlice : Int -> Int -> Bytes -> Result Bytes String",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesSlice start count b = s = bytesStr b;\n  case start >= 0 and count >= 0 and start + count <= strlen s of\n    True -> Ok (BytesOf (substr s start count))\n  | False -> Err \"byte slice out of range\".\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesSlice start count b = s = bytesStr b;\n  case start >= 0 and count >= 0 and start + count <= String.len s of\n    True -> Ok (BytesOf (String.sub s start count))\n  | False -> Err \"byte slice out of range\".\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "bytesSlice : Int -> Int -> Bytes -> Result Bytes String",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesSlice start count b = s = bytesStr b;\n  case start >= 0 and count >= 0 and start + count <= strlen s of\n    True -> Ok (BytesOf (substr s start count))\n  | False -> Err \"byte slice out of range\".\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesSlice start count b = s = bytesStr b;\n  case start >= 0 and count >= 0 and start + count <= String.len s of\n    True -> Ok (BytesOf (String.sub s start count))\n  | False -> Err \"byte slice out of range\".\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14652,12 +14663,12 @@
  "bytesUintGo": {
   "sig": "bytesUintGo : String -> Int -> (w : Int) -> Bool -> (k : Int | measure (w - k)) -> Int -> Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesUintGo s at w big k acc = case k >= w of\n    True -> acc\n  | False -> bytesUintGo s at w big (k + 1) (acc * 256 + charAt s (case big of True -> at + k | False -> at + w - 1 - k)).\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesUintGo s at w big k acc = case k >= w of\n    True -> acc\n  | False -> bytesUintGo s at w big (k + 1) (acc * 256 + String.at s (case big of True -> at + k | False -> at + w - 1 - k)).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "bytesUintGo : String -> Int -> (w : Int) -> Bool -> (k : Int | measure (w - k)) -> Int -> Int",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesUintGo s at w big k acc = case k >= w of\n    True -> acc\n  | False -> bytesUintGo s at w big (k + 1) (acc * 256 + charAt s (case big of True -> at + k | False -> at + w - 1 - k)).\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesUintGo s at w big k acc = case k >= w of\n    True -> acc\n  | False -> bytesUintGo s at w big (k + 1) (acc * 256 + String.at s (case big of True -> at + k | False -> at + w - 1 - k)).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14691,12 +14702,12 @@
  "bytesPutGo": {
   "sig": "bytesPutGo : Int -> (w : Int) -> Bool -> (k : Int | measure (w - k)) -> List String -> List String",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesPutGo m w big k acc = case k >= w of\n    True -> acc\n  | False -> bytesPutGo m w big (k + 1) (chr (band (m / bytesPow256 (case big of True -> k | False -> w - 1 - k)) 255) :: acc).\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesPutGo m w big k acc = case k >= w of\n    True -> acc\n  | False -> bytesPutGo m w big (k + 1) (String.fromCode (band (m / bytesPow256 (case big of True -> k | False -> w - 1 - k)) 255) :: acc).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "bytesPutGo : Int -> (w : Int) -> Bool -> (k : Int | measure (w - k)) -> List String -> List String",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesPutGo m w big k acc = case k >= w of\n    True -> acc\n  | False -> bytesPutGo m w big (k + 1) (chr (band (m / bytesPow256 (case big of True -> k | False -> w - 1 - k)) 255) :: acc).\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesPutGo m w big k acc = case k >= w of\n    True -> acc\n  | False -> bytesPutGo m w big (k + 1) (String.fromCode (band (m / bytesPow256 (case big of True -> k | False -> w - 1 - k)) 255) :: acc).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14704,12 +14715,12 @@
  "bytesSet": {
   "sig": "bytesSet : Int -> Int -> Bytes -> Result Bytes String",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesSet i v b = s = bytesStr b; n = strlen s;\n  case i >= 0 and i < n of\n    False -> Err \"byte index out of range\"\n  | True -> (case v >= 0 and v <= 255 of\n      False -> Err \"not a byte: {v}\"\n    | True -> Ok (BytesOf (strJoin \"\" [substr s 0 i, chr v, substr s (i + 1) (n - i - 1)]))).\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesSet i v b = s = bytesStr b; n = String.len s;\n  case i >= 0 and i < n of\n    False -> Err \"byte index out of range\"\n  | True -> (case v >= 0 and v <= 255 of\n      False -> Err \"not a byte: {v}\"\n    | True -> Ok (BytesOf (strJoin \"\" [String.sub s 0 i, String.fromCode v, String.sub s (i + 1) (n - i - 1)]))).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "bytesSet : Int -> Int -> Bytes -> Result Bytes String",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesSet i v b = s = bytesStr b; n = strlen s;\n  case i >= 0 and i < n of\n    False -> Err \"byte index out of range\"\n  | True -> (case v >= 0 and v <= 255 of\n      False -> Err \"not a byte: {v}\"\n    | True -> Ok (BytesOf (strJoin \"\" [substr s 0 i, chr v, substr s (i + 1) (n - i - 1)]))).\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesSet i v b = s = bytesStr b; n = String.len s;\n  case i >= 0 and i < n of\n    False -> Err \"byte index out of range\"\n  | True -> (case v >= 0 and v <= 255 of\n      False -> Err \"not a byte: {v}\"\n    | True -> Ok (BytesOf (strJoin \"\" [String.sub s 0 i, String.fromCode v, String.sub s (i + 1) (n - i - 1)]))).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14717,12 +14728,12 @@
  "bytesPatch": {
   "sig": "bytesPatch : Int -> Bytes -> Bytes -> Result Bytes String",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesPatch at new b = s = bytesStr b; p = bytesStr new; n = strlen s; k = strlen p;\n  case at >= 0 and at + k <= n of\n    True -> Ok (BytesOf (strJoin \"\" [substr s 0 at, p, substr s (at + k) (n - at - k)]))\n  | False -> Err \"byte patch out of range\".\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesPatch at new b = s = bytesStr b; p = bytesStr new; n = String.len s; k = String.len p;\n  case at >= 0 and at + k <= n of\n    True -> Ok (BytesOf (strJoin \"\" [String.sub s 0 at, p, String.sub s (at + k) (n - at - k)]))\n  | False -> Err \"byte patch out of range\".\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "bytesPatch : Int -> Bytes -> Bytes -> Result Bytes String",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesPatch at new b = s = bytesStr b; p = bytesStr new; n = strlen s; k = strlen p;\n  case at >= 0 and at + k <= n of\n    True -> Ok (BytesOf (strJoin \"\" [substr s 0 at, p, substr s (at + k) (n - at - k)]))\n  | False -> Err \"byte patch out of range\".\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesPatch at new b = s = bytesStr b; p = bytesStr new; n = String.len s; k = String.len p;\n  case at >= 0 and at + k <= n of\n    True -> Ok (BytesOf (strJoin \"\" [String.sub s 0 at, p, String.sub s (at + k) (n - at - k)]))\n  | False -> Err \"byte patch out of range\".\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14743,12 +14754,12 @@
  "bytesCrcGo": {
   "sig": "bytesCrcGo : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesCrcGo s i n crc = case i >= n of\n    True -> crc\n  | False -> bytesCrcGo s (i + 1) n (bytesCrcBits (bxor crc (charAt s i)) 8).\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesCrcGo s i n crc = case i >= n of\n    True -> crc\n  | False -> bytesCrcGo s (i + 1) n (bytesCrcBits (bxor crc (String.at s i)) 8).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "bytesCrcGo : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesCrcGo s i n crc = case i >= n of\n    True -> crc\n  | False -> bytesCrcGo s (i + 1) n (bytesCrcBits (bxor crc (charAt s i)) 8).\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesCrcGo s i n crc = case i >= n of\n    True -> crc\n  | False -> bytesCrcGo s (i + 1) n (bytesCrcBits (bxor crc (String.at s i)) 8).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14795,12 +14806,12 @@
  "utf8SeqAt": {
   "sig": "utf8SeqAt : String -> Int -> Int -> Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8SeqAt s i n = c = charAt s i;\n  if c < 128 then 1\n  else if c < 194 then 0\n  else if c <= 223 then utf8Tail s i n 2 128 191\n  else if c == 224 then utf8Tail s i n 3 160 191\n  else if c <= 236 then utf8Tail s i n 3 128 191\n  else if c == 237 then utf8Tail s i n 3 128 159\n  else if c <= 239 then utf8Tail s i n 3 128 191\n  else if c == 240 then utf8Tail s i n 4 144 191\n  else if c <= 243 then utf8Tail s i n 4 128 191\n  else if c == 244 then utf8Tail s i n 4 128 143\n  else 0.\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8SeqAt s i n = c = String.at s i;\n  if c < 128 then 1\n  else if c < 194 then 0\n  else if c <= 223 then utf8Tail s i n 2 128 191\n  else if c == 224 then utf8Tail s i n 3 160 191\n  else if c <= 236 then utf8Tail s i n 3 128 191\n  else if c == 237 then utf8Tail s i n 3 128 159\n  else if c <= 239 then utf8Tail s i n 3 128 191\n  else if c == 240 then utf8Tail s i n 4 144 191\n  else if c <= 243 then utf8Tail s i n 4 128 191\n  else if c == 244 then utf8Tail s i n 4 128 143\n  else 0.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "utf8SeqAt : String -> Int -> Int -> Int",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8SeqAt s i n = c = charAt s i;\n  if c < 128 then 1\n  else if c < 194 then 0\n  else if c <= 223 then utf8Tail s i n 2 128 191\n  else if c == 224 then utf8Tail s i n 3 160 191\n  else if c <= 236 then utf8Tail s i n 3 128 191\n  else if c == 237 then utf8Tail s i n 3 128 159\n  else if c <= 239 then utf8Tail s i n 3 128 191\n  else if c == 240 then utf8Tail s i n 4 144 191\n  else if c <= 243 then utf8Tail s i n 4 128 191\n  else if c == 244 then utf8Tail s i n 4 128 143\n  else 0.\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8SeqAt s i n = c = String.at s i;\n  if c < 128 then 1\n  else if c < 194 then 0\n  else if c <= 223 then utf8Tail s i n 2 128 191\n  else if c == 224 then utf8Tail s i n 3 160 191\n  else if c <= 236 then utf8Tail s i n 3 128 191\n  else if c == 237 then utf8Tail s i n 3 128 159\n  else if c <= 239 then utf8Tail s i n 3 128 191\n  else if c == 240 then utf8Tail s i n 4 144 191\n  else if c <= 243 then utf8Tail s i n 4 128 191\n  else if c == 244 then utf8Tail s i n 4 128 143\n  else 0.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14821,12 +14832,12 @@
  "utf8Decode": {
   "sig": "utf8Decode : Bytes -> Result String String",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8Decode b = s = bytesStr b;\n  i = utf8BadAt s 0 (strlen s);\n  if i < 0 then Ok s else Err \"invalid UTF-8 at byte {i}\".\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8Decode b = s = bytesStr b;\n  i = utf8BadAt s 0 (String.len s);\n  if i < 0 then Ok s else Err \"invalid UTF-8 at byte {i}\".\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "utf8Decode : Bytes -> Result String String",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8Decode b = s = bytesStr b;\n  i = utf8BadAt s 0 (strlen s);\n  if i < 0 then Ok s else Err \"invalid UTF-8 at byte {i}\".\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8Decode b = s = bytesStr b;\n  i = utf8BadAt s 0 (String.len s);\n  if i < 0 then Ok s else Err \"invalid UTF-8 at byte {i}\".\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14834,12 +14845,12 @@
  "utf8Replace": {
   "sig": "utf8Replace : String -> String",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8Replace s = n = strlen s; if utf8BadAt s 0 n < 0 then s else strJoin \"\" (utf8ReplaceGo s 0 0 n Nil).\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8Replace s = n = String.len s; if utf8BadAt s 0 n < 0 then s else strJoin \"\" (utf8ReplaceGo s 0 0 n Nil).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "utf8Replace : String -> String",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8Replace s = n = strlen s; if utf8BadAt s 0 n < 0 then s else strJoin \"\" (utf8ReplaceGo s 0 0 n Nil).\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8Replace s = n = String.len s; if utf8BadAt s 0 n < 0 then s else strJoin \"\" (utf8ReplaceGo s 0 0 n Nil).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14899,12 +14910,12 @@
  "utf8SecondOk": {
   "sig": "utf8SecondOk : String -> Int -> Int -> Int -> Bool",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8SecondOk s i n c = case i + 1 >= n of\n    True -> True\n  | False -> x = charAt s (i + 1);\n      (c != 224 or x >= 160) and (c != 237 or x < 160) and (c != 240 or x >= 144) and (c != 244 or x < 144).\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8SecondOk s i n c = case i + 1 >= n of\n    True -> True\n  | False -> x = String.at s (i + 1);\n      (c != 224 or x >= 160) and (c != 237 or x < 160) and (c != 240 or x >= 144) and (c != 244 or x < 144).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "utf8SecondOk : String -> Int -> Int -> Int -> Bool",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8SecondOk s i n c = case i + 1 >= n of\n    True -> True\n  | False -> x = charAt s (i + 1);\n      (c != 224 or x >= 160) and (c != 237 or x < 160) and (c != 240 or x >= 144) and (c != 244 or x < 144).\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8SecondOk s i n c = case i + 1 >= n of\n    True -> True\n  | False -> x = String.at s (i + 1);\n      (c != 224 or x >= 160) and (c != 237 or x < 160) and (c != 240 or x >= 144) and (c != 244 or x < 144).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14925,12 +14936,12 @@
  "utf8Chunk": {
   "sig": "utf8Chunk : Bool -> Bytes -> Bytes -> Bool -> Result (String, Bytes) String",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8Chunk replace carry chunk final = c = bytesStr carry;\n  case strlen c > 3 of\n    True -> Err \"UTF-8 carry must contain at most three bytes\"\n  | False -> s = strcat c (bytesStr chunk); n = strlen s;\n      cut = if final then n else utf8SplitAt s (if n > 3 then n - 3 else 0) n;\n      prefix = substr s 0 cut; rest = BytesOf (substr s cut (n - cut));\n      if replace then Ok (utf8Replace prefix, rest)\n      else (case utf8Decode (BytesOf prefix) of Ok t -> Ok (t, rest) | Err why -> Err why).\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8Chunk replace carry chunk final = c = bytesStr carry;\n  case String.len c > 3 of\n    True -> Err \"UTF-8 carry must contain at most three bytes\"\n  | False -> s = String.cat c (bytesStr chunk); n = String.len s;\n      cut = if final then n else utf8SplitAt s (if n > 3 then n - 3 else 0) n;\n      prefix = String.sub s 0 cut; rest = BytesOf (String.sub s cut (n - cut));\n      if replace then Ok (utf8Replace prefix, rest)\n      else (case utf8Decode (BytesOf prefix) of Ok t -> Ok (t, rest) | Err why -> Err why).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "utf8Chunk : Bool -> Bytes -> Bytes -> Bool -> Result (String, Bytes) String",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8Chunk replace carry chunk final = c = bytesStr carry;\n  case strlen c > 3 of\n    True -> Err \"UTF-8 carry must contain at most three bytes\"\n  | False -> s = strcat c (bytesStr chunk); n = strlen s;\n      cut = if final then n else utf8SplitAt s (if n > 3 then n - 3 else 0) n;\n      prefix = substr s 0 cut; rest = BytesOf (substr s cut (n - cut));\n      if replace then Ok (utf8Replace prefix, rest)\n      else (case utf8Decode (BytesOf prefix) of Ok t -> Ok (t, rest) | Err why -> Err why).\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8Chunk replace carry chunk final = c = bytesStr carry;\n  case String.len c > 3 of\n    True -> Err \"UTF-8 carry must contain at most three bytes\"\n  | False -> s = String.cat c (bytesStr chunk); n = String.len s;\n      cut = if final then n else utf8SplitAt s (if n > 3 then n - 3 else 0) n;\n      prefix = String.sub s 0 cut; rest = BytesOf (String.sub s cut (n - cut));\n      if replace then Ok (utf8Replace prefix, rest)\n      else (case utf8Decode (BytesOf prefix) of Ok t -> Ok (t, rest) | Err why -> Err why).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -15169,15 +15180,184 @@
    }
   }
  },
+ "BaseHost.rows": {
+  "sig": "BaseHost.rows : Int -> Int",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "BaseHost.rows : Int -> Int",
+    "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "BaseHost.rowHash": {
+  "sig": "BaseHost.rowHash : Int -> Int -> String",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "BaseHost.rowHash : Int -> Int -> String",
+    "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "BaseHost.rowName": {
+  "sig": "BaseHost.rowName : Int -> Int -> String",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "BaseHost.rowName : Int -> Int -> String",
+    "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "BaseHost.rowIface": {
+  "sig": "BaseHost.rowIface : Int -> Int -> String",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "BaseHost.rowIface : Int -> Int -> String",
+    "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "BaseHost.rowFn": {
+  "sig": "BaseHost.rowFn : Int -> Int -> a",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "BaseHost.rowFn : Int -> Int -> a",
+    "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "BaseHost.rowArity": {
+  "sig": "BaseHost.rowArity : Int -> Int -> Int",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "BaseHost.rowArity : Int -> Int -> Int",
+    "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "BaseHost.plugs": {
+  "sig": "BaseHost.plugs : Int -> Int",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "BaseHost.plugs : Int -> Int",
+    "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "BaseHost.hashAt": {
+  "sig": "BaseHost.hashAt : Int -> String",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "BaseHost.hashAt : Int -> String",
+    "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "BaseHost.detachLast": {
+  "sig": "BaseHost.detachLast : Unit -> Unit",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "BaseHost.detachLast : Unit -> Unit",
+    "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "BaseHost.logStage": {
+  "sig": "BaseHost.logStage : Int -> String -> Unit",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "BaseHost.logStage : Int -> String -> Unit",
+    "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "BaseHost.logStaged": {
+  "sig": "BaseHost.logStaged : Unit -> (Int, List (Int, String))",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "BaseHost.logStaged : Unit -> (Int, List (Int, String))",
+    "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "BaseHost.logInstall": {
+  "sig": "BaseHost.logInstall : Int -> Bool",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "BaseHost.logInstall : Int -> Bool",
+    "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "BaseHost.logger": {
+  "sig": "BaseHost.logger : Unit -> Int",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "BaseHost.logger : Unit -> Int",
+    "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nBase runtime interface for the shared module and logging policies.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
  "modMiss": {
   "sig": "modMiss : Unit -> (Int, a)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nmod.c is the registry and reads rows: Mod.plugs, Mod.hashAt, Mod.rows t and\nMod.rowHash/rowName/rowIface/rowFn/rowArity t i.  Table -1 is the image's\nown; 0.. are attachments in attach order.  A miss is (0, 0), as it was.",
+  "doc": "mod.c is the registry and reads rows: BaseHost.plugs, BaseHost.hashAt, BaseHost.rows t and\nBaseHost.rowHash/rowName/rowIface/rowFn/rowArity t i.  Table -1 is the image's\nown; 0.. are attachments in attach order.  A miss is (0, 0), as it was.",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "modMiss : Unit -> (Int, a)",
-    "doc": "---- module tables: lookup and compatibility (were C in runtime/mod.c) ------\nmod.c is the registry and reads rows: Mod.plugs, Mod.hashAt, Mod.rows t and\nMod.rowHash/rowName/rowIface/rowFn/rowArity t i.  Table -1 is the image's\nown; 0.. are attachments in attach order.  A miss is (0, 0), as it was.",
+    "doc": "mod.c is the registry and reads rows: BaseHost.plugs, BaseHost.hashAt, BaseHost.rows t and\nBaseHost.rowHash/rowName/rowIface/rowFn/rowArity t i.  Table -1 is the image's\nown; 0.. are attachments in attach order.  A miss is (0, 0), as it was.",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15198,12 +15378,12 @@
  "modRowIn": {
   "sig": "modRowIn : Int -> (Int -> Bool) -> Int",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodRowIn t p = modRow t 0 (Mod.rows t) p.\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodRowIn t p = modRow t 0 (BaseHost.rows t) p.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "modRowIn : Int -> (Int -> Bool) -> Int",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodRowIn t p = modRow t 0 (Mod.rows t) p.\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodRowIn t p = modRow t 0 (BaseHost.rows t) p.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15211,12 +15391,12 @@
  "modHit": {
   "sig": "modHit : Int -> Int -> (Unit -> (Int, a)) -> (Int, a)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodHit t i next = case i >= 0 of True -> (1, Mod.rowFn t i) | False -> next Unit.\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodHit t i next = case i >= 0 of True -> (1, BaseHost.rowFn t i) | False -> next Unit.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "modHit : Int -> Int -> (Unit -> (Int, a)) -> (Int, a)",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodHit t i next = case i >= 0 of True -> (1, Mod.rowFn t i) | False -> next Unit.\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodHit t i next = case i >= 0 of True -> (1, BaseHost.rowFn t i) | False -> next Unit.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15237,12 +15417,12 @@
  "modHasFrom": {
   "sig": "modHasFrom : String -> (t : Int | measure (n - t)) -> (n : Int) -> Bool",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodHasFrom h t n = case t >= n of\n    True -> False\n  | False -> (case modRowIn t (fn i -> Mod.rowHash t i == h) >= 0 of True -> True | False -> modHasFrom h (t + 1) n).\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodHasFrom h t n = case t >= n of\n    True -> False\n  | False -> (case modRowIn t (fn i -> BaseHost.rowHash t i == h) >= 0 of True -> True | False -> modHasFrom h (t + 1) n).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "modHasFrom : String -> (t : Int | measure (n - t)) -> (n : Int) -> Bool",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodHasFrom h t n = case t >= n of\n    True -> False\n  | False -> (case modRowIn t (fn i -> Mod.rowHash t i == h) >= 0 of True -> True | False -> modHasFrom h (t + 1) n).\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodHasFrom h t n = case t >= n of\n    True -> False\n  | False -> (case modRowIn t (fn i -> BaseHost.rowHash t i == h) >= 0 of True -> True | False -> modHasFrom h (t + 1) n).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15263,12 +15443,12 @@
  "modResolveFrom": {
   "sig": "modResolveFrom : String -> String -> (t : Int | measure (n - t)) -> (n : Int) -> (Int, a)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodResolveFrom h name t n = case t >= n of\n    True -> modMiss Unit\n  | False -> modHit t (modRowIn t (fn i -> Mod.rowHash t i == h and Mod.rowName t i == name)) (fn u -> modResolveFrom h name (t + 1) n).\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodResolveFrom h name t n = case t >= n of\n    True -> modMiss Unit\n  | False -> modHit t (modRowIn t (fn i -> BaseHost.rowHash t i == h and BaseHost.rowName t i == name)) (fn u -> modResolveFrom h name (t + 1) n).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "modResolveFrom : String -> String -> (t : Int | measure (n - t)) -> (n : Int) -> (Int, a)",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodResolveFrom h name t n = case t >= n of\n    True -> modMiss Unit\n  | False -> modHit t (modRowIn t (fn i -> Mod.rowHash t i == h and Mod.rowName t i == name)) (fn u -> modResolveFrom h name (t + 1) n).\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodResolveFrom h name t n = case t >= n of\n    True -> modMiss Unit\n  | False -> modHit t (modRowIn t (fn i -> BaseHost.rowHash t i == h and BaseHost.rowName t i == name)) (fn u -> modResolveFrom h name (t + 1) n).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15302,12 +15482,12 @@
  "modFindDown": {
   "sig": "modFindDown : String -> (t : Int | measure t) -> (Int, a)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodFindDown name t = case t < 0 of\n    True -> modMiss Unit\n  | False -> modHit t (modRowIn t (fn i -> Mod.rowName t i == name)) (fn u -> modFindDown name (t - 1)).\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodFindDown name t = case t < 0 of\n    True -> modMiss Unit\n  | False -> modHit t (modRowIn t (fn i -> BaseHost.rowName t i == name)) (fn u -> modFindDown name (t - 1)).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "modFindDown : String -> (t : Int | measure t) -> (Int, a)",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodFindDown name t = case t < 0 of\n    True -> modMiss Unit\n  | False -> modHit t (modRowIn t (fn i -> Mod.rowName t i == name)) (fn u -> modFindDown name (t - 1)).\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodFindDown name t = case t < 0 of\n    True -> modMiss Unit\n  | False -> modHit t (modRowIn t (fn i -> BaseHost.rowName t i == name)) (fn u -> modFindDown name (t - 1)).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15341,12 +15521,12 @@
  "modCompatRow": {
   "sig": "modCompatRow : Int -> Int -> Int -> (Int, String)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatRow o n i = case Mod.rowIface o i == \"\" of\n    True -> (0, \"old export has no checked interface\")\n  | False -> modCompatMatch o n i (modRowIn n (fn j -> Mod.rowHash n j == Mod.hashAt n and Mod.rowName n j == Mod.rowName o i)).\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatRow o n i = case BaseHost.rowIface o i == \"\" of\n    True -> (0, \"old export has no checked interface\")\n  | False -> modCompatMatch o n i (modRowIn n (fn j -> BaseHost.rowHash n j == BaseHost.hashAt n and BaseHost.rowName n j == BaseHost.rowName o i)).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "modCompatRow : Int -> Int -> Int -> (Int, String)",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatRow o n i = case Mod.rowIface o i == \"\" of\n    True -> (0, \"old export has no checked interface\")\n  | False -> modCompatMatch o n i (modRowIn n (fn j -> Mod.rowHash n j == Mod.hashAt n and Mod.rowName n j == Mod.rowName o i)).\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatRow o n i = case BaseHost.rowIface o i == \"\" of\n    True -> (0, \"old export has no checked interface\")\n  | False -> modCompatMatch o n i (modRowIn n (fn j -> BaseHost.rowHash n j == BaseHost.hashAt n and BaseHost.rowName n j == BaseHost.rowName o i)).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15354,12 +15534,12 @@
  "modCompatMatch": {
   "sig": "modCompatMatch : Int -> Int -> Int -> Int -> (Int, String)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatMatch o n i j = case j < 0 of\n    True -> (0, \"export missing in the new module\")\n  | False -> (case Mod.rowArity n j == Mod.rowArity o i of\n      False -> (0, \"arity changed for an export\")\n    | True -> (case Mod.rowIface n j == \"\" of\n        True -> (0, \"new export has no checked interface\")\n      | False -> (case Mod.rowIface n j == Mod.rowIface o i of\n          False -> (0, \"checked type, contract or ABI changed for an export\")\n        | True -> (1, \"\")))).\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatMatch o n i j = case j < 0 of\n    True -> (0, \"export missing in the new module\")\n  | False -> (case BaseHost.rowArity n j == BaseHost.rowArity o i of\n      False -> (0, \"arity changed for an export\")\n    | True -> (case BaseHost.rowIface n j == \"\" of\n        True -> (0, \"new export has no checked interface\")\n      | False -> (case BaseHost.rowIface n j == BaseHost.rowIface o i of\n          False -> (0, \"checked type, contract or ABI changed for an export\")\n        | True -> (1, \"\")))).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "modCompatMatch : Int -> Int -> Int -> Int -> (Int, String)",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatMatch o n i j = case j < 0 of\n    True -> (0, \"export missing in the new module\")\n  | False -> (case Mod.rowArity n j == Mod.rowArity o i of\n      False -> (0, \"arity changed for an export\")\n    | True -> (case Mod.rowIface n j == \"\" of\n        True -> (0, \"new export has no checked interface\")\n      | False -> (case Mod.rowIface n j == Mod.rowIface o i of\n          False -> (0, \"checked type, contract or ABI changed for an export\")\n        | True -> (1, \"\")))).\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatMatch o n i j = case j < 0 of\n    True -> (0, \"export missing in the new module\")\n  | False -> (case BaseHost.rowArity n j == BaseHost.rowArity o i of\n      False -> (0, \"arity changed for an export\")\n    | True -> (case BaseHost.rowIface n j == \"\" of\n        True -> (0, \"new export has no checked interface\")\n      | False -> (case BaseHost.rowIface n j == BaseHost.rowIface o i of\n          False -> (0, \"checked type, contract or ABI changed for an export\")\n        | True -> (1, \"\")))).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15874,12 +16054,12 @@
  "loggerOf": {
   "sig": "loggerOf : unsafe Int -> Int",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nloggerOf me = loggerHave me (Sys.logger Unit).\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nloggerOf me = loggerHave me (BaseHost.logger Unit).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "loggerOf : unsafe Int -> Int",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nloggerOf me = loggerHave me (Sys.logger Unit).\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nloggerOf me = loggerHave me (BaseHost.logger Unit).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15900,12 +16080,12 @@
  "loggerStart": {
   "sig": "loggerStart : unsafe Int -> Int",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nloggerStart me =\n  c = Handle.ofActor (spawnCap 1 64 (fn self -> logStart me (Handle.ofSelf self)));\n  case Sys.logInstall c of\n    True -> logGo me c 1 >> c\n  | False -> logGo me c 0 >> Sys.logger Unit.\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nloggerStart me =\n  c = Handle.ofActor (spawnCap 1 64 (fn self -> logStart me (Handle.ofSelf self)));\n  case BaseHost.logInstall c of\n    True -> logGo me c 1 >> c\n  | False -> logGo me c 0 >> BaseHost.logger Unit.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "loggerStart : unsafe Int -> Int",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nloggerStart me =\n  c = Handle.ofActor (spawnCap 1 64 (fn self -> logStart me (Handle.ofSelf self)));\n  case Sys.logInstall c of\n    True -> logGo me c 1 >> c\n  | False -> logGo me c 0 >> Sys.logger Unit.\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nloggerStart me =\n  c = Handle.ofActor (spawnCap 1 64 (fn self -> logStart me (Handle.ofSelf self)));\n  case BaseHost.logInstall c of\n    True -> logGo me c 1 >> c\n  | False -> logGo me c 0 >> BaseHost.logger Unit.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15952,12 +16132,12 @@
  "logStep": {
   "sig": "logStep : unsafe Int -> LogSt -> Vector 1 Int -> (Bool, LogSt, Vector 1 Int)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogStep self st buffer =\n  m = handleTake self;\n  (from, kind, sev, text) = m;\n  _ = drop m;\n  st2 = logStaged st (Sys.logStaged Unit);\n  (True, logDo self st2 from kind sev text, buffer).\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogStep self st buffer =\n  m = handleTake self;\n  (from, kind, sev, text) = m;\n  _ = drop m;\n  st2 = logStaged st (BaseHost.logStaged Unit);\n  (True, logDo self st2 from kind sev text, buffer).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "logStep : unsafe Int -> LogSt -> Vector 1 Int -> (Bool, LogSt, Vector 1 Int)",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogStep self st buffer =\n  m = handleTake self;\n  (from, kind, sev, text) = m;\n  _ = drop m;\n  st2 = logStaged st (Sys.logStaged Unit);\n  (True, logDo self st2 from kind sev text, buffer).\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogStep self st buffer =\n  m = handleTake self;\n  (from, kind, sev, text) = m;\n  _ = drop m;\n  st2 = logStaged st (BaseHost.logStaged Unit);\n  (True, logDo self st2 from kind sev text, buffer).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -16222,32 +16402,6 @@
    }
   }
  },
- "serve": {
-  "sig": "serve : unsafe Self q -> (st -> q -> st) -> st -> a",
-  "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nserve self h st =\n  _ = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "serve : unsafe Self q -> (st -> q -> st) -> st -> a",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nserve self h st =\n  _ = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
-    "section": "FP-RISC prelude (core/prelude.fpr)"
-   }
-  }
- },
- "serveTurn": {
-  "sig": "serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st)",
-  "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nserveTurn self h st = (True, h st (receive self)).\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st)",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nserveTurn self h st = (True, h st (receive self)).\n```",
-    "section": "FP-RISC prelude (core/prelude.fpr)"
-   }
-  }
- },
  "handleOwn": {
   "sig": "handleOwn : Me -> Actor r",
   "section": "FP-RISC prelude (core/prelude.fpr)",
@@ -16257,45 +16411,6 @@
    "fpr": {
     "sig": "handleOwn : Me -> Actor r",
     "doc": "The running actor's own address and mailbox at the type of what it is answered\nwith (read only by sender), and the actor a request was passed on to. Unmarked:\nthese are the casts' one place here, so a caller of `ask` is not asked to vouch\nfor them (Safety.hs assertedInverses).",
-    "section": "FP-RISC prelude (core/prelude.fpr)"
-   }
-  }
- },
- "handleBox": {
-  "sig": "handleBox : Me -> Self r",
-  "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleBox me = Handle.toSelf (Handle.ofMe me).\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "handleBox : Me -> Self r",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleBox me = Handle.toSelf (Handle.ofMe me).\n```",
-    "section": "FP-RISC prelude (core/prelude.fpr)"
-   }
-  }
- },
- "handleNext": {
-  "sig": "handleNext : Int -> Actor q",
-  "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleNext who = Handle.toActor who.\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "handleNext : Int -> Actor q",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleNext who = Handle.toActor who.\n```",
-    "section": "FP-RISC prelude (core/prelude.fpr)"
-   }
-  }
- },
- "ask": {
-  "sig": "ask : unsafe Me -> Actor q -> (Reply r -> q) -> r",
-  "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "the calling half, on std/typedactor call's wire.  The request is a constructor\nwithout its last field, the Reply: `ask me a Count`, `ask me a (Get k)`.  It\nwaits for room in a full mailbox, skips an answer to an earlier request, and\nends the program if the service is gone.",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "ask : unsafe Me -> Actor q -> (Reply r -> q) -> r",
-    "doc": "the calling half, on std/typedactor call's wire.  The request is a constructor\nwithout its last field, the Reply: `ask me a Count`, `ask me a (Get k)`.  It\nwaits for room in a full mailbox, skips an answer to an earlier request, and\nends the program if the service is gone.",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -16714,12 +16829,6 @@
   "section": "Types",
   "profile": "fpr",
   "doc": "Raw machine address, distinct from integer data. Use Addr and Mem operations; the caller is responsible for valid access."
- },
- "String": {
-  "sig": "String",
-  "section": "Types",
-  "profile": "both",
-  "doc": "Byte string. Lengths and indexes in the primitive string APIs count bytes rather than Unicode characters."
  },
  "Bool": {
   "sig": "Bool",

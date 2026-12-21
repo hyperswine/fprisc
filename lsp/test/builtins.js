@@ -26,8 +26,8 @@ fs.symlinkSync(path.join(home, 'docs'), path.join(fixture, 'docs'));
 const inferFile = path.join(fixture, 'compiler/Infer/Builtins.hs');
 const originalInfer = fs.readFileSync(inferFile, 'utf8');
 for (const [source, expected] of [
-  [originalInfer.replace('("strcat",', '("hoverDocRegression",'), /Missing builtin documentation:.*hoverDocRegression/],
-  [originalInfer.replace('("strcat", mono (TFn tStr', '("strcat", mono (TFn tFuture'), /Unknown compiler type atom: tFuture/],
+  [originalInfer.replace('("String.cat",', '("hoverDocRegression",'), /Missing builtin documentation:.*hoverDocRegression/],
+  [originalInfer.replace('("String.cat", mono (TFn tStr', '("String.cat", mono (TFn tFuture'), /Unknown compiler type atom: tFuture/],
 ]) {
   fs.writeFileSync(inferFile, source);
   const result = spawnSync(process.execPath, [path.join(root, 'tools/mkbuiltins.js'), fixture, path.join(dir, 'refused.json')], { encoding: 'utf8' });
@@ -54,7 +54,7 @@ for (const [name, entry] of Object.entries(db)) {
 }
 assert.equal(db['Vector.Lin.map'].variants.fpr.sig, 'Vector.Lin.map : (a -> b) -> (Vector 1 a) -> Vector 1 b');
 assert.equal(db['Vector.Lin.Experimental.zipAdd'].variants.fpr.sig, 'Vector.Lin.Experimental.zipAdd : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int');
-assert.equal(db['I32.toInt'].sig, 'I32.toInt : I32 -> Result Int String');
+assert.equal(db['I32.toInt'].sig, 'I32.toInt : I32 -> Int');
 // Sol's strict table replaces legacy rows, and its families are comprehensions
 assert.equal(db['Num.sin'].variants.sol.sig, 'Num.sin : F64 -> F64');
 assert.equal(db['F32.atan2'].variants.sol.sig, 'F32.atan2 : F32 -> F32 -> F32');
