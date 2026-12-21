@@ -468,7 +468,7 @@ static uw irq_src_key;         /* the deliveries' stable channel key */
 
 static acb_t *want_actor(V av, const char *who) {
   if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap(who);
-  return (acb_t *)av;
+  return actor_lookup(av);
 }
 /* Sys.irqInstall a -> Bool: make a THE router; False if one already is */
 static V a_irq_install(V av) {
@@ -581,7 +581,7 @@ static uw tmr_src_key;
 static V a_timer_bind(V av) {
   fpr_confined_refuse("Sys.timerBind (the timer service)");
   if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("Sys.timerBind: target is not an actor");
-  tmr_act = (acb_t *)av;
+  tmr_act = actor_lookup(av);
   __atomic_store_n(&tmr_bound, 1, __ATOMIC_RELEASE);
   return TAG((sw)hal_timer_native());
 }
@@ -775,7 +775,7 @@ static void deadlock_dump(void) {
     dl_put(&p, e, st == ST_DEAD ? " DEAD" : (st == ST_READY ? " READY" : " BLOCKED"));
     if (st == ST_BLOCKED) {
       dl_put(&p, e, a->wait_kind == WAIT_FROM ? " waits from " : (a->wait_kind == WAIT_RESULT ? " waits res" : " waits any"));
-      if (a->wait_kind == WAIT_FROM) dl_num(&p, e, ((acb_t *)a->wait_arg)->id);
+      if (a->wait_kind == WAIT_FROM) dl_num(&p, e, actor_lookup(a->wait_arg)->id);
     }
     uw held = 0;
     if (a->ch) for (int i = 0; i < MAXSND; i++) if (a->ch[i].sender) held += ch_count(&a->ch[i]);
@@ -1120,7 +1120,7 @@ static void trampoline(void) {
     }
     fpr_exit(r);                /* normal boot: halts the machine */
   }
-  V r = fpr_apply(a->entry, (V)a);
+  V r = fpr_apply(a->entry, actor_value(a));
   /* the body has returned: the roots its last turn took die here (the
    * ones received outside any loop boundary included), and the result has
    * no reader, so it is released too.  A received message root returned as
