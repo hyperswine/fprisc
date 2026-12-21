@@ -117,6 +117,7 @@ main = do
     ("pkg" : rest) -> Pkg.pkgMain version rest
     ("cache" : rest) -> BuildCache.command rest
     ("doctor" : rest) -> Project.doctorMain version rest
+    ("describe" : rest) -> Project.describeMain version rest
     ("build" : rest) | Project.projectMode rest -> Project.buildMain version rest
     ("run" : rest) | Project.projectMode rest -> Project.runMain version rest
     ("build" : rest) -> Build.buildMain rest

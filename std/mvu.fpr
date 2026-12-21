@@ -134,3 +134,64 @@ diffSubs key old fresh =
   wanted = timers key fresh;
   {start = L.filter (fn t -> not (L.member t previous)) wanted,
    stop = L.filter (fn t -> not (L.member t wanted)) previous}.
+
+# ---- Viewless reactive services (MU) ---------------------------------------
+# A headless service owns model, update, commands and subscriptions without
+# requiring a graphical view or renderer. Attach a view with `withView` to
+# build a full MVU App, or strip a view with `toService` to replay headlessly.
+Service flags model msg eff sub = Type (
+    Service (flags -> (model, Cmd eff msg))
+            (msg -> model -> (model, Cmd eff msg))
+            (model -> Sub sub msg)
+).
+
+ServiceDriver flags model msg eff sub out = Type (
+    ServiceDriver (Service flags model msg eff sub -> out)
+).
+
+service spec = Service spec.init spec.update spec.subs.
+simpleService spec = Service spec.init spec.update (fn _ -> SubNone).
+withView (Service ini upd subs) view = App ini upd subs view.
+toService (App ini upd subs _) = Service ini upd subs.
+serviceDriver f = ServiceDriver f.
+configuredService start config = ServiceDriver (start config).
+runService : ServiceDriver f m a e s out -> Service f m a e s -> out .
+runService (ServiceDriver f) s = f s.
+
+serviceInit (Service ini upd subs) flags = case ini flags of (m,c) -> (m, flattenCmd c).
+serviceStep (Service ini upd subs) msg model = case upd msg model of (m,c) -> (m, flattenCmd c).
+serviceSubs (Service ini upd subs) model = flattenSub (subs model).
+
+servicePlay svc flags inputs =
+  (m,cs) = serviceInit svc flags;
+  if L.any quits cs then (m,cs) else
+    (last,rev) = L.foldWhile (fn state msg -> case state of (old,acc) ->
+      (next,out) = serviceStep svc msg old;
+      pair = (next,L.revOnto out acc);
+      if L.any quits out then L.Stop pair else L.Continue pair) (m,L.reverse cs) inputs;
+    (last,L.reverse rev).
+
+serviceResolve limit svc interpret pair =
+  decide = fn cmd -> case cmd of
+      Perform effect -> Respond (interpret effect) False
+    | _ -> Defer cmd;
+  case process limit (fn msg model -> serviceStep svc msg model) decide pair of
+      Err why -> Err why
+    | Ok (model,cs,held) -> Ok (model,cs).
+
+serviceTurnWith limit svc interpret msg model =
+  serviceResolve limit svc interpret (serviceStep svc msg model).
+
+serviceTurn svc interpret msg model =
+  serviceTurnWith 4096 svc interpret msg model.
+
+serviceReplayWith limit svc flags interpret inputs =
+  first = serviceResolve limit svc interpret (serviceInit svc flags);
+  result = L.foldWhile (fn state msg -> case state of
+      Err why -> L.Stop (Err why)
+    | Ok (model,cs) -> if L.any quits cs then L.Stop state
+        else L.Continue (serviceTurnWith limit svc interpret msg model)) first inputs;
+  case result of Err why -> Err why | Ok (model,cs) -> Ok model.
+
+serviceReplay svc flags interpret inputs =
+  serviceReplayWith 4096 svc flags interpret inputs.

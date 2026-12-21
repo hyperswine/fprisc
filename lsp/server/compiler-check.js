@@ -28,6 +28,7 @@ const path = require('path');
 const inputs = require('./check-inputs');
 const { readReport } = require('./editor-report');
 const toolchains = require('./toolchains');
+const projectDescription = require('./project-description');
 
 const SEVERITY = { error: 1, warning: 2, info: 3 };
 
@@ -361,9 +362,33 @@ function compilerContext(file, settings, cwd = projectRoot(file, '')) {
       env.FPR_FOREIGN = selected.foreign;
     } else env.FPR_HOME = home;
   }
+  let controls = selected?.controls ? [...selected.controls] : [];
+  let project = null;
+  let projectDiagnostics = [];
+  if ((!selected || (!selected.error && selected.kind !== 'qos')) && cwd) {
+    const resolved = projectDescription.resolveProjectDescription({ root: cwd, compiler, env });
+    if (resolved) {
+      if (resolved.controls?.length) controls = [...new Set([...controls, ...resolved.controls])];
+      if (resolved.description) {
+        project = resolved.description;
+        projectDiagnostics = project.diagnostics || [];
+        const extraRoots = Array.isArray(project.extraRoots) ? project.extraRoots.filter(Boolean) : [];
+        if (extraRoots.length) {
+          const current = (env.FPR_PATH || '').split(path.delimiter).filter(Boolean);
+          env.FPR_PATH = [...new Set([...extraRoots, ...current])].join(path.delimiter);
+        }
+        if (!effective.checkArgs?.length && !file.endsWith('.sol') && Array.isArray(project.flags) && project.flags.length) {
+          const sysFlags = project.flags.filter(f => f !== '--target=bytecode');
+          if (sysFlags.length) effective = { ...effective, checkArgs: sysFlags };
+        }
+      } else if (resolved.diagnostics?.length) {
+        projectDiagnostics = resolved.diagnostics;
+      }
+    }
+  }
   const modulePaths = (env.FPR_PATH || '').split(path.delimiter).filter(Boolean);
-  return { compiler, home, env, settings: effective, modulePaths, selected,
-    controls: selected?.controls || [], error: selected?.error || null };
+  return { compiler, home, env, settings: effective, modulePaths, selected, project, projectDiagnostics,
+    controls, error: selected?.error || null };
 }
 
 // Pre-signature editor reports: ask the selected compiler about actor
@@ -422,7 +447,32 @@ function createChecker({ settings, workspaceRoot, readText, readOpen = () => nul
       selections.delete(file);
       input = take(readOpen);
     }
-    return { file, compiler, identity, cwd, cmd, env, input, selectionError: context.error };
+    return { file, compiler, identity, cwd, cmd, env, input, selectionError: context.error, projectDiagnostics: context.projectDiagnostics || [] };
+  }
+  function attachProjectDiagnostics(result, projectDiagnostics, fallbackFile, cwd) {
+    if (!projectDiagnostics || !projectDiagnostics.length) return result;
+    const out = result instanceof Map ? result : new Map();
+    let realCwd = null;
+    if (cwd) { try { realCwd = fs.realpathSync(cwd); } catch (_) {} }
+    const mapEditorPath = p => {
+      if (!p) return fallbackFile;
+      if (realCwd && cwd && realCwd !== cwd && (p === realCwd || p.startsWith(realCwd + path.sep))) {
+        return cwd + p.slice(realCwd.length);
+      }
+      return p;
+    };
+    for (const d of projectDiagnostics) {
+      const target = mapEditorPath(d.file);
+      if (!out.has(target)) out.set(target, []);
+      out.get(target).push({
+        range: FILE_LEVEL,
+        severity: SEVERITY[d.severity] || SEVERITY.warning,
+        source: 'fpr project',
+        code: d.code || 'project',
+        message: d.message,
+      });
+    }
+    return out;
   }
   function stop(job) {
     job.superseded = true;
@@ -442,7 +492,8 @@ function createChecker({ settings, workspaceRoot, readText, readOpen = () => nul
     if (previous && !previous.superseded && input.complete && previous.input.key === input.key) return;
     if (previous) stop(previous);
     const hit = cache.get(file);
-    if (hit && input.complete && hit.input.key === input.key) { onResult(file, hit.result); return; }
+    const diagSig = JSON.stringify(request.projectDiagnostics || []);
+    if (hit && input.complete && hit.input.key === input.key && hit.diagSig === diagSig) { onResult(file, hit.result); return; }
     cache.delete(file);
     onResult(file, null);
     pending.set(file, request);
@@ -460,7 +511,7 @@ function createChecker({ settings, workspaceRoot, readText, readOpen = () => nul
       else if (!request.input.dirty) start(request);
     }
   }
-  function start({ file, compiler, identity, cwd, cmd, env, input }) {
+  function start({ file, compiler, identity, cwd, cmd, env, input, projectDiagnostics }) {
     let child;
     try {
       child = spawn(compiler, cmd.args, { cwd, env, stdio: ['ignore', cmd.stdout ? 'pipe' : 'ignore', 'pipe'] });
@@ -550,7 +601,8 @@ function createChecker({ settings, workspaceRoot, readText, readOpen = () => nul
               unused: new Set([...unused, ...[...completed.files].filter(([, info]) => unused.has(info.real)).map(([p]) => p)]) });
             else selections.delete(file);
             known.set(file, completed);
-            if (!reportError && !job.failure && code === 0 && completed.complete && !completed.dirty) cache.set(file, { input: completed, result });
+            const finalResult = attachProjectDiagnostics(result, projectDiagnostics, file, cwd);
+            if (!reportError && !job.failure && code === 0 && completed.complete && !completed.dirty) cache.set(file, { input: completed, diagSig: JSON.stringify(projectDiagnostics || []), result: finalResult });
             if (result.editor && !result.editor.builtins && /\b(myself|send|spawn|receive)\b/.test(input.texts.get(file) || '')) {
               legacyActors({ compiler, identity, cwd, env, file }).then(table => {
                 // Only enrich this report. Never republish a result after
@@ -558,7 +610,7 @@ function createChecker({ settings, workspaceRoot, readText, readOpen = () => nul
                 result.editor.builtins = table;
               });
             }
-            onResult(file, result);
+            onResult(file, finalResult);
           }
         }
       }

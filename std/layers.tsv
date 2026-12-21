@@ -25,6 +25,7 @@ jsondoc	builtin	not in the 19 Nov map; placed by its imports
 keys	builtin	not in the 19 Nov map; placed by its imports
 lens	builtin
 mvu	builtin	pure MVU application and deterministic runners
+persistent	builtin	turn-based dirty tracking and batched flush policies for reactive services
 list	builtin
 math	builtin
 parse	builtin	not in the 19 Nov map; placed by its imports

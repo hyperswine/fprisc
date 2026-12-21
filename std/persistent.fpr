@@ -1,0 +1,107 @@
+# Persistent fields with turn-based dirty tracking and batched flushes
+# (docs/2026-12-19-REACTIVE-SERVICES-PROPOSAL.md).
+#
+# Persistence belongs to fields rather than scanning the entire model:
+#   - `set` and `modify` mark the field dirty for the current turn in O(1).
+#   - `commitTurn` folds multiple edits within one turn into a single revision.
+#   - Pending revision is tracked separately from the last durable revision:
+#     if revision 101 arrives while 100 is flushing, acknowledging 100 leaves
+#     101 dirty for the next flush.
+#   - `failFlush` keeps the field dirty and records the error; `retryFlush`
+#     schedules an immediate retry with the latest revision and value.
+
+Policy = Type (
+    Every Int
+  | EveryOrMs Int Int
+  | Manual
+).
+
+FlushState = Type (
+    Idle
+  | Flushing Int
+  | Failed Int String
+).
+
+make policy initial =
+  { val = initial,
+    policy = policy,
+    revision = 0,
+    durable = 0,
+    turnDirty = False,
+    dirtyTurns = 0,
+    dirtySinceMs = 0 - 1,
+    forceFlush = False,
+    state = Idle }.
+
+every n initial = make (Every (if n < 1 then 1 else n)) initial.
+everyOrMs n ms initial = make (EveryOrMs (if n < 1 then 1 else n) (if ms < 0 then 0 else ms)) initial.
+manual initial = make Manual initial.
+
+value p = p.val.
+pendingRevision p = p.revision.
+durableRevision p = p.durable.
+flushState p = p.state.
+isDirty p = p.revision > p.durable or p.turnDirty.
+isFlushing p = case p.state of Flushing _ -> True | _ -> False.
+
+# Mark the field modified in the current turn without scanning the value.
+set next p = { p | val = next, turnDirty = True }.
+modify f p = { p | val = f p.val, turnDirty = True }.
+
+# Finalize one completed update turn. Multiple edits in the same turn count
+# once; turns that did not touch this field do not increment revision.
+commitTurn nowMs p =
+  if not p.turnDirty then p
+  else
+    wasClean = p.revision == p.durable;
+    since = if wasClean or p.dirtySinceMs < 0 then nowMs else p.dirtySinceMs;
+    { p | revision = p.revision + 1,
+          turnDirty = False,
+          dirtyTurns = p.dirtyTurns + 1,
+          dirtySinceMs = since }.
+
+# Request an explicit flush regardless of the batch threshold.
+requestFlush p = { p | forceFlush = True }.
+
+# Clear a failed flush state and immediately request a retry.
+retryFlush p = case p.state of
+    Failed _ _ -> { p | state = Idle, forceFlush = True }
+  | _ -> { p | forceFlush = True }.
+
+due nowMs p =
+  if p.revision <= p.durable then False
+  else if p.forceFlush then True
+  else case p.policy of
+      Every n -> p.dirtyTurns >= n
+    | EveryOrMs n ms -> p.dirtyTurns >= n or (p.dirtySinceMs >= 0 and (nowMs - p.dirtySinceMs) >= ms)
+    | Manual -> False.
+
+# Start a flush if one is due and none is currently in flight or failed.
+# Returns (updatedField, Some (revision, snapshotValue)) or (p, None).
+pollFlush nowMs p = case p.state of
+    Flushing _ -> (p, None)
+  | Failed _ _ -> (p, None)
+  | Idle ->
+      if due nowMs p then
+        ({ p | state = Flushing p.revision, forceFlush = False }, Some (p.revision, p.val))
+      else (p, None).
+
+# Acknowledge that `rev` is durable. If newer edits arrived while `rev` was in
+# flight, the field stays dirty with the remaining unflushed turn count.
+ackFlush rev p =
+  nextDurable = if rev > p.durable then rev else p.durable;
+  remaining = p.revision - nextDurable;
+  if remaining <= 0 then
+    { p | durable = nextDurable,
+          dirtyTurns = 0,
+          dirtySinceMs = 0 - 1,
+          state = Idle }
+  else
+    { p | durable = nextDurable,
+          dirtyTurns = remaining,
+          state = Idle }.
+
+# Record a failed flush without advancing durable revision; the field stays
+# dirty so `retryFlush` can re-attempt flushing the latest revision.
+failFlush rev reason p =
+  { p | state = Failed rev reason }.
