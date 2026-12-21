@@ -732,6 +732,22 @@ primary label attrs = UI.button { pill | kind = UI.Primary } attrs label.
 
 
 
+loadingView _ =
+  UI.card { UI.panel | raised = True, gap = 3, pad = 5 }
+    [ UI.label overline "home inventory"
+    , UI.label { UI.txt | size = UI.Hero } "Loading"
+    , UI.label caption "Checking this device..." ].
+
+initFailView why =
+  UI.card { UI.panel | raised = True, gap = 3, pad = 5 }
+    [ UI.label overline "home inventory"
+    , UI.label { UI.txt | size = UI.Hero } "Could not start"
+    , UI.text { caption | tone = UI.Warning } why
+    , primary "try again" [Live.retryInit] ].
+
+initView _ = G.renderStyled (root noView [loadingView Unit]).
+failView _ why = G.renderStyled (root noView [initFailView why]).
+
 loginView v =
   UI.card { UI.panel | raised = True, gap = 3, pad = 5 }
     [ UI.label overline "home inventory"
@@ -910,7 +926,7 @@ sampleItem = { id = 1, name = "USB-C cable", loc = "study", sub = "top drawer", 
 sampleView = { noView | signed = 1, user = "sam", toast = "sample", role = "ok", editing = 0, items = [sampleItem], total = 41, shown = 41,
                page = 1, pages = 3, first = 20, q = "x", places = ["study"], tags = ["cables"], quick = quickTags, members = ["sam"], devices = 2,
                con = ["> help"] }.
-cssAll v = UI.css (G.El "div" Nil [root sampleView (signedIn sampleView [itemCard sampleItem, empty sampleView] noRender), loginView sampleView]).
+cssAll v = UI.css (G.El "div" Nil [root sampleView (signedIn sampleView [itemCard sampleItem, empty sampleView] noRender), loginView sampleView, loadingView Unit, initFailView "error"]).
 
 # The page's own script: the remembered device.  Once the client has painted,
 # the token from localStorage goes into the hidden `tok` input (so it is
@@ -1055,5 +1071,7 @@ main = case Config.load { defaults = Json.object [("port", Json.Integer 6720), (
             liveSpec = { init = boot o store, update = update o.journal, subs = subs, fields = Nil, codec = codec,
                                           project = project size keep, same = (fn a b -> a == b),
                                           view = view keep, cache = (G.cacheEmpty Unit, noRender), css = cssAll };
-            _ = Mvu.run (Live.driver (Live.projected liveConfig UI.body (fn port -> Unit) liveSpec)) (Live.application liveSpec);
+            initCfg = { msg = ClientState client, sources = ["inventory-device"], timeoutMs = 5000, failOnRefusal = False,
+                        initView = initView, failView = failView, ready = Live.initOnSnapshot };
+            _ = Mvu.run (Live.driver (Live.withClientInit initCfg (Live.projected liveConfig UI.body (fn port -> Unit) liveSpec))) (Live.application liveSpec);
             0)).

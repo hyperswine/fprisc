@@ -224,16 +224,29 @@ pager scope button list = program Nil
 # ---- Browser local storage -----------------------------------------------------
 # Device-local persistence capability. Storage refusal is non-fatal; values
 # enter Live through the declared input, never by patching its transport.
+# Completion is reported on window.__LV_SOURCES__ and via 'live:source-ready'
+# so Live.withClientInit can await restoration even when empty or refused.
 storage storageKey local input = JS.program [JS.Do (JS.Call (JS.Function Nil
   [JS.Let "ready" (JS.Boolean False),
-   JS.Define "stored" Nil [JS.Try [JS.Return (JS.Binary JS.Or (method (n "localStorage") "getItem" [t storageKey]) (t ""))] "error" [JS.Return (t "")] Nil],
+   JS.Let "refused" (JS.Boolean False),
+   JS.Define "stored" Nil [JS.Try [JS.Return (JS.Binary JS.Or (method (n "localStorage") "getItem" [t storageKey]) (t ""))] "error" [JS.Assign (n "refused") (JS.Boolean True), JS.Return (t "")] Nil],
    JS.Define "save" ["value"] [JS.Try [JS.If (n "value") [JS.Do (method (n "localStorage") "setItem" [t storageKey, n "value"])] [JS.Do (method (n "localStorage") "removeItem" [t storageKey])]] "error" Nil Nil],
+   JS.Define "restore" Nil
+     [JS.Assign (n "refused") (JS.Boolean False),
+      JS.Const "token" (call "stored" Nil), JS.Const "el" (method (n "document") "querySelector" [selectorAst input]),
+      JS.If (JS.Binary JS.And (n "token") (n "el"))
+        [JS.Assign (f (n "el") "value") (n "token"), JS.Do (method (n "el") "dispatchEvent" [JS.New (n "Event") [t "input"]])]
+        [JS.If (n "token") [JS.Do (method (n "document") "dispatchEvent" [JS.New (n "CustomEvent") [t "live:set", JS.Object [("detail", JS.Object [(local, n "token")])]]])] Nil],
+      JS.Assign (n "ready") (JS.Boolean True),
+      JS.If (JS.Unary JS.Not (f (n "window") "__LV_SOURCES__")) [JS.Assign (f (n "window") "__LV_SOURCES__") (empty Unit)] Nil,
+      JS.Const "outcome" (JS.Object [("name", t storageKey), ("ok", JS.Boolean True), ("refused", n "refused")]),
+      JS.Assign (JS.Index (f (n "window") "__LV_SOURCES__") (t storageKey)) (n "outcome"),
+      JS.Do (method (n "document") "dispatchEvent" [JS.New (n "CustomEvent") [t "live:source-ready", JS.Object [("detail", n "outcome")]]])],
    JS.Do (method (n "document") "addEventListener" [t "live:locals", JS.Function ["event"] [JS.If (JS.Unary JS.Not (n "ready")) [JS.ReturnVoid] Nil,
      JS.Const "value" (JS.Binary JS.Or (JS.Index (f (n "event") "detail") (t local)) (t "")),
      JS.If (JS.Binary JS.NotEqual (n "value") (call "stored" Nil)) [JS.Do (call "save" [n "value"])] Nil]]),
-   JS.Const "token" (call "stored" Nil), JS.Const "input" (method (n "document") "querySelector" [selectorAst input]),
-   JS.If (JS.Binary JS.And (n "token") (n "input")) [JS.Assign (f (n "input") "value") (n "token"), JS.Do (method (n "input") "dispatchEvent" [JS.New (n "Event") [t "input"]])] Nil,
-   JS.Assign (n "ready") (JS.Boolean True)]) Nil)].
+   JS.Do (method (n "document") "addEventListener" [t "live:retry", n "restore"]),
+   JS.Do (call "restore" Nil)]) Nil)].
 
 # ---- Browser form fill ---------------------------------------------------------
 # Structured browser form-fill capability. FP-RISC syntax values are authoritative.

@@ -1,0 +1,117 @@
+profile extbase.
+# Protocol & runtime test fixture for opt-in Live.withClientInit
+# Modes via CLIENT_INIT_MODE env var: sync | async | strict | timeout | routed-immediate
+B = use "std/browser".
+G = use "std/view".
+Mvu = use "std/mvu".
+Live = use "std/live".
+LJ = use "std/livejs".
+List = use "../std/list".
+Option = use "std/option".
+Str = use "../std/string".
+Program = use "std/program".
+
+Client = Record { tok : String, note : String }.
+client = { tok = "", note = "" }.
+Msg = Type (ClientState Client | Bump | Ping String | AuthDone Int Bool | SignOut | Route String).
+codec = @Msg.
+
+Sess = Record { sid : Int, auth : String, pendingTok : String, pings : List String, snaps : Int, route : String }.
+noSess = { sid = 0, auth = "", pendingTok = "", pings = Nil, snaps = 0, route = "/" }.
+
+sGet ss sid = case List.find (fn s -> s.sid == sid) ss of Option.Some s -> s | Option.None -> { noSess | sid = sid }.
+sPut m s = { m | sess = s :: List.filter (fn x -> x.sid != s.sid) m.sess }.
+sDrop m sid = { m | sess = List.filter (fn x -> x.sid != sid) m.sess }.
+
+tokHook = B.Attribute "data-test-token".
+
+update mode ev m = case ev of
+    Live.Joined sid -> (sPut m { noSess | sid = sid }, Nil)
+  | Live.Left sid -> (sDrop m sid, Nil)
+  | Live.Msg sid (Route url) ->
+      s = sGet m.sess sid;
+      (sPut m { s | route = url }, Nil)
+  | Live.Msg sid Bump -> ({ m | count = m.count + 1 }, Nil)
+  | Live.Msg sid (Ping p) ->
+      s = sGet m.sess sid;
+      (sPut m { s | pings = List.append s.pings [p] }, Nil)
+  | Live.Msg sid SignOut ->
+      s = sGet m.sess sid;
+      (sPut m { s | auth = "anon", pendingTok = "" }, Live.setClient sid [G.assign @Client.tok ""] :: Nil)
+  | Live.Msg 0 (AuthDone target ok) ->
+      s = sGet m.sess target;
+      nextAuth = (if not ok then "err:token rejected"
+                  else if String.len s.pendingTok == 0 then "anon"
+                  else "ok:{s.pendingTok}");
+      (sPut m { s | auth = nextAuth }, Nil)
+  | Live.Msg sid (ClientState c) ->
+      s = sGet m.sess sid;
+      snaps = s.snaps + 1;
+      (if mode == "async" and String.len s.auth == 0 then
+         ok = c.tok != "reject-tok";
+         (sPut m { s | auth = "checking", pendingTok = c.tok, snaps = snaps }, Live.After 60 (AuthDone sid ok) :: Nil)
+       else
+         nextAuth = (if String.len s.auth > 0 and s.auth != "anon" then s.auth
+                     else if c.tok == "valid-tok" then "ok:valid-tok"
+                     else "anon");
+         (sPut m { s | auth = nextAuth, snaps = snaps }, Nil))
+  | _ -> (m, Nil).
+
+subs m = Live.SyncClientState 300 (ClientState client) :: Nil.
+
+project sid m =
+  s = sGet m.sess sid;
+  phase = (if Str.startsWith "ok:" s.auth then "SIGNED_IN" else "SIGN_IN_FORM");
+  { phase = phase, auth = s.auth, count = m.count, snaps = s.snaps, pings = Str.join "," s.pings, route = s.route }.
+
+initView sid = G.renderStyled (G.El "main" (G.locals @Client client)
+  [ G.Inp [G.Att "type" "hidden", G.bind @Client.tok, B.mark tokHook ""]
+  , G.El "div" [G.Att "id" "phase"] [G.Txt "INIT_LOADING"] ]).
+
+failView sid why = G.renderStyled (G.El "main" (G.locals @Client client)
+  [ G.Inp [G.Att "type" "hidden", G.bind @Client.tok, B.mark tokHook ""]
+  , G.El "div" [G.Att "id" "phase"] [G.Txt "INIT_FAILED"]
+  , G.El "div" [G.Att "id" "fail-reason"] [G.Dyn why]
+  , G.El "button" [G.Att "id" "retry-btn", Live.retryInit] [G.Txt "Retry"] ]).
+
+view sid p old = (G.renderStyled (G.El "main" (G.locals @Client client)
+  [ G.Inp [G.Att "type" "hidden", G.bind @Client.tok, B.mark tokHook ""]
+  , G.El "div" [G.Att "id" "phase"] [G.Dyn p.phase]
+  , G.El "div" [G.Att "id" "auth"] [G.Dyn p.auth]
+  , G.El "div" [G.Att "id" "count"] [G.Dyn "{p.count}"]
+  , G.El "div" [G.Att "id" "snaps"] [G.Dyn "{p.snaps}"]
+  , G.El "div" [G.Att "id" "pings"] [G.Dyn p.pings]
+  , G.El "div" [G.Att "id" "route"] [G.Dyn p.route]
+  , G.El "button" [G.Att "id" "bump", G.send codec Bump] [G.Txt "bump"]
+  , G.El "button" [G.Att "id" "signout", G.send codec SignOut] [G.Txt "signout"] ]), old).
+
+asyncReady sid m =
+  s = sGet m.sess sid;
+  if s.auth == "checking" then Live.InitPending
+  else if Str.startsWith "err:" s.auth then Live.InitFailed (Str.dropLeft 4 s.auth)
+  else Live.InitReady.
+
+main =
+  mode = Program.envOr "sync" "CLIENT_INIT_MODE";
+  storePath = Program.envOr "/tmp/clientinit.kvlog" "CLIENT_INIT_STORE";
+  script = LJ.src Unit + B.storage "test-device" "tok" tokHook;
+  initModel = { count = 0, sess = Nil };
+  (if mode == "routed-immediate" then
+     cfg = { Live.routedDefaults | port = 0, title = "Routed Test", store = storePath, journal = False, script = script };
+     spec = { init = initModel, update = update mode, subs = subs, fields = Nil, codec = codec,
+              project = project, same = (fn a b -> a == b), cache = Unit, view = view, css = (fn p -> ""),
+              route = Route, title = (fn p -> "Route {p.route}"),
+              status = (fn p -> if p.route == "/missing" then 404 else 200) };
+     _ = Mvu.run (Live.driver (Live.withStatus cfg spec)) (Live.application spec);
+     0
+   else
+     cfg = { Live.defaults | port = 0, title = "Client Init Test", store = storePath, journal = False, script = script };
+     spec = { init = initModel, update = update mode, subs = subs, fields = Nil, codec = codec,
+              project = project, same = (fn a b -> a == b), cache = Unit, view = view, css = (fn p -> "") };
+     timeoutMs = (if mode == "timeout" then 250 else 5000);
+     failOnRefusal = (mode == "strict");
+     readyFn = (if mode == "async" then asyncReady else Live.initOnSnapshot);
+     initCfg = { msg = ClientState client, sources = ["test-device"], timeoutMs = timeoutMs,
+                 failOnRefusal = failOnRefusal, initView = initView, failView = failView, ready = readyFn };
+     _ = Mvu.run (Live.driver (Live.withClientInit initCfg (Live.projected cfg Nil (fn port -> Unit) spec))) (Live.application spec);
+     0).
