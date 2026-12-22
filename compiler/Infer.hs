@@ -274,11 +274,27 @@ inferE ctx e0 = do
   modify (\s -> s {iCurrentOwner=previous})
   pure result
 
--- the types of a lambda's or local function's parameters, for the linearity
--- checker (sessionUses): only a program with a type that owes an answer needs them
-rememberParams :: [Name] -> [Type] -> I ()
-rememberParams ps pvs = modify (\st -> if null (iAnswers st) then st else
-  st {iParams = (((iCurrentOwner st, iHere st), ps), pvs) : iParams st})
+-- The type of a lambda or a local function, for the linearity checker
+-- (sessionUses), which finds it by the mark on the body. A path literal, a
+-- handler or a rewrite makes several functions under one mark, with the same
+-- parameters: the body of a later one wears that mark once more.
+rememberFunction :: [Name] -> SExpr -> Type -> I SExpr
+rememberFunction ps body t = do
+  st <- get
+  let key b = (iCurrentOwner st, functionKey (iHere st) ps b)
+      free b = key b `M.notMember` iFunctions st
+      told b = case key b of
+        (_, (Just (SourceOffset o), _, _)) | not (free b) -> told (SMark o b)
+        _ -> b
+      body' = told body
+  put st {iFunctions = M.insertWith (++) (key body') [t] (iFunctions st)}
+  pure body'
+
+-- the type of a use of a constructor or a generic local function, for the same
+rememberUse :: Name -> Scheme -> Type -> I ()
+rememberUse n sc t = case sc of
+  Forall [] _ _ -> pure ()
+  _ -> modify (\st -> st {iUses = M.insertWith (++) n [(iCurrentOwner st, t, iHere st)] (iUses st)})
 
 inferERaw :: ICtx -> SExpr -> I (Type, SExpr)
 inferERaw ctx e0 = case e0 of
@@ -370,6 +386,7 @@ inferERaw ctx e0 = case e0 of
     r <- freshT
     unify h tf (TFn ta r)
     _ <- newSite "strvalue!" ta
+    rememberUse h sc tf
     pure (tf, SVar h)
   SVar n -> do
     (t, e') <-
@@ -382,10 +399,13 @@ inferERaw ctx e0 = case e0 of
               owner <- gets iCurrentOwner
               here <- gets iHere
               modify (\st -> st {iEqInstances = M.insertWith (++) n [(owner, t, here)] (iEqInstances st)})
-            _ -> pure ()
+            _ -> when (S.member n (icBound ctx)) (rememberUse (M.findWithDefault n n (icEvidence ctx)) sc t)
           pure (t, SVar n)
         Nothing -> case M.lookup n (icCons ctx) of
-          Just sc -> (,SVar n) <$> instantiate sc
+          Just sc -> do
+            t <- instantiate sc
+            rememberUse n sc t
+            pure (t, SVar n)
           Nothing -> do
             tops <- gets iTopNames
             let removed = lookup n removedBuiltins
@@ -430,11 +450,11 @@ inferERaw ctx e0 = case e0 of
     pure (r, SApp f' x')
   SLam ps b -> do
     pvs <- mapM (const freshT) ps
-    rememberParams ps pvs
     let env' = M.fromList (zip ps (map mono pvs))
     bodyCtx <- extendScoped Evidence.LambdaParameter env' ctx
     (tb, b') <- inferE bodyCtx b
-    pure (foldr TFn tb pvs, SLam ps b')
+    let t = foldr TFn tb pvs
+    (t,) . SLam ps <$> rememberFunction ps b' t
   SBlock stmts fin -> do
     (stmts', fin', t) <- goBlock ctx 0 stmts
     pure (t, SBlock stmts' fin')
@@ -449,15 +469,15 @@ inferERaw ctx e0 = case e0 of
         cRec0 <- extendScoped Evidence.LocalBinding (M.singleton n (mono a)) c
         let cRec = localCtx cRec0
         pvs <- mapM (const freshT) ps
-        unless (null ps) (rememberParams ps pvs)
         let env' = M.fromList (zip ps (map mono pvs))
         -- A strict rebinding reads the previous value, as in m = insert k v m.
         -- Function definitions bind their own name for recursive calls.
         let rhsScope | not (bindsFunction ps rhs) && M.member n (icEnv c) = c
                      | otherwise = cRec
         rhsCtx <- extendScoped Evidence.ClauseParameter env' rhsScope
-        (tb, rhs') <- inferE rhsCtx rhs
+        (tb, rhs0) <- inferE rhsCtx rhs
         let t = foldr TFn tb pvs
+        rhs' <- if null ps then pure rhs0 else rememberFunction ps rhs0 t
         unify ("local " ++ n) a t
         sc <-
           if null ps && not (isLamE rhs)
@@ -749,14 +769,15 @@ inferTopsSession session previous capture prof sigs structs tops =
           seAliases = aliases,
           seClauseMap = clauseMap
         }
-      ((tops', proof, sites, schemes, layouts, uses), st) = runState (sessionRun se) (initialIEnv capture)
+      ((tops', proof, sites, schemes, layouts, found), st) = runState (sessionRun se) (initialIEnv capture)
+      uses = maybe found (earlierUses found . checkedUses) reused
       result = resultFromState st tops' proof sites schemes layouts sigs structs uses
       candidate
         | eligible && null (iErrs st) && null (iHoles st)
           && M.size schemes == M.size clauseMap && all closedScheme (M.elems schemes) =
             case reused of
               Just old | M.size seeds == M.size clauseMap -> Just old
-              _ -> Just (rememberDefinitions contextKey tops schemes tops')
+              _ -> Just (rememberDefinitions contextKey tops schemes tops' uses)
         | otherwise = Nothing
   in (result, candidate, M.size seeds)
 
@@ -805,7 +826,7 @@ sessionRun se0 = do
       clauseMap = seClauseMap se
   cons <- (\u -> M.union u builtinCons') <$> consEnv aliases tops
   let answers = answerTypes tops
-  modify (\st -> st {iTypeConstructors = constructorsByType cons, iAnswers = if answers == ["Reply"] then [] else answers})
+  modify (\st -> st {iTypeConstructors = constructorsByType cons, iAnswers = answers})
   declared <- sigAnnEnv aliases tops
   let env0 = seSeeds se `M.union` declared `M.union` ipBuiltins prof
       -- group multi-clause binds under one name, preserving first-seen order
@@ -854,7 +875,7 @@ sessionRun se0 = do
   hs <- mapM (\(n, t) -> (,) n <$> prettyT t) hs0
   modify (\st -> st {iHolesP = hs})
   let linNs = declaredLinear tops
-  sessionRecordLinSigs se bindNames answers linNs env
+  sessionRecordLinSigs bindNames answers linNs env
   when (ipVectorLayouts prof) (prepareVectorEvidence rwBinds)
   -- resolve operator sites against the final substitution, then
   -- rebuild the top list with markers rewritten, in original order
@@ -877,31 +898,23 @@ sessionRun se0 = do
   (schemes, layouts) <- sessionFinalizeLayouts se ok env cons
   pure (tops', proof, sites, schemes, layouts, uses)
 
--- The uses and parameters whose type holds a value that owes an answer
--- (Ownership.Shape.Uses). `hidden` counts the layout arguments elaboration
--- puts in front of a function's own.
+-- What the linearity checker reads of the types (Ownership.Shape.Uses): most of
+-- it only where a value may be owned, so each is solved when it is asked for,
+-- from the final substitution alone. `hidden` counts the layout arguments that
+-- elaboration puts in front of a function's own.
 sessionUses :: (Name -> Int) -> [Name] -> I Uses
-sessionUses hidden linNs = do
-  answers <- gets iAnswers
-  if null answers then pure noUses else do
-    let shape = sourceShapeT answers linNs
-        peel (TFn a b) = let (as, r) = peel b in (a : as, r)
-        peel t = ([], t)
-        owes = any hasAnswer
-        mentions (as, r) = owes (r : as) || any mailbox (r : as)
-        -- `T.take self` answers what the mailbox holds
-        mailbox s = case s of LCon n False as -> n `elem` handleTypes && owes as; _ -> False
-        joinUse (as, r) (bs, q) = (zipWith joinOwed as bs, joinOwed r q)
-    instances <- gets iEqInstances
-    uses <- forM [(n, use) | (n, us) <- M.toList instances, use <- us] $ \(n, (owner, t, here)) -> do
-      (as, r) <- peel <$> zonk t
-      pure (((owner, here), n), (replicate (hidden n) LU ++ map shape as, shape r))
-    params <- gets iParams
-    lambdas <- forM params $ \(at, ts) -> (,) at . map (onlyOwed . shape) <$> mapM zonk ts
-    bodies <- gets iDefTypes >>= mapM (fmap (map shape . fst . peel) . zonk)
-    pure (Uses (M.fromListWith joinUse (filter (mentions . snd) uses))
-               (M.fromListWith (zipWith joinOwed) [l | l@(_, ss) <- lambdas, any (/= LU) ss])
-               (M.restrictKeys bodies (S.fromList [n | (((Just n, _), _), _) <- lambdas])))
+sessionUses hidden linNs = gets $ \st ->
+  let solved = (initialIEnv Nothing) {iSub = iSub st, iRSub = iRSub st}
+      shape t = sourceShapeT (iAnswers st) linNs (evalState (zonk t) solved)
+      use n t = case (replicate (hidden n) LU, shape t) of
+        (_ : _, LFn body held ps r) -> LFn body held (replicate (hidden n) LU ++ ps) r
+        (layouts@(_ : _), s) -> LFn Unknown [] layouts s
+        (_, s) -> s
+      -- the latest comes first in `us`, and last under its mark
+      uses = Lazy.mapWithKey (\n us -> Lazy.fromListWith (++) [((owner, here), [use n t]) | (owner, t, here) <- us])
+   in Uses (Lazy.unionWith (Lazy.unionWith (++)) (uses (iEqInstances st)) (uses (iUses st)))
+           (Lazy.map (map shape) (iFunctions st))
+           (Lazy.map (map shape) (Lazy.union (iClauseTypes st) (Lazy.map (: []) (iDefTypes st))))
 
 -- nub keeping first occurrences, O(n log n)
 sessionOrdNub :: Ord a => [a] -> [a]
@@ -1039,11 +1052,13 @@ sessionInferSCC se cons written env ns = do
         -- their existing declared-call typing (including unsafe mailbox
         -- protocols); only layout-bearing references instantiate this
         -- actual type together with their evidence obligations.
-        when (ipVectorLayouts (seProf se) || maybe False (const True) (seCapture se)) $ do
-          previous <- gets (M.lookup n . iDefTypes)
-          case previous of
-            Just actual -> unify ("vector definition of " ++ n) actual t
-            Nothing -> modify (\st -> st {iDefTypes = M.insert n t (iDefTypes st)})
+        if ipVectorLayouts (seProf se) || maybe False (const True) (seCapture se)
+          then do
+            previous <- gets (M.lookup n . iDefTypes)
+            case previous of
+              Just actual -> unify ("vector definition of " ++ n) actual t
+              Nothing -> modify (\st -> st {iDefTypes = M.insert n t (iDefTypes st)})
+          else modify (\st -> st {iClauseTypes = M.insertWith (++) n [t] (iClauseTypes st)})
         -- ... and only now, with the clause fully constrained, ask
         -- whether a WRITTEN signature was actually earned
         when (n `S.member` written) $ do
@@ -1132,66 +1147,18 @@ sessionCheckStructConformance se env =
       pure ()
 
 -- record pretty schemes for reporting (user binds, in file order),
--- and the same types as LINEARITY SHAPES: params peeled to the
--- bind's own clause arity, so the checker can enforce
--- exactly-once on Vec/Handle params even when the user
--- wrote no signature (the audited unannotated-main hole)
-sessionRecordLinSigs :: SessionEnv -> [Name] -> [Name] -> [Name] -> TEnv -> I ()
-sessionRecordLinSigs se bindNames answers linNs env =
+-- and the same types as LINEARITY SHAPES (Ownership.Shape.signature),
+-- so the checker can enforce exactly-once on Vec/Handle params even
+-- when the user wrote no signature (the audited unannotated-main hole)
+sessionRecordLinSigs :: [Name] -> [Name] -> [Name] -> TEnv -> I ()
+sessionRecordLinSigs bindNames answers linNs env =
   forM_ bindNames $ \n ->
     forM_ (M.lookup n env) $ \sc -> do
       t <- instantiate sc
       p <- prettyT t
       tz <- zonk t
-      let ar = case M.findWithDefault [] n (seClauseMap se) of
-            ((ps0, [], b0) : _) -> length ps0 + lamParams b0
-            ((ps0, _, _) : _) -> length ps0
-            [] -> 0
-          (pts, rt) = peel ar tz
-          lsig = (zipWith pshape [0 ..] pts, rshape rt)
-      modify (\s -> s {iNotes = iNotes s ++ [(n, p)], iInterfaces = iInterfaces s ++ [(n, tz)], iLinSigs = iLinSigs s ++ [(n, lsig)]})
-  where
-    -- a guardless lambda body's parameters count as the clause's
-    -- own, as the linearity checker reads them
-    lamParams b = case b of
-      SMark _ e -> lamParams e
-      SLam xs e -> length xs + lamParams e
-      _ -> 0
-    peel 0 tt = ([], tt)
-    peel k (TFn a b) = let (as, r) = peel (k - 1 :: Int) b in (a : as, r)
-    peel _ tt = ([], tt)
-    -- callable ownership: function-typed parameters are
-    -- symbolic, a function-typed result records its arity
-    -- (docs/2026-11-09-CALLABLE-OWNERSHIP.md)
-    arrows (TFn _ b) = 1 + arrows b
-    arrows _ = 0 :: Int
-    pshape i pt = case pt of TFn _ _ -> fnParamShape i (arrows pt); _ -> callablesT (\path k -> LVar (fnPathName (i : path) k)) pt
-    rshape rt = case arrows rt of 0 -> callablesT (\_ _ -> LVar heldVar) rt; k -> fnResultShape k
-    -- function types nested in a parameter or result
-    -- (Ownership.Shape.fnPathName / heldVar); none, linShapeT
-    callablesT at t0 = if hasFn t0 then walkT [] t0 else shapeT t0
-      where
-        walkT path t = case t of
-          TFn _ _ -> at path (arrows t)
-          _ | not (hasFn t) -> shapeT t
-          TTupT ts -> LTupS (zipWith (\j u -> walkT (path ++ [j]) u) [0 ..] ts)
-          TRec row -> let fs = rowFields row in LRecS [(f, walkT (path ++ [j]) u) | (j, (f, u)) <- zip [0 ..] fs] (rowOpen row)
-          TAp _ _ | (TC c, as) <- unrollT t [], c `notElem` answers -> (if c `elem` linNs then lown else lcon) c (zipWith (\j u -> walkT (path ++ [j]) u) [0 ..] as)
-          _ -> shapeT t
-    shapeT = sourceShapeT answers linNs
-    hasFn t = case t of
-      TFn _ _ -> True
-      TTupT ts -> any hasFn ts
-      TRec row -> any (hasFn . snd) (rowFields row)
-      TAp a b -> hasFn a || hasFn b
-      _ -> False
-    unrollT (TAp f a) acc = unrollT f (a : acc)
-    unrollT h acc = (h, acc)
-    rowFields (RExt f t r) = (f, t) : rowFields r
-    rowFields _ = []
-    rowOpen (RExt _ _ r) = rowOpen r
-    rowOpen (RV _) = True
-    rowOpen RNil = False
+      modify (\s -> s {iNotes = iNotes s ++ [(n, p)], iInterfaces = iInterfaces s ++ [(n, tz)],
+                       iLinSigs = iLinSigs s ++ [(n, signature (sourceShapeT answers linNs tz))]})
 
 -- Operator/member resolution can add constraints after an early written
 -- signature check. Revalidate successful programs against the final

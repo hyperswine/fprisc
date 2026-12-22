@@ -1,0 +1,1 @@
+a function in 'ops' may call its function argument #1 more than once (or never), so it cannot take a single-use closure there

@@ -1,0 +1,13 @@
+# Core spec Q4, phase T4: a statement that uses a name both for the Reply and for
+# something else. Only what the name gives for the Reply is used once.
+T = use "std/typedactor".
+Q = Type (Ask Int (Reply Int)).
+same x = x.
+step total q = case q of Ask n to ->
+  (r, m) = (same to, same n);
+  _ = T.reply r (m + m + total);
+  total + m.
+main =
+  me = T.current Unit;
+  a = T.start (fn self -> T.serveEach self step 0);
+  print "{T.call me a (Ask 4)} {T.call me a (Ask 5)}".

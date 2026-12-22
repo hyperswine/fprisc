@@ -741,3 +741,7 @@ they began.
 ## 21 December: Live client initialization
 
 - [FPRLive client initialization and the first visible frame](2026-12-21-LIVE-CLIENT-INITIALIZATION-PROPOSAL.md) covers Inventory's login flash, an opt-in initialization handshake and render gate, typed client restoration, compatibility and browser-level acceptance checks.
+
+## 23 December: linear parameters
+
+- [Linear parameters of lambdas and local functions](2026-12-23-LINEAR-PARAMETERS.md): they are used exactly once, like a definition's, and so is what a lambda, a local function or a function from a field gives back. What a function value asks of its arguments, the types inference records for the linearity check, a cheaper fixpoint, and the prelude code that relied on the gap.

@@ -46,7 +46,7 @@ import Infer.Builtins (receiveLinShapes)
 import Infer.Handles (oldHandleNote)
 import Infer.Result
 import Infer.Session (CheckedDefinitions)
-import Ownership.Shape (noUses)
+import Ownership.Shape (noUses, underNames)
 import Sol.Specialize (specializeFunctions)
 import Numeric (showHex)
 import Compiler.Compile.Support (impureViewPrimitives)
@@ -957,14 +957,16 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
     exitFailure
 
   -- Use the shared checker's explicit, inferred and primitive ownership
-  -- signatures in the same priority order as the native frontend.
-  let li0 = buildLinInfo tops
+  -- signatures in the same priority order as the native frontend, on the same
+  -- program: the one inference typed, before structures are specialized.
+  let typed = maybe combined (const (fst (numberEvals combined))) session
+      li0 = buildLinInfo typed
       li = li0 {liSigs = liSigs li0 `M.union` M.fromList linsigs
                           `M.union` receiveLinShapes (liAnswers li0) (liLinTys li0)
                           `M.union` builtinLinShapes (liLinTys li0)
                           `M.union` builtinLinShapesFor solBuiltins (liLinTys li0),
-                liUses = uses}
-      linearity = checkLinearity li tops
+                liUses = maybe uses (const (underNames (statementNames combined) uses)) session}
+      linearity = checkLinearity li typed
       lerrs = linearityDiagnostics linearity
   unless (null lerrs) $ do
     Editor.diagnostics report "linearity" lerrs

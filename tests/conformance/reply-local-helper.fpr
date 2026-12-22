@@ -1,4 +1,5 @@
-# Core spec Q4, phase T4: the same for a local function that takes any type.
+# Core spec Q4, phase T4: the same for a local function that takes any type and
+# answers nobody.
 T = use "std/typedactor".
 Q = Type (Ask Int (Reply Int) | Add Int).
 main = a = T.start (fn self -> ignore q = 0; T.serveEach self (fn st q -> ignore q) 0); print (T.callOrDie (T.current Unit) a (Ask 1)).

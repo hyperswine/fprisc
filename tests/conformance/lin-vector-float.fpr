@@ -1,0 +1,7 @@
+# clause: v1.0 semantics §10 (linear values). A vector of floats is used exactly
+# once, like any other, though it is built with a layout of its own.
+main =
+  v = Vector.Lin.fromList [1.5, 2.5];
+  _ = Vector.Lin.free v;
+  _ = Vector.Lin.free v;
+  print 1.

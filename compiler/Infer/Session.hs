@@ -3,7 +3,7 @@
 -- execution state or effects cross the checking boundary.
 module Infer.Session
   (CheckedDefinitions, matchingDefinitions, checkedSchemes, checkedTops,
-   rememberDefinitions) where
+   checkedUses, rememberDefinitions) where
 
 import Control.DeepSeq (NFData(..))
 import qualified Data.Binary as Bin
@@ -12,13 +12,15 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Frontend.Syntax (STop(..))
 import Core.Syntax (Name)
+import Ownership.Shape (Uses, usesWithin)
 import Type.Syntax (Scheme)
 
--- The exact declaration context, original clauses, closed schemes and fully
--- resolved clauses. This is an in-memory value, never a disk cache.
-data CheckedDefinitions = CheckedDefinitions BL.ByteString [STop] (M.Map Name Scheme) [STop]
+-- The exact declaration context, original clauses, closed schemes, fully
+-- resolved clauses, and what the linearity checker reads of their types. This is
+-- an in-memory value, never a disk cache.
+data CheckedDefinitions = CheckedDefinitions BL.ByteString [STop] (M.Map Name Scheme) [STop] Uses
 instance NFData CheckedDefinitions where
-  rnf (CheckedDefinitions key source schemes rewritten) = rnf (key,source,schemes,rewritten)
+  rnf (CheckedDefinitions key source schemes rewritten uses) = rnf (key,source,schemes,rewritten,uses)
 
 context :: BL.ByteString -> [STop] -> BL.ByteString
 context extra = Bin.encode . (extra,) . filter declaration
@@ -32,7 +34,7 @@ bindings :: [STop] -> [STop]
 bindings = filter (\t -> case t of TBind{} -> True; _ -> False)
 
 matchingDefinitions :: BL.ByteString -> [STop] -> Maybe CheckedDefinitions -> Maybe CheckedDefinitions
-matchingDefinitions extra tops (Just old@(CheckedDefinitions key original schemes rewritten))
+matchingDefinitions extra tops (Just old@(CheckedDefinitions key original schemes rewritten _))
   | context extra tops == key
   , Bin.encode retained == Bin.encode original
   , S.null additions || S.null (S.intersection newParts used) = Just old
@@ -51,14 +53,17 @@ matchingDefinitions extra tops (Just old@(CheckedDefinitions key original scheme
 matchingDefinitions _ _ _ = Nothing
 
 checkedSchemes :: CheckedDefinitions -> M.Map Name Scheme
-checkedSchemes (CheckedDefinitions _ _ schemes _) = schemes
+checkedSchemes (CheckedDefinitions _ _ schemes _ _) = schemes
 checkedTops :: CheckedDefinitions -> [STop]
-checkedTops (CheckedDefinitions _ _ _ tops) = tops
+checkedTops (CheckedDefinitions _ _ _ tops _) = tops
+checkedUses :: CheckedDefinitions -> Uses
+checkedUses (CheckedDefinitions _ _ _ _ uses) = uses
 
 -- Only the inference driver calls this after checking every scheme is closed.
 -- The session owner publishes it only after the ENTIRE compiler succeeds.
-rememberDefinitions :: BL.ByteString -> [STop] -> M.Map Name Scheme -> [STop] -> CheckedDefinitions
-rememberDefinitions extra source schemes = CheckedDefinitions (context extra source) (bindings source) schemes . bindings
+rememberDefinitions :: BL.ByteString -> [STop] -> M.Map Name Scheme -> [STop] -> Uses -> CheckedDefinitions
+rememberDefinitions extra source schemes tops uses =
+  CheckedDefinitions (context extra source) (bindings source) schemes (bindings tops) (usesWithin (`M.member` schemes) uses)
 
 mentioned :: Show a => a -> S.Set Name
 mentioned = S.unions . map nameParts . strings . show

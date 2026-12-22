@@ -1,0 +1,7 @@
+# clause: v1.0 semantics §10 (linear values). A vector that a function builds for
+# any element type is used exactly once there: here it is lost.
+count : List a -> Int .
+count xs =
+  v = Vector.Lin.fromList xs;
+  1.
+main = print (count [1, 2]).

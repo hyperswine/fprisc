@@ -1,0 +1,5 @@
+# clause: v1.0 semantics §10 (linear values). A lambda that ignores its parameter
+# would lose each value it is called with.
+Box 1 = Type (Box Int).
+unbox w = case w of Box n -> n.
+main = print (List.map (fn _ -> 1) [Box 3]).
