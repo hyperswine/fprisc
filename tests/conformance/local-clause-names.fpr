@@ -1,0 +1,67 @@
+# clause: v1.0 semantics §6. Each clause of a local function has its own parameter names,
+# as at top level: another clause may give them to other parameters, or use
+# them for something outside the function. Native and Sol give the same answers.
+unsafe program.
+O = use "std/option".
+Box = Type { w : Int, h : Int }.
+swapT a b | a > 5 = a - b.
+swapT b a = b * 10 + a.
+turnT a b c | a > 5 = a.
+turnT b c a = b * 100 + c * 10 + a.
+main =
+  # the same names, given to other parameters
+  swap a b | a > 5 = a - b;
+  swap b a = b * 10 + a;
+  turn a b c | a > 5 = a;
+  turn b c a = b * 100 + c * 10 + a;
+  _ = print "swap {swap 1 2} {swap 9 2}, top level {swapT 1 2} {swapT 9 2}";
+  _ = print "turn {turn 1 2 3} {turn 9 2 3}, top level {turnT 1 2 3} {turnT 9 2 3}";
+  # a name that comes back after a clause used it for another parameter
+  back a b | a > 5 = 0;
+  back x a | x > 5 = 1;
+  back a b = a * 10 + b;
+  _ = print "back {back 1 2}";
+  # a name from outside, which another clause gives to a parameter
+  n = 100;
+  add n acc | n == 0 = acc;
+  add k acc = acc + n;
+  x = 7;
+  pick a b | a > 5 = 0;
+  pick x b | b > 5 = 1;
+  pick a b = a + x;
+  _ = print "outer {add 1 2} {add 0 2} {pick 1 2}";
+  # recursion through a clause with other names
+  sum n acc | n == 0 = acc;
+  sum k total = sum (k - 1) (total + k);
+  _ = print "sum {sum 4 0}";
+  # several guards in one clause
+  many a b | a > 5, b > 5, a > b = 1;
+  many b a | b > 5, a > 5 = 2 * a + b;
+  many y x = y * 100 + x;
+  _ = print "many {many 9 8} {many 8 9} {many 1 2}";
+  # a guard pattern takes over a parameter's name for the later guards and the body
+  take v o | O.Some v <- o, v > 5 = v;
+  take w o | O.Some x <- o = w * 10 + x;
+  take o v = o;
+  _ = print "take {take 1 (O.Some 9)} {take 1 (O.Some 2)} {take 1 O.None}";
+  # the body binds a parameter's name again: a value, a lambda, an arm
+  again a b | a > 5 = a;
+  again b a = (
+    b = b + 1;
+    c = (fn a -> a * 100) b;
+    d = (case O.Some 7 of O.Some b -> b | O.None -> 0);
+    c * 100 + d * 10 + a + b);
+  _ = print "again {again 1 2}";
+  # one such function inside another, with the same names
+  outer n a | n == 0 = a;
+  outer k a = (
+    inner n b | n == 0 = b + k;
+    inner k b = k * 100 + b * 10 + a;
+    inner 0 a * 1000 + inner 3 k);
+  _ = print "outer {outer 0 7} {outer 2 7}";
+  # a record parameter
+  area r k | k > 5 = r.w * k;
+  area k r | r > 3 = k.w + k.h;
+  area q w = (r = { q | h = w }; q.w * 100 + r.h * 10 + q.h);
+  b = { w = 2, h = 3 };
+  print "area {area b 6} {area b 4} {area b 1}".

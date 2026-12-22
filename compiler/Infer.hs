@@ -584,10 +584,14 @@ suggestName name scope
     split = break (== '.') . reverse
     (base,tag) = break (== '@') name
     (leaf,prefix) = split base
-    matches = [visibleName n | n <- S.toList scope, n /= name,
+    matches = [visibleName n | n <- concatMap written (S.toList scope), n /= name,
                    let (b,t) = break (== '@') n, t == tag,
                    all (\c -> isAlphaNum c || c `elem` "_.'") b,
                    let (other,ns) = split b, ns == prefix, near leaf other]
+    -- a parameter that the clauses of a local function name differently (`a|x`)
+    written n = case break (== '|') n of
+      (a,'|':rest) -> a : written rest
+      _ -> [n]
     near (a:as) (b:bs)
       | a == b = near as bs
       | otherwise = as == bs || as == b:bs || a:as == bs ||

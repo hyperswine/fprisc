@@ -1,0 +1,6 @@
+# clause: v1.0 semantics §6. A clause of a local function may not give two
+# parameters one name.
+main =
+  last x y | x > 5 = x;
+  last a a = a;
+  print (last 1 2).

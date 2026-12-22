@@ -179,9 +179,12 @@ Precedence, loosest first:
   withdrawn as stale. `fn` still refuses patterns (`fn (a, b) ->` is a
   parse error), unless a later slice lands before the freeze.
 - **[is] A block** is `stmt; stmt; expr`. A statement binds: `name = e;`,
-  `name params = e;` (a local function), or `pattern = e;`. A bare `e;` is a
-  parse error; write `_ = e;`. Blocks appear in clause bodies, case arms, `if`
-  branches and lambda bodies, not inside parentheses.
+  `name params = e;` (a local function, §6), or `pattern = e;`. A bare `e;` is
+  a statement when `e` is `Unit` (since 2 December 2026); discard any other
+  value with `_ = e;`. Blocks appear in clause bodies, case arms, `if`
+  branches, lambda bodies and parentheses. In a case arm, an `else` branch or a
+  lambda body, a bare `e;` ends the arm, the branch or the lambda: there, put
+  the block in parentheses or write `_ = e;`.
 - **[is] Records:** `{a = 1, b = 2}`; update `{r | b = 2, p.q = 9}`; access
   `r.b.c`. **Lists:** `[a, b]`, `h :: t`. **Tuples:** `(a, b, …)` of any width.
 - **[is] `spawn`, `send`, `receive`, `print` are functions**, not syntax.
@@ -343,6 +346,13 @@ Precedence, loosest first:
   and under `# sol:notypes` as in a script. Cases `local-value-in-module`,
   `purity-own-name`, `precond-own-name`; Sol checks `sol-session-functions`,
   `game-view`.
+- **[is] A local function may have guarded clauses** ([27
+  November](2026-11-27-LOCAL-GUARDS.md)): consecutive clauses of one local name
+  are one function, up to the first clause without a guard. Each clause has its
+  own parameter names, as at top level: another clause may give them to other
+  parameters, or use them for something outside the function (since 23 December
+  2026; the names were mixed up before). Cases `local-guards`,
+  `local-clause-names`, `local-clause-repeated-name`.
 - **[decide] Shadowing is silent,** for a local, a parameter and a top-level
   name alike (Sol warns on shadowed prelude names since `1b1072b2`).
 - **[is] Recursion must be accounted for.** Every function in a recursive
@@ -564,6 +574,12 @@ Precedence, loosest first:
 - **[defect] Four ways to lose a linear value legally:** `print "{v}"` or
   `str v`, `drop v`, and `send a v` each count as the one use and free
   nothing; a path ending in `error` owes nothing.
+- **[defect] A lambda or a local function may use a linear parameter twice, or
+  not at all.** `put w = free w + free w;` is an error at top level and is
+  accepted inside a function, and so is `fn w -> free w + free w`. Only a
+  parameter that owes an actor's reply is counted there. Natively, using a
+  freed vector ends the program ("not a Vector"); in Sol, two updates of one
+  vector both show the last one. (Found 23 December 2026.)
 
 ### Memory
 
@@ -608,7 +624,8 @@ used once per path; `unsafe` and `measure`; pins.
 ## 12. What to do with this page
 
 1. **Fix the defects** (they need no decision): `==` on structures holding
-   floats; names beginning with `case`/`of`/`Type`; the four linear leaks.
+   floats; names beginning with `case`/`of`/`Type`; the four linear leaks;
+   linear parameters of lambdas and local functions (§10).
 2. **Implement the decided work that is not yet in the tree**, including
    the 26 November decisions that still stand (preconditions by layer, §7;
    nullary definitions by purity and source-order evaluation, §4), native

@@ -14,11 +14,12 @@ where
 import Control.Monad ( unless, void, when )
 import Control.Monad.State.Strict ( runState )
 import qualified Data.List.NonEmpty as NE
+import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Void ( Void )
 import Data.Bits ( shiftR, xor )
 import Data.Char ( isAlphaNum, isLower )
-import Data.List ( foldl', sort )
+import Data.List ( (\\), foldl', intercalate, nub, sort, transpose )
 import Frontend.Lexer
     ( P,
       Gate(..),
@@ -57,6 +58,7 @@ import Frontend.Syntax
       SHandlerArm(..),
       SExpr(..) )
 import Frontend.LinearForms ( linearName )
+import Frontend.Traverse ( mentioned, patVars, renameFree )
 import Data.Maybe ( isJust )
 import GHC.Float ( castDoubleToWord64, castFloatToWord32, double2Float )
 import Text.Megaparsec
@@ -1589,11 +1591,15 @@ patStmt = do
 -- Local functions with guards (v1.0 decision 2, 27 Nov 2026): consecutive
 -- clauses of one local name form one function, as top-level clauses do.
 -- Parameters are names, so a clause can only fail by its guards, and the
--- group becomes one clause: the first clause's parameters, each clause's
--- guards as a chain of choices falling through to the next clause, and a
--- trap when none holds.  A clause naming its parameters differently binds
--- its names to the first clause's.  The rest of a clause with several guard
--- items is bound once, as a local function, so the result grows linearly.
+-- group becomes one clause: each clause's guards as a chain of choices
+-- falling through to the next clause, and a trap when none holds.  The rest
+-- of a clause with several guard items is bound once, as a local function,
+-- so the result grows linearly.
+-- A clause's parameter names are its own, as at top level: another clause may
+-- give them to other parameters, or use them for something outside.  So where
+-- the clauses do not agree on a parameter's name, the merged function calls it
+-- by all of them (`a|x`: no source name has a bar) and each clause's name for
+-- it is replaced by that one.
 localClauses :: [Either (String, [String], [SGuard], SExpr) SStmt] -> Either String [SStmt]
 localClauses = go
   where
@@ -1612,19 +1618,27 @@ localClauses = go
     group n clauses@((_, ps0, _, _) : _)
       | any (\(_, ps, _, _) -> length ps /= length ps0) clauses =
           Left ("the clauses of local function " ++ n ++ " take different numbers of parameters")
-      | otherwise = Right (SBind n ps0 (chain (zip [0 :: Int ..] clauses)))
+      | (p : _) <- concat [ps \\ nub ps | (_, ps, _, _) <- clauses] =
+          Left ("a clause of local function " ++ n ++ " has two parameters named " ++ p)
+      | otherwise = Right (SBind n params (chain (zip [0 :: Int ..] clauses)))
       where
+        params = map merged (transpose [ps | (_, ps, _, _) <- clauses])
+        merged names = case nub names of
+          [p] -> p
+          ps -> until (`Set.notMember` used) (++ "|") (intercalate "|" ps)
+        -- a clause may hold a local function whose parameters were merged too
+        used = foldMap mentioned (concat [e : map guardExpr gs | (_, _, gs, e) <- clauses])
+        guardExpr = \case GBool c -> c; GPat _ x -> x
         chain [] = SApp (SVar "error") (SStrI [SegStr ("no clause of local function " ++ n ++ " holds")])
         chain ((i, (_, ps, gs, e)) : rest) =
           let fallName = n ++ "#fall" ++ show i
               shared = length gs > 1 && not (null rest)
               fall = if shared then SApp (SVar fallName) (SVar "Unit") else chain rest
-              renames = [SBind y [] (SVar x) | (y, x) <- zip ps ps0, y /= x]
-              body = guards gs e fall
-              inner = if null renames then body else SBlock renames body
+              inner = guards (Map.fromList [(y, p) | (y, p) <- zip ps params, y /= p]) gs e fall
            in if shared then SBlock [SBind fallName ["unit#"] (chain rest)] inner else inner
-        guards [] e _ = e
-        guards (GBool c : more) e fall = SCase c [(PCon "True" [], guards more e fall), (PCon "False" [], fall)]
-        guards (GPat p x : more) e fall = SCase x [(p, guards more e fall), (PWild, fall)]
+        guards own [] e _ = renameFree own e
+        guards own (GBool c : more) e fall = SCase (renameFree own c) [(PCon "True" [], guards own more e fall), (PCon "False" [], fall)]
+        guards own (GPat p x : more) e fall =
+          SCase (renameFree own x) [(p, guards (foldr Map.delete own (patVars p)) more e fall), (PWild, fall)]
     group n [] = Left ("empty clause group for " ++ n)
 

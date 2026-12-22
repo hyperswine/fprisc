@@ -4,6 +4,14 @@ Kind: delivery record. Branch `local-guards`. Item 2 of the owner's v1.0
 answers of 26 November ("allow them if they won't be too problematic"),
 recorded as skipped in [V1-DECISIONS-IMPLEMENTED](2026-11-27-V1-DECISIONS-IMPLEMENTED.md) §2.
 
+**Updated 23 December:** rebinding a clause's parameter names, as described
+below, was wrong where another clause gives the same name to another parameter
+or uses it for something outside the function. After
+`swap a b | a > 5 = a - b; swap b a = b * 10 + a;`, `swap 1 2` was 11 instead
+of 12. Where the clauses disagree on a parameter's name, the merged function
+now has a name of its own for it, and each clause's name is replaced by that
+one. Case `local-clause-names`.
+
 ## The rule
 
 A local function may have guarded clauses, written as top-level clauses are:
