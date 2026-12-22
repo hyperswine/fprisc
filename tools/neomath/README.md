@@ -1,22 +1,22 @@
 # NeoMath reference syntax checker (v0.1)
 
-An isolated, dependency-free Python 3.10+ reference implementation for
+An isolated reference implementation in Sol for
 [the NeoMath design draft](../../docs/2026-12-17-NEOMATH.md). It is not part
-of the FP-RISC compiler, Sol VM, or their build. No libraries are downloaded,
-no expressions are executed, and no mathematical statements are proved.
+of the FP-RISC compiler, Sol VM, or their build. No expressions are executed, and no mathematical statements are proved. The
+checker is proved to stop on every input (no function in it is `unsafe`).
 
 ## Run
 
 From the repository root:
 
 ```sh
-python3 tools/neomath/neomath.py check docs/2026-12-17-NEOMATH.md
-python3 tools/neomath/neomath.py render docs/2026-12-17-NEOMATH.md --format latex
-python3 tools/neomath/neomath.py render docs/2026-12-17-NEOMATH.md --slash
-python3 tools/neomath/neomath.py render docs/2026-12-17-NEOMATH.md --vector-style bold
-python3 -m unittest discover -s tools/neomath -v
+./fpr sol tools/neomath/neomath.sol check docs/2026-12-17-NEOMATH.md
+./fpr sol tools/neomath/neomath.sol render docs/2026-12-17-NEOMATH.md --format latex
+./fpr sol tools/neomath/neomath.sol render docs/2026-12-17-NEOMATH.md --slash
+./fpr sol tools/neomath/neomath.sol render docs/2026-12-17-NEOMATH.md --vector-style bold
+./fpr sol tools/neomath/conformance.sol
 # Optional: compile the actual emitted LaTeX with pdflatex + amsmath
-python3 tools/neomath/check_tex.py
+./fpr sol tools/neomath/check-tex.sol
 ```
 
 Pass `--source` to check/render a raw NeoMath file instead of Markdown.
@@ -35,17 +35,17 @@ render-only and never affects syntax checking.
 
 ## Architecture and scope
 
-- `syntax.py`: top-level Markdown fence extraction (backticks or tildes;
+- `syntax.sol`: top-level Markdown fence extraction (backticks or tildes;
   matching marker and closing length; optional info-string arguments),
   original document line/column mapping, lexer with comment tokens,
   layout stack, recursive-descent parser, immutable source-spanned AST.
-- `latex.py`: deterministic LaTeX from AST, with no context resolution.
-- `neomath.py`: check/render command line interface, independent fences and
+- `latex.sol`: deterministic LaTeX from AST, with no context resolution.
+- `neomath.sol`: check/render command line interface, independent fences and
   source diagnostics (NM001 syntax and NM002 layout).
 - `fixtures/*.json`: acceptance, rejection, AST structure and exact LaTeX
-  snapshots. `test_conformance.py` also checks the live spec, CLI, layout,
+  snapshots. `conformance.sol` also checks the live spec, CLI, layout,
   source positions and §11.1 fixtures.
-- `check_tex.py`: optional smoke compilation of the actual renderer output.
+- `check-tex.sol`: optional smoke compilation of the actual renderer output.
 
 Each fence is independent. Ordinary prose, inline LaTeX and other fenced
 languages are ignored. A four-backtick Markdown illustration containing a
@@ -139,6 +139,24 @@ the RHS of an explicitly marked matrix equation can be displayed using
 choices, not type inference. `sqrt(x+y)` is legal and displays as an italic
 named call; `sqrt(x)` uses the root glyph.
 
+## Executed evidence (2026-12-22 port from Python to Sol)
+
+- The Python original and the port gave the same answer on 3,000 generated
+  sources (1,271 of them accepted) and 750 generated Markdown documents:
+  syntax trees, every source span, comments, diagnostics, and LaTeX in the
+  three vector profiles, with and without fractions.
+- Both rendered the live specification to the same bytes by default and with
+  `--slash`, `--draft-not` and the bold and overline profiles.
+- **253 checks passed** in `conformance.sol`, which CI now runs as the
+  `neomath` row of `tests/sol-checks.tsv`.
+- `check-tex.sol` compiled the same 225 fragments, with 0 overfull and 0
+  underfull warnings.
+- Differences: option errors are worded differently, deep nesting has no
+  limit of its own, and only a line feed (or CR LF) ends a line. Python's
+  `splitlines` also split at form feeds and other Unicode separators.
+
+The records below are about the Python original.
+
 ## Executed evidence (2026-12-21 typography revision)
 
 - **118 unittest tests passed**, including 38 LaTeX expression fixtures,
@@ -185,5 +203,3 @@ named call; `sqrt(x)` uses the root glyph.
   verification has been performed or is required for syntax conformance.
 - Visual review and further renderer fixture profiles (underbrackets,
   vector annotation propagation from reliably resolved context).
-- FP-RISC/Sol full test suites and repository CI integration; this checker
-  is standalone and their sources/build configurations are unmodified.
