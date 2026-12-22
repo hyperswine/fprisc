@@ -936,7 +936,7 @@ checkSafetyPhase report anchoredDiagnostics diagnostic opts showTimings unitAnch
           -- on the tops BEFORE precondition insertion (as Sol does): the
           -- inserted guards wrap call arguments, and a measure must read
           -- the user's arguments to verify the descent
-          safety = checkSafety preludeNames tops notes
+          safety = checkSafety (M.keysSet builtinEnv) preludeNames tops notes
           serrs = safetyDiagnostics safety
           ssug = safetySuggestions safety
       unless (null serrs) $ do

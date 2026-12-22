@@ -591,7 +591,7 @@ stringLit = lexeme $ do
     seg =
       choice
         [ SegExpr <$> (char '{' *> sc *> interpolation),
-          SegStr . pure <$> (char '\\' *> escaped),
+          SegStr . pure <$> stringEscape,
           -- A LITERAL source character is TEXT: encode it to UTF-8
           -- bytes here, at the one place that knows it came from the
           -- file rather than from a \xHH escape. FP-RISC strings are
@@ -605,37 +605,6 @@ stringLit = lexeme $ do
           -- that was a segment per byte, merged by repeated append)
           SegStr . utf8Bytes <$> takeWhile1P Nothing (\c -> c /= '"' && c /= '{' && c /= '\\')
         ]
-    escaped =
-      choice
-        [ '\n' <$ char 'n',
-          '\t' <$ char 't',
-          '\r' <$ char 'r',
-          '\0' <$ char '0',
-          '{' <$ char '{',
-          '}' <$ char '}',
-          '"' <$ char '"',
-          '\\' <$ char '\\',
-          -- \xHH: raw byte escapes, because a HAL wants "\x01\x02" SPI
-          -- payloads without a bytes-literal syntax detour
-          char 'x' *> (toEnum . fromIntegral <$> hexByte)
-        ]
-    hexByte = do
-      a <- hexDigitChar
-      b <- hexDigitChar
-      pure (16 * hval a + hval b :: Integer)
-    hval c
-      | c >= '0' && c <= '9' = fromIntegral (fromEnum c - fromEnum '0')
-      | c >= 'a' && c <= 'f' = fromIntegral (fromEnum c - fromEnum 'a' + 10)
-      | otherwise = fromIntegral (fromEnum c - fromEnum 'A' + 10)
-    utf8Bytes :: String -> String
-    utf8Bytes = concatMap enc
-      where
-        enc c
-          | v < 0x80 = [c]
-          | v < 0x800 = map toEnum [0xC0 + div v 64, 0x80 + mod v 64]
-          | v < 0x10000 = map toEnum [0xE0 + div v 4096, 0x80 + mod (div v 64) 64, 0x80 + mod v 64]
-          | otherwise = map toEnum [0xF0 + div v 262144, 0x80 + mod (div v 4096) 64, 0x80 + mod (div v 64) 64, 0x80 + mod v 64]
-          where v = fromEnum c
     -- adjacent text segments become one, concatenated ONCE per run:
     -- merging two at a time copied the growing head at every step
     -- (quadratic: a 100 KB literal took 116 s to lex)
@@ -644,6 +613,44 @@ stringLit = lexeme $ do
     mergeSegs [] = []
     textRun (SegStr b : t) = let (bs, t') = textRun t in (b : bs, t')
     textRun t = ([], t)
+
+-- an escape in a string literal or a string pattern: one byte
+stringEscape :: P Char
+stringEscape =
+  char '\\'
+    *> choice
+      [ '\n' <$ char 'n',
+        '\t' <$ char 't',
+        '\r' <$ char 'r',
+        '\0' <$ char '0',
+        '{' <$ char '{',
+        '}' <$ char '}',
+        '"' <$ char '"',
+        '\\' <$ char '\\',
+        -- \xHH: raw byte escapes, because a HAL wants "\x01\x02" SPI
+        -- payloads without a bytes-literal syntax detour
+        char 'x' *> (toEnum . fromIntegral <$> hexByte)
+      ]
+  where
+    hexByte = do
+      a <- hexDigitChar
+      b <- hexDigitChar
+      pure (16 * hval a + hval b :: Integer)
+    hval c
+      | c >= '0' && c <= '9' = fromIntegral (fromEnum c - fromEnum '0')
+      | c >= 'a' && c <= 'f' = fromIntegral (fromEnum c - fromEnum 'a' + 10)
+      | otherwise = fromIntegral (fromEnum c - fromEnum 'A' + 10)
+
+-- source text as the bytes a string holds
+utf8Bytes :: String -> String
+utf8Bytes = concatMap enc
+  where
+    enc c
+      | v < 0x80 = [c]
+      | v < 0x800 = map toEnum [0xC0 + div v 64, 0x80 + mod v 64]
+      | v < 0x10000 = map toEnum [0xE0 + div v 4096, 0x80 + mod (div v 64) 64, 0x80 + mod v 64]
+      | otherwise = map toEnum [0xF0 + div v 262144, 0x80 + mod (div v 4096) 64, 0x80 + mod (div v 64) 64, 0x80 + mod v 64]
+      where v = fromEnum c
 
 --------------------------------------------------------------------------------
 -- Patterns
@@ -725,10 +732,12 @@ patAtomP stopAtAs =
     listPatP = do
       ps <- between (symbol "[") (symbol "]") (patOrP `sepBy` symbol ",")
       pure (foldr (\p acc -> PConP "Cons" [p, acc]) (PBase (PCon "Nil" [])) ps)
+    -- the bytes the literal of the same text holds, so a pattern matches the
+    -- string it is written like. A pattern does not interpolate: a brace is
+    -- itself there, with or without a backslash.
     strPat = lexeme $ do
       _ <- char '"'
-      s <- manyTill (satisfy (/= '"')) (char '"')
-      pure (PStr s)
+      PStr . concat <$> manyTill (pure <$> stringEscape <|> utf8Bytes <$> takeWhile1P Nothing (`notElem` "\"\\")) (char '"')
     patInParensP = try (PBase <$> sigParam) <|> tupleOrOneP
     sigParam = do
       n <- lowerName

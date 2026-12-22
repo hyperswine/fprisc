@@ -85,9 +85,12 @@ programs at that tip) and is not yet mapped to clauses.
   an `f` suffix `F32`. `1.` is the integer 1 and the terminator.
 - **[is] String literals** are byte strings; a source character is its UTF-8
   bytes. Escapes: `\n \t \r \0 \{ \} \" \\ \xHH`. `{expr}` interpolates (§5).
-- **[decide] String patterns take no escapes.** The pattern `"a\nb"` matches a
-  backslash and an `n`. Either give patterns the literal's escapes or refuse a
-  backslash in a pattern.
+- **[is] A string pattern** takes the same escapes and holds the same bytes, so
+  it matches the string it is written like; an unknown escape is a parse error
+  in both. A pattern does not interpolate: a brace is itself, with or without a
+  backslash. (Until 22 December 2026 `"a\nb"` matched a backslash and an `n`,
+  and a pattern with a non-ASCII character never matched in native code.)
+  Cases `pattern-string-escapes`, `pattern-string-bad-escape`.
 - **[is] Other literals:** `?name` and `??` are typed holes (a hole that is
   reached traps); `@path` is a path literal.
 
@@ -321,6 +324,24 @@ Precedence, loosest first:
   one in the [patterns design](2026-12-02-PATTERNS-AND-ENUMS-DESIGN.md):
   only an irrefutable pattern is accepted there. *Not yet implemented.*
 - **[is] Local definitions** capture the names in scope when they are made.
+- **[decided 5 Dec 2026] A local function binds its own name; a local value
+  does not.** `go n = ...;` and `go = fn n -> ...;` are functions: `go` inside
+  is a recursive call, whatever else is called `go`. Any other right side is a
+  value, and its own name there is the previous meaning of that name: an
+  earlier local, a parameter, a top-level definition or a primitive
+  (`e = e + 1`). With no previous meaning, the right side may select a function
+  that calls itself (`if up then (fn n -> go (n - 1)) else ...`), and any other
+  use of the name is refused. *Implemented* ([step
+  1](2026-12-05-PIPELINE-STEP-1.md); the lambda form again since 22 December).
+  Cases `local-own-name`, `local-value-rebind`, `local-selected-recursion`,
+  `local-value-self`.
+- **[defect] In a module, a value does not see the module's own top-level
+  definition of its name.** `base = base + u` over a top-level `base` works in
+  a root file and is refused in a module: the renamer (`Modules.hs`) takes
+  the name for the local one.
+- **[defect] The Sol REPL does not run a recursive local function.** The call
+  inside `go n = ... go (n - 1);` reaches an earlier top-level `go`, or stops
+  with `unknown symbol: go`. The same source is right in a script.
 - **[decide] Shadowing is silent,** for a local, a parameter and a top-level
   name alike (Sol warns on shadowed prelude names since `1b1072b2`).
 - **[is] Recursion must be accounted for.** Every function in a recursive
@@ -330,9 +351,16 @@ Precedence, loosest first:
   callee is in the prelude or an approved library. A measure is verified
   structurally (a strict subterm) or linearly (a decrease of at least 1 with
   a floor of 0); a measure that cannot be verified is an error.
-- **[defect] Local recursion escapes the rule.** A recursive function defined
-  inside a block compiles with no marker, and `fpr stdcheck` accepts it. The
-  safety graph covers top-level names only.
+- **[is] Recursion inside a block counts.** A local function can carry neither
+  a measure nor a signature, so the top-level function around a recursive one
+  needs the marker, `main` included. That holds for `go n = ...`, for a lambda
+  bound to a name, and for a lambda that a branch or a block selects. A value
+  that uses the name of the function around it, or of an unsafe function, is a
+  call of that function (`loop = loop (n + 1);` inside `loop`). (The first form
+  since 26 November 2026, the others since 22 December.) `fpr stdcheck` does
+  not certify such a function: it is outside the checkable fragment, an error
+  for a signed `Int` function and a note for any other. Cases `safety-local-*`,
+  `codata-hidden-own-name`.
 - **[decided 8 Dec 2026] Recursion budgets are 1.x additive.** 1.0 keeps
   the `[is]` rule above (a verified `measure` or `unsafe`). The 26 November
   outline that unproved recursion would be budget-checked by default in
@@ -571,8 +599,9 @@ used once per path; `unsafe` and `measure`; pins.
 ## 12. What to do with this page
 
 1. **Fix the defects** (they need no decision): `==` on structures holding
-   floats; names beginning with `case`/`of`/`Type`; local recursion escaping
-   the safety rule; the four linear leaks.
+   floats; names beginning with `case`/`of`/`Type`; a value's own name in a
+   module, and a recursive local function in the Sol REPL (§6); the four
+   linear leaks.
 2. **Implement the decided work that is not yet in the tree**, including
    the 26 November decisions that still stand (preconditions by layer, §7;
    nullary definitions by purity and source-order evaluation, §4), native

@@ -1,0 +1,8 @@
+# clause: v1.0 semantics §6 (recursion must be accounted for). A computed right
+# side can select a function that calls itself. The recursion counts wherever
+# the function comes from: a branch, an arm, or the end of a block.
+walk : Bool -> Int -> Int .
+walk down k =
+  step = if down then (one = 1; fn n -> if n == 0 then 0 else step (n - one)) else (fn n -> n);
+  step k.
+main = print (walk True 5).

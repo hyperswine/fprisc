@@ -1,0 +1,33 @@
+# clause: v1.0 semantics §1 (string patterns). A string pattern takes the
+# escapes of a string literal and holds the same bytes, so it matches the
+# string it is written like. It does not interpolate: a brace is itself, with
+# or without a backslash.
+Token = Type (Quoted String Int | Other).
+name : String -> String .
+name "\n" = "newline".
+name "\t" = "tab".
+name "\r" = "return".
+name "\0" = "nul".
+name "\\" = "backslash".
+name "\"" = "quote".
+name "\{" = "open brace".
+name "}" = "close brace".
+name "{x}" = "x in braces".
+name "\x1b[0m" = "reset".
+name "one\ntwo\tthree" = "mixed".
+name "é" = "e acute".
+name "\xc3\xb7" = "division sign".
+name _ = "other".
+kind : Token -> String .
+kind (Quoted "\"" n) = "quote {n}".
+kind (Quoted "\n" _) = "line".
+kind _ = "neither".
+ends s = case s of "\n" | "\r" -> True | _ -> False.
+first xs = case xs of "\\" :: _ -> "backslash" | _ -> "none".
+main =
+  _ = print (List.map name ["\n", "\t", "\r", "\0", "\\", "\"", "\{", "\}"]);
+  _ = print (List.map name ["\{x\}", "\x1b[0m", "one\ntwo\tthree", "é", "÷"]);
+  _ = print (List.map name ["n", "\\n", ""]);
+  _ = print [kind (Quoted "\"" 3), kind (Quoted "\n" 1), kind (Quoted "n" 1), kind Other];
+  _ = print [ends "\n", ends "\r", ends "r"];
+  print [first ["\\", "a"], first ["a"]].

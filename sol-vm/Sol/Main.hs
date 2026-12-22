@@ -859,7 +859,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
           hPutStrLn stderr ("[sol repl-check] reused " ++ show reused ++ "/" ++ show total ++ " definitions; evals rechecked")
         (terrs, notes, holes, rewritten) <- phase "typecheck" $ pure (terrs0, notes0, holes0, map plainFloatOps rewritten0)
         let preludeNames = trusted <> S.fromList [n | TBind n _ _ _ <- ptopsExp]
-            safety = checkSafety preludeNames (map evalForSafety (ptopsExp ++ topsExp)) notes
+            safety = checkSafety (M.keysSet solBuiltins) preludeNames (map evalForSafety (ptopsExp ++ topsExp)) notes
             serrs = safetyDiagnostics safety
             ssug = safetySuggestions safety
             userNames = S.fromList [n | TBind n _ _ _ <- topsExp]

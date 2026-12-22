@@ -1,0 +1,9 @@
+# clause: v1.0 semantics §6 (recursion must be accounted for). Naming the result
+# after the unsafe function it comes from does not hide the call.
+risky : unsafe Int -> Int .
+risky n = if n == 0 then 0 else risky (n - 1).
+caller : Int -> Int .
+caller k =
+  risky = risky k;
+  risky.
+main = print (caller 3).
