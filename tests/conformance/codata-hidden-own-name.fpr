@@ -1,0 +1,8 @@
+# clause: codata productivity. `delay nats` looks guarded, but the binding above
+# it already called the function to give `nats` its value.
+Stream a = CoType (CoCons a (Inf (Stream a))).
+nats : Int -> Stream Int .
+nats n =
+  nats = nats (n + 1);
+  CoCons n (delay nats).
+main = case nats 0 of CoCons n _ -> print n.

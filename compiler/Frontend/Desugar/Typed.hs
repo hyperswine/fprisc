@@ -616,6 +616,8 @@ planUses uid (EP _ n) =
 
 -- Evaluate the selector and block prefixes exactly once, then tie the
 -- selected closure to itself. No recursive value exists in strict prefixes.
+-- Safety.callGraphOf's `selected` walks the same shapes to find the recursion
+-- made here: a shape added to one belongs in the other.
 tieInitializer :: T.Binder -> EPlan -> Either PlanningProblem EPlan
 tieInitializer b rhs@(EP e n)
   | not (planUses (T.binderId b) rhs) = Right rhs

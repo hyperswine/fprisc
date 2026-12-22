@@ -453,7 +453,7 @@ inferERaw ctx e0 = case e0 of
         let env' = M.fromList (zip ps (map mono pvs))
         -- A strict rebinding reads the previous value, as in m = insert k v m.
         -- Function definitions bind their own name for recursive calls.
-        let rhsScope | null ps && not (isLamE rhs) && M.member n (icEnv c) = c
+        let rhsScope | not (bindsFunction ps rhs) && M.member n (icEnv c) = c
                      | otherwise = cRec
         rhsCtx <- extendScoped Evidence.ClauseParameter env' rhsScope
         (tb, rhs') <- inferE rhsCtx rhs
@@ -502,8 +502,6 @@ inferERaw ctx e0 = case e0 of
         pure (SUnit rhs' : rest', fin', tfin)
       isLamE SLam {} = True
       isLamE _ = False
-      unmarked (SMark _ e) = unmarked e
-      unmarked e = e
   SCase scrut arms -> do
     (ts, scrut') <- inferE ctx scrut
     res <- freshT
@@ -945,7 +943,9 @@ sessionTopRefs topSet bound e = [n | n <- coll bound e, S.member n topSet]
       SForce x -> coll bs x
       _ -> []
     gos bs [] fin = coll bs fin
-    gos bs (SBind n ps x : rest) fin = coll (bs <> S.fromList (n : ps)) x ++ gos (S.insert n bs) rest fin
+    -- `size = size xs;` reads the top-level `size`: that is a dependency, so
+    -- `size` is typed first and in scope there whatever the two are called
+    gos bs (SBind n ps x : rest) fin = coll (bindingScope bs n ps x) x ++ gos (S.insert n bs) rest fin
     gos bs (SBindPat p x : rest) fin = coll bs x ++ gos (bs <> S.fromList (patVars p)) rest fin
     gos bs (SUnit x : rest) fin = coll bs x ++ gos bs rest fin
 

@@ -43,7 +43,7 @@ checkProgram preludeTops src =
       li = li0 {liSigs = M.unions [M.fromList linSigs, liSigs li0, builtinLinShapes (liLinTys li0)]}
       lerrs = lcheck li expanded
       preludeNames = S.fromList [n | TBind n _ _ _ <- preludeTops]
-      (saferrs, _) = safetyCheck preludeNames expanded notes
+      (saferrs, _) = safetyCheck S.empty preludeNames expanded notes
    in (serrs ++ terrs, lerrs, saferrs)
 
 sameAst :: String -> String -> String -> IO ()

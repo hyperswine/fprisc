@@ -96,7 +96,7 @@ import Frontend.Syntax
     Ty (..),
     mapGuardE,
   )
-import Frontend.Traverse (patVars, sFree, transformEP, unmark)
+import Frontend.Traverse (bindingScope, patVars, sFree, transformEP, unmark)
 
 data EffectContract = EffectContract
   { ecCoeffects :: S.Set Name,
@@ -3293,7 +3293,7 @@ lowerExitStmts ctx exitCbs tagIn cEnv eEnv bs (SBind n [] rhs : rest) fin
             (PCon "Ok" [PVar n], cont)
           ]
   | otherwise = do
-      rhs' <- lowerPureE ctx cEnv eEnv bs rhs
+      rhs' <- lowerPureE ctx cEnv eEnv (bindingScope bs n [] rhs) rhs
       cont <- lowerExitStmts ctx exitCbs tagIn cEnv eEnv (S.insert n bs) rest fin
       pure (SBlock [SBind n [] rhs'] cont)
 lowerExitStmts ctx exitCbs tagIn cEnv eEnv bs (SBind n ps rhs : rest) fin = do

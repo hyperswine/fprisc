@@ -123,7 +123,7 @@ operators = ["..","->","!=","<=",">=","=","<",">","+","-","*","/","^",".","_","'
 continues : String -> Bool .
 continues kind = List.has kind ["..","->","!=","<=",">=","=","<",">","+","-","*","/","^","and","or","in"].
 closerOf : String -> String .
-# (an escape such as "\{" does not match in a `case` pattern, so it is compared)
+# (compared, because fpr 0.23 and older never match an escape such as "\{" in a pattern)
 closerOf open = if open == "\{" then "\}" else case open of "(" -> ")" | "[" -> "]" | _ -> "".
 
 # One-based character column of byte `i`: UTF-8 continuation bytes start no character.

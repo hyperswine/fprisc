@@ -12,6 +12,8 @@ module Frontend.Traverse
     transformE,
     transformEP,
     scopedChildren,
+    bindsFunction,
+    bindingScope,
     sourceGroups,
   )
 where
@@ -176,6 +178,28 @@ patVars = \case
   PTup ps -> concatMap patVars ps
   PRec ns -> ns
   _ -> []
+
+-- What `name params = rhs;` in a block makes (the owner's rule, 5 December 2026:
+-- docs/2026-12-05-PIPELINE-STEP-1.md). With parameters, or with a lambda as its
+-- right side, it is a function definition and binds its own name, so a use of
+-- the name in there is recursion. Any other right side is a value: its own name
+-- in there is the previous binding of that name (`e = e + 1`), and the binding
+-- itself only when nothing had the name, which is how a computed right side can
+-- select a recursive closure. A parsed right side wears a position mark, so the
+-- lambda has to be looked for under it.
+bindsFunction :: [Name] -> SExpr -> Bool
+bindsFunction ps rhs = not (null ps) || case unmark rhs of
+  SLam {} -> True
+  _ -> False
+
+-- The locals that a binding's right side can use, given those bound before it.
+-- A value's own name is one of them only if an earlier local has it. Otherwise
+-- a use of it in there is a use of something outside the function, when there
+-- is anything of that name outside.
+bindingScope :: S.Set Name -> Name -> [Name] -> SExpr -> S.Set Name
+bindingScope scope n ps rhs
+  | bindsFunction ps rhs = scope <> S.fromList (n : ps)
+  | otherwise = scope
 
 -- generic bottom-up expr transform threading the set of locally-bound names
 transformE :: (S.Set Name -> SExpr -> SExpr) -> S.Set Name -> SExpr -> SExpr

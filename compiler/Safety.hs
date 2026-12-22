@@ -49,7 +49,7 @@ import qualified Data.Set as S
 import Core.Syntax (Name)
 import qualified Diagnostic.Syntax as Diagnostic
 import Frontend.Syntax
-import Frontend.Traverse (patVars, unmark)
+import Frontend.Traverse (bindingScope, bindsFunction, patVars, unmark)
 import Precond (reservedEntry, splitMeasure)
 import Productivity (ProductivityResult (..), checkProductivity)
 
@@ -238,8 +238,8 @@ data SafetyResult = SafetyResult
   }
 
 -- String projection for older callers. Native/Sol consume the named product.
-safetyCheck :: S.Set Name -> [STop] -> [(Name, String)] -> ([String], [String])
-safetyCheck names tops notes = let result=checkSafety names tops notes
+safetyCheck :: S.Set Name -> S.Set Name -> [STop] -> [(Name, String)] -> ([String], [String])
+safetyCheck builtins names tops notes = let result=checkSafety builtins names tops notes
   in (map Diagnostic.renderLegacyDiagnostic (safetyDiagnostics result),safetySuggestions result)
 -- primitives whose inverse is the author's word (Effects.assertedInverse),
 -- and the cast that claims a mailbox's message type for a bare Int: using one
@@ -247,10 +247,12 @@ safetyCheck names tops notes = let result=checkSafety names tops notes
 assertedInverses :: [Name]
 assertedInverses = ["Proc.runUndoable", "Handle.toActor"]
 
-checkSafety :: S.Set Name -> [STop] -> [(Name, String)] -> SafetyResult
-checkSafety preludeNames tops notes = SafetyResult errs suggests measTable
+-- `builtins`: the profile's primitives, which no top-level form defines.
+-- `preludeNames`: the functions the allow-list vouches for.
+checkSafety :: S.Set Name -> S.Set Name -> [STop] -> [(Name, String)] -> SafetyResult
+checkSafety builtins preludeNames tops notes = SafetyResult errs suggests measTable
   where
-    cg = callGraphOf tops
+    cg = callGraphOf builtins tops
     bindNames = cgBinds cg
     topSet = S.fromList bindNames
     callsOf = cgCalls cg
@@ -306,7 +308,8 @@ checkSafety preludeNames tops notes = SafetyResult errs suggests measTable
         (S.fromList [n | n <- bindNames, (n /= "main" || importedTaint n), not (blessed n), taints n])
     violated = [n | n <- bindNames, S.member n required, not (S.member n marked)]
     why n
-      | l : _ <- localRecs n, not (S.member n recursive0) || S.member n proven || S.member n productive = "its local function `" ++ l ++ "` is recursive"
+      | (l, shadows) : _ <- localRecs n, not (S.member n recursive0) || S.member n proven || S.member n productive =
+          "its local function `" ++ l ++ "` is recursive" ++ (if shadows then ": in its body `" ++ l ++ "` is itself, not the `" ++ l ++ "` outside it" else "")
       | S.member n recursive, Just reason <- M.lookup n (prodRejectReasons prodRes) = "recursive (not proven productive: " ++ reason ++ ")"
       | S.member n recursive = "recursive"
       | otherwise = "calls an unsafe-marked function"
@@ -359,17 +362,21 @@ data CallGraph = CallGraph
     cgSccs :: [SCC Name],
     -- local functions (defined in a block) that call themselves: no local
     -- signature can mark or measure them, so their enclosing top-level
-    -- function counts as recursive
-    cgLocalRec :: Name -> [Name],
+    -- function counts as recursive. Each comes with whether something outside
+    -- it has its name, which its body then cannot reach
+    cgLocalRec :: Name -> [(Name, Bool)],
     -- every free name a function's bodies mention, primitives included
     cgMentions :: Name -> [Name]
   }
 
-callGraphOf :: [STop] -> CallGraph
-callGraphOf tops = CallGraph bindNames clausesOf callsOf sccs localRecOf mentionsOf
+callGraphOf :: S.Set Name -> [STop] -> CallGraph
+callGraphOf builtins tops = CallGraph bindNames clausesOf callsOf sccs localRecOf mentionsOf
   where
     bindNames = nub [n | TBind n _ _ _ <- tops]
     topSet = S.fromList bindNames
+    -- everything a name can mean when no local has it: a foreign function has
+    -- a signature and no definition
+    outside = S.unions [topSet, S.fromList [n | TSig n _ _ <- tops], builtins]
     clausesOf n = [(ps, g, b) | TBind n' ps g b <- tops, n' == n]
     refs (ps, g, b) =
       let bound = S.fromList (concatMap patVars ps)
@@ -393,31 +400,57 @@ callGraphOf tops = CallGraph bindNames clausesOf callsOf sccs localRecOf mention
         )
     -- free applied top-level names (same recipe as Infer's SCC pass)
     topRefs2 bound e = [n | n <- coll bound e, S.member n topSet]
-    localRecOf n = nub (concat [localRec (ps, g, b) | (ps, g, b) <- clausesOf n])
-    localRec (_, g, b) = recIn b ++ concat [recIn e | gd <- g, e <- case gd of GBool e' -> [e']; GPat _ e' -> [e']]
-    -- every `name params = body;` in a block whose body names `name` itself
-    recIn = \case
-      SMark _ x -> recIn x
-      SApp a b -> recIn a ++ recIn b
-      SLam _ x -> recIn x
-      SBlock stmts fin -> concatMap stmtRec stmts ++ recIn fin
-      SCase s as -> recIn s ++ concatMap (recIn . snd) as
-      SBin _ a b -> recIn a ++ recIn b
-      SUnary _ a -> recIn a
-      SDelay a -> recIn a
-      SForce a -> recIn a
-      SProj x _ -> recIn x
-      SRec fs -> concatMap (recIn . snd) fs
-      SUpd m as -> recIn m ++ concatMap (recIn . snd) as
-      STup es -> concatMap recIn es
-      SList es -> concatMap recIn es
-      SStrI segs -> concat [recIn x | SegExpr x <- segs]
+    localRecOf n = nub (concatMap localRec (clausesOf n))
+    localRec (ps, g, b) = guarded (S.fromList (concatMap patVars ps)) g
+      where
+        guarded bs [] = recIn bs b
+        guarded bs (GBool e : rest) = recIn bs e ++ guarded bs rest
+        guarded bs (GPat p e : rest) = recIn bs e ++ guarded (bs <> S.fromList (patVars p)) rest
+    -- every block binding that calls itself, given the locals around it
+    recIn bs = \case
+      SMark _ x -> recIn bs x
+      SApp a b -> recIn bs a ++ recIn bs b
+      SLam ps x -> recIn (bs <> S.fromList ps) x
+      SBlock stmts fin -> recBlock bs stmts fin
+      SCase s as -> recIn bs s ++ concat [recIn (bs <> S.fromList (patVars p)) x | (p, x) <- as]
+      SBin _ a b -> recIn bs a ++ recIn bs b
+      SUnary _ a -> recIn bs a
+      SDelay a -> recIn bs a
+      SForce a -> recIn bs a
+      SProj x _ -> recIn bs x
+      SRec fs -> concatMap (recIn bs . snd) fs
+      SUpd m as -> recIn bs m ++ concatMap (recIn bs . snd) as
+      STup es -> concatMap (recIn bs) es
+      SList es -> concatMap (recIn bs) es
+      SStrI segs -> concat [recIn bs x | SegExpr x <- segs]
       _ -> []
-    stmtRec (SBind n ps x)
-      | not (null ps), n `elem` coll (S.fromList ps) x = n : recIn x
-      | otherwise = recIn x
-    stmtRec (SBindPat _ x) = recIn x
-    stmtRec (SUnit x) = recIn x
+    recBlock bs [] fin = recIn bs fin
+    recBlock bs (SBind n ps x : rest) fin =
+      [(n, S.member n bs || S.member n outside) | callsItself bs n ps x] ++ recIn (bs <> S.fromList (n : ps)) x ++ recBlock (S.insert n bs) rest fin
+    recBlock bs (SBindPat p x : rest) fin = recIn bs x ++ recBlock (bs <> S.fromList (patVars p)) rest fin
+    recBlock bs (SUnit x : rest) fin = recIn bs x ++ recBlock bs rest fin
+    -- A function calls itself when its body uses its name. A value has its own
+    -- name in scope only when nothing else is called that (bindingScope), and
+    -- then only a function it selects can call it:
+    -- `step = if up then (fn n -> step (n + 1)) else (fn n -> n)`.
+    callsItself bs n ps x
+      | bindsFunction ps x = n `elem` coll (S.fromList ps) x
+      | otherwise = S.notMember n bs && S.notMember n outside && n `elem` selected S.empty x
+    -- What the functions a right side can select use. These are the shapes
+    -- tieInitializer (Frontend.Desugar.Typed) ties to their own name. It
+    -- refuses a right side that names itself anywhere else (`xs = 1 :: xs`),
+    -- and a marker would not change that, so none is asked for here.
+    selected bs = \case
+      SMark _ x -> selected bs x
+      SLam ps x -> coll (bs <> S.fromList ps) x
+      SCase _ as -> concat [selected (bs <> S.fromList (patVars p)) x | (p, x) <- as]
+      SBlock stmts fin -> selected (bs <> S.fromList (concatMap stmtVars stmts)) fin
+      SBin ">>" _ x -> selected bs x
+      _ -> []
+    stmtVars = \case
+      SBind n _ _ -> [n]
+      SBindPat p _ -> patVars p
+      SUnit _ -> []
     coll :: S.Set Name -> SExpr -> [Name]
     coll bs = \case
       SMark _ x -> coll bs x
@@ -438,7 +471,7 @@ callGraphOf tops = CallGraph bindNames clausesOf callsOf sccs localRecOf mention
       SStrI segs -> concat [coll bs x | SegExpr x <- segs]
       _ -> []
     gos bs [] fin = coll bs fin
-    gos bs (SBind n ps x : rest) fin = coll (bs <> S.fromList (n : ps)) x ++ gos (S.insert n bs) rest fin
+    gos bs (SBind n ps x : rest) fin = coll (bindingScope bs n ps x) x ++ gos (S.insert n bs) rest fin
     gos bs (SBindPat p x : rest) fin = coll bs x ++ gos (bs <> S.fromList (patVars p)) rest fin
     gos bs (SUnit x : rest) fin = coll bs x ++ gos bs rest fin
     sccs = stronglyConnComp [(n, n, callsOf n) | n <- bindNames]
@@ -486,7 +519,7 @@ data Delta = Structural | Lin Integer Integer -- how the measure changed, and it
 -- Run both checks on the original clauses, before lifting handler lambdas.
 -- A delayed constructor is a productivity witness, never a time bound.
 recursionChecks :: [STop] -> ((M.Map Name Measure, [Diagnostic.Diagnostic]), ProductivityResult)
-recursionChecks tops = recursionChecksCG (callGraphOf tops) tops
+recursionChecks tops = recursionChecksCG (callGraphOf S.empty tops) tops
 
 recursionChecksCG :: CallGraph -> [STop] -> ((M.Map Name Measure, [Diagnostic.Diagnostic]), ProductivityResult)
 recursionChecksCG cg tops =
@@ -496,7 +529,7 @@ recursionChecksCG cg tops =
   in (checked, checkProductivity tops (cgSccs cg) (cgClauses cg) (cgCalls cg) skip)
 
 measureCheck :: [STop] -> (M.Map Name Measure, [String])
-measureCheck tops = let (measures,errors)=measureCheckCG (callGraphOf tops) tops
+measureCheck tops = let (measures,errors)=measureCheckCG (callGraphOf S.empty tops) tops
   in (measures,map Diagnostic.renderLegacyDiagnostic errors)
 
 measureCheckCG :: CallGraph -> [STop] -> (M.Map Name Measure, [Diagnostic.Diagnostic])

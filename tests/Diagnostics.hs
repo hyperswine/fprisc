@@ -95,24 +95,46 @@ main=do
   let explicit=literal {D.diagnosticSpan=Just (SourceSpan "unicode.fpr" offset (SourceOffset (offsetCharacters offset+4)))}
   check "an explicit range owns its source location" (R.diagnosticLocation (R.resolveDiagnostic sources M.empty explicit)==Just (AtPoint "unicode.fpr" 2 11))
   let safetyTops=[TBind "self" [PVar "x"] [] (SApp (SVar "self") (SVar "x"))]
-      safety=Safety.checkSafety S.empty safetyTops []
+      safety=Safety.checkSafety S.empty S.empty safetyTops []
       safetyErrors=Safety.safetyDiagnostics safety
-      (legacySafety,_)=Safety.safetyCheck S.empty safetyTops []
+      (legacySafety,_)=Safety.safetyCheck S.empty S.empty safetyTops []
   check "safety producer retains code and owner"
     (not (null safetyErrors) && all (\x -> D.diagnosticCode x==D.SafetyError && D.diagnosticOwner x==Just "self") safetyErrors)
   check "safety compatibility text is preserved"
     (legacySafety==["self is unsafe (recursive) but has no explicit `self : unsafe ...` signature"])
-  let trustedSelf=Safety.safetyDiagnostics (Safety.checkSafety (S.singleton "self") safetyTops [])
+  let trustedSelf=Safety.safetyDiagnostics (Safety.checkSafety S.empty (S.singleton "self") safetyTops [])
   check "trusted (prelude/std) recursion must still be declared"
     (any (\x -> D.diagnosticCode x==D.SafetyError && D.diagnosticOwner x==Just "self") trustedSelf)
   let taintSource="helper : unsafe Int -> Int.\nhelper n = helper n.\nuser n = helper n.\n"
       taintTops=either (error . errorBundlePretty) id (parse program "taint.fpr" taintSource)
-      taintOwners ns=[D.diagnosticOwner x | x <- Safety.safetyDiagnostics (Safety.checkSafety ns taintTops [])]
+      taintOwners ns=[D.diagnosticOwner x | x <- Safety.safetyDiagnostics (Safety.checkSafety S.empty ns taintTops [])]
   check "a trusted marked function still does not taint its caller"
     (Just "user" `elem` taintOwners S.empty && not (Just "user" `elem` taintOwners (S.singleton "helper")))
+  -- A block can make a function that calls itself in these ways, and each marks
+  -- the function around it. The computed ones are the shapes that
+  -- Desugar.Typed.tieInitializer accepts.
+  let localOwners source=[owner | x <- Safety.safetyDiagnostics (Safety.checkSafety (S.singleton "prim") S.empty tops []), Just owner <- [D.diagnosticOwner x]]
+        where tops=either (error . errorBundlePretty) id (parse program "local.fpr" source)
+      inBlock statements="f k =\n  "++statements++";\n  k.\n"
+      again="(fn n -> go (n + 1))"
+      stop="(fn n -> n)"
+  forM_ [("parameters","go n = go (n + 1)"),("a lambda","go = fn n -> go (n + 1)"),
+         ("a lambda that reuses an earlier local's name","go = 1; go = "++again),
+         ("a branch","go = if k == 0 then "++again++" else "++stop),("an arm","go = case k of 0 -> "++stop++" | _ -> "++again),
+         ("the end of a block","go = (u = k; "++again++")"),("the end of a sequence","go = (prim k >> "++again++")"),
+         ("inside another expression","g = List.map (fn x -> go = "++again++"; go x) [k]"),
+         ("the enclosing function under its own name","f = f (k + 1)")] $ \(what,statements) ->
+    check ("recursion in a block is seen: "++what) (localOwners (inBlock statements)==["f"])
+  forM_ [("an earlier local","go = 1; go = if k == 0 then "++again++" else go"),("a parameter","k = if k == 0 then (fn n -> k) else k"),
+         ("a primitive","prim = if k == 0 then (fn n -> prim (n + 1)) else prim"),("a value","e = 1; e = e + 1"),
+         ("its own parameter","go = fn go -> go + 1"),("a later local","go = fn n -> (go = n; go)"),
+         ("a right side refused later","xs = 1 :: xs; r = { g = fn n -> r.g n }")] $ \(what,statements) ->
+    check ("no recursion where the name means something else: "++what) (null (localOwners (inBlock statements)))
+  check "a value can use a top-level definition of its name"
+    (null (localOwners ("go n = n.\n"++inBlock ("go = if k == 0 then "++again++" else go"))))
   let measureSource="loop : (n : Int | measure n) -> Int.\nloop n = loop n.\n"
       measureTops=either (error . errorBundlePretty) id (parse program "measure.fpr" measureSource)
-      measures=Safety.safetyDiagnostics (Safety.checkSafety S.empty measureTops [])
+      measures=Safety.safetyDiagnostics (Safety.checkSafety S.empty S.empty measureTops [])
   check "measure refusals are structured at their producer"
     (any (\x -> D.diagnosticCode x==D.MeasureError && D.diagnosticOwner x==Just "loop") measures)
   check "ownership constraints are not string markers"
