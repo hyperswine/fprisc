@@ -1,0 +1,6 @@
+# clause: v1.0 semantics §6 (a measure has a floor of 0). The first clause can
+# fail because `b` is False, so it says nothing about `n` in the second.
+f : (n : Int | measure n) -> Bool -> Int .
+f n b | n <= 0 and b = 0.
+f n b = f (n - 1) b.
+main = print (f 3 False).

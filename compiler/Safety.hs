@@ -672,16 +672,10 @@ measureErrs cg gtab n sigFacts cls = (concat es, concat ds)
         entrySigFacts = concat
           [ msConj (renameVars (M.singleton v (maybe (v ++ "#") id (pnameOf p))) (logicalPred r))
             | (i, v, r) <- sigFacts, p : _ <- [drop i ps] ]
-        priorFacts =
-          concat
-            [ concatMap msNeg (take 1 (map atomE (msConj ge)))
-              | (ps', g', _) <- take (ci - 1) cls,
-                [GBool ge0] <- [g'],
-                Just ren <- [renamer ps' ps],
-                let ge = ren ge0
-            ]
-          where
-            atomE (a, op, bb) = SBin op a bb
+        -- The one guard of an earlier clause with the same parameters did not
+        -- hold. That is a fact when it is one comparison: of `a and b`, either
+        -- may be the false one.
+        priorFacts = concat [msNeg (ren ge) | (ps', [GBool ge], _) <- take (ci - 1) cls, Just ren <- [renamer ps' ps]]
         renamer ps' ps2
           | length ps' == length ps2,
             Just vs' <- mapM pnameOf ps',
@@ -703,9 +697,10 @@ measureErrs cg gtab n sigFacts cls = (concat es, concat ds)
           , mapsHeads cg walk
           = Right Structural : map callErr (concatMap (collect entry) args)
           | otherwise = map callErr (guarded entry g)
+        -- a guard may call the group too, before what it says is known
         guarded k [] = collect k b
-        guarded k (GBool e : rest) = guarded k {knFacts = knFacts k ++ msConj (ownNames k e)} rest
-        guarded k (GPat p e : rest) = guarded (matched k e p) rest
+        guarded k (GBool e : rest) = collect k e ++ guarded k {knFacts = knFacts k ++ msConj (ownNames k e)} rest
+        guarded k (GPat p e : rest) = collect k e ++ guarded (matched k e p) rest
         callErr (callee, args, k)
           | length args < ar =
               Left [emit (n ++ " (clause " ++ show ci ++ "): " ++ callee ++ " is used as a value (" ++ show (length args) ++ " of " ++ show ar ++ " arguments), so it can be called with any arguments and the measure cannot be verified -- call it directly with all its arguments")]

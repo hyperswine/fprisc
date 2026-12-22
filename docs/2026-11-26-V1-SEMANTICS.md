@@ -357,7 +357,9 @@ Precedence, loosest first:
   signature. Where an arm, a lambda, a guard pattern or a local binds the name
   again it means the new value, and a recursive call that uses it there is
   refused. A clause may name its parameters differently, but may not give the
-  measure's name to another parameter. Cases `measure-*`.
+  measure's name to another parameter. Calls in guards are checked too, and an
+  earlier clause says something about the next one only when its guard is a
+  single comparison. Cases `measure-*`.
 - **[is] Recursion inside a block counts.** A local function can carry neither
   a measure nor a signature, so the top-level function around a recursive one
   needs the marker, `main` included. That holds for `go n = ...`, for a lambda

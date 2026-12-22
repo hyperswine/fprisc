@@ -164,6 +164,10 @@ main=do
          ("a first clause with other names","f : (n : Int | measure n) -> Int -> Int .\nf a b | a <= 0 = b.\nf n k = f (n - 1) k.\n"),
          ("the precondition under a clause's name","f : (n : Int | n >= 0 and measure n) -> Int -> Int .\nf n k | k > 0 = f (n - 1) k.\nf n k = k.\n")] $ \(what,source) ->
     check ("a measure finds the parameter: "++what) (measured source)
+  check "a call in a guard owes the measure too" (measured "f : (n : Int | measure n) -> Int .\nf n | n <= 0 = 0.\nf n | f (n - 1) > 3 = 1.\nf n = n.\n"
+    && not (measured "f : (n : Int | measure n) -> Int .\nf n | f (n + 1) > 0 = 1.\nf n = 0.\n"))
+  check "an earlier guard of two comparisons says nothing about either"
+    (not (measured "f : (n : Int | measure n) -> Bool -> Int .\nf n b | n <= 0 and b = 0.\nf n b = f (n - 1) b.\n"))
   check "ownership constraints are not string markers"
     (demandOwnership (LVar "a") "unused"==[RequireUnrestricted "a"]
      && demandOwnership LL "\1literal"==[Violation Nothing "\1literal"])
