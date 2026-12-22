@@ -161,6 +161,7 @@ static fpr_image_t *img_list;
 static fpr_image_t *img_pid_hit; /* first matching registry entry at last lookup */
 static fpr_image_t *img_recent; /* protected by img_lock */
 static uw img_count; /* writers serialized by img_lock */
+static uw img_inside; /* images in buddy blocks: with none, no map to read */
 static fpr_lock_t img_lock;
 #ifdef FPR_IMAGE_WINDOW_START
 /* An optional, separately reserved single-hart executable region. It
@@ -177,6 +178,7 @@ static int in_image(const void *p) {
 #ifdef FPR_IMAGE_WINDOW_START
   if ((uw)p >= FPR_IMAGE_WINDOW_START && (uw)p < FPR_IMAGE_WINDOW_END) return 1;
 #endif
+  if (!__atomic_load_n(&img_inside, __ATOMIC_ACQUIRE)) return 0;
   uint8_t *b = __atomic_load_n(&img_bits, __ATOMIC_ACQUIRE);
   if (!b || (const char *)p < img_base) return 0;
   uw u = (uw)((const char *)p - img_base) >> img_shift;
@@ -186,6 +188,8 @@ static void img_mark(fpr_image_t *im, int on) {
 #ifdef FPR_IMAGE_WINDOW_START
   if (external_image(im)) return;
 #endif
+  /* counted before its bits appear and until after they are gone */
+  if (on) __atomic_fetch_add(&img_inside, 1, __ATOMIC_RELEASE);
   uw u0 = (uw)(im->lo - img_base) >> img_shift;
   uw u1 = (uw)(im->hi - img_base + ((uw)1 << img_shift) - 1) >> img_shift;
   if (u1 > img_units) u1 = img_units;
@@ -200,6 +204,7 @@ static void img_mark(fpr_image_t *im, int on) {
     __atomic_store_n(byte, value, __ATOMIC_RELEASE);
     u0 += span;
   }
+  if (!on) __atomic_fetch_sub(&img_inside, 1, __ATOMIC_RELEASE);
 }
 void fpr_image_add(fpr_image_t *im) {
   fpr_lock(&img_lock);
@@ -514,7 +519,9 @@ static fpr_pool_t *cur_pool(fpr_hart_t *h) {
  * hart (cross-actor drop-to-zero), so the owner drains by atomic
  * exchange -- ABA-free, and everything taken is exclusively ours. */
 static void *bucket_take(fpr_pool_t *pool, uw idx) {
-  if (!pool->buckets) return 0;
+  /* Most takes find nothing. Only this owner pops, so a plain look settles
+   * it: a block freed at this moment waits for the next take. */
+  if (!pool->buckets || !__atomic_load_n(&pool->buckets[idx], __ATOMIC_RELAXED)) return 0;
   void *head = __atomic_exchange_n(&pool->buckets[idx], (void *)0, __ATOMIC_ACQUIRE);
   if (!head) return 0;
   void *rest = *(void **)head;
