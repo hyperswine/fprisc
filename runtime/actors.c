@@ -1175,15 +1175,23 @@ static uw next_id;                 /* atomic fetch_add */
  * release store of the head) */
 static acb_t *g_all;
 
-/* Only a single-hart program may opt in. Keep system identities as the
- * original pointers. A process actor gets a never-repeated immediate key
- * for capabilities AND sender matching, so a stale value cannot address
- * a recycled control block. The kernel owns the lookup across images.
- * When the immediate space runs out, keep new actors permanently. */
+/* A one-hart kernel recycles the control blocks of ended processes
+ * (fpr_retire_process), so it numbers its handles: a process actor gets a
+ * never-repeated immediate key for capabilities AND sender matching, and a
+ * stale value cannot address a recycled block. System identities stay the
+ * original pointers. The kernel owns the lookup across images. When the
+ * immediate space runs out, keep new actors permanently.
+ *
+ * With more harts nothing is recycled, since the ledger walk and unlink are
+ * not safe beside other harts, so a pointer stays good and every handle is
+ * one. An image asks the kernel which it is, and works under both. */
 #ifdef FPR_PROCESS_HANDLES
 static acb_t expired_actor = { .tid = T_ACTOR, .var = ST_DEAD, .pid = (uw)-2 };
+static inline int handles_numbered(void) {
+  return fpr_plane_actors ? fpr_plane_actors->numbered != 0 : FPR_NHARTS == 1;
+}
 static V actor_value(acb_t *a) {
-  return a && a->pid && a->id && a->id <= 0xffffffu
+  return a && a->pid && a->id && a->id <= 0xffffffu && handles_numbered()
       ? IMM_MAKE(IMM_ACTOR, a->id) : (V)a;
 }
 V fpr_current_handle(void) { return actor_value(fpr_hart()->current); }

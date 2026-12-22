@@ -317,10 +317,11 @@ void fpr_bkt_put(void **b);
 #endif
 #endif
 #ifdef FPR_PROCESS_HANDLES
-#if FPR_NHARTS != 1 || UINTPTR_MAX != UINT32_MAX
-#error "process handles currently require one RV32 hart"
-#endif
-#define FPR_PLANE_ACTORS_ABI 8u
+/* A kernel that loads process images, and every such image, at either word
+ * size (actors.c, actor_value). v9: the kernel says whether it numbers its
+ * handles, so one image runs under kernels of one hart or many; v8: numbered
+ * handles and lookup_actor, one RV32 hart only. */
+#define FPR_PLANE_ACTORS_ABI 9u
 V fpr_current_handle(void);
 uw fpr_retire_process(uw pid);
 #else
@@ -359,6 +360,7 @@ typedef struct fpr_plane_actors {
   V (*receive_from_until)(V me, V from, V deadline_ms); /* v7: Ok | Err deadline | Err dead actor */
 #ifdef FPR_PROCESS_HANDLES
   struct fpr_acb *(*lookup_actor)(V handle);
+  uw numbered;                        /* v9: process actors are named by number, not address */
 #endif
 } fpr_plane_actors_t;
 typedef struct fpr_plane_memory {
