@@ -8,6 +8,8 @@ module Frontend.Traverse
     stripBodyPosTops,
     unmark,
     sFree,
+    mentioned,
+    renameFree,
     patVars,
     transformE,
     transformEP,
@@ -18,6 +20,7 @@ module Frontend.Traverse
   )
 where
 
+import Data.Functor.Const (Const(..))
 import Data.Functor.Identity (Identity(..))
 import Control.Monad.State.Strict ( State, evalState, state )
 import Core.Syntax ( Name )
@@ -34,7 +37,7 @@ import Frontend.Syntax
             SRec, SUpd, STup, SList, SGet, SWith, SPerform, SHandle, SExit, SStage,
             SDelay, SForce),
       SGuard(..), mapGuardE )
-import qualified Data.Set as S ( Set, empty, fromList, insert, notMember, union )
+import qualified Data.Set as S ( Set, empty, fromList, insert, notMember, singleton, union )
 
 -- Parser marks survive until lowering; erase them here only when hashing
 -- module identity or explicitly requesting a positionless surface tree.
@@ -200,6 +203,23 @@ bindingScope :: S.Set Name -> Name -> [Name] -> SExpr -> S.Set Name
 bindingScope scope n ps rhs
   | bindsFunction ps rhs = scope <> S.fromList (n : ps)
   | otherwise = scope
+
+-- Every variable an expression uses or binds.
+mentioned :: SExpr -> S.Set Name
+mentioned = \case
+  SVar v -> S.singleton v
+  e -> getConst (scopedChildren (\bound x -> Const (bound <> mentioned x)) id S.empty e)
+
+-- Replace free variables by others. The new names must be ones the expression
+-- does not bind (`mentioned`).
+renameFree :: M.Map Name Name -> SExpr -> SExpr
+renameFree new
+  | M.null new = id
+  | otherwise = transformE rename S.empty
+  where
+    rename bound = \case
+      SVar v | S.notMember v bound, Just v' <- M.lookup v new -> SVar v'
+      e -> e
 
 -- generic bottom-up expr transform threading the set of locally-bound names
 transformE :: (S.Set Name -> SExpr -> SExpr) -> S.Set Name -> SExpr -> SExpr

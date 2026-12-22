@@ -343,6 +343,13 @@ Precedence, loosest first:
   and under `# sol:notypes` as in a script. Cases `local-value-in-module`,
   `purity-own-name`, `precond-own-name`; Sol checks `sol-session-functions`,
   `game-view`.
+- **[is] A local function may have guarded clauses** ([27
+  November](2026-11-27-LOCAL-GUARDS.md)): consecutive clauses of one local name
+  are one function, up to the first clause without a guard. Each clause has its
+  own parameter names, as at top level: another clause may give them to other
+  parameters, or use them for something outside the function (since 23 December
+  2026; the names were mixed up before). Cases `local-guards`,
+  `local-clause-names`, `local-clause-repeated-name`.
 - **[decide] Shadowing is silent,** for a local, a parameter and a top-level
   name alike (Sol warns on shadowed prelude names since `1b1072b2`).
 - **[is] Recursion must be accounted for.** Every function in a recursive

@@ -215,7 +215,9 @@ main=do
   let src = unlines ["double : Int -> Int.", "double x = x + x.",
                      "typo = doubele 3.", "local totalPrice = totalPirce.",
                      "ambiguous cold cord = coed.", "wrong = double \"x\".",
-                     "early = tripel 2.", "triple x = x * 3."]
+                     "early = tripel 2.", "triple x = x * 3.",
+                     "clauses n =", "  go apple b | apple > 5 = apple;",
+                     "  go banana b = bananna + b;", "  go n 2."]
       tree = either (error . errorBundlePretty) id (parse program "names.fpr" src)
       sig = sigTable tree
       st = structTable tree
@@ -225,7 +227,7 @@ main=do
     check ("unique visible suggestions and ambiguous refusal " ++ show facts)
       (all (`elem` facts) [D.UnknownName "doubele" (Just "double"),
          D.UnknownName "totalPirce" (Just "totalPrice"), D.UnknownName "coed" Nothing,
-         D.UnknownName "tripel" (Just "triple")])
+         D.UnknownName "tripel" (Just "triple"), D.UnknownName "bananna" (Just "banana")])
     check "argument mismatch preserves expected and actual types"
       (D.ArgumentMismatch "application of double" "Int" "String" `elem` facts &&
        any (isInfixOf "I expected Int here, but this argument has type String." . D.diagnosticMessage) ds)
