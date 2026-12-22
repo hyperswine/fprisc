@@ -5,8 +5,8 @@
  * different harts race politely for slots.
  *
  * SLOT RECLAMATION (the slab-refactor companion fix): the key is the
- * sender's acb POINTER (acbs are immortal, so its status word is
- * always readable).  A slot whose sender is DEAD with a drained ring
+ * sender identity (a permanent pointer, or in single-hart
+ * process mode a non-repeating key resolved against the ledger).  A slot whose sender is DEAD with a drained ring
  * (rh == rt) is claimable by CAS from the dead key -- without this,
  * every short-lived sender permanently consumed one of the receiver's
  * MAXSND slots, and a spawn/reply/die loop exhausted them at 8. */
@@ -27,7 +27,7 @@ static chan_t *chan_for(acb_t *a, uw skey, int create) {
         break;
       }
       if (create && !free_slot) {
-        if (__atomic_load_n(&((acb_t *)s)->var, __ATOMIC_ACQUIRE) == ST_DEAD) {
+        if (__atomic_load_n(&actor_lookup(s)->var, __ATOMIC_ACQUIRE) == ST_DEAD) {
           chan_t *c = &a->ch[i];
           uint32_t rt = __atomic_load_n(&c->rt, __ATOMIC_ACQUIRE);
           if (__atomic_load_n(&c->rh, __ATOMIC_ACQUIRE) == rt) { free_slot = c; free_expect = s; } /* dead + drained */
@@ -631,7 +631,7 @@ static int p_from(acb_t *a, uw sid) {
 
 /* receiveFromRes waits for a message from sid OR for sid's death */
 static int p_from_dead(acb_t *a, uw sid) {
-  return p_from(a, sid) || __atomic_load_n(&((acb_t *)sid)->var, __ATOMIC_SEQ_CST) == ST_DEAD;
+  return p_from(a, sid) || __atomic_load_n(&actor_lookup(sid)->var, __ATOMIC_SEQ_CST) == ST_DEAD;
 }
 
 static int channel_result(chan_t *c, uint32_t *at) {

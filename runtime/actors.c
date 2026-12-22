@@ -1170,10 +1170,34 @@ void hal_wfi(void);
 
 /* ---- shared counters (the deadlock detector's whole world) ----------- */
 static uw next_id;                 /* atomic fetch_add */
-/* every acb ever, newest first (acbs are immortal, so the walk is
+/* By default every acb ever, newest first (acbs are immortal, so the walk is
  * always safe; readers tolerate concurrent pushes -- push is a single
  * release store of the head) */
 static acb_t *g_all;
+
+/* Only a single-hart program may opt in. Keep system identities as the
+ * original pointers. A process actor gets a never-repeated immediate key
+ * for capabilities AND sender matching, so a stale value cannot address
+ * a recycled control block. The kernel owns the lookup across images.
+ * When the immediate space runs out, keep new actors permanently. */
+#ifdef FPR_PROCESS_HANDLES
+static acb_t expired_actor = { .tid = T_ACTOR, .var = ST_DEAD, .pid = (uw)-2 };
+static V actor_value(acb_t *a) {
+  return a && a->pid && a->id && a->id <= 0xffffffu
+      ? IMM_MAKE(IMM_ACTOR, a->id) : (V)a;
+}
+V fpr_current_handle(void) { return actor_value(fpr_hart()->current); }
+static acb_t *actor_lookup(V value) {
+  if (!ISIMM(value)) return (acb_t *)value;
+  if (fpr_plane_actors) return fpr_plane_actors->lookup_actor(value);
+  for (acb_t *a = g_all; a; a = a->all_nx)
+    if (actor_value(a) == value) return a;
+  return &expired_actor;
+}
+#else
+static inline V actor_value(acb_t *a) { return (V)a; }
+static inline acb_t *actor_lookup(V value) { return (acb_t *)value; }
+#endif
 static void wake_watchers(acb_t *s); /* receiveFromRes: a dying actor wakes its watchers */
 static int p_from_dead(acb_t *a, uw sid);
 static void ledger_push(acb_t *a) {

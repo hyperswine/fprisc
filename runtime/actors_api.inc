@@ -115,6 +115,9 @@ static V spawn_on_pid_cap_heap(uw hart, V f, uw pin, uw pid, uint32_t cap, uint3
   a->stk_total = 0;
   stk_window(a, 0, stk, stk_sz);
   a->id = __atomic_add_fetch(&next_id, 1, __ATOMIC_RELAXED);
+#ifdef FPR_PROCESS_HANDLES
+  if (!a->id) fpr_cpanic("actor identity space exhausted");
+#endif
   a->hart = hart;
   a->pin = pin;
   {
@@ -133,7 +136,7 @@ static V spawn_on_pid_cap_heap(uw hart, V f, uw pin, uw pid, uint32_t cap, uint3
   /* everything above happens-before the ship (ring release / same-hart
    * program order), so the owner hart sees a fully built acb */
   ship(a);
-  return (V)a;
+  return actor_value(a);
 }
 
 static V a_spawn(V f) {
@@ -314,7 +317,7 @@ FPR_FN(fpr_g_Sys_x2espawnApp, a_spawn_app, 1);
  * the sender of the request, never by anything the request says. */
 static V a_pid_of(V av) {
   if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("Sys.pidOf: argument is not an actor");
-  return TAG((sw)((acb_t *)av)->pid);
+  return TAG((sw)(actor_lookup(av))->pid);
 }
 FPR_FN(fpr_g_Sys_x2epidOf, a_pid_of, 1);
 
@@ -323,7 +326,7 @@ FPR_FN(fpr_g_Sys_x2epidOf, a_pid_of, 1);
  * a reply's refusal is the other way a dead client is learned of. */
 static V a_alive(V av) {
   if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("Sys.alive: argument is not an actor");
-  return BOOL(__atomic_load_n(&((acb_t *)av)->var, __ATOMIC_ACQUIRE) != ST_DEAD);
+  return BOOL(__atomic_load_n(&(actor_lookup(av))->var, __ATOMIC_ACQUIRE) != ST_DEAD);
 }
 FPR_FN(fpr_g_Sys_x2ealive, a_alive, 1);
 
@@ -547,7 +550,7 @@ __attribute__((noinline)) static int send_inline(acb_t *a, uw key, V m) {
 V fpr_send_as(uw sender_key, V av, V m) {
   if (fpr_plane_actors) return fpr_plane_actors->send_as(sender_key, av, m);
   if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("send: target is not an actor");
-  acb_t *a = (acb_t *)av;
+  acb_t *a = actor_lookup(av);
   if (__atomic_load_n(&a->var, __ATOMIC_ACQUIRE) == ST_DEAD)
     return send_err("dead actor");
   if (SEND_INLINE_MAY(a, m) && send_inline(a, sender_key, m)) {
@@ -615,7 +618,7 @@ V fpr_send_as(uw sender_key, V av, V m) {
 
 static V bounded_publish(acb_t *a, V m, uw charge) {
   acb_t *sender = fpr_hart()->current;
-  uw key = (uw)sender;
+  uw key = actor_value(sender);
   INBOX_TEST(4, a);
   int pushed = ring_push(a, 0, key, m, charge);
   if (pushed != 1) {
@@ -629,7 +632,7 @@ static V bounded_publish(acb_t *a, V m, uw charge) {
   return OK_UNIT;
 }
 static V a_send(V av, V m) {
-  return fpr_send_as((uw)fpr_hart()->current, av, m);
+  return fpr_send_as(actor_value(fpr_hart()->current), av, m);
 }
 
 /* sendLinear: MOVE the message (docs/2026-08-25-MEMORY.md v2, the send triad).
@@ -656,7 +659,7 @@ static V a_send(V av, V m) {
 static V a_send_linear(V av, V m) {
   if (fpr_plane_actors) return fpr_plane_actors->send_linear(av, m);
   if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("sendLinear: target is not an actor");
-  acb_t *a = (acb_t *)av;
+  acb_t *a = actor_lookup(av);
   /* a move shares the value's statics too: across processes it copies,
    * so nothing it holds can outlive a process image (runtime.c) */
   int movable = fpr_arc_movable_root(m) && a->pid == fpr_current_pid();
@@ -668,7 +671,7 @@ static V a_send_linear(V av, V m) {
     return send_err("dead actor");
   }
   /* a built flat value: nothing of the sender's to release (not a Vector) */
-  if (!movable && SEND_INLINE_MAY(a, m) && send_inline(a, (uw)fpr_hart()->current, m)) {
+  if (!movable && SEND_INLINE_MAY(a, m) && send_inline(a, actor_value(fpr_hart()->current), m)) {
     __atomic_thread_fence(__ATOMIC_SEQ_CST); /* Dekker: publish before flag read */
     wake(a);
     return OK_UNIT;
@@ -704,8 +707,8 @@ static V a_send_linear(V av, V m) {
   }
   int pushed = -1;
   if (__atomic_load_n(&a->var, __ATOMIC_ACQUIRE) != ST_DEAD) {
-    c = chan_for(a, (uw)fpr_hart()->current, 1);
-    pushed = ring_push(a, c, (uw)fpr_hart()->current, m, 0);
+    c = chan_for(a, actor_value(fpr_hart()->current), 1);
+    pushed = ring_push(a, c, actor_value(fpr_hart()->current), m, 0);
   }
   if (pushed != 1) {
     fpr_arc_decref(m); /* consumed either way: the value left the sender */
@@ -742,7 +745,7 @@ static V send_built(acb_t *target, acb_t *sender, V left, V right, int pair) {
 static V a_send_concat(V av, V left, V right) {
   if (fpr_plane_actors) return fpr_plane_actors->send_concat(av, left, right);
   if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("sendConcat: target is not an actor");
-  acb_t *target = (acb_t *)av;
+  acb_t *target = actor_lookup(av);
   acb_t *sender = fpr_hart()->current;
   if (fpr_plane_memory || !sender ||
       target->pid != fpr_current_pid())
@@ -752,7 +755,7 @@ static V a_send_concat(V av, V left, V right) {
 static V a_send_int_pair(V av, V left, V right) {
   if (fpr_plane_actors) return fpr_plane_actors->send_int_pair(av, left, right);
   if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("sendIntPair: target is not an actor");
-  acb_t *target = (acb_t *)av;
+  acb_t *target = actor_lookup(av);
   if (!fpr_plane_memory && ISINT(left) && ISINT(right) &&
       fpr_hart()->current && target->pid == fpr_current_pid())
     return send_built(target, fpr_hart()->current, left, right, 1);
@@ -818,7 +821,7 @@ static chan_t *next_ready_channel(acb_t *a) {
 static V a_receive(V me) {
   if (fpr_plane_actors) return fpr_plane_actors->receive(me);
   fpr_hart_t *h = fpr_hart();
-  if (ISINT(me) || (acb_t *)me != h->current)
+  if (ISINT(me) || actor_lookup(me) != h->current)
     fpr_cpanic("receive: not the current actor's handle");
   acb_t *a = h->current;
   drop_drain(a); /* the previous activation's borrows are dead here */
@@ -857,7 +860,7 @@ static const struct { uint32_t tid, var; V f; } __attribute__((aligned(8))) recv
 static V a_receive_now(V me) {
   if (fpr_plane_actors) return fpr_plane_actors->receive_now(me);
   fpr_hart_t *h = fpr_hart();
-  if (ISINT(me) || (acb_t *)me != h->current)
+  if (ISINT(me) || actor_lookup(me) != h->current)
     fpr_cpanic("receiveNow: not the current actor's handle");
   acb_t *a = h->current;
   drop_drain(a); /* the previous activation's borrows are dead here */
@@ -877,13 +880,13 @@ static V a_receive_now(V me) {
 static V a_receive_from(V me, V fromv) {
   if (fpr_plane_actors) return fpr_plane_actors->receive_from(me, fromv);
   fpr_hart_t *h = fpr_hart();
-  if (ISINT(me) || (acb_t *)me != h->current)
+  if (ISINT(me) || actor_lookup(me) != h->current)
     fpr_cpanic("receiveFrom: not the current actor's handle");
   if (ISINT(fromv) || TID(fromv) != T_ACTOR)
     fpr_trap("receiveFrom: sender is not an actor");
   acb_t *a = h->current;
   drop_drain(a); /* the previous activation's borrows are dead here */
-  uw sid = (uw)fromv; /* the key IS the sender's acb */
+  uw sid = (uw)fromv; /* the key is the published sender identity */
 #ifdef FPR_COST_PROBE
   uint64_t r0 = FPR_PROBE_NOW();
 #define RECV_DONE(x) do { V got_ = (x); FPR_COST_ADD(fpr_hart(), xr_recv_n, 1); FPR_COST_ADD(fpr_hart(), xr_scan_ns, FPR_PROBE_NOW() - r0); return got_; } while (0)
@@ -997,13 +1000,13 @@ static V ok_of(V m) {
  * reply wins over the sender's exit. Unrelated messages remain untouched. */
 static int receive_from_native(V me, V fromv, V *message) {
   fpr_hart_t *h = fpr_hart();
-  if (ISINT(me) || (acb_t *)me != h->current)
+  if (ISINT(me) || actor_lookup(me) != h->current)
     fpr_cpanic("receiveFromNow: not the current actor's handle");
   if (ISINT(fromv) || TID(fromv) != T_ACTOR)
     fpr_trap("receiveFromNow: sender is not an actor");
   acb_t *a = h->current;
   drop_drain(a);
-  int dead = __atomic_load_n(&((acb_t *)fromv)->var, __ATOMIC_SEQ_CST) == ST_DEAD;
+  int dead = __atomic_load_n(&(actor_lookup(fromv))->var, __ATOMIC_SEQ_CST) == ST_DEAD;
   chan_t *c = chan_for(a, (uw)fromv, 0);
   if (c && ch_avail(c)) { *message = take_at(a, c, c->rh); return 1; }
   uint32_t k;
@@ -1016,7 +1019,7 @@ static V a_receive_from_now(V me, V fromv) {
   V message;
   int status = receive_from_native(me, fromv, &message);
   if (status > 0) return ok_of(message);
-  return status < 0 ? dead_of((acb_t *)fromv) : (V)&recv_empty;
+  return status < 0 ? dead_of(actor_lookup(fromv)) : (V)&recv_empty;
 }
 
 /* Native clients consume the message immediately, without a Result box. */
@@ -1043,7 +1046,7 @@ static int wait_mailbox_until(V me, V from, uint64_t deadline) {
   if (fpr_plane_actors) return 0;
   fpr_hart_t *h = fpr_hart();
   acb_t *a = h->current;
-  if (!a || (V)a != me || (from && (ISINT(from) || TID(from) != T_ACTOR)))
+  if (!a || actor_value(a) != me || (from && (ISINT(from) || TID(from) != T_ACTOR)))
     fpr_cpanic("waitFromUntil: invalid actor");
   if ((from ? p_from_dead(a, (uw)from) : p_any(a, 0)) || hal_mtime() >= deadline) return 1;
   /* An earlier ordinary sleep can still be linked, here or on a remote hart
@@ -1060,7 +1063,7 @@ static int wait_mailbox_until(V me, V from, uint64_t deadline) {
     backlog_unlock(h);
   }
   sleeper_link(h, a, deadline);
-  if (from) watch_add(a, (acb_t *)from);
+  if (from) watch_add(a, actor_lookup(from));
   pred_t ready = from ? from_dead_or_due : any_or_due;
   int parked = 0;
   while (!ready(a, (uw)from))
@@ -1132,7 +1135,7 @@ static uint64_t deadline_ticks(V dlv, const char *who) {
 /* the any-sender poll of receiveNow, consuming the message without a box */
 static int receive_any_native(V me, V *message) {
   fpr_hart_t *h = fpr_hart();
-  if (ISINT(me) || (acb_t *)me != h->current)
+  if (ISINT(me) || actor_lookup(me) != h->current)
     fpr_cpanic("receiveUntil: not the current actor's handle");
   acb_t *a = h->current;
   drop_drain(a);
@@ -1197,7 +1200,7 @@ static V a_receive_from_until(V me, V fromv, V dlv) {
     V message;
     int status = receive_from_native(me, fromv, &message);
     if (status > 0) return ok_of(message);
-    if (status < 0) return dead_of((acb_t *)fromv);
+    if (status < 0) return dead_of(actor_lookup(fromv));
     if (hal_mtime() >= deadline) return (V)&recv_deadline;
     wait_mailbox_until(me, fromv, deadline);
   }
@@ -1208,15 +1211,15 @@ FPR_FN(fpr_g_receiveFromUntil, a_receive_from_until, 3);
 static V a_receive_from_res(V me, V fromv) {
   if (fpr_plane_actors) return fpr_plane_actors->receive_from_res(me, fromv);
   fpr_hart_t *h = fpr_hart();
-  if (ISINT(me) || (acb_t *)me != h->current)
+  if (ISINT(me) || actor_lookup(me) != h->current)
     fpr_cpanic("receiveFromRes: not the current actor's handle");
   if (ISINT(fromv) || TID(fromv) != T_ACTOR)
     fpr_trap("receiveFromRes: sender is not an actor");
   acb_t *a = h->current;
-  acb_t *s = (acb_t *)fromv;
   drop_drain(a); /* the previous activation's borrows are dead here */
   uw sid = (uw)fromv;
   for (;;) {
+    acb_t *s = actor_lookup(fromv); /* resolve again after any suspension */
     /* read DEAD first: its seq_cst load orders every send the sender
      * made before dying ahead of the queue check below */
     int dead = __atomic_load_n(&s->var, __ATOMIC_SEQ_CST) == ST_DEAD;
@@ -1235,7 +1238,7 @@ static V a_receive_from_res(V me, V fromv) {
 static V a_receive_res(V me) {
   if (fpr_plane_actors) return fpr_plane_actors->receive_res(me);
   fpr_hart_t *h = fpr_hart();
-  if (ISINT(me) || (acb_t *)me != h->current)
+  if (ISINT(me) || actor_lookup(me) != h->current)
     fpr_cpanic("receiveRes: not the current actor's handle");
   acb_t *a = h->current;
   drop_drain(a); /* the previous activation's borrows are dead here */
@@ -1261,13 +1264,13 @@ static V a_yield(V me) {
      * copy of the backlog/donation machinery -- and a donation would
      * strand it in a steal ring no kernel hart ever reads. */
     fpr_hart_t *h = fpr_hart();
-    if (ISINT(me) || (acb_t *)me != h->current)
+    if (ISINT(me) || actor_lookup(me) != h->current)
       fpr_cpanic("yield: not the current actor's handle");
     fpr_plane_actors->fuel();
     return V_UNIT;
   }
   fpr_hart_t *h = fpr_hart();
-  if (ISINT(me) || (acb_t *)me != h->current)
+  if (ISINT(me) || actor_lookup(me) != h->current)
     fpr_cpanic("yield: not the current actor's handle");
   TR(h->current, 9);
   enq(h, h->current);
@@ -1278,7 +1281,7 @@ static V a_yield(V me) {
 static V kill_native_actor(acb_t *a);
 static V a_kill(V av) {
   if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("kill: target is not an actor");
-  acb_t *a = (acb_t *)av;
+  acb_t *a = actor_lookup(av);
   /* the machine's own actors are not anyone's to kill (SUPERVISION S7):
    * killing actor 0 used to end in the deadlock detector two seconds
    * later.  The log actor is NOT on this list: it is one the program
@@ -1319,7 +1322,7 @@ static V kill_native_actor(acb_t *a) {
 
 static V a_myself(V dummy) {
   (void)dummy;
-  return (V)fpr_hart()->current;
+  return actor_value(fpr_hart()->current);
 }
 
 /* Per-actor layout bytes: the live receiver owns the inline block. Growth
@@ -1374,10 +1377,10 @@ static V par_worker(V slot, V entry) {
   acb_t *w = par_workers[hart];
   if (!w || __atomic_load_n(&w->var, __ATOMIC_ACQUIRE) == ST_DEAD) {
     if (w) ++par_retired;
-    par_workers[hart] = w = (acb_t *)spawn_on(hart, entry, 1);
+    par_workers[hart] = w = actor_lookup(spawn_on(hart, entry, 1));
   }
   par_used[hart] = 1;
-  return (V)w;
+  return actor_value(w);
 }
 static void par_abort_workers(void) {
   for (uw i = 0; i < fpr_live_harts; ++i) {
@@ -1441,7 +1444,7 @@ static V g_sched_steals(V d) {
 }
 static V g_sched_set_weight(V av, V w) {
   sw weight = UNTAG(w);
-  __atomic_store_n(&((acb_t *)av)->weight, weight > 0 ? (uw)weight : 1, __ATOMIC_RELAXED);
+  __atomic_store_n(&(actor_lookup(av))->weight, weight > 0 ? (uw)weight : 1, __ATOMIC_RELAXED);
   return V_UNIT;
 }
 
