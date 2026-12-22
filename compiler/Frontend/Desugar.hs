@@ -23,7 +23,7 @@ import Frontend.Syntax
       SExpr(..) )
 import qualified Data.Map.Strict as M
     ( keysSet, lookup, toList, union, fromList, traverseWithKey, Map )
-import qualified Data.Set as S ( fromList, union )
+import qualified Data.Set as S ( Set, empty, fromList, notMember, union )
 
 data DEnv = DEnv
   { dFresh :: Int,
@@ -448,8 +448,9 @@ compileGroup (n, []) = error ("empty clause group: " ++ n)
 -- Lambda lifting
 --------------------------------------------------------------------------------
 
-liftProg :: Prog -> D Prog
-liftProg prog = do
+-- `outside`: the names that mean something without being in the program
+liftProg :: S.Set Name -> Prog -> D Prog
+liftProg outside prog = do
   -- clause-fallthrough JOIN functions were registered in dLifted during
   -- compileTop; they are globals-to-be, so lifting must not treat a
   -- reference to one as a lambda capture
@@ -482,7 +483,7 @@ liftProg prog = do
             nm <- fresh "case_join"
             modify (\s -> s {dLifted = (nm, capture ++ ps, fallback') : dLifted s, dJoins = nm : dJoins s})
             let target = foldl' CApp (CVar nm) (map CVar saved)
-            body' <- go (saved ++ env) (replaceJoin jn target body)
+            body' <- go (saved ++ env) (replaceName jn target body)
             pure (foldr (\(v, snapshot) b -> CLet snapshot (CVar v) b) body' (zip capture saved))
           CLam ps body -> do
             body' <- go (ps ++ env) body
@@ -500,6 +501,23 @@ liftProg prog = do
             modify (\s -> s {dLifted = (nm, capture ++ ps, body') : dLifted s})
             pure (foldl' CApp (CVar nm) (map CVar capture))
           CApp a b -> CApp <$> go env a <*> go env b
+          -- A local function is in scope in its own body (the source rule is
+          -- Traverse.bindingScope): there its name is the lifted function,
+          -- given its captures again. They arrive under fresh names, because
+          -- the body may bind their own before it calls itself.
+          CLet x (CLam ps body) rest | x `notElem` ps, x `elem` freeVars body -> do
+            body' <- go (ps ++ x : env) body
+            let capture = nub [v | v <- freeVars body', v /= x, v `notElem` ps, v `elem` env]
+            saved <- mapM (const (fresh "$rec_capture")) capture
+            nm <- fresh "lifted"
+            let given = foldl' CApp (CVar nm) . map CVar
+                inner = foldr (\(v, s) -> replaceName v (CVar s)) (replaceName x (given saved) body') (zip capture saved)
+            modify (\s -> s {dLifted = (nm, saved ++ ps, inner) : dLifted s})
+            CLet x (given capture) <$> go (x : env) rest
+          -- A value's own name in its right side is the binding itself only
+          -- when nothing else has it, and then in the functions it can select.
+          CLet x a b | x `notElem` env, x `S.notMember` globals, x `S.notMember` outside, x `elem` freeVars a ->
+            CLet x <$> go env (selfSelected x a) <*> go (x : env) b
           CLet x a b -> CLet x <$> go env a <*> go (x : env) b
           CIf c t e -> CIf <$> go env c <*> go env t <*> go env e
           CMk t v fs -> CMk t v <$> mapM (go env) fs
@@ -507,10 +525,25 @@ liftProg prog = do
           CProj i e -> CProj i <$> go env e
           other -> pure other
 
--- Substitute only the private continuation binder. Fresh saved captures in
--- the replacement cannot be shadowed by source-level names.
-replaceJoin :: Name -> Core -> Core -> Core
-replaceJoin name target = go
+-- Name each function a right side can select after its binding
+-- (`go = if up then (fn n -> go (n + 1)) else (fn n -> n)`), so that it is
+-- lifted as a local function of that name. The typed lowering's
+-- Frontend.Desugar.Typed.tieInitializer does this for checked programs.
+selfSelected :: Name -> Core -> Core
+selfSelected x = go
+  where
+    go = \case
+      f@(CLam _ _) -> CLet x f (CVar x)
+      CIf c t e -> CIf c (go t) (go e)
+      CLet jn (CLam ps fallback) body | "$case_fb_" `isPrefixOf` jn -> CLet jn (CLam ps (go fallback)) (go body)
+      CLet y a b | y /= x -> CLet y a (go b)
+      e -> e
+
+-- Substitute for one binder: a private continuation, or a local function and
+-- its captures. The names in the replacement are fresh, so nothing in the
+-- source can shadow them.
+replaceName :: Name -> Core -> Core -> Core
+replaceName name target = go
   where
     go = \case
       CVar n | n == name -> target
@@ -525,18 +558,21 @@ replaceJoin name target = go
 
 
 liftFix :: Prog -> D Prog
-liftFix p = do
+liftFix = liftFixWith S.empty
+
+liftFixWith :: S.Set Name -> Prog -> D Prog
+liftFixWith outside p = do
   -- NOTE dLifted is NOT cleared here: compileTop registers clause-
   -- fallthrough join functions in it, and clearing before the first
   -- liftProg round would silently drop them (their call sites then
   -- resolve as fpr_g_ closure loads of a symbol that never exists).
   -- liftProg consumes-and-clears instead, which keeps the fixpoint
   -- rounds from re-adding old entries.
-  p' <- liftProg p
+  p' <- liftProg outside p
   -- Lifting an existing clause join can enqueue more functions even when
   -- every lambda in p' has disappeared. Drain that work before finishing.
   pending <- gets dLifted
-  if not (null pending) || any (hasLam . snd . snd) (M.toList p') then liftFix p' else pure p'
+  if not (null pending) || any (hasLam . snd . snd) (M.toList p') then liftFixWith outside p' else pure p'
   where
     hasLam = \case
       CLam _ _ -> True

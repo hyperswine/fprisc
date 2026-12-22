@@ -96,7 +96,7 @@ import Frontend.Syntax
     Ty (..),
     mapGuardE,
   )
-import Frontend.Traverse (bindingScope, patVars, sFree, transformEP, unmark)
+import Frontend.Traverse (bindingScope, bindsFunction, patVars, sFree, transformEP, unmark)
 
 data EffectContract = EffectContract
   { ecCoeffects :: S.Set Name,
@@ -1054,7 +1054,7 @@ lambdaExitErrors contracts hofMap tops
         nameErr v = concat [refuse fn v e | e <- take 1 (unhandled v)]
         callErr f = if inLam then nameErr f else []
         stmt (errs, b) st = case st of
-          SBind n ps e -> (errs ++ walk fn inLam handled (S.union b (S.fromList (n : ps))) e, S.insert n b)
+          SBind n ps e -> (errs ++ walk fn inLam handled (bindingScope b n ps e) e, S.insert n b)
           SBindPat p e -> (errs ++ walk fn inLam handled b e, S.union b (S.fromList (patVars p)))
           SUnit e -> (errs ++ walk fn inLam handled b e, b)
 
@@ -1710,7 +1710,7 @@ inlineLocalCallbacks = go M.empty
     stmts env [] = ([], env)
     stmts env (st : rest) = case st of
       SBind n ps x ->
-        let x' = go (hide (n : ps) env) x
+        let x' = go (if bindsFunction ps x then hide (n : ps) env else env) x
             rhs = if null ps then x' else SLam ps x'
             env1 = hide [n] env
             env2 = if callbackish rhs && n `notElem` sFree rhs then M.insert n rhs env1 else env1
@@ -1814,9 +1814,8 @@ exprSites inH provC handE bs = \case
 stmtsSites :: Bool -> S.Set Name -> S.Set Name -> S.Set Name -> [SStmt] -> ([Site], S.Set Name)
 stmtsSites _ _ _ bs [] = ([], bs)
 stmtsSites inH provC handE bs (SBind n ps e : rest) =
-  let bs1 = S.insert n bs
-      rs1 = exprSites inH provC handE (bs1 `S.union` S.fromList ps) e
-      (rs2, bs2) = stmtsSites inH provC handE bs1 rest
+  let rs1 = exprSites inH provC handE (bindingScope bs n ps e) e
+      (rs2, bs2) = stmtsSites inH provC handE (S.insert n bs) rest
    in (rs1 ++ rs2, bs2)
 stmtsSites inH provC handE bs (SBindPat p e : rest) =
   let rs1 = exprSites inH provC handE bs e
@@ -2949,9 +2948,8 @@ lowerPureE ctx cEnv eEnv bs = \case
 lowerPureStmts :: LowerCtx -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> [SStmt] -> State Int ([SStmt], S.Set Name)
 lowerPureStmts _ _ _ bs [] = pure ([], bs)
 lowerPureStmts ctx cEnv eEnv bs (SBind n ps e : rest) = do
-  let bs1 = S.insert n bs
-  e' <- lowerPureE ctx cEnv eEnv (bs1 `S.union` S.fromList ps) e
-  (rest', bs2) <- lowerPureStmts ctx cEnv eEnv bs1 rest
+  e' <- lowerPureE ctx cEnv eEnv (bindingScope bs n ps e) e
+  (rest', bs2) <- lowerPureStmts ctx cEnv eEnv (S.insert n bs) rest
   pure (SBind n ps e' : rest', bs2)
 lowerPureStmts ctx cEnv eEnv bs (SBindPat p e : rest) = do
   e' <- lowerPureE ctx cEnv eEnv bs e

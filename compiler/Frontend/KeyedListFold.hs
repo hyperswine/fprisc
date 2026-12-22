@@ -63,6 +63,7 @@ import Data.Maybe (isJust)
 import Control.Monad (forM, unless, when)
 import Control.Monad.State.Strict
 import Frontend.Syntax
+import Frontend.Traverse (bindingScope)
 import Core.Syntax (Name)
 
 keyedFoldMarker, keyedListAlias :: Name
@@ -137,7 +138,7 @@ walkM f bound e = descend >>= f bound
         let go bd [] = (\r' -> ([], r')) <$> w bd r
             go bd (s : rest) = case s of
               SBind v ps rhs -> do
-                rhs' <- w (bd `S.union` S.fromList (v : ps)) rhs
+                rhs' <- w (bindingScope bd v ps rhs) rhs
                 (rest', r') <- go (S.insert v bd) rest
                 pure (SBind v ps rhs' : rest', r')
               SBindPat p rhs -> do
@@ -638,7 +639,7 @@ effectFree prog bound0 e0 = go S.empty bound0 e0
       SStrI segs -> and [go seen bound g | SegExpr g <- segs]
       SLam ps b -> go seen (bound `S.union` S.fromList ps) b
       SBlock ss r -> let (ok, bd) = foldl (\(o, b) s -> case s of
-                                              SBind v ps rhs -> (o && go seen (b `S.union` S.fromList (v : ps)) rhs, S.insert v b)
+                                              SBind v ps rhs -> (o && go seen (bindingScope b v ps rhs) rhs, S.insert v b)
                                               SBindPat p rhs -> (o && go seen b rhs, b `S.union` S.fromList (patVars p))
                                               SUnit rhs -> (o && go seen b rhs, b))
                                           (True, bound) ss

@@ -137,6 +137,33 @@ main=do
       measures=Safety.safetyDiagnostics (Safety.checkSafety S.empty S.empty measureTops [])
   check "measure refusals are structured at their producer"
     (any (\x -> D.diagnosticCode x==D.MeasureError && D.diagnosticOwner x==Just "loop") measures)
+  -- A measure is over parameters. A name the body, a guard or another clause
+  -- gives to something else is not one of them, whatever it is spelled.
+  let measured source=null [() | x <- Safety.safetyDiagnostics (Safety.checkSafety S.empty S.empty
+        (either (error . errorBundlePretty) id (parse program "measure.fpr" source)) []), D.diagnosticCode x==D.MeasureError]
+      down body="f : (n : Int | measure n) -> Int .\nf n | n <= 0 = 0.\nf n = "++body++".\n"
+      list body="f : (xs : List Int | measure xs) -> Int .\nf xs = case xs of [] -> 0 | y :: rest -> "++body++".\n"
+      two clauses="f : (n : Int | measure n) -> Int -> Int .\n"++clauses
+  forM_ [("an arm",down "case n + 5 of 0 -> 0 | n -> f (n - 1)"),("a lambda",down "(fn n -> f (n - 1)) (n + 5)"),
+         ("a tuple pattern",down "case (n + 5, 0) of (n, m) -> f (n - 1)"),("a record pattern",down "case { n = n + 5 } of { n } -> f (n - 1)"),
+         ("a list pattern",down "case [n + 5] of [] -> 0 | n :: r -> f (n - 1)"),("a local function's parameter",down "g n = f (n - 1); g (n + 5)"),
+         ("a local value",down "n = n + 5; f (n - 1)"),("a block pattern",down "(n, m) = (n + 5, 0); f (n - 1)"),
+         ("interpolation in an arm",down "case n + 5 of 0 -> 0 | n -> strlen \"{f (n - 1)}\""),
+         ("a guard pattern","f : (n : Int | measure n) -> Int .\nf n | n <= 0 = 0.\nf n | n <- n + 5 = f (n - 1).\nf n = 0.\n"),
+         ("the rest of a list, bound again",list "rest = y :: xs; f rest"),("the rest of a list, as a parameter",list "(fn rest -> f rest) xs"),
+         ("a list with the measured one's name",list "case y :: xs of [] -> 0 | xs -> f xs"),
+         ("a pattern for the whole value","f : (s : _ | measure s) -> Int .\nf s = case s of (t : Num) -> f t.\n"),
+         ("another parameter",two "f n k | n <= 0 = k.\nf k n | n > 0 = f (n - 1) (n + 1).\nf n k = 0.\n"),
+         ("a helper called and2","and2 a b = True.\nf : (n : Int | measure n) -> Int .\nf n | and2 (n > 0) True = f (n - 1).\nf n = 0.\n")] $ \(what,source) ->
+    check ("a measure does not take the name for the parameter: "++what) (not (measured source))
+  forM_ [("the parameter",down "f (n - 1)"),("a rebinding after the call",down "r = f (n - 1); n = r; n"),("a rebinding in another arm",down "case n of 1 -> (n = 0; n) | _ -> f (n - 1)"),
+         ("the rest under the list's name","f : (xs : List Int | measure xs) -> Int .\nf xs = case xs of [] -> 0 | _ :: xs -> 1 + f xs.\n"),
+         ("the rest of the rest",list "case rest of [] -> 0 | _ :: rest -> f rest"),
+         ("a local with the function's name",down "r = f (n - 1); f = fn n -> n; f (r + 5)"),
+         ("a parameter with the function's name","f : (n : Int | measure n) -> (Int -> Int) -> Int .\nf n f = f (n + 1).\n"),
+         ("a first clause with other names","f : (n : Int | measure n) -> Int -> Int .\nf a b | a <= 0 = b.\nf n k = f (n - 1) k.\n"),
+         ("the precondition under a clause's name","f : (n : Int | n >= 0 and measure n) -> Int -> Int .\nf n k | k > 0 = f (n - 1) k.\nf n k = k.\n")] $ \(what,source) ->
+    check ("a measure finds the parameter: "++what) (measured source)
   check "ownership constraints are not string markers"
     (demandOwnership (LVar "a") "unused"==[RequireUnrestricted "a"]
      && demandOwnership LL "\1literal"==[Violation Nothing "\1literal"])

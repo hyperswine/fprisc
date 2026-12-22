@@ -1,0 +1,18 @@
+# Helper module for `local-value-in-module`: values that use the previous
+# meaning of their names, which is this module's own definition.
+base = 10.
+scale n = n * 3.
+bump u =
+  base = base + u;
+  base.
+bumpTwice u =
+  base = base + u;
+  base = base + u;
+  base.
+scaled n =
+  scale = scale n;
+  scale.
+upTo : unsafe Int -> Int .
+upTo k =
+  scale n = if n > k then n else scale (n + 1);
+  scale 0.

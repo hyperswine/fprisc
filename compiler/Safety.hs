@@ -36,6 +36,7 @@
 module Safety (SafetyResult, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, safetyCheck, trustedLibraryPaths, trustedLibraryChecker, Measure (..), MeasureKind (..), measureCheck, recursionChecks, entryFacts, linearMaximum) where
 
 import Data.Char (isHexDigit)
+import Data.Functor.Const (Const (..))
 import Data.IORef (newIORef, readIORef, writeIORef)
 import System.Directory (canonicalizePath, doesFileExist)
 import System.Environment (lookupEnv)
@@ -49,8 +50,8 @@ import qualified Data.Set as S
 import Core.Syntax (Name)
 import qualified Diagnostic.Syntax as Diagnostic
 import Frontend.Syntax
-import Frontend.Traverse (bindingScope, bindsFunction, patVars, unmark)
-import Precond (reservedEntry, splitMeasure)
+import Frontend.Traverse (bindingScope, bindsFunction, patVars, sFree, scopedChildren, unmark)
+import Precond (logicalPred, reservedEntry, splitMeasure)
 import Productivity (ProductivityResult (..), checkProductivity)
 
 
@@ -536,16 +537,30 @@ measureCheckCG :: CallGraph -> [STop] -> (M.Map Name Measure, [Diagnostic.Diagno
 measureCheckCG cg tops = (M.fromList [(mFn m, m) | m <- concat oks], concat errs)
   where
     measureOf = M.fromList [(n, e) | TSig n _ pres <- tops, pr@(Just (_, p)) <- pres, not (reservedEntry pr), (Just e, _) <- [splitMeasure p]]
-    -- the signature's value preconditions are facts inside the body
-    sigFacts n = concat [msConj r | TSig n' _ pres <- tops, n' == n, pr@(Just (_, p)) <- pres, not (reservedEntry pr), (_, Just r) <- [splitMeasure p]]
+    -- the signature's value preconditions are facts inside the body: each with
+    -- its parameter's position and the name it gives that parameter
+    sigFacts n = [(i, v, r) | TSig n' _ pres <- tops, n' == n, (i, pr@(Just (v, p))) <- zip [0 ..] pres, not (reservedEntry pr), (_, Just r) <- [splitMeasure p]]
     cycles = [ns | CyclicSCC ns <- cgSccs cg]
     groupOf n = case [ns | ns <- cycles, n `elem` ns] of (ns : _) -> ns; [] -> [n]
     groups = nub [groupOf n | n <- M.keys measureOf]
     (oks, errs) = unzip (map checkGroup groups)
     firstClause n = case cgClauses cg n of (c : _) -> Just c; [] -> Nothing
+    -- the first clause's names, except that a parameter the measure is over
+    -- has the measure's name for it
     pnamesOf n = case firstClause n of
-      Just (ps, _, _) -> [maybe ("_p" ++ show i) id (pnameOf p) | (i, p) <- zip [0 :: Int ..] ps]
+      Just (ps, _, _) -> [M.findWithDefault (maybe ("_p" ++ show i) id (pnameOf p)) i measured | (i, p) <- zip [0 :: Int ..] ps]
       Nothing -> []
+      where measured = M.fromList [(i, v) | (v, i) <- M.toList (placesOf n)]
+    -- Which parameter each name in a measure is. The signature keeps the name
+    -- of a parameter that has a predicate; of another it keeps none
+    -- (Frontend.Parser), so that one is where a clause that binds all of the
+    -- measure's names has it.
+    placesOf n = case [here | (ps, _, _) <- cgClauses cg n, let here = placesIn names ps, M.keysSet here == names, M.isSubmapOf known here] of
+      here : _ -> here
+      [] -> known
+      where
+        names = linVars (measureOf M.! n)
+        known = M.fromList [(v, i) | TSig n' _ pres <- tops, n' == n, (i, Just (v, _)) <- zip [0 ..] pres, S.member v names]
     arityOf n = maybe 0 (\(ps, _, _) -> length ps) (firstClause n)
     checkGroup grp
       | not (null missing) =
@@ -559,7 +574,7 @@ measureCheckCG cg tops = (M.fromList [(mFn m, m) | m <- concat oks], concat errs
       | otherwise = ([Measure n (pnamesOf n) (kindOf n) step groupFloor grp | n <- grp], [])
       where
         missing = [g | g <- grp, not (M.member g measureOf)]
-        gtab = M.fromList [(g, (measureOf M.! g, pnamesOf g, arityOf g)) | g <- grp]
+        gtab = M.fromList [(g, (measureOf M.! g, placesOf g, arityOf g)) | g <- grp]
         results = [(n, measureErrs cg gtab n (sigFacts n) (cgClauses cg n)) | n <- grp]
         es = concat [e | (_, (e, _)) <- results]
         steps = concat [[1 | Structural <- ds] ++ [negate d | Lin d _ <- ds] | (_, (_, ds)) <- results]
@@ -602,26 +617,61 @@ mapsHeads cg name
   | otherwise = False
   where var v e = case unmark e of SVar w -> w == v; _ -> False
 
+-- the parameters of a clause that have one of these names
+placesIn :: S.Set Name -> [SPat] -> M.Map Name Int
+placesIn names ps = M.fromList [(v, i) | (i, p) <- zip [0 ..] ps, Just v <- [pnameOf p], S.member v names]
+
+-- What is known at a point in a clause. A name bound again means something
+-- else from there on, so every local gets a name of its own (`n#3`: no source
+-- name has a `#`), and the facts, the strict subterms and the calls are in
+-- those names. A parameter keeps its name, which is the one the measure uses.
+data Known = Known
+  { knNames :: M.Map Name Name, -- each local in scope, and its own name
+    knCount :: Int, -- bindings passed so far
+    knFacts :: [(SExpr, Name, SExpr)],
+    knSmaller :: S.Set Name -- strict subterms of the measured value
+  }
+
+bindLocals :: [Name] -> Known -> Known
+bindLocals ns k = k {knNames = M.fromList [(n, n ++ "#" ++ show (knCount k)) | n <- ns] `M.union` knNames k, knCount = knCount k + 1}
+
+-- an expression in those names, as far as a comparison of linear forms reaches
+ownNames :: Known -> SExpr -> SExpr
+ownNames k = go
+  where
+    go e = case e of
+      SMark _ x -> go x
+      SVar v -> SVar (M.findWithDefault v v (knNames k))
+      SApp a b -> SApp (go a) (go b)
+      SBin o a b -> SBin o (go a) (go b)
+      SUnary o a -> SUnary o (go a)
+      _ -> e
+
 -- one clause at a time; a clause with no group calls owes nothing.
 -- Returns the errors and, per verified call, how the measure dropped.
-measureErrs :: CallGraph -> M.Map Name (SExpr, [Name], Int) -> Name -> [(SExpr, Name, SExpr)] -> [([SPat], [SGuard], SExpr)] -> ([Diagnostic.Diagnostic], [Delta])
+measureErrs :: CallGraph -> M.Map Name (SExpr, M.Map Name Int, Int) -> Name -> [(Int, Name, SExpr)] -> [([SPat], [SGuard], SExpr)] -> ([Diagnostic.Diagnostic], [Delta])
 measureErrs cg gtab n sigFacts cls = (concat es, concat ds)
   where
     emit=issue Diagnostic.MeasureError n
-    (mexpr, _, _) = gtab M.! n
+    (mexpr, places, _) = gtab M.! n
     (es, ds) = unzip (zipWith chk [1 :: Int ..] cls)
     mvars = linVars mexpr
     chk ci (ps, g, b)
       | null calls = ([], [])
-      | any (`notElem` pnames) (S.toList mvars) =
+      | M.keysSet here /= mvars =
           ([emit (n ++ " (clause " ++ show ci ++ "): the measure names a param this clause does not bind as a plain variable")], [])
-      | bindsAny mvars b =
-          ([emit (n ++ " (clause " ++ show ci ++ "): a measure variable is rebound in the body -- rename the binding")], [])
+      | (v, i) : _ <- [(v, i) | (v, i) <- M.toList here, M.lookup v places /= Just i] =
+          ([emit (n ++ " (clause " ++ show ci ++ "): " ++ v ++ " is parameter " ++ show (i + 1) ++ " of this clause and "
+            ++ maybe "no parameter" (\j -> "parameter " ++ show (j + 1)) (M.lookup v places) ++ " of the measure -- name the parameters in the signature's order")], [])
       | otherwise = (concat [e | Left e <- calls], [d | Right d <- calls])
       where
-        pnames = [v | Just v <- pnameL]
-        pnameL = map pnameOf ps
-        ownFacts = concat [msConj e | GBool e <- g] ++ sigFacts
+        here = placesIn mvars ps
+        params = concatMap patVars ps
+        entry = Known (M.fromList [(v, v) | v <- params]) 0 (entrySigFacts ++ priorFacts) S.empty
+        -- a precondition speaks of a parameter by the signature's name for it
+        entrySigFacts = concat
+          [ msConj (renameVars (M.singleton v (maybe (v ++ "#") id (pnameOf p))) (logicalPred r))
+            | (i, v, r) <- sigFacts, p : _ <- [drop i ps] ]
         priorFacts =
           concat
             [ concatMap msNeg (take 1 (map atomE (msConj ge)))
@@ -636,53 +686,55 @@ measureErrs cg gtab n sigFacts cls = (concat es, concat ds)
           | length ps' == length ps2,
             Just vs' <- mapM pnameOf ps',
             Just vs2 <- mapM pnameOf ps2 =
-              Just (renameVars (M.fromList (zip vs' vs2)))
+              -- a name that is no parameter there is not this clause's either
+              Just (renameVars (M.fromList (zip vs' vs2) `M.union` M.fromList [(v, v ++ "#") | v <- vs2]))
           | otherwise = Nothing
         -- Only a complete, unguarded RHS over the measured list qualifies.
         -- The missing final parameter is its head, a strict subterm. Check
         -- captured arguments normally so no other recursive use escapes.
-        facts0 = ownFacts ++ priorFacts
         calls
           | null g, SVar xs <- mexpr
           , (SVar walk,[callback,input]) <- mspine b []
-          , SVar v <- unmark input, v == xs, walk `notElem` concatMap patVars ps
+          , SVar v <- unmark input, v == xs, walk `notElem` params
           , M.notMember walk gtab
-          , (SVar callee,args) <- mspine callback [], callee `notElem` concatMap patVars ps
-          , Just (SVar measured,params,arity) <- M.lookup callee gtab
-          , length args + 1 == arity, drop (length args) params == [measured]
-          , measured `notElem` take (length args) params
+          , (SVar callee,args) <- mspine callback [], callee `notElem` params
+          , Just (SVar measured,calleePlaces,arity) <- M.lookup callee gtab
+          , length args + 1 == arity, M.lookup measured calleePlaces == Just (length args)
           , mapsHeads cg walk
-          = Right Structural : map callErr (concatMap (mcollect facts0 S.empty) args)
-          | otherwise = map callErr (mcollect facts0 S.empty b)
-        callErr (callee, args, facts, smaller)
-          | (_, _, ar) <- gtab M.! callee, length args < ar =
+          = Right Structural : map callErr (concatMap (collect entry) args)
+          | otherwise = map callErr (guarded entry g)
+        guarded k [] = collect k b
+        guarded k (GBool e : rest) = guarded k {knFacts = knFacts k ++ msConj (ownNames k e)} rest
+        guarded k (GPat p e : rest) = guarded (matched k e p) rest
+        callErr (callee, args, k)
+          | length args < ar =
               Left [emit (n ++ " (clause " ++ show ci ++ "): " ++ callee ++ " is used as a value (" ++ show (length args) ++ " of " ++ show ar ++ " arguments), so it can be called with any arguments and the measure cannot be verified -- call it directly with all its arguments")]
-          | structuralOk callee args smaller = Right Structural
-          | Just d <- linDelta callee args, d <= -1 =
-              case floorOf facts of
+          | structuralOk = Right Structural
+          | Just d <- linDelta, d <= -1 =
+              case floorOf (knFacts k) of
                Just lo -> Right (Lin d lo)
                Nothing ->
                 Left [ emit (n ++ " (clause " ++ show ci ++ "): the measure decreases at the call to " ++ callee ++ " but its FLOOR (measure >= 0) is not derivable from the guards -- add a base clause/branch guarded on the measure (e.g. `| x <= 0 = ...`) or a precondition (`x >= 0 and measure x`)") ]
-          | Just d <- linDelta callee args =
+          | Just d <- linDelta =
               Left [emit (n ++ " (clause " ++ show ci ++ "): the measure does not decrease at the call to " ++ callee ++ " (delta " ++ show d ++ ", need <= -1)")]
+          | v : _ <- [v | a <- M.elems measured, v <- sFree a, S.member v mvars, M.lookup v (knNames k) /= Just v] =
+              Left [emit (n ++ " (clause " ++ show ci ++ "): the call to " ++ callee ++ " uses " ++ v ++ ", which the body binds again: it is not the measured parameter there -- rename the binding")]
           | otherwise =
               Left [emit (n ++ " (clause " ++ show ci ++ "): the call to " ++ callee ++ " has arguments outside the linear fragment and is not a structural descent -- the measure cannot be verified")]
-        -- the callee's measured argument is a strict subterm of the caller's measured value
-        structuralOk callee args smaller = case gtab M.! callee of
-          (SVar x, cpn, _)
-            | Just i <- lookup x (zip cpn [0 ..]),
-              i < length args,
-              SVar w <- args !! i ->
-                S.member w smaller
-          _ -> False
-        -- callee measure on the arguments, minus caller measure on the parameters
-        linDelta callee args = do
-          let (cm, cpn, _) = gtab M.! callee
-              sub = M.fromList (zip cpn args)
-          (cNew, kNew) <- linE (substMany sub cm)
-          (cOld, kOld) <- linE mexpr
-          let dc = M.filter (/= 0) (M.unionWith (+) cNew (M.map negate cOld))
-          if M.null dc then Just (kNew - kOld) else Nothing
+          where
+            (cm, calleePlaces, ar) = gtab M.! callee
+            -- the arguments the callee's measure is over
+            measured = M.mapMaybe (\i -> case drop i args of a : _ -> Just a; [] -> Nothing) calleePlaces
+            -- the callee's measured argument is a strict subterm of the caller's measured value
+            structuralOk = case cm of
+              SVar x | Just a <- M.lookup x measured, SVar w <- ownNames k a -> S.member w (knSmaller k)
+              _ -> False
+            -- callee measure on the arguments, minus caller measure on the parameters
+            linDelta = do
+              (cNew, kNew) <- linE (substMany (M.map (ownNames k) measured) cm)
+              (cOld, kOld) <- linE mexpr
+              let dc = M.filter (/= 0) (M.unionWith (+) cNew (M.map negate cOld))
+              if M.null dc then Just (kNew - kOld) else Nothing
         -- the greatest lower bound the facts give the measure, when it is
         -- not negative
         floorOf facts =
@@ -700,45 +752,49 @@ measureErrs cg gtab n sigFacts cls = (concat es, concat ds)
                     ]
             Nothing -> Nothing
         atLeastZero los = case filter (>= 0) los of [] -> Nothing; xs -> Just (maximum xs)
-    -- walk the body: collect (callee, its args, path facts, subterm set)
-    mcollect facts smaller e = case e of
-      SMark _ x -> mcollect facts smaller x
-      SBlock ss fin -> goB facts smaller ss fin
-      SCase sc arms ->
-        mcollect facts smaller sc
-          ++ concat
-            [ mcollect (facts ++ armF sc pt) (smaller `S.union` armSm smaller sc pt) bdy
-              | (pt, bdy) <- arms
-            ]
-      _ ->
-        let (h, as) = mspine e []
-         in ( case h of
-                SVar hn | Just (_, _, ar) <- M.lookup hn gtab, length as >= ar -> [(hn, take ar as, facts, smaller)]
-                -- unapplied or partially applied: the function escapes as a
-                -- value and may be called anywhere, so no decrease is provable
-                SVar hn | Just _ <- M.lookup hn gtab -> [(hn, as, facts, smaller)]
-                _ -> []
-            )
-              ++ concatMap (mcollect facts smaller) as
-              ++ (case h of SLam _ lb -> mcollect facts smaller lb; SDelay a -> mcollect facts smaller a; SForce a -> mcollect facts smaller a; SBin _ a bb -> mcollect facts smaller a ++ mcollect facts smaller bb; SUnary _ a -> mcollect facts smaller a; SProj a _ -> mcollect facts smaller a; STup es -> concatMap (mcollect facts smaller) es; SList es -> concatMap (mcollect facts smaller) es; SRec fs -> concatMap (mcollect facts smaller . snd) fs; SUpd a us -> mcollect facts smaller a ++ concatMap (mcollect facts smaller . snd) us; SStrI segs -> concat [mcollect facts smaller x | SegExpr x <- segs]; _ -> [])
+    -- walk an expression: every call into the group, with its arguments and
+    -- what is known there
+    collect :: Known -> SExpr -> [(Name, [SExpr], Known)]
+    collect k e = case e of
+      SMark _ x -> collect k x
+      SBlock ss fin -> block k ss fin
+      SCase sc arms -> collect k sc ++ concat [collect (matched k sc pt) bdy | (pt, bdy) <- arms]
+      SVar _ -> application
+      SApp _ _ -> application
+      -- the names a child is handed are the ones bound around it in here
+      _ -> getConst (scopedChildren (\bound x -> Const (collect (if S.null bound then k else bindLocals (S.toList bound) k) x)) id S.empty e)
       where
-        goB f sm [] fin = mcollect f sm fin
-        goB f sm (st : rest) fin =
-          (case st of SBind _ _ x -> mcollect f sm x; SBindPat _ x -> mcollect f sm x; SUnit x -> mcollect f sm x)
-            ++ goB f (sm `S.union` stSm sm st) rest fin
-        stSm sm (SBindPat pt rhs) | SVar y <- unmark rhs, S.member y sm || isMeasVar y = subPat pt
-        stSm _ _ = S.empty
-    armF sc pt = case pt of
-      PCon "True" [] -> msConj sc
-      PCon "False" [] -> msNeg sc
-      _ -> []
-    armSm sm sc pt = case sc of
-      SVar y | S.member y sm || isMeasVar y -> subPat pt
-      _ -> S.empty
-    isMeasVar y = case mexpr of SVar x -> x == y; _ -> False
-    subPat pt = case pt of
-      PVar _ -> S.empty -- an alias, NOT smaller
-      _ -> S.fromList (patVars pt)
+        application =
+          let (h, as) = mspine e []
+           in ( case h of
+                  SVar hn | M.notMember hn (knNames k), Just (_, _, ar) <- M.lookup hn gtab, length as >= ar -> [(hn, take ar as, k)]
+                  -- unapplied or partially applied: the function escapes as a
+                  -- value and may be called anywhere, so no decrease is provable
+                  SVar hn | M.notMember hn (knNames k), M.member hn gtab -> [(hn, as, k)]
+                  SVar _ -> []
+                  _ -> collect k h
+              )
+                ++ concatMap (collect k) as
+    block k [] fin = collect k fin
+    block k (st : rest) fin = case st of
+      SBind x ps rhs -> collect (if bindsFunction ps rhs then bindLocals (x : ps) k else k) rhs ++ block (bindLocals [x] k) rest fin
+      SBindPat pt rhs -> collect k rhs ++ block (matched k rhs pt) rest fin
+      SUnit x -> collect k x ++ block k rest fin
+    -- what holds once this pattern has matched this value
+    matched k sc pt = k' {knFacts = knFacts k ++ facts, knSmaller = knSmaller k `S.union` S.fromList below}
+      where
+        k' = bindLocals (patVars pt) k
+        value = ownNames k sc
+        facts = case pt of
+          PCon "True" [] -> msConj value
+          PCon "False" [] -> msNeg value
+          _ -> []
+        below = case (pt, value) of
+          (PVar _, _) -> [] -- an alias, NOT smaller
+          (PSig _ _, _) -> [] -- the same value again
+          (_, SVar y) | S.member y (knSmaller k) || isMeasured y -> [knNames k' M.! v | v <- patVars pt]
+          _ -> []
+        isMeasured y = case mexpr of SVar x -> x == y; _ -> False
 
 -- Helpers
 
@@ -801,7 +857,6 @@ factGe (a, op, b) = case (linE a, linE b) of
 
 msConj :: SExpr -> [(SExpr, Name, SExpr)]
 msConj e = case e of
-  SApp (SApp (SVar "and2") a) b -> msConj a ++ msConj b
   SBin "and" a b -> msConj a ++ msConj b
   SBin op a b | op `elem` mCmps -> [(a, op, b)]
   _ -> []
@@ -835,23 +890,6 @@ renameVars ren = goR
       SBin o a b -> SBin o (goR a) (goR b)
       SUnary o a -> SUnary o (goR a)
       _ -> e
-
-bindsAny :: S.Set Name -> SExpr -> Bool
-bindsAny vs e = case e of
-  SMark _ x -> bindsAny vs x
-  SBlock ss fin -> any stB ss || bindsAny vs fin
-  SCase sc arms -> bindsAny vs sc || any (bindsAny vs . snd) arms
-  SApp a b -> bindsAny vs a || bindsAny vs b
-  SBin _ a b -> bindsAny vs a || bindsAny vs b
-  SUnary _ a -> bindsAny vs a
-  SDelay a -> bindsAny vs a
-  SForce a -> bindsAny vs a
-  SLam _ b -> bindsAny vs b
-  _ -> False
-  where
-    stB (SBind x _ rhs) = S.member x vs || bindsAny vs rhs
-    stB (SBindPat pt rhs) = any (`S.member` vs) (patVars pt) || bindsAny vs rhs
-    stB (SUnit rhs) = bindsAny vs rhs
 
 mspine :: SExpr -> [SExpr] -> (SExpr, [SExpr])
 mspine (SMark _ e) acc = mspine e acc

@@ -42,7 +42,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Maybe (fromMaybe)
 import Frontend.Syntax
-import Frontend.Traverse (identityTops)
+import Frontend.Traverse (bindingScope, identityTops)
 import Home (underHome)
 import Blake3 (PinForm (..), pinForm, showModuleHash, storeBlobName)
 import Modules (ModUnit (..), legacyPinMessage, loadModule)
@@ -576,9 +576,8 @@ freeBuiltinUses names tops = nub (concatMap top tops)
       _ -> []
     stmts b [] = ([], b)
     stmts b (SBind n ps e : rest) =
-      let inner = foldr S.insert (S.insert n b) ps
-          (u, b') = stmts (S.insert n b) rest
-       in (expr inner e ++ u, b')
+      let (u, b') = stmts (S.insert n b) rest
+       in (expr (bindingScope b n ps e) e ++ u, b')
     stmts b (SBindPat p e : rest) =
       let (u, b') = stmts (patNames b p) rest
        in (expr b e ++ u, b')
