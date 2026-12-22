@@ -258,6 +258,7 @@ liftSurfaceLams tops = concat (evalState (mapM liftTop tops) (0 :: Int, []))
       where
         goS (SBind x ps v) = SBind x ps <$> goE host v
         goS (SBindPat p v) = SBindPat p <$> goE host v
+        goS (SUnit v) = SUnit <$> goE host v
     -- an ARGUMENT position: this is where a lambda gets lifted
     goA host (SLam ps b) = do
       b' <- goE host b

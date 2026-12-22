@@ -179,9 +179,12 @@ Precedence, loosest first:
   withdrawn as stale. `fn` still refuses patterns (`fn (a, b) ->` is a
   parse error), unless a later slice lands before the freeze.
 - **[is] A block** is `stmt; stmt; expr`. A statement binds: `name = e;`,
-  `name params = e;` (a local function), or `pattern = e;`. A bare `e;` is a
-  parse error; write `_ = e;`. Blocks appear in clause bodies, case arms, `if`
-  branches and lambda bodies, not inside parentheses.
+  `name params = e;` (a local function, §6), or `pattern = e;`. A bare `e;` is
+  a statement when `e` is `Unit` (since 2 December 2026); discard any other
+  value with `_ = e;`. Blocks appear in clause bodies, case arms, `if`
+  branches, lambda bodies and parentheses. In a case arm, an `else` branch or a
+  lambda body, a bare `e;` ends the arm, the branch or the lambda: there, put
+  the block in parentheses or write `_ = e;`.
 - **[is] Records:** `{a = 1, b = 2}`; update `{r | b = 2, p.q = 9}`; access
   `r.b.c`. **Lists:** `[a, b]`, `h :: t`. **Tuples:** `(a, b, …)` of any width.
 - **[is] `spawn`, `send`, `receive`, `print` are functions**, not syntax.
