@@ -574,6 +574,12 @@ Precedence, loosest first:
 - **[defect] Four ways to lose a linear value legally:** `print "{v}"` or
   `str v`, `drop v`, and `send a v` each count as the one use and free
   nothing; a path ending in `error` owes nothing.
+- **[defect] A lambda or a local function may use a linear parameter twice, or
+  not at all.** `put w = free w + free w;` is an error at top level and is
+  accepted inside a function, and so is `fn w -> free w + free w`. Only a
+  parameter that owes an actor's reply is counted there. Natively, using a
+  freed vector ends the program ("not a Vector"); in Sol, two updates of one
+  vector both show the last one. (Found 23 December 2026.)
 
 ### Memory
 
@@ -618,7 +624,8 @@ used once per path; `unsafe` and `measure`; pins.
 ## 12. What to do with this page
 
 1. **Fix the defects** (they need no decision): `==` on structures holding
-   floats; names beginning with `case`/`of`/`Type`; the four linear leaks.
+   floats; names beginning with `case`/`of`/`Type`; the four linear leaks;
+   linear parameters of lambdas and local functions (§10).
 2. **Implement the decided work that is not yet in the tree**, including
    the 26 November decisions that still stand (preconditions by layer, §7;
    nullary definitions by purity and source-order evaluation, §4), native
