@@ -32,8 +32,8 @@
 static void buddy_free_locked(void *p); /* the coalescing free, under buddy_lock */
 #define BUDDY_ORDER(w) ((int)((w) & 0xff))
 /* The header is eight bytes on both targets. RV32 cannot store a
- * 0x80xxxxxx policy address in the high 24 bits of a single word. The
- * opt-in, single-hart plane uses all eight bytes for order and tag. */
+ * 0x80xxxxxx policy address in the high 24 bits of a single word, so a
+ * kernel that confines processes uses all eight bytes for order and tag. */
 #ifdef FPR_PROCESS_HANDLES
 typedef uint64_t buddy_header_t;
 #else

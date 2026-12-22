@@ -632,6 +632,7 @@ void fpr_plane_export(fpr_plane_actors_t *actors, fpr_plane_memory_t *memory) {
   actors->abi = FPR_PLANE_ACTORS_ABI;
 #ifdef FPR_PROCESS_HANDLES
   actors->lookup_actor = actor_lookup;
+  actors->numbered = FPR_NHARTS == 1;
 #endif
   actors->send_as = fpr_send_as;
   actors->receive = sched_receive;
@@ -1075,10 +1076,10 @@ void fpr_embed_reset_actors(void) {
 
 #ifdef FPR_PROCESS_HANDLES
 /* The owner explicitly closes a process after its last image and grants
- * have gone. No waits or allocator calls during the ledger walk. Keep
+ * have gone. Only a one-hart kernel recycles; others keep every record. No waits or allocator calls during the ledger walk. Keep
  * failure reasons, watcher links and system registrations intact. */
 uw fpr_retire_process(uw pid) {
-  if (!pid || fpr_plane_actors || fpr_current_pid() || fpr_pid_has_live(pid))
+  if (FPR_NHARTS != 1 || !pid || fpr_plane_actors || fpr_current_pid() || fpr_pid_has_live(pid))
     return 0;
   uw retired = 0;
   /* A parked sender can hold the direct target pointer across a memory
