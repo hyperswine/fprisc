@@ -390,7 +390,9 @@ prod prog mode suffix env e = case e of
         SBind v [] rhs
           | cleanE mode en rhs -> do
               when (M.member v (eModels en)) failC
-              (SBlock [st] <$> block (scope [v] en) {eLocals = M.insert v rhs (eLocals en)} rest) >>= flat
+              let en' = scope [v] en
+                  known = if mentions v rhs then eLocals en' else M.insert v rhs (eLocals en')
+              (SBlock [st] <$> block en' {eLocals = known} rest) >>= flat
           | SUpd (SVar m) flds <- unmark rhs, Rec f <- mode, isModel en m, all ((/= [f]) . fst) flds,
             all (cleanE mode en . snd) flds -> do
               -- a record update that leaves the list alone: the same table
@@ -433,7 +435,7 @@ prod prog mode suffix env e = case e of
       _ -> x)
     wrap pre x = if null pre then x else SBlock pre x
     scope vs en = en { eBound = eBound en `S.union` S.fromList vs
-                     , eLocals = foldr M.delete (eLocals en) vs
+                     , eLocals = forget vs (eLocals en)
                      , eAbsent = dropIf vs (eAbsent en) }
     dropIf vs a = case a of
       Just k | any (`mentions` k) vs -> Nothing
@@ -612,16 +614,22 @@ replaceFn prog env fn = case unmark fn of
       b : _ -> Just b
       [] -> Nothing
 
+-- A remembered right side no longer describes its local once a name in it is
+-- bound again.
+forget :: [Name] -> M.Map Name SExpr -> M.Map Name SExpr
+forget vs locals = M.filter (\rhs -> not (any (`mentions` rhs) vs)) (foldr M.delete locals vs)
+
 -- NEW keeps the key: { x | .. } (x.K == e there), or a record whose K is e
 keyKept :: Env -> Name -> Name -> SExpr -> SExpr -> Bool
 keyKept env x k e new = go (8 :: Int) new
   where
+    locals = forget [x] (eLocals env)
     go 0 _ = False
     go n v = case unmark v of
       SUpd (SVar y) fs | all (\(p, _) -> take 1 p /= [k]) fs ->
-        y == x || exprEq (SProj (SVar y) [k]) e || (y /= x && maybe False (go (n - 1)) (M.lookup y (eLocals env)))
+        y == x || exprEq (SProj (SVar y) [k]) e || maybe False (go (n - 1)) (M.lookup y locals)
       SRec fs -> maybe False (`exprEq` e) (lookup k fs)
-      SVar y | y /= x, Just rhs <- M.lookup y (eLocals env) -> go (n - 1) rhs
+      SVar y | Just rhs <- M.lookup y locals -> go (n - 1) rhs
       _ -> False
 
 -- ---- effects ---------------------------------------------------------------

@@ -21,6 +21,8 @@ record 99 3000 3: same
   2 items, next 3, 750 deletes, 3000 events
 [{at = 17, id = 4, made = 49}, {at = 78, id = 3, made = 72}, {at = 36, id = 5, made = 64}]
 record from a non-empty model: same
+a name bound again: same
+a lambda's parameter: same
 [{c = 1, k = (3, 4)}, {c = 2, k = (1, 2)}]
 [{by = , n = 1, voided = 0}, {by = , n = 2, voided = 0}, {by = jo, n = 3, voided = 1}, {by = , n = 4, voided = 0}, {by = , n = 5, voided = 0}, {by = , n = 6, voided = 0}, {by = , n = 0, voided = 0}, {by = , n = 1, voided = 0}, {by = , n = 2, voided = 0}, {by = jo, n = 3, voided = 1}, {by = , n = 4, voided = 0}, {by = , n = 5, voided = 0}, {by = , n = 6, voided = 0}, {by = , n = 0, voided = 0}, {by = , n = 1, voided = 0}, {by = , n = 2, voided = 0}, {by = jo, n = 3, voided = 1}, {by = , n = 4, voided = 0}, {by = , n = 5, voided = 0}, {by = , n = 6, voided = 0}]
 shared map: same
