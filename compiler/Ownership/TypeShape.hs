@@ -10,15 +10,23 @@ import Ownership.Shape
 -- inference-side type language: a linear-named TC is LL, a type variable
 -- is symbolic (LVar: instantiated at each call, constrained by the body),
 -- a generic type keeps its arguments' shapes (LCon), tuples/records
--- preserve their fields.  Functional types are LU: callable capture and
--- call multiplicity remain required compiler work (see the ownership audit).
+-- preserve their fields.  To the compiler a function is LU: that a closure
+-- over an owner is used once is the source-level checker's business.
 linShapeT :: [Name] -> Type -> LShape
-linShapeT = sourceShapeT []
+linShapeT = shapeWith (const LU) []
 
 -- the same for the source-level checker, which also knows the types that owe an
--- answer (Frontend.LinearTypes.answerTypes)
+-- answer (Frontend.LinearTypes.answerTypes), and what a function takes and gives
 sourceShapeT :: [Name] -> [Name] -> Type -> LShape
-sourceShapeT answers linNs = go
+sourceShapeT answers linNs = shape
+  where
+    shape = shapeWith (arrow []) answers linNs
+    arrow ps t = case t of
+      TFn a b -> arrow (shape a : ps) b
+      _ -> LFn Unknown [] (reverse ps) (shape t)
+
+shapeWith :: (Type -> LShape) -> [Name] -> [Name] -> Type -> LShape
+shapeWith arrows answers linNs = go
   where
     go t = case t of
       TLayout _ -> LU -- immutable descriptor, not an owned element value
@@ -35,6 +43,7 @@ sourceShapeT answers linNs = go
               TC n | n `elem` answers -> LAns n (map go as)
               TC n -> lcon n (map go as)
               _ -> if any (isLin . go) as then LL else LU
+      TFn _ _ -> arrows t
       _ -> LU
     unroll (TAp f a) acc = unroll f (a : acc)
     unroll h acc = (h, acc)

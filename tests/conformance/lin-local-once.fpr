@@ -1,0 +1,36 @@
+# clause: v1.0 semantics §10 (linear values). Lambdas and local functions that use
+# each linear parameter exactly once. Native and Sol give the same answers.
+unsafe program.
+L = use "std/list".
+Box 1 = Type (Box Int).
+unbox w = case w of Box n -> n.
+main =
+  put w n = unbox w + n;
+  _ = print "put {put (Box 3) 1} {put (Box 4) 2}";
+  # one use on every path, those through a later clause included
+  pick w n | n > 0, n < 5 = unbox w;
+  pick w n | n > 9 = unbox w + 100;
+  pick w n = unbox w - n;
+  _ = print "pick {pick (Box 1) 2} {pick (Box 1) 7} {pick (Box 1) 10}";
+  # functions that take any type and hand it on
+  same x = x;
+  swap p = ((a, b) = p; (b, a));
+  (n, w) = swap (same (Box 3), same 7);
+  _ = print "swap {unbox w + n}";
+  # a value that a callback answers, and one that it is given
+  ws = L.map Box [1, 2, 3];
+  _ = print "map {L.map (fn w -> unbox w * 10) ws}";
+  (total, last) = L.fold (fn acc x -> (t, b) = acc; (t + x, Box (unbox b + 1))) (0, Box 0) [5, 6, 7];
+  _ = print "fold {total} {unbox last}";
+  go w n = (if n == 0 then unbox w else go (Box (unbox w + 1)) (n - 1));
+  _ = print "go {go (Box 0) 5}";
+  # a function that holds one, called once
+  b = Box 3;
+  hold = fn n -> unbox b + n;
+  part = put (Box 5);
+  _ = print "hold {hold 1} {part 1}";
+  # a function from a record, from a choice, and made of two others
+  r = { close = fn w -> unbox w, tag = 1 };
+  f = (if r.tag > 0 then unbox else (fn w -> unbox w + 1));
+  both g h x = g (h x);
+  print "called {r.close (Box 3) + r.close (Box 4)} {f (Box 5)} {both unbox Box 6}".

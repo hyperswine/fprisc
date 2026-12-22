@@ -58,7 +58,7 @@ import Frontend.Syntax
       SHandlerArm(..),
       SExpr(..) )
 import Frontend.LinearForms ( linearName )
-import Frontend.Traverse ( mentioned, patVars, renameFree )
+import Frontend.Traverse ( fallthrough, mentioned, patVars, renameFree )
 import Data.Maybe ( isJust )
 import GHC.Float ( castDoubleToWord64, castFloatToWord32, double2Float )
 import Text.Megaparsec
@@ -127,7 +127,7 @@ expr = lamE <|> opExpr
       keyword "fn" -- word-boundary: `fnv1a ...` is an application, not a lambda
       ps <- some lamParamPat
       _ <- symbol "->"
-      buildLam ps <$> bindBlock -- open right edge: binding stmts only; wrap in (...) for bare Unit stmts
+      buildLam ps bindBlock -- open right edge: binding stmts only; wrap in (...) for bare Unit stmts
 
 -- a lambda parameter: a name, `_`, or an irrefutable pattern `(a, b)`, `{x, y}`.
 -- Simple names and `_` keep the exact existing AST; compound irrefutable
@@ -162,11 +162,15 @@ lamParamPat =
         pure (v, stmts)
     ]
 
-buildLam :: [(String, [SStmt])] -> SExpr -> SExpr
-buildLam ps body =
+-- The body wears its position: the linearity checker finds the type that
+-- inference gave the lambda by it (Frontend.Traverse.functionKey).
+buildLam :: [(String, [SStmt])] -> P SExpr -> P SExpr
+buildLam ps parseBody = do
+  o <- getOffset
+  body <- parseBody
   let names = map fst ps
       unpacks = concatMap snd ps
-   in SLam names (if null unpacks then body else SBlock unpacks body)
+  pure (SLam names (SMark o (if null unpacks then body else SBlock unpacks body)))
 
 opExpr :: P SExpr
 opExpr = dollarChain
@@ -181,7 +185,7 @@ opExpr = dollarChain
           keyword "fn"
           ps <- some lamParamPat
           _ <- symbol "->"
-          buildLam ps <$> expr
+          buildLam ps expr
       )
         <|> orLayer
     pipeOp =
@@ -1620,8 +1624,12 @@ localClauses = go
           Left ("the clauses of local function " ++ n ++ " take different numbers of parameters")
       | (p : _) <- concat [ps \\ nub ps | (_, ps, _, _) <- clauses] =
           Left ("a clause of local function " ++ n ++ " has two parameters named " ++ p)
-      | otherwise = Right (SBind n params (chain (zip [0 :: Int ..] clauses)))
+      | otherwise = Right (SBind n params (position (chain (zip [0 :: Int ..] clauses))))
       where
+        -- the merged body has one of its own too (Frontend.Traverse.functionKey)
+        position = case clauses of
+          (_, _, _, SMark o _) : _ -> SMark o
+          _ -> id
         params = map merged (transpose [ps | (_, ps, _, _) <- clauses])
         merged names = case nub names of
           [p] -> p
@@ -1631,7 +1639,7 @@ localClauses = go
         guardExpr = \case GBool c -> c; GPat _ x -> x
         chain [] = SApp (SVar "error") (SStrI [SegStr ("no clause of local function " ++ n ++ " holds")])
         chain ((i, (_, ps, gs, e)) : rest) =
-          let fallName = n ++ "#fall" ++ show i
+          let fallName = fallthrough n i
               shared = length gs > 1 && not (null rest)
               fall = if shared then SApp (SVar fallName) (SVar "Unit") else chain rest
               inner = guards (Map.fromList [(y, p) | (y, p) <- zip ps params, y /= p]) gs e fall

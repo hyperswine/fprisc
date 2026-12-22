@@ -324,7 +324,7 @@ compileWithReport opts0 accepted report = do
             | Options.cgAssumeCheck codegen = Regions.resultProgram costTurns
             | otherwise = M.map (fmap withoutAssumptions) (Regions.resultProgram costTurns)
       checkTidCollisions preludeHash preludeE rootHash root' units
-      checkLinearityPhase report anchoredDiagnostics linsigs (inferenceUses inferred) finalTops
+      checkLinearityPhase report anchoredDiagnostics linsigs (inferenceUses inferred) (inferenceTops inferred)
       -- ---- resource equations (docs/2026-10-02-RESOURCE-BOUNDS.md) ----
       -- The pass runs when a signature declares a bound (`| work f <= ...`),
       -- or on --cost for the report.  A declared bound is checked against
@@ -993,9 +993,12 @@ checkTidCollisions preludeHash preludeE rootHash root' units = do
 -- compile "linearity OK": the checker only knew declared
 -- sigs, so let-bound results of Vec prims were untracked
 -- and sigless params defaulted to unrestricted.
+-- The program is the one inference typed, so that the types of
+-- its uses can be found: before Struct copies a function that
+-- takes a structure for each structure it is given.
 checkLinearityPhase :: Editor.Report -> ([Diagnostic] -> [String]) -> [(Name, ([LShape], LShape))] -> Uses -> [STop] -> IO ()
-checkLinearityPhase report anchoredDiagnostics linsigs uses finalTops = do
-  let li0 = buildLinInfo finalTops
+checkLinearityPhase report anchoredDiagnostics linsigs uses tops = do
+  let li0 = buildLinInfo tops
       li =
         li0
           { liSigs =
@@ -1005,7 +1008,7 @@ checkLinearityPhase report anchoredDiagnostics linsigs uses finalTops = do
                 `M.union` builtinLinShapes (liLinTys li0),
             liUses = uses
           }
-      linearity = checkLinearity li finalTops
+      linearity = checkLinearity li tops
       lerrs = linearityDiagnostics linearity
   unless (null (liLinTys li)) $
     putStrLn ("linear types: " ++ unwords (liLinTys li))

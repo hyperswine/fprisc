@@ -456,7 +456,7 @@ prelude =
       "ask : unsafe Me -> Actor q -> (Reply r -> q) -> r.",
       "ask me a request =",
       "  id = Sys.nextId Unit;",
-      "  m = request (Handle.toReply (Handle.ofMe me, id, Handle.ofActor a));",
+      "  m = Handle.message (request (Handle.toReply (Handle.ofMe me, id, Handle.ofActor a)));",
       "  inbox = handleBox me;",
       "  _ = Sys.loop Unit (fn _ -> case send a m of",
       "      Ok u -> (False, u)",

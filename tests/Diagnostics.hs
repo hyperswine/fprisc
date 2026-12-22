@@ -10,6 +10,7 @@ import qualified Sol.Infer as Sol
 import Struct (sigTable,structTable)
 import qualified Safety
 import Frontend.Linearity
+import Frontend.Traverse (scopedChildren,sourceGroups,tellApart)
 import Frontend.Syntax
 import Ownership.Shape
 import qualified Cost
@@ -19,6 +20,7 @@ import qualified Data.Set as S
 import Text.Megaparsec (parse,errorBundlePretty)
 import qualified Data.Map.Strict as M
 import Control.Monad (unless,forM_)
+import Data.Functor.Const (Const(..))
 import Data.List (isInfixOf)
 
 check :: String -> Bool -> IO ()
@@ -212,6 +214,50 @@ main=do
   check "long chains cannot return incomplete ownership evidence"
     (all (\name -> M.lookup name (linearityConstraints chainResult)==Just ["a"]) names
      && any ((==Just "owned").D.diagnosticOwner) (linearityDiagnostics chainResult))
+  -- a definition is checked again when one that it uses gains a constraint
+  check "constraints reach the definitions written before the one that makes them"
+    (all (\name -> M.lookup name (linearityConstraints (checkLinearity chainInfo (reverse chain)))==Just ["a"]) names)
+  check "what one of two values may own is asked of both"
+    (demandOwnership (joinLShape (LVar "a") (LCon "Box" False [LVar "b"])) "twice"==[RequireUnrestricted "a",RequireUnrestricted "b"]
+     && demandOwnership (joinLShape (LVar "a") LL) "twice"==[Violation Nothing "twice"]
+     && joinLShape LU LU==LU)
+  check "a part of an owner whose shape is not known is owned"
+    (M.lookup "x" (bindingsL [LTupS [LVar "x",LU]] [LL])==Just LL && M.lookup "x" (bindingsL [LTupS [LVar "x",LU]] [LU])==Just LU)
+  -- A statement that uses a name more than once has a type for each use, found by
+  -- the order they are in. A second copy of the definition gives each use a name of
+  -- its own, as long as `same`, to compare with.
+  forM_ [("arguments","f = pair (same 1) (same (1, 2))."),("a head","f = same same (same (1, 2))."),
+         ("a pipeline","f = same (1, 2) |> same same |> first |> same."),("a sequence","f = same 1 >> same (1, 2)."),
+         ("a list's parts","f = same (1, 2) :: same [same (same 3, 4)]."),("a result's pipeline","f = same (Ok 1) |>? same (fn n -> Ok (n, n))."),
+         ("conditions","f = same True and same False or first (same (True, 1))."),("arithmetic","f = same 1 + same 4 * first (same (2, 3))."),
+         ("a comparison","f = first (same (1, 2)) < same 3."),("an equality","f = same (1, 2) == (same 1, same 2)."),
+         ("a tuple and a list","f = ([same 3, same 4], same (1, 2))."),("a record","f = { a = same 1, b = same (1, 2) }."),
+         ("an update","f = fn r -> { r | b = same (1, 2), a = same 5 }."),("a projection","f = pair (same { a = 1 }).a (same (1, 2))."),
+         ("interpolation","f = \"{same 1} {same (1, 2)}\"."),("a case","f = case pair (same 1) (same (1, 2)) of (a, b) -> pair (same b) (same a)."),
+         ("a condition's branches","f = if first (same (True, 1)) and same True then same 1 else same 2."),("negation","f = pair (not (same True)) (-(first (same (1, 2))))."),
+         ("delayed values","f = pair (force (delay (same 1))) (same (1, 2))."),
+         ("guards","f n | same n > 0 and first (same (n, n)) > 1 = same n.\nf n | (a, b) <- same (n, n), c <- same n = a + b + c.\nf n = same n.")] $ \(what,definition) -> do
+    let own="same":["sam"++show i | i<-[1::Int ..9]]
+        given=unlines (["pair a b = (a, b).","first p = case p of (a, b) -> a."]++[name++" x = x." | name<-own])
+        renamed names@(name:later) text=case text of
+          's':'a':'m':'e':rest -> name++renamed later rest
+          c:rest -> c:renamed names rest
+          [] -> []
+        renamed [] text=text
+        inferred text=let tree=either (error . errorBundlePretty) id (parse program "uses.fpr" (given++text))
+                      in inferTopsResult Nothing aotProf (sigTable tree) (structTable tree) tree
+        (plain,named)=(inferred definition,inferred (renamed (drop 1 own) definition))
+        clausesOf r=concat [cs | ("f",cs)<-sourceGroups (inferenceTops r)]
+        visited mark expression=case expression of
+          SMark nth (SVar v) | nth<0 -> [(mark,negate nth,v)]
+          SMark offset e -> visited (Just (SourceOffset offset)) e
+          SVar v -> [(mark,0,v)]
+          e -> getConst (scopedChildren (\_ x -> Const (visited mark x)) id S.empty e)
+        inClause (_,guards,body)=concat [visited Nothing (case g of GBool e -> e; GPat _ e -> e) | g<-guards]++visited Nothing body
+        typesOf r v mark=M.findWithDefault [] (Just "f",mark) (M.findWithDefault M.empty v (usesOf (inferenceUses r)))
+        uses=[(typesOf plain v mark,nth,typesOf named v' mark) | ((mark,nth,v),(_,_,v'))<-zip (concatMap inClause (fst (tellApart (clausesOf plain)))) (concatMap inClause (clausesOf named)),v=="same"]
+    check ("each use of a name in a statement has its own type: "++what++show (inferenceErrors plain++inferenceErrors named))
+      (length uses>1 && all (\(types,nth,type')->take 1 (drop nth types)==type') uses && any (\(types,_,_)->types/=reverse types) uses)
   let src = unlines ["double : Int -> Int.", "double x = x + x.",
                      "typo = doubele 3.", "local totalPrice = totalPirce.",
                      "ambiguous cold cord = coed.", "wrong = double \"x\".",

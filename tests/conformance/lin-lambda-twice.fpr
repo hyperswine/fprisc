@@ -1,0 +1,5 @@
+# clause: v1.0 semantics §10 (linear values). A lambda uses a linear parameter
+# exactly once, like a definition: here it is used twice.
+Box 1 = Type (Box Int).
+unbox w = case w of Box n -> n.
+main = print (List.map (fn w -> unbox w + unbox w) [Box 3]).

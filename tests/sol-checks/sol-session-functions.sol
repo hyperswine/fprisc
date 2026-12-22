@@ -28,6 +28,19 @@ program = String.join "\n" ["unsafe program.",
   "> print \"deep \{deep 200000}\".", ""].
 want = String.join "\n" ["named 4 200","lambda 4","nested 5","rebound 14","callback [11, 6, 5, 3]","partial 9",
   "chosen 7 4","earlier 401 4","value 12","statement 7","deep 200000"].
+# A session also refuses what a script does (§10): a linear value used twice, by
+# way of a definition from an earlier line and inside a statement. It goes on.
+linear = String.join "\n" ["Box 1 = Type (Box Int).",
+  "unbox w = case w of Box n -> n.",
+  "pairs xs = List.map (fn x -> (x, x)) xs.",
+  "sum2 ps = List.map (fn p -> (a, b) = p; unbox a + unbox b) ps.",
+  "> print (sum2 (pairs [Box 1])).",
+  "later u = sum2 (pairs [Box u]).",
+  "> print ((fn w -> unbox w + unbox w) (Box 1)).",
+  "> print (put w = unbox w + unbox w; put (Box 1)).",
+  "> print \"once \{(fn w -> unbox w) (Box 3)\} \{List.map (fn w -> unbox w) [Box 4]\}\".", ""].
+refuses n (ProcessResult code out err) = refused = String.words (out + err) |> List.filter (fn w -> w == "LINEARITY:") |> List.len;
+  if refused == n and String.contains "once 3 [4]" out then print "PASS refusals" else error "sol-session-functions: {refused} lines refused of {n}, exit {code}\n{out}{err}".
 sol root work name argv input = unwrap (Proc.runNow (ProcessSpec (List.append ["{root}/fpr","sol"] argv) work
   [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache"),("SOL_STATE_DIR","{work}/state-{name}")] input 120000)).
 same name result = ProcessResult code out err = result;
@@ -38,4 +51,5 @@ same name result = ProcessResult code out err = result;
   _ = same "script" (sol root work "script" ["script.sol"] "");
   _ = same "untyped" (sol root work "untyped" ["untyped.sol"] "");
   _ = same "session" (sol root work "session" ["--repl"] program);
+  _ = refuses 4 (sol root work "linear" ["--repl"] linear);
   print "sol session functions: PASS".

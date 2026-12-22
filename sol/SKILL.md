@@ -124,7 +124,8 @@ count xs = case xs of [] -> 0 | x :: rest -> 1 + count rest.
 
 `Serial`, `Child`, streams and `Vector` are linear: thread each one through
 (`(r, h2) = Serial.read 10 100 h`) and consume it exactly once on every path,
-failure paths included. Close a handle before `error` or `Script.exit`, or
+failure paths included. That holds for the parameters of a lambda or a local
+function too, and `fn x -> (x, x)` takes no linear value. Close a handle before `error` or `Script.exit`, or
 wrap the failure (`fail l code msg = _ = close l; die code msg`). A record
 holding a linear field must be destructured whole; a closure may not capture
 one when `List.map`/`fold` may call it many times.

@@ -525,8 +525,7 @@ aotProf = IProf builtinEnv False False True True
 -- so this table can never drift from the types: Vector.push consumes and
 -- returns a Vector because its type says so, and any prim added later
 -- participates automatically.  Full-spine peel: prims are first-order
--- at the top level. Higher-order arguments remain TFn/shape LU; this does
--- not yet express whether a callback carries a single-use capture.
+-- at the top level.
 builtinLinShapes :: [Name] -> M.Map Name ([LShape], LShape)
 builtinLinShapes = builtinLinShapesFor builtinEnv
 
@@ -550,22 +549,21 @@ builtinLinShapesFor env linNs =
   -- verb's whole meaning, so the consume is declared here explicitly --
   -- passing a linear value consumes it exactly like Vector.free does.
   -- A primitive has no body to derive constraints from, so its type
-  -- variables stay unrestricted (eraseVars): `print t` consumes the owner
-  -- as before, and `keep` keeps its deliberate-escape meaning.
+  -- variables stay unrestricted (eraseVars), and `keep` keeps its
+  -- deliberate-escape meaning. What a primitive asks of an owner is in
+  -- Frontend.Linearity.primitiveAsks.
   M.insert "sendLinear" ([LU, LL], LU) $
   M.fromList
-    [ (n, (zipWith (param n) [0 ..] ps, eraseVars (linShapeT linNs r)))
+    [ (n, (zipWith (param n) [0 :: Int ..] ps, eraseVars (linShapeT linNs r)))
       | (n, Forall _ _ t) <- M.toList env,
         let (ps, r) = peelFn t
     ]
   where
-    -- a primitive that runs its callback repeatedly keeps the callback
-    -- symbolic; the checker seeds "must be unrestricted" for it
+    -- a primitive that runs its callback repeatedly keeps what the callback
+    -- holds symbolic; the checker seeds "must be unrestricted" for it
     param n i p = case p of
-      TFn _ _ | n `elem` repeatedCallbackPrims -> fnParamShape i (arrows p)
+      TFn _ _ | n `elem` repeatedCallbackPrims -> LFn Unknown [LVar (callableAt i)] [] LU
       _ -> eraseVars (linShapeT linNs p)
-    arrows (TFn _ b) = 1 + arrows b
-    arrows _ = 0 :: Int
     peelFn (TFn a b) = let (as, r) = peelFn b in (a : as, r)
     peelFn t = ([], t)
 

@@ -16,16 +16,21 @@ module Frontend.Traverse
     scopedChildren,
     bindsFunction,
     bindingScope,
+    functionKey,
+    tellApart,
+    fallthrough,
+    isFallthrough,
     sourceGroups,
   )
 where
 
 import Data.Functor.Const (Const(..))
 import Data.Functor.Identity (Identity(..))
-import Control.Monad.State.Strict ( State, evalState, state )
+import Control.Monad.State.Strict ( State, evalState, runState, state )
+import Compiler.VectorLayout ( isLayoutParameter )
 import Core.Syntax ( Name )
 import Data.Char ( isDigit )
-import Data.List ( nub, foldl', stripPrefix )
+import Data.List ( isInfixOf, nub, foldl', stripPrefix )
 import qualified Data.Map.Strict as M
 import Frontend.Syntax
     ( STop(TStruct, TBind, TEval, TSig, TRefine),
@@ -37,7 +42,8 @@ import Frontend.Syntax
             SRec, SUpd, STup, SList, SGet, SWith, SPerform, SHandle, SExit, SStage,
             SDelay, SForce),
       SGuard(..), mapGuardE )
-import qualified Data.Set as S ( Set, empty, fromList, insert, notMember, singleton, union )
+import Source.Span ( SourceOffset(..) )
+import qualified Data.Set as S ( Set, empty, fromList, insert, member, notMember, singleton, union )
 
 -- Parser marks survive until lowering; erase them here only when hashing
 -- module identity or explicitly requesting a positionless surface tree.
@@ -203,6 +209,50 @@ bindingScope :: S.Set Name -> Name -> [Name] -> SExpr -> S.Set Name
 bindingScope scope n ps rhs
   | bindsFunction ps rhs = scope <> S.fromList (n : ps)
   | otherwise = scope
+
+-- What the type of a lambda or a local function is recorded under, for the
+-- linearity checker (Ownership.Shape.Uses): the mark on its body, which the
+-- parser puts there, or else the innermost one around it, how many times the
+-- body wears it (Infer.rememberFunction), and the parameters without those that
+-- elaboration adds for layouts. A mark below zero is not one of the source's
+-- (`tellApart`).
+functionKey :: Maybe SourceOffset -> [Name] -> SExpr -> (Maybe SourceOffset, Int, [Name])
+functionKey around ps body = case body of
+  SMark offset _ | offset >= 0 -> (Just (SourceOffset offset), worn offset body, visible)
+  _ -> (around, 0, visible)
+  where
+    visible = filter (not . isLayoutParameter) ps
+    worn offset = \case
+      SMark o e | o == offset -> 1 + worn offset e
+      _ -> 0
+
+-- A definition's clauses with each use of a name told apart from the others under
+-- the same source mark, which inference records them by: the second is in the
+-- mark -1, the third in -2, in the order in which inference visits them. With
+-- them, for each mark and name, whether each use is of a local, last one first.
+tellApart :: [([SPat], [SGuard], SExpr)] -> ([([SPat], [SGuard], SExpr)], M.Map (Maybe SourceOffset, Name) [Bool])
+tellApart clauses = runState (traverse clause clauses) M.empty
+  where
+    clause (ps, guards, body) = (ps,,) <$> traverse guard' guards <*> uses Nothing S.empty body
+    guard' = \case
+      GBool e -> GBool <$> uses Nothing S.empty e
+      GPat p e -> GPat p <$> uses Nothing S.empty e
+    uses :: Maybe SourceOffset -> S.Set Name -> SExpr -> State (M.Map (Maybe SourceOffset, Name) [Bool]) SExpr
+    uses mark bound = \case
+      SMark o e -> SMark o <$> uses (Just (SourceOffset o)) bound e
+      SVar v -> state $ \seen ->
+        let before = M.findWithDefault [] (mark, v) seen
+         in (if null before then SVar v else SMark (negate (length before)) (SVar v), M.insert (mark, v) (S.member v bound : before) seen)
+      e -> scopedChildren (uses mark) id bound e
+
+-- What a clause of a local function with several guards goes on to when they do
+-- not all hold: the clauses after it, bound once (Frontend.Parser.localClauses).
+-- A path calls it once or not at all.
+fallthrough :: Name -> Int -> Name
+fallthrough n i = n ++ "#fall" ++ show i
+
+isFallthrough :: Name -> Bool
+isFallthrough = isInfixOf "#fall"
 
 -- Every variable an expression uses or binds.
 mentioned :: SExpr -> S.Set Name

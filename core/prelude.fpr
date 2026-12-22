@@ -550,7 +550,8 @@ handleNext who = Handle.toActor who.
 ask : unsafe Me -> Actor q -> (Reply r -> q) -> r.
 ask me a request =
   id = Sys.nextId Unit;
-  m = request (Handle.toReply (Handle.ofMe me, id, Handle.ofActor a));
+  # used once by handing it over, here: the tries below copy plain data
+  m = Handle.message (request (Handle.toReply (Handle.ofMe me, id, Handle.ofActor a)));
   # `me` is the running actor: its own mailbox, read only for the answers of
   # whoever holds the request, (id, r) because only `call`s and `ask`s make a Reply
   inbox = handleBox me;
@@ -613,7 +614,9 @@ parMapAnswer me worker = case receiveFromNow (handleBox me) worker of
          Ok u -> _ = Sys.sleepUs 50; parMapAnswer me worker
        | Err reason -> _ = Par.abort Unit; error "parMap worker: {reason}")
      else _ = Par.abort Unit; error "parMap worker: {why}").
-parMapReply parent chunkFn chunk u = case send parent (chunkFn chunk) of
+# sendLinear, since the result may be a Vector: it is copied to the parent and
+# released here.
+parMapReply parent chunkFn chunk u = case sendLinear parent (chunkFn chunk) of
     Ok v -> Unit
   | Err why -> error "parMap reply: {why}".
 parMapHart offset = (hartId 0 + offset) % Sys.harts Unit.

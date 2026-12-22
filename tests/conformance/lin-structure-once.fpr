@@ -1,0 +1,29 @@
+# clause: v1.0 semantics §10 (linear values). A function that takes a structure is
+# checked as it is written, against what the structure's functions take and give.
+# One that a record, a list or a data type holds, or that a call gives back, is
+# checked where it meets a linear value. Here each value is used exactly once.
+unsafe program.
+Box 1 = Type (Box Int).
+unbox w = case w of Box n -> n.
+Store = Sig { make : Int -> t, close : t -> Int }.
+Boxes = Struct Store { make = fn n -> Box n, close = fn w -> unbox w }.
+Numbers = Struct Store { make = fn n -> n, close = fn n -> n + n }.
+closing (s : Store) x = s.close x.
+total (s : Store) ns = List.map (fn n -> closing s (s.make n)) ns.
+ops = { wrap = fn x -> (x, 1), dup = fn x -> (x, x) }.
+steps = [fn x -> x, fn x -> x].
+Hold a = Type (Hold (a -> (a, Int))).
+held = Hold (fn x -> (x, 2)).
+mkOps k = { tag = fn x -> (x, k) }.
+main =
+  _ = print "structures {closing Boxes (Box 3)} {total Boxes [1, 2]} {total Numbers [1, 2]}";
+  (w, one) = ops.wrap (Box 4);
+  (a, b) = ops.dup 5;
+  _ = print "record {unbox w + one} {a + b}";
+  _ = print "list {List.map (fn f -> unbox (f (Box 6))) steps}";
+  Hold f = held;
+  (v, two) = f (Box 7);
+  _ = print "data {unbox v + two}";
+  o = mkOps 3;
+  (u, k) = o.tag (Box 8);
+  print "given back {unbox u + k}".

@@ -79,18 +79,21 @@ twin that must build and run identically in native and HostedBytecode.
 
 ## Not covered
 
+The second and third of these were closed on 23 December 2026
+([linear parameters](2026-12-23-LINEAR-PARAMETERS.md)).
+
 - **A linear value in a top-level constant.** `c = mk 7` (or `g = Token 7`)
   can be referenced from any number of places. Global references are not
   counted, so `c 1 + c 2` is accepted. This predates callables (`g = Token 7`
   is accepted the same way). It needs a rule for linear globals: refuse them,
   or count them per program.
-- **An unknown-arity local applied to an owner** (`(fn h -> h t) at`, where
+- **[closed] An unknown-arity local applied to an owner** (`(fn h -> h t) at`, where
   `h` is a lambda parameter with no signature). A local callable with a known
   arity (a callable parameter, a function name, a constructor field) is
   checked. One without a known arity is treated as fully applied, as before.
   Treating it as partial would be sound. Whether it refuses current code has
   not been measured; see open questions.
-- **Named record types with function fields used as parameters**
+- **[closed] Named record types with function fields used as parameters**
   (`Handlers = { on : Int -> Int }` spelled by name in a signature). A
   record written out in the signature is covered; a named one reads through
   `shapeTyTable` without the callable walk.

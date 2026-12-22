@@ -1,0 +1,9 @@
+# clause: v1.0 semantics §10 (linear values). A function that a record keeps still
+# asks the same of its argument where it is handed to another function.
+Box 1 = Type (Box Int).
+unbox w = case w of Box n -> n.
+app g x = g x.
+ops = { twice = fn f -> f 1 + f 2 }.
+main =
+  w = Box 3;
+  print (app ops.twice (fn n -> unbox w + n)).

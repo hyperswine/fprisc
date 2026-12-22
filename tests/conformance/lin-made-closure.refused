@@ -1,0 +1,1 @@
+'reuse' may call what its function argument #1 gives back more than once (or never), so it cannot take a function that gives back a single-use closure there

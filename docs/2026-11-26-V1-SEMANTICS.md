@@ -569,17 +569,41 @@ Precedence, loosest first:
   that disagree are compile errors. A function that captures one is itself
   used once. Operations hand the value back
   (`Vec.len : Vector a -> (Int, Vector a)`).
+- **[is] The parameters of lambdas and local functions count too**
+  (23 December 2026). `put w = free w + free w;` inside a function and
+  `fn w -> free w + free w` are errors, as at top level. A function that takes
+  any type and duplicates or drops it (`dup x = (x, x)`) takes no linear value
+  there, whether it is called or passed on (`List.map dup boxes`). It asks the
+  same wherever it is kept, given back or handed on: a record, a list, a
+  structure, another function (`app twice hold`). See
+  [linear parameters](2026-12-23-LINEAR-PARAMETERS.md). Cases `lin-local-*`,
+  `lin-lambda-*`, `lin-kept-*`, `lin-given-*`, `lin-passed-*`,
+  `lin-structure-*`, `lin-function-results`, `lin-result-closure`.
+- **[is] A closure over a linear value that the function around it made is used
+  once** (23 December 2026). `mk k = w = Box k; fn n -> free w + n` can be called
+  any number of times, and each closure it gives back once, also where `mk` is
+  handed to another function. Case `lin-made-closure`.
+- **[is] A function known only by its type takes no closure that holds a linear
+  value** (23 December 2026). The type of a parameter, or of a constructor's
+  field, does not say how often a function calls what it is given, so
+  `outer g = w = Box 3; g (fn n -> free w + n)` is an error. `g (Box 3)` is not:
+  the type says what `g` takes. Case `lin-parameter-closure`.
+- **[is] A `Vector 1 a` is linear whatever its elements** (23 December 2026).
+  Natively, one of floats, or one built by a function for any element type, was
+  plain data before: freeing it twice ended the program. Cases `lin-vector-*`.
 - **[is] `sendLinear`** moves a value to another actor without copying when
   it can, and consumes it in every case, including a refused send.
-- **[defect] Four ways to lose a linear value legally:** `print "{v}"` or
-  `str v`, `drop v`, and `send a v` each count as the one use and free
-  nothing; a path ending in `error` owes nothing.
-- **[defect] A lambda or a local function may use a linear parameter twice, or
-  not at all.** `put w = free w + free w;` is an error at top level and is
-  accepted inside a function, and so is `fn w -> free w + free w`. Only a
-  parameter that owes an actor's reply is counted there. Natively, using a
-  freed vector ends the program ("not a Vector"); in Sol, two updates of one
-  vector both show the last one. (Found 23 December 2026.)
+- **[is] Rendering, `drop` and `send` refuse a linear value:** `"{v}"`,
+  `str v`, `print v`, `drop v` and `send a v` would each count as its one use
+  and release nothing. The same holds where one of them is passed as a function
+  (`List.map print boxes`). A path ending in `error` owes nothing (§7). Cases
+  `lin-render`, `lin-str`, `lin-drop`, `lin-send`, `lin-primitive-*`.
+- **[defect] `==` and `!=` accept linear values:** `Box 1 == Box 1` counts as
+  the one use of both and releases neither. (Found 23 December 2026.)
+- **[defect] A linear value in a top-level constant is not counted:** after
+  `g = Box 7.`, `free g + free g` is accepted. A global may be used from any
+  number of places, so this needs a rule: refuse such a constant, or count its
+  uses in the whole program.
 
 ### Memory
 
@@ -624,8 +648,8 @@ used once per path; `unsafe` and `measure`; pins.
 ## 12. What to do with this page
 
 1. **Fix the defects** (they need no decision): `==` on structures holding
-   floats; names beginning with `case`/`of`/`Type`; the four linear leaks;
-   linear parameters of lambdas and local functions (§10).
+   floats; names beginning with `case`/`of`/`Type`; `==` on linear values, and
+   linear values in top-level constants (§10).
 2. **Implement the decided work that is not yet in the tree**, including
    the 26 November decisions that still stand (preconditions by layer, §7;
    nullary definitions by purity and source-order evaluation, §4), native
