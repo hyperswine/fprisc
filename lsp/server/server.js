@@ -154,12 +154,14 @@ let moduleSettings = {};
 let rootPath = '';           // from initialize: the workspace root
 
 // ---------------------------------------------------------------------------
-// workspace symbols (Ctrl+T): every top-level definition in every .fpr/.sol
+// workspace symbols (Ctrl+T): every top-level definition in every .fpr/.sol/.srs
 // under the workspace root.  Same analyzer as open docs; cached by mtime;
 // vendor/build dirs skipped; file count capped so giant trees stay snappy.
 // ---------------------------------------------------------------------------
 let workspaceRoots = [];
-const workspaceIndex = require('./workspace-index').createIndex({ analyze,
+const SRS = require('./srs');
+const workspaceIndex = require('./workspace-index').createIndex({
+  analyze: (uri, text) => uri.endsWith('.srs') ? { decls: SRS.workspaceDecls(uri, text) } : analyze(uri, text),
   onLimit: limit => notifyOut('window/logMessage', { type: 2, message: `FP-RISC: workspace index reached its ${limit}-file limit.` }) });
 function workspaceSymbols(query) { return workspaceIndex.symbols(query); }
 const modCache = new Map();  // abs path -> { mtimeMs, analysis }
@@ -1569,11 +1571,30 @@ const managerPoll = setInterval(() => {
 }, 1000);
 managerPoll.unref();
 
+// Keep SRS out of the native and Sol compiler queues. SRS checks are
+// structural, including unsaved imports. Model exploration is explicit.
+const srs = SRS.createService({
+  index: workspaceIndex, types: TT, mods: TM,
+  publish: (uri, diagnostics) => notifyOut('textDocument/publishDiagnostics', { uri, diagnostics }),
+});
+
 function handle(msg) {
   qualifiedCache.clear(); modulePathCache.clear(); tokenCache = new WeakMap();
   const { id, method, params } = msg;
   pendingPublish = new Set();
   try {
+    const td = params?.textDocument;
+    if (td && (srs.has(td.uri) || td.uri.endsWith('.srs') || td.languageId === 'srs')) {
+      switch (method) {
+        case 'textDocument/didOpen': return srs.update(td.uri, td.text);
+        case 'textDocument/didChange':
+          if (params.contentChanges.length) srs.update(td.uri, params.contentChanges.at(-1).text);
+          return;
+        case 'textDocument/didClose': return srs.update(td.uri, null);
+        case 'textDocument/didSave': return srs.refresh();
+        default: if (id !== undefined) reply(id, srs.request(method, params)); return;
+      }
+    }
     switch (method) {
       case 'initialize':
         moduleSettings = (params && params.initializationOptions) || {};
@@ -1589,6 +1610,7 @@ function handle(msg) {
             documentSymbolProvider: true,
             definitionProvider: true,
             declarationProvider: true,
+            referencesProvider: true,
             hoverProvider: true,
             completionProvider: { triggerCharacters: ['.'] },
             semanticTokensProvider: {
@@ -1611,6 +1633,7 @@ function handle(msg) {
         moduleSettings = (params.settings && params.settings.fpr) || {};
         resetChecks();
         break;
+      case 'textDocument/references': reply(id, []); break; // SRS handles its own scopes above
       case 'textDocument/completion': {
         const doc = docs.get(params.textDocument.uri);
         reply(id, doc ? completions(doc, params.position) : []);
@@ -1645,10 +1668,14 @@ function handle(msg) {
         republish(new Set([uriToPath(params.textDocument.uri)].filter(Boolean)));
         break;
       case 'workspace/didChangeWatchedFiles': {
+        const changed = params.changes || [];
+        const sources = changed.map(c => uriToPath(c.uri)).filter(Boolean);
+        for (const file of sources) workspaceIndex.update(file);
+        const files = sources.filter(file => !file.endsWith('.srs'));
+        if (files.length !== sources.length) srs.refresh();
+        if (!files.length) break;
         remarkRunner.invalidate('Workspace source files changed');
         modCache.clear(); qualifiedCache.clear(); foreignCache.clear(); toolchains.clear();
-        const files = (params.changes || []).map(c => uriToPath(c.uri)).filter(Boolean);
-        for (const file of files) workspaceIndex.update(file);
         if (files.some(f => ['fpr.toml', 'qos.toml', 'fpr-pkg.lock', '.fpr-entry'].includes(path.basename(f)))) resetChecks();
         else changedFiles(files, true);
         for (const [uri, doc] of docs) publishDiagnostics(uri, doc);

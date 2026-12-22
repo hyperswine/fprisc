@@ -21,13 +21,13 @@ function activate(context) {
       check: settings.get('check'), compilerPath: settings.get('compilerPath'), checkArgs: settings.get('checkArgs'),
     },
     synchronize: { configurationSection: 'fpr' },
-    documentSelector: [{ scheme: 'file', language: 'fpr' }, { scheme: 'file', language: 'sol' }],
+    documentSelector: [{ scheme: 'file', language: 'fpr' }, { scheme: 'file', language: 'sol' }, { scheme: 'file', language: 'srs' }],
   };
   client = new LanguageClient('fprLs', 'FP-RISC Language Server', serverOptions, clientOptions);
   const ready = client.start();
   const output = vscode.window.createOutputChannel('FP-RISC Optimization Remarks');
   context.subscriptions.push(output);
-  const sourceWatcher = vscode.workspace.createFileSystemWatcher('**/*.{fpr,sol,toml,fpr-entry,lock}');
+  const sourceWatcher = vscode.workspace.createFileSystemWatcher('**/*.{fpr,sol,srs,toml,fpr-entry,lock}');
   const changed = type => uri => ready.then(() => client.sendNotification('workspace/didChangeWatchedFiles',
     { changes: [{ uri: uri.toString(), type }] })).catch(() => {});
   context.subscriptions.push(sourceWatcher, sourceWatcher.onDidCreate(changed(1)),

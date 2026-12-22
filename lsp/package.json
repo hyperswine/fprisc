@@ -1,9 +1,9 @@
 {
   "name": "fpr-lang",
-  "displayName": "FP-RISC (fpr + sol)",
-  "description": "FP-RISC and Sol language support: compiler diagnostics on save, syntax highlighting, source-generated API hovers, completions, outlines, semantic tokens, and cross-module navigation.",
+  "displayName": "FP-RISC (fpr + sol + srs)",
+  "description": "FP-RISC, Sol and Sol Rewriting System language support: compiler diagnostics on save, syntax highlighting, source-generated API hovers, completions, outlines, semantic tokens, and cross-module navigation.",
   "icon": "icons/extension.png",
-  "version": "0.9.8",
+  "version": "0.9.9",
   "publisher": "hyperswine",
   "repository": {
     "type": "git",
@@ -21,6 +21,7 @@
   "activationEvents": [
     "onLanguage:fpr",
     "onLanguage:sol",
+    "onLanguage:srs",
     "onCommand:fpr.showOptimizationRemarks",
     "onCommand:fpr.showToolchain"
   ],
@@ -55,6 +56,16 @@
           "light": "./icons/sol-light.svg",
           "dark": "./icons/sol-dark.svg"
         }
+      },
+      {
+        "id": "srs",
+        "aliases": ["Sol Rewriting System", "SRS"],
+        "extensions": [".srs"],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/sol-light.svg",
+          "dark": "./icons/sol-dark.svg"
+        }
       }
     ],
     "grammars": [
@@ -67,6 +78,11 @@
         "language": "sol",
         "scopeName": "source.sol",
         "path": "./syntaxes/sol.tmLanguage.json"
+      },
+      {
+        "language": "srs",
+        "scopeName": "source.srs",
+        "path": "./syntaxes/srs.tmLanguage.json"
       }
     ],
     "configuration": {
@@ -89,7 +105,7 @@
           "type": "boolean",
           "default": false,
           "scope": "application",
-          "description": "Capture language server input, including full unsaved FP-RISC and Sol buffers, in local VS Code logs. Reload the window after changing this setting."
+          "description": "Capture language server input, including full unsaved FP-RISC, Sol and SRS buffers, in local VS Code logs. Reload the window after changing this setting."
         },
         "fpr.check": {
           "type": "boolean",
@@ -144,7 +160,7 @@
   },
   "scripts": {
     "builtins": "node tools/mkbuiltins.js .. server/builtins.json",
-    "test": "node test/toolchains.js && node test/project-description.js && node test/qualified-signatures.js && node test/editor-metadata.js && node test/workspace-index.js && node test/editor-features.js && node test/resource-inference.js && node test/check-scheduling.js && node test/check-lsp.js && node test/release.js && node test/check.js && node test/discovery.js && node test/builtins.js && node test/current-api.js && node test/effects.js && node test/scopes.js && node test/strings.js && node test/compiler-check.js && node test/modules.js && node test/optimization-remarks.js",
+    "test": "node test/srs.js && node test/toolchains.js && node test/project-description.js && node test/qualified-signatures.js && node test/editor-metadata.js && node test/workspace-index.js && node test/editor-features.js && node test/resource-inference.js && node test/check-scheduling.js && node test/check-lsp.js && node test/release.js && node test/check.js && node test/discovery.js && node test/builtins.js && node test/current-api.js && node test/effects.js && node test/scopes.js && node test/strings.js && node test/compiler-check.js && node test/modules.js && node test/optimization-remarks.js",
     "package": "node tools/release.js package",
     "publish:marketplace": "node tools/release.js publish",
     "verify:marketplace": "node tools/release.js verify"
