@@ -56,10 +56,13 @@ the statement commits, its value is bound to `x`.
    the realtime check treats a result as a plain value, so a `>` statement can
    read the output of a `>!` one.
 
-Not checked yet: a result whose value is a handle, a process job or another
-linear resource. Those belong to the transaction of the statement that made them
-and are invalid in the next one. Plain data (strings, numbers, lists, records)
-is what a result is for.
+A result whose value is linear (a `Vector 1`, a `Serial`, a `Child`, a type
+declared `T 1`) or holds one is refused since 23 December 2026: the statement runs
+once, and later statements could use its value any number of times
+([comparison, statement results and constants](2026-12-23-LINEAR-COMPARISON-AND-RESULTS.md)).
+Not checked yet: a handle or a process job whose type is not linear. Those belong
+to the transaction of the statement that made them and are invalid in the next
+one. Plain data (strings, numbers, lists, records) is what a result is for.
 
 ## How it is built
 

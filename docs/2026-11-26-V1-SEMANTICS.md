@@ -230,7 +230,7 @@ Precedence, loosest first:
   time, and nothing runs at program start. A definition whose body is an
   integer literal is replaced by the literal at its references
   ([nullary literal fold](2026-11-26-NULLARY-LITERAL-FOLD.md)); that cannot be
-  observed.
+  observed. One that holds a linear value makes a new one each time (§10).
 - **[decided 26 Nov 2026] Nullary definitions split by purity.** A nullary
   definition whose body is pure is a constant: it may be evaluated once,
   folded, or evaluated at each reference, and a program cannot tell which. A
@@ -598,12 +598,29 @@ Precedence, loosest first:
   and release nothing. The same holds where one of them is passed as a function
   (`List.map print boxes`). A path ending in `error` owes nothing (§7). Cases
   `lin-render`, `lin-str`, `lin-drop`, `lin-send`, `lin-primitive-*`.
-- **[defect] `==` and `!=` accept linear values:** `Box 1 == Box 1` counts as
-  the one use of both and releases neither. (Found 23 December 2026.)
-- **[defect] A linear value in a top-level constant is not counted:** after
-  `g = Box 7.`, `free g + free g` is accepted. A global may be used from any
-  number of places, so this needs a rule: refuse such a constant, or count its
-  uses in the whole program.
+- **[is] `==` and `!=` refuse a linear value** (23 December 2026):
+  `Box 1 == Box 1` would be the one use of both and release neither. A function
+  that compares values of any type (`same a b = a == b`) takes none there. See
+  [comparison, statement results and constants](2026-12-23-LINEAR-COMPARISON-AND-RESULTS.md).
+  Cases `lin-equal*`.
+- **[is] The named result of a Sol statement holds no linear value**
+  (23 December 2026). `x = > e.` runs once, and any later statement can use `x`
+  any number of times.
+- **[is] A linear value in a top-level constant is a new one at each
+  reference** (§4). After `g = Box 7.`, `free g + free g` uses two boxes. Case
+  `lin-constant-each-use`.
+- **[decide] Whether that stays.** The 26 November decision (§4) lets a pure
+  constant be evaluated once, and then `g` would be used twice. Either such a
+  constant is an exception to it (recommended), or it is refused; `std/txn` has
+  two.
+- **[is] The value of `main`, or of a statement with no name, may be linear.** It
+  is dropped.
+- **[defect] A type declared without the `1` that has a linear field is plain
+  data:** after `W = Type (W (Vector 1 Int)).` a `W` can be used twice, and
+  natively the second use ends the program. (Found 23 December 2026.)
+- **[defect] Built-ins that hold elements of any type copy or lose linear
+  ones:** `Vector.Lin.get`, `set`, `dup`, `filter` and `free`, `xs ! i`, and the
+  built-in maps. (Found 23 December 2026.)
 
 ### Memory
 
@@ -648,8 +665,8 @@ used once per path; `unsafe` and `measure`; pins.
 ## 12. What to do with this page
 
 1. **Fix the defects** (they need no decision): `==` on structures holding
-   floats; names beginning with `case`/`of`/`Type`; `==` on linear values, and
-   linear values in top-level constants (§10).
+   floats; names beginning with `case`/`of`/`Type`; plain types with a linear
+   field, and linear elements of built-in collections (§10).
 2. **Implement the decided work that is not yet in the tree**, including
    the 26 November decisions that still stand (preconditions by layer, §7;
    nullary definitions by purity and source-order evaluation, §4), native

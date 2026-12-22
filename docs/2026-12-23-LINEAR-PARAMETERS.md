@@ -177,9 +177,12 @@ whole (one). 700 of the programs were checked in Sol too, with the same verdicts
 
 ## Not covered
 
-- **`==` and `!=`** accept linear values and release neither.
+- **[closed] `==` and `!=`** accepted linear values and released neither. Since
+  later the same day they refuse them
+  ([comparison, statement results and constants](2026-12-23-LINEAR-COMPARISON-AND-RESULTS.md)).
 - **A linear value in a top-level constant** can be used from any number of
-  places.
+  places. Each use makes a new one, so this is a decision and not a defect; the
+  same page has it.
 - **A function type in a constructor's field** still cannot hold a single-use
   closure, for a linear type too.
 - **A path that ends in `error`** owes nothing.

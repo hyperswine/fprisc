@@ -1,0 +1,10 @@
+# clause: v1.0 semantics §10 (linear values; found 23 December 2026). A function
+# that compares values of any type takes no linear value there, however it is
+# reached: here a local function that List.map calls with each box.
+Box 1 = Type (Box Int).
+free w = case w of Box n -> n.
+same : a -> a -> Bool .
+same a b = a != b.
+main =
+  isThree w = same (Box 3) w;
+  print (List.map isThree [Box 3, Box 4]).

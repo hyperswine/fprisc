@@ -100,6 +100,19 @@ probes = [
   ("made_in_data", "Maker = Type (Maker (Int -> Int -> Int)).\nmake k = t = Token k; fn n -> consume t + n.\nmain = case Maker make of Maker f -> (e = f 1; print (e 1 + e 2))."),
   # one name used for two things in a statement
   ("used_apart", "app g x = g x.\nignore x = 1.\nmain = print (app ignore 5 + app ignore (Token 3))."),
+  # (==) and (!=) take both values and hand neither back
+  ("compared", "main = t = Token 3; print (t == Token 3)."),
+  ("compared_unequal", "main = print (Token 3 != Token 4)."),
+  ("compared_within", "main = print ([(1, Token 3)] == [(1, Token 3)])."),
+  ("compared_record", "main = r = \{ owner = Token 3, tag = 1 \}; print (r == \{ owner = Token 3, tag = 1 \})."),
+  ("compared_data", "Kept a = Type (Kept a Int).\nmain = print (Kept (Token 3) 1 == Kept (Token 3) 1)."),
+  ("compared_vectors", "main = print (Vector.Lin.fromList [1] == Vector.Lin.fromList [1])."),
+  ("compared_closures", "make k = t = Token k; fn n -> consume t + n.\nmain = print (make 1 == make 1)."),
+  ("compared_generic", "same a b = a == b.\nmain = print (same (Token 3) (Token 3))."),
+  ("compared_partial", "same a b = a == b.\nmain = f = same (Token 3); print (f (Token 3))."),
+  ("compared_member", "member : a -> (xs : List a | measure xs) -> Bool .\nmember x xs = case xs of [] -> False | y :: r -> (y == x or member x r).\nmain = print (member (Token 3) [Token 3])."),
+  ("compared_callback", "main = print (List.map (fn t -> t == Token 3) [Token 3])."),
+  ("compared_guard", "spend t | t == Token 3 = 1.\nspend t = consume t.\nmain = print (spend (Token 3))."),
   # a vector built with a layout of its own: of floats, or of any type
   ("float_vector_lost", "main = v = Vector.Lin.fromList [1.5]; print 1."),
   ("float_vector_generic", "size : List a -> Int .\nsize xs = v = Vector.Lin.fromList xs; 1.\nmain = print (size [1.5])."),

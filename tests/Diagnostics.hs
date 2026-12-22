@@ -185,6 +185,16 @@ main=do
       checkedGeneric=checkLinearity genericInfo generic
   check "typed unrestricted obligations propagate through the fixpoint"
     (null (linearityDiagnostics checkedGeneric) && M.lookup "dup" (linearityConstraints checkedGeneric)==Just ["a"] && M.lookup "wrap" (linearityConstraints checkedGeneric)==Just ["b"])
+  -- each side of a comparison is asked to be plain data, and callers of a function
+  -- that compares its parameters are asked the same; other operators ask nothing
+  let given shapes=(buildLinInfo []) {liSigs=M.singleton "f" (shapes,LU)}
+      combining op shapes=checkLinearity (given shapes) [TBind "f" [PVar "x",PVar "y"] [] (SBin op (SVar "x") (SVar "y"))]
+      refusedFor op shapes=length (linearityDiagnostics (combining op shapes))
+  check "comparisons take no linear value, on either side"
+    (and [refusedFor op [LL,LU]==1 && refusedFor op [LU,LL]==1 && refusedFor op [LU,LU]==0 | op<-["==","!="]] && refusedFor "+" [LL,LL]==0)
+  check "a function that compares its parameters says so to its callers"
+    (M.lookup "f" (linearityConstraints (combining "==" [LVar "a",LVar "a"]))==Just ["a"]
+     && M.lookup "f" (linearityConstraints (combining "<" [LVar "a",LVar "a"])) `elem` [Nothing,Just []])
   let shadowInfo=(buildLinInfo [])
         {liSigs=M.fromList [("key",([LU],LL)),("reuse",([LVar "k"],LU))],
          liUnres=M.singleton "reuse" ["k"]}
