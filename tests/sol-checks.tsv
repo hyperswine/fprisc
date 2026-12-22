@@ -61,6 +61,8 @@ rv32-buddy	120	tests/sol-checks/rv32-buddy.sol	push
 fpr-pkg	600	tests/sol-checks/fpr-pkg.sol	push
 project-describe	600	tests/sol-checks/project-describe.sol	push
 sol-preconds	300	tests/sol-checks/sol-preconds.sol	push
+sol-session-functions	300	tests/sol-checks/sol-session-functions.sol	push
+game-view	300	tests/sol-checks/game-view.sol	push
 map-cores	300	tests/sol-checks/map-cores.sol	push
 sol-ml	300	tests/sol-checks/ml.sol	push
 metal-map	300	tests/sol-checks/metal-map.sol	push

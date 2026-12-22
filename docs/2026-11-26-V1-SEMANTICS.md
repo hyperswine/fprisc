@@ -335,13 +335,14 @@ Precedence, loosest first:
   1](2026-12-05-PIPELINE-STEP-1.md); the lambda form again since 22 December).
   Cases `local-own-name`, `local-value-rebind`, `local-selected-recursion`,
   `local-value-self`.
-- **[defect] In a module, a value does not see the module's own top-level
-  definition of its name.** `base = base + u` over a top-level `base` works in
-  a root file and is refused in a module: the renamer (`Modules.hs`) takes
-  the name for the local one.
-- **[defect] The Sol REPL does not run a recursive local function.** The call
-  inside `go n = ... go (n - 1);` reaches an earlier top-level `go`, or stops
-  with `unknown symbol: go`. The same source is right in a script.
+- **[is] Every check and every host uses that rule** (since 22 December 2026).
+  In a module, `base = base + u` reads the module's own top-level `base`, as in
+  a root file. `print = print "x"` is a call of the primitive to the purity
+  checks (§8), and `half = half 0` a call of the function to the precondition
+  check (§7). A local function that calls itself runs the same in the Sol REPL
+  and under `# sol:notypes` as in a script. Cases `local-value-in-module`,
+  `purity-own-name`, `precond-own-name`; Sol checks `sol-session-functions`,
+  `game-view`.
 - **[decide] Shadowing is silent,** for a local, a parameter and a top-level
   name alike (Sol warns on shadowed prelude names since `1b1072b2`).
 - **[is] Recursion must be accounted for.** Every function in a recursive
@@ -351,6 +352,14 @@ Precedence, loosest first:
   callee is in the prelude or an approved library. A measure is verified
   structurally (a strict subterm) or linearly (a decrease of at least 1 with
   a floor of 0); a measure that cannot be verified is an error.
+- **[is] A measure is over parameters, not over spellings** (since 22 December
+  2026). A name of the measure means the parameter at that position of the
+  signature. Where an arm, a lambda, a guard pattern or a local binds the name
+  again it means the new value, and a recursive call that uses it there is
+  refused. A clause may name its parameters differently, but may not give the
+  measure's name to another parameter. Calls in guards are checked too, and an
+  earlier clause says something about the next one only when its guard is a
+  single comparison. Cases `measure-*`.
 - **[is] Recursion inside a block counts.** A local function can carry neither
   a measure nor a signature, so the top-level function around a recursive one
   needs the marker, `main` included. That holds for `go n = ...`, for a lambda
@@ -599,9 +608,7 @@ used once per path; `unsafe` and `measure`; pins.
 ## 12. What to do with this page
 
 1. **Fix the defects** (they need no decision): `==` on structures holding
-   floats; names beginning with `case`/`of`/`Type`; a value's own name in a
-   module, and a recursive local function in the Sol REPL (§6); the four
-   linear leaks.
+   floats; names beginning with `case`/`of`/`Type`; the four linear leaks.
 2. **Implement the decided work that is not yet in the tree**, including
    the 26 November decisions that still stand (preconditions by layer, §7;
    nullary definitions by purity and source-order evaluation, §4), native

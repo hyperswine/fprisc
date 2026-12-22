@@ -46,6 +46,23 @@ replayed m ops = List.fold (fn mm op -> applyOp { mm | events = mm.events + 1 } 
 replayedByHand m ops = byHand (fn mm op -> applyOp { mm | events = mm.events + 1 } op) m ops.
 model = { items = Nil, next = 0, dels = 0, events = 0 }.
 
+# a local describes the element it was made from only while the names in it
+# mean the same: `it` bound again, and a lambda whose parameter is `it`
+stepNext m n = putNext m { id = n % 3, v = n }.
+putNext m it = case List.find (fn x -> x.id == it.id) m.items of
+    Option.None -> { m | items = it :: m.items }
+  | Option.Some old ->
+      new = { it | v = old.v + 100 };
+      it = { it | id = it.id + 1 };
+      { m | items = List.map (fn x -> if x.id == it.id then new else x) m.items }.
+stepCopy m n = putCopy m { id = n % 3 + 5, v = n } (n % 3).
+putCopy m it k = case List.find (fn x -> x.id == k) m.items of
+    Option.None -> { m | items = { id = k, v = it.v } :: m.items }
+  | Option.Some old ->
+      new = { it | v = old.v + 100 };
+      { m | items = List.map (fn it -> if it.id == k then new else it) m.items }.
+held = { items = Nil, steps = 0 }.
+
 # a key that is neither Int nor String: the fold stays as written
 stepT acc p = case List.find (fn x -> x.k == p) acc of
     Option.None -> { k = p, c = 1 } :: acc
@@ -84,6 +101,9 @@ main =
   m = replayed model (opsFrom 5 30 6);
   _ = print m.items;
   _ = same "record from a non-empty model" (replayed m (opsFrom 6 300 9)) (replayedByHand m (opsFrom 6 300 9));
+  turns = [0, 1, 2, 0, 1, 0, 1, 2, 0];
+  _ = same "a name bound again" (List.fold stepNext held turns) (byHand stepNext held turns);
+  _ = same "a lambda's parameter" (List.fold stepCopy held turns) (byHand stepCopy held turns);
   _ = print (List.fold stepT Nil [(1, 2), (3, 4), (1, 2)]);
   _ = print (markAll sales 3);
   _ = same "shared map" (markAll sales 6) (markAllByHand sales 6);

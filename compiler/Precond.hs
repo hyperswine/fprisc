@@ -57,6 +57,7 @@ module Precond
     refinedErrors,
     reservedEntry,
     splitMeasure,
+    logicalPred,
     validatePre,
     validatePreUses,
     renderNote,
@@ -77,7 +78,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Core.Syntax (Name)
 import Frontend.Syntax
-import Frontend.Traverse (patVars, stripPosTops, transformE, unmark)
+import Frontend.Traverse (bindingScope, bindsFunction, patVars, stripPosTops, transformE, unmark)
 
 --------------------------------------------------------------------------------
 -- the precondition table (from TSig) + fragment validation
@@ -1296,11 +1297,13 @@ goE tab ints caller = go
           (rest', sh'', facts'') <- goStmts (S.union sh bound) facts' rest
           pure (st' : rest', sh'', facts'')
     goStmts sh facts (SBind x ps rhs : rest) = do
-      -- Local bindings are recursive, as in Infer.goBlock. Both their
-      -- own name and their parameters shadow contracted global names.
-      let rhsNames = S.fromList (x : ps)
-          shR = S.union sh rhsNames
-      rhs' <- go shR (dropFacts rhsNames facts) rhs
+      -- A local function's own name and its parameters shadow contracted
+      -- global names in its body, and what is known about their previous
+      -- bindings. In a value's right side its name still is the previous
+      -- binding, contract and facts included (Traverse.bindingScope).
+      let inner | bindsFunction ps rhs = dropFacts (S.fromList (x : ps)) facts
+                | otherwise = facts
+      rhs' <- go (bindingScope sh x ps rhs) inner rhs
       let facts1 = dropFacts (S.singleton x) facts
           facts2 = case (ps, canonLen ints sh (unmark rhs')) of
             ([], SInt k) -> (SVar x, "==", SInt k) : facts1

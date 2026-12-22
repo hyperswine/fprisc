@@ -1,0 +1,6 @@
+# clause: v1.0 semantics §6 (a measure must decrease at every recursive call),
+# a call in a guard included: this one goes up.
+f : (n : Int | measure n) -> Int .
+f n | f (n + 1) > 0 = 1.
+f n = 0.
+main = print (f 1).

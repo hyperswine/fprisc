@@ -334,4 +334,14 @@ main = do
     (assumed (rewritten True "f : Int -> Int.\nf n =\n  _ = require (n > 1) \"n\";\n  n.\n") == 0)
   check "a local binding named error hides the builtin: nothing is stated"
     (assumed (rewritten True "f : (n : Int | n > 0) -> (error : Int) -> Int.\nf n error = n.\n") == 0)
+  -- A local value's right side uses the previous meaning of its name: the
+  -- contracted function's, or a parameter's with what is known about it.
+  let half = "half : (n : Int | n > 0) -> Int.\nhalf n = n / 2.\n"
+      calls body = statusOf (half ++ body) "g" "half"
+  expect "a value named like the function it calls" [Refuted] (calls "g u =\n  half = half 0;\n  half.\n")
+  expect "a value named like the argument" [Discharged] (calls "g n | n > 0 = (n = half n; n).\ng n = 0.\n")
+  expect "after it the name is the new value" [Discharged, RuntimeCheck] (calls "g n | n > 0 = (n = half n; half n).\ng n = 0.\n")
+  expect "a local function of the name is not the contracted one" [] (calls "g u =\n  half n = if n > 9 then n else half (n + 1);\n  half 0.\n")
+  expect "nor is a lambda" [] (calls "g u =\n  half = fn n -> if n > 9 then n else half (n + 1);\n  half 0.\n")
+  expect "nothing is known of a local function's parameter" [RuntimeCheck] (calls "g n | n > 0 = (go n = half n; go (0 - n)).\ng n = 0.\n")
   putStrLn "preconditions: all cases pass"

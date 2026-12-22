@@ -986,7 +986,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
         diagnostic ("  * " ++ why)
         exitFailure
     Nothing ->
-      pure (decodeProgStrings (fst (runState (compileTop tops >>= liftFix) (DEnv 0 cons shapes [] [] M.empty))), M.empty)
+      pure (decodeProgStrings (fst (runState (compileTop tops >>= liftFixWith (M.keysSet solBuiltins)) (DEnv 0 cons shapes [] [] M.empty))), M.empty)
   let specialized = case specSource of
         Just _ -> prog
         Nothing -> if noSpec then prog else specializeFunctions "sol" halArities prog

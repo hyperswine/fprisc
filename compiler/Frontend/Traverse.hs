@@ -34,7 +34,7 @@ import Frontend.Syntax
             SRec, SUpd, STup, SList, SGet, SWith, SPerform, SHandle, SExit, SStage,
             SDelay, SForce),
       SGuard(..), mapGuardE )
-import qualified Data.Set as S ( Set, fromList, insert, union )
+import qualified Data.Set as S ( Set, empty, fromList, insert, notMember, union )
 
 -- Parser marks survive until lowering; erase them here only when hashing
 -- module identity or explicitly requesting a positionless surface tree.
@@ -162,7 +162,7 @@ sFree = nub . go
       PRec fs -> fs
       _ -> []
     blockF [] e = go e
-    blockF (SBind n ps rhs : rest) e = filter (`notElem` ps) (go rhs) ++ filter (/= n) (blockF rest e)
+    blockF (SBind n ps rhs : rest) e = filter (`S.notMember` bindingScope S.empty n ps rhs) (go rhs) ++ filter (/= n) (blockF rest e)
     blockF (SBindPat p rhs : rest) e = go rhs ++ filter (`notElem` patB p) (blockF rest e)
     blockF (SUnit rhs : rest) e = go rhs ++ blockF rest e
 
@@ -210,8 +210,9 @@ transformEP f pf = go
   where
     go bs e = f bs (runIdentity (scopedChildren (\scope x -> Identity (go scope x)) pf bs e))
 
--- Walk one layer. A local binding is recursive in its initializer, while a
--- pattern binding enters scope only after its initializer has run.
+-- Walk one layer. A local function is in scope in its own body; a value is
+-- not in its own right side (`bindingScope`), and a pattern binding enters
+-- scope only after its initializer has run.
 scopedChildren :: Applicative f => (S.Set Name -> SExpr -> f SExpr) -> (SPat -> SPat)
                -> S.Set Name -> SExpr -> f SExpr
 scopedChildren visit pattern' scope = \case
@@ -222,7 +223,7 @@ scopedChildren visit pattern' scope = \case
     where
       block bs [] = ([],) <$> visit bs body
       block bs (stmt:rest) = case stmt of
-        SBind n ps x -> cons <$> (SBind n ps <$> visit (bind bs (n:ps)) x) <*> block (S.insert n bs) rest
+        SBind n ps x -> cons <$> (SBind n ps <$> visit (bindingScope bs n ps x) x) <*> block (S.insert n bs) rest
         SBindPat p x -> cons <$> (SBindPat (pattern' p) <$> visit bs x) <*> block (bind bs (patVars p)) rest
         SUnit x -> cons <$> (SUnit <$> visit bs x) <*> block bs rest
       cons stmt (rest,end) = (stmt:rest,end)

@@ -1,0 +1,24 @@
+# clause: v1.0 semantics §6 (a measure must decrease at every recursive call). A
+# name of the measure may be bound again where no recursive call uses it, a
+# pattern may give the rest of the measured list the list's own name, and a
+# local or a parameter called like the function is not the function.
+len : (xs : List Int | measure xs) -> Int .
+len xs = case xs of [] -> 0 | _ :: xs -> 1 + len xs.
+down : (n : Int | measure n) -> Int .
+down n | n <= 0 = 0.
+down n =
+  rest = down (n - 1);
+  n = rest + 1;
+  n.
+named : (n : Int | measure n) -> Int .
+named n | n <= 0 = 0.
+named n =
+  below = named (n - 1);
+  named = fn k -> k + 1;
+  named below.
+given : (n : Int | measure n) -> (Int -> Int) -> Int .
+given n given = if n > 0 then given n else 0.
+pairs : (lo : Int | measure (hi - lo)) -> (hi : Int) -> Int .
+pairs a b | a >= b = 0.
+pairs lo hi = 1 + pairs (lo + 1) hi.
+main = print "{len [7, 8, 9]} {down 4} {named 5} {given 6 (fn k -> k * k)} {pairs 2 9}".

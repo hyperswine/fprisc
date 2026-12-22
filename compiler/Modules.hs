@@ -62,7 +62,7 @@ import Frontend.LinearForms (localForms, resolveForms, unmarkLinear)
 import Frontend.Normalize (solSource)
 import Frontend.ProjectProfile (programFor)
 import System.IO.Unsafe (unsafePerformIO)
-import Frontend.Traverse (identityTops, stripBodyPosTops)
+import Frontend.Traverse (bindingScope, identityTops, stripBodyPosTops)
 import Frontend.Diagnostics (Anchors, Sources, bindAnchors)
 import Numeric (showHex)
 import Home (beyondImporter, underHome)
@@ -581,9 +581,8 @@ renameTops env qh tops = concatMap top tops
 
     stmts bound [] = ([], bound)
     stmts bound (SBind n ps e : rest) =
-      let inner = foldr S.insert (S.insert n bound) ps
-          (rest', bound') = stmts (S.insert n bound) rest
-       in (SBind n ps (expr inner e) : rest', bound')
+      let (rest', bound') = stmts (S.insert n bound) rest
+       in (SBind n ps (expr (bindingScope bound n ps e) e) : rest', bound')
     stmts bound (SBindPat p e : rest) =
       let e' = expr bound e
           (p', bound1) = pat bound p

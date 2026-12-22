@@ -1,0 +1,8 @@
+# clause: v1.0 semantics §6 (a measure must decrease at every recursive call).
+# A measure is over parameters, not over spellings: the second clause calls the
+# other parameter `n`, and the measured one goes 1, 2, 3 and never ends.
+f : (n : Int | measure n) -> Int -> Int .
+f n k | n <= 0 = k.
+f k n | n > 0 = f (n - 1) (n + 1).
+f n k = 0.
+main = print (f 1 3).
