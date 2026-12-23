@@ -71,7 +71,10 @@ data LinInfo = LinInfo
     liScope :: S.Set Name,
     liFallthrough :: M.Map Name (Maybe Cnt, LShape),
     -- the shape of every global name, given the constraints in liUnres
-    liGlobals :: M.Map Name LShape
+    liGlobals :: M.Map Name LShape,
+    -- Only actual entry points lose their result. Ordinary nullary
+    -- definitions can legitimately construct a fresh owner at each use.
+    liDiscarded :: S.Set Name
   }
 
 -- A NAMED record type (`Cols = Record { xs : Vector Int, ... }`, a TShape) is the
@@ -97,7 +100,7 @@ shapeOfTyIn types shapes = go S.empty
       t -> ([], t)
 
 buildLinInfo :: [STop] -> LinInfo
-buildLinInfo tops = LinInfo types sigs conSh M.empty S.empty noUses (Nothing, Nothing) 0 Nothing M.empty S.empty M.empty M.empty
+buildLinInfo tops = LinInfo types sigs conSh M.empty S.empty noUses (Nothing, Nothing) 0 Nothing M.empty S.empty M.empty M.empty (S.singleton "main")
   where
     types = owners tops
     -- TAlias resolves here too (the sol profile's module aliasing):
@@ -236,6 +239,12 @@ checkDefinition li n clauses
               (env, [], M.empty)
               (zip [0 ..] g)
           (be, bc, bodyShape) = lin' genv body
+          -- Check what actually escapes, before applying any remaining
+          -- parameters. An unapplied closure can itself hold an owner.
+          discarded = concat
+            [ demandOwnership (eraseVars bodyShape) (label ++ " discards a linear value" ++ consumeIt)
+            | isJust bc, S.member n (liDiscarded li)
+            , let label = if n == "main" then "returning from main" else "this statement" ]
           -- where the clause leaves parameters, its body is the function
           -- that takes them, and asks of them what that one does
           (leftErr, value) = apply here ("'" ++ sourceName n ++ "'") bodyShape left
@@ -261,7 +270,7 @@ checkDefinition li n clauses
           useErrs = case bc of
             Nothing -> []
             Just c -> concat [demandOwnership (M.findWithDefault LU v genv) ("linear variable '" ++ v ++ "' used " ++ show (M.findWithDefault 0 v c) ++ " time(s), expected exactly 1") | v <- linear, M.findWithDefault 0 v c /= 1]
-       in distinct [f | f <- wildErrs ++ ge ++ be ++ guardErr ++ useErrs ++ leftErr ++ heldErr ++ resultErr, case f of RequireUnrestricted v -> known v; _ -> True]
+       in distinct [f | f <- wildErrs ++ ge ++ be ++ discarded ++ guardErr ++ useErrs ++ leftErr ++ heldErr ++ resultErr, case f of RequireUnrestricted v -> known v; _ -> True]
       where
         irrefutable (PVar _) = True
         irrefutable (PSig _ _) = True

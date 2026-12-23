@@ -18,7 +18,7 @@ main u = root = H.root Unit; work = tempDir "fpr-sol-surface";
   (d1, c1, o1, e1) = runCase root work "keyword-prefix" "casesArg = 3.\nofTen = 10.\n> print (casesArg + ofTen).\n";
   _ = must "a name may begin with case/of" (c1 == 0 and o1 == "13\n") "{o1}{e1}";
   (d2, c2, o2, e2) = runCase root work "prelude-name" "writeNow p s = Unit.\n> writeNow \"x\" \"y\".\n";
-  _ = must "defining a prelude name is refused, naming it" (c2 != 0 and String.contains "writeNow is defined by the Sol prelude" e2) e2;
+  _ = must "defining a prelude name is refused, naming it" (c2 != 0 and String.contains "writeNow is defined in the prelude" e2) e2;
   (d3, c3, o3, e3) = runCase root work "missing-reads" "> print (exists \"m1/a/b.txt\", isOk (Try.stat \"m2/a/b.txt\"), isOk (Try.readPath \"m3/a/b.txt\")).\n";
   _ = must "reads of missing paths" (c3 == 0 and o3 == "(False, False, False)\n") "{o3}{e3}";
   _ = must "reads of missing paths leave no folders" (absent d3 "m1" and absent d3 "m2" and absent d3 "m3") "";

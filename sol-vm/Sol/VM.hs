@@ -763,6 +763,7 @@ builtinArities =
         ("Pixel.tint", 3), ("SolPar.listRun", 3), ("SolPar.vectorRun", 3), ("Vector.Lin.new", 1), ("Vector.Lin.range", 2), ("Vector.Lin.mmul", 5), ("Vector.Lin.push", 2), ("Vector.Lin.len", 1), ("Vector.Lin.get", 2),
         ("Vector.Lin.set", 3), ("Vector.Lin.pack", 3), ("Vector.Lin.map", 2), ("Vector.Lin.filter", 2), ("Vector.Lin.fold", 3),
         ("Vector.Lin.toList", 1), ("Vector.Lin.fromList", 1), ("Vector.Lin.free", 1),
+        ("Vector.Lin.at", 2), ("Vector.Lin.dup", 1), ("Vector.Lin.Experimental.iota", 1),
         ("Vector.fromList", 1), ("Vector.toList", 1), ("Vector.len", 1), ("Vector.get", 2), ("Vector.set", 3), ("Vector.push", 2), ("Vector.map", 2), ("Vector.fold", 3), ("Vector.filter", 2), ("Vector.Lin.freeze", 1),
         ("Vector.Lin.Experimental.zipAdd", 2), ("Vector.Lin.Experimental.zipSub", 2), ("Vector.Lin.Experimental.zipMul", 2), ("Vector.Lin.Experimental.dot", 2), ("Vector.Lin.Experimental.scale", 2),
         ("sortListWith", 2),

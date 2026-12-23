@@ -130,6 +130,10 @@ jobs:
   sol-checks:
     runs-on: ubuntu-latest
     container: debian:trixie
+    env:
+      FPR_ASSURANCE_OUT: build/semantic-ci
+      # The generated String.len cases include multibyte source literals.
+      LANG: C.UTF-8
     # A run took 28 to 39 minutes in December 2026, depending on the machine, and one was
     # cancelled at the 40 that this used to be. A cancelled job looks like a failed check
     # and says nothing about the change.
@@ -186,6 +190,19 @@ jobs:
       - name: Sol regression checks (nightly, full size)
         if: github.event_name == 'schedule'
         run: sol tests/run.sol --jobs 2 --nightly
+      - name: Retain semantic property results and reduced regression tests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: semantic-properties
+          retention-days: 14
+          path: |
+            build/semantic-ci/campaign.json
+            build/semantic-ci/results.tsv
+            build/semantic-ci/regressions/
+            build/semantic-ci/cases/
+            !build/semantic-ci/**/native-test
+            !build/semantic-ci/**/*.units/**
 
   # Stage with tools/stage-toolchain.sol, pack with the same tar invocation as
   # tools/toolchain-release.sol, extract to a path containing a space, and run

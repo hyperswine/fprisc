@@ -210,8 +210,13 @@ handleCasts = S.fromList
     "Handle.toAny", "Handle.ofAny", "Handle.toMailbox", "Handle.ofMailbox", "Handle.toReply", "Handle.ofReply", "Handle.message" ]
 
 actorCallWith :: (Value -> Value -> IO Value) -> ActorRuntime -> Name -> [Value] -> IO Value
+-- Keep Me opaque when printed. Only the explicit cast exposes its ID.
+actorCallWith _ _ "Handle.toMe" [pid] = pure (VData 9005 0 [pid])
+actorCallWith _ _ "Handle.ofMe" [VData 9005 0 [pid]] = pure pid
 actorCallWith _ _ cast [value] | S.member cast handleCasts = pure value
-actorCallWith _ actors "myself" [_] = VInt . fromIntegral <$> actorSelf actors
+actorCallWith _ actors "myself" [_] = do
+  pid <- actorSelf actors
+  pure (VData 9005 0 [VInt (fromIntegral pid)])
 actorCallWith applyFn actors "spawn" [f] = do
   (i, b) <- newBox actors
   mask $ \restore -> do

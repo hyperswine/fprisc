@@ -142,10 +142,11 @@ rows = M.fromList $
   -- the nodes under a persistent map: two versions of it share what they have in common
   ++ [ (f, Variables [Asks id (++ " shares what a node holds between two versions of a map, so that cannot be a linear value")])
        | f <- ["nodeGet", "nodeWith", "nodeSet"] ]
-  -- Actors. What a body gives back goes with the actor's heap, as `main`'s value goes
-  -- with the program: a linear value there is accepted, and is not released.
-  ++ [ (f, Variables [Moved])
-       | f <- ["spawn", "spawnOn", "spawnCap", "spawnCapOn", "spawnHeap", "Sys.spawnApp", "Sys.spawnInbox", "sendLinear"] ]
+  -- Only the body result is a value here. The mailbox parameter names
+  -- a message type. Unlike sendLinear, an actor exit transfers no value.
+  ++ [ (f, Variables [Asks id (++ " discards the actor body's result; consume its linear value inside the actor and return Unit")])
+       | f <- ["spawn", "spawnOn", "spawnCap", "spawnCapOn", "spawnHeap", "Sys.spawnApp", "Sys.spawnInbox"] ]
+  ++ [ ("sendLinear", Variables [Moved]) ]
   ++ [ ("send", Argument 1 (Asks copiedOf (const "send copies its message, so a linear value would have two owners; move it with sendLinear"))),
        -- ARC amendment A2: the message must be deeply immutable, so
        -- neither a Vector nor anything holding one (or any other

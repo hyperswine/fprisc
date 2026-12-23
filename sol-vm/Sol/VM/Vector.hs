@@ -347,7 +347,7 @@ vecCallWith vh name args = case (name, args) of
       _ -> vmPanic "Pixel.tint: expected unsigned 32-bit pixels"
   ("Vector.Lin.push", [x, VVec r]) -> pushVec r x >> pure (VVec r)
   ("Vector.Lin.len", [VVec r]) -> do n <- lenVec r; pure (VData 4 0 [VInt (fromIntegral n), VVec r])
-  ("Vector.Lin.get", [VInt i, VVec r]) -> do
+  (op, [VInt i, VVec r]) | op == "Vector.Lin.get" || op == "Vector.Lin.at" -> do
     x <- getVec r (fromIntegral i) -- 0-based like list !
     pure (VData 4 0 [x, VVec r])
   ("Vector.Lin.set", [VInt i, x, VVec r]) -> setVec r (fromIntegral i) x >> pure (VVec r)
@@ -363,6 +363,17 @@ vecCallWith vh name args = case (name, args) of
         byte bad = error ("Vector.Lin.pack: not an Int: " ++ render bad)
     pure (VData 4 0 [VStr (decodeRoundTrip (map byte xs)), VVec r])
   ("Vector.Lin.free", [VVec _]) -> pure vUnit -- ForeignPtr finalizers reclaim
+  -- Intent: dup returns independent mutable stores. The checker has
+  -- already excluded elements that cannot themselves be shared.
+  ("Vector.Lin.dup", [v@(VVec r)]) -> do
+    copy@(VVec dst) <- newVec
+    n <- lenVec r
+    forM_ [0..n-1] $ \i -> getVec r i >>= pushVec dst
+    pure (VData 4 0 [v,copy])
+  ("Vector.Lin.Experimental.iota", [VInt n]) -> do
+    v@(VVec dst) <- newVec
+    forM_ [0..n-1] (pushVec dst . VInt)
+    pure v
   -- the operator surface (VecOps in the prelude): elementwise + - *,
   -- the dot product, and scalar scaling -- both operands are consumed
   ("Vector.Lin.Experimental.zipAdd", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OAdd a b

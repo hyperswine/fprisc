@@ -1,0 +1,15 @@
+# Intent: hashes differing only above bit 63 must share a collision bucket.
+# Crossing the four-entry leaf limit used to silently drop every older key.
+profile base.
+M = use "std/map".
+O = use "std/order".
+L = use "std/list".
+wide k = k * 18446744073709551616 + 3.
+main =
+  xs = [(0,10),(1,11),(2,12),(3,13),(4,14),(5,15)];
+  original = M.fromList wide O.int xs;
+  reverse = M.fromList wide O.int (L.reverse xs);
+  next = original |> M.remove 2 |> M.insert 3 17;
+  _ = print (M.size original, M.entries original == xs, M.equal original reverse);
+  _ = print (M.size next, M.entries next == [(0,10),(1,11),(3,17),(4,14),(5,15)]);
+  print (M.entries original == xs).

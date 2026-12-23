@@ -22,7 +22,8 @@ import Core.Region.Flow (references)
 import Core.Syntax (Core (..), Name, Prog)
 import Core.Typed.Callback (CallbackMode (PreserveCallbacks, SpecializeCallbacks))
 import Core.Typed.Close (ClosedFunction, closedCode, closedContracts, closedRoot)
-import Core.Typed.Erase (Layout (..), eraseVerifiedFunctionWith)
+import Core.Typed.Erase (Layout (..), eraseVerifiedFunctionWithCasts)
+import qualified Core.Typed.Layout as Layout
 import Core.Typed.Pipeline
   ( ClosedProgram,
     TypedPass (..),
@@ -111,6 +112,9 @@ eraseClosedSol closed = M.traverseWithKey eraseOne entries
           root = closedRoot cf
           codes = map T.codeAsFunction (M.elems (closedCode cf))
        in [(T.functionName fn, (fn, contracts)) | fn <- root : codes]
+    identityCast e = case T.exprNode (T.unNote e) of
+      T.Var (T.Global n _) | n == "Handle.toMe" || n == "Handle.ofMe" -> False
+      _ -> Layout.isLayoutCast e
     eraseOne name (fn, contracts) = do
       let prefix = "$sol.erase." ++ show (length name) ++ "." ++ name ++ "."
           reserved =
@@ -130,7 +134,7 @@ eraseClosedSol closed = M.traverseWithKey eraseOne entries
                 registerJoin = \_ _ _ -> lift (Left "sol typed Core: erasure manufactured an implicit join"),
                 constructorI64 = const []
               }
-      evalStateT (eraseVerifiedFunctionWith contracts types layout fn) 0 >>= id
+      evalStateT (eraseVerifiedFunctionWithCasts identityCast contracts types layout fn) 0 >>= id
 
 -- Keep a rounding boundary at each binary32 operation using ordinary
 -- binary opcodes (`+`, `-`, `*`, `/`, `<`, `<=`, `>`, `>=`, `==`, `!=`).

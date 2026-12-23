@@ -72,6 +72,12 @@ main u = root = H.root Unit; work = tempDir "fpr-statements";
   _ = must "results: a result name bound twice is refused" (uc != 0 and uo == "" and String.contains "statement result `x` is bound 2 times" ue) "{uo}{ue}";
   # a result is one value for every later statement, so it holds nothing linear;
   # a function that makes a linear value holds none, and may be a result
+  _ = put v "dropped.sol" "> print \"too early\".\n> Vector.Lin.fromList [1,2].\n";
+  ProcessResult dc dout de = sol root v "dropped.sol" [];
+  _ = must "an unnamed statement must consume its owner before any statement runs" (dc != 0 and dout == "" and String.contains "discards a linear value" de) "{dout}{de}";
+  _ = put v "immediate-owner.sol" ">! Some (Vector.Lin.fromList [1]).\n";
+  ProcessResult ic2 io2 ie2 = sol root v "immediate-owner.sol" [];
+  _ = must "immediate statement result is discarded too" (ic2 != 0 and String.contains "discards a linear value" ie2) "{io2}{ie2}";
   _ = put v "linear.sol" "v = > Vector.Lin.fromList [1, 2, 3].\n> print (Vector.Lin.toList (Vector.Lin.set 0 9 v)).\n> print (Vector.Lin.toList v).\n";
   ProcessResult lc lo le = sol root v "linear.sol" [];
   _ = must "results: a linear value is refused before anything runs" (lc != 0 and lo == "" and String.contains "linear.sol:1: in v: a statement's result is kept" le) "{lo}{le}";

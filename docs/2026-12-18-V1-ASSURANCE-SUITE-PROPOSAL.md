@@ -1,5 +1,9 @@
 # FP-RISC 1.0 assurance suite and semantic transparency
 
+**24 December update.** The [semantic property suite](2026-12-24-SEMANTIC-PROPERTIES.md)
+implements the first A0–A1 checks for a bounded subset of shared expressions.
+The remaining stages below are proposals.
+
 18 December 2026. Kind: **proposal**, not a decision or implementation record.
 Baseline: [fprisc main at b906359b](https://github.com/hyperswine/fprisc/commit/b906359bb456ae9d0b9e21217334fdfc344c4345). The existing facilities below were inspected at that baseline; examples, test budgets, file layouts and acceptance thresholds are proposed, not measured or approved.
 

@@ -1,0 +1,9 @@
+# Intent: each result owns independent storage, including after a mutation.
+profile base.
+main =
+  (a,b) = Vector.Lin.dup (Vector.Lin.Experimental.iota 3);
+  (x,rest) = Vector.Lin.at 1 (Vector.Lin.set 1 42 a);
+  (y,other) = Vector.Lin.at 1 b;
+  _ = Vector.Lin.free rest;
+  _ = Vector.Lin.free other;
+  print (x,y).

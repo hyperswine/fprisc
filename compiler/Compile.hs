@@ -6,7 +6,7 @@
 -- committed blobs), and sequences parse -> profile/layer gate -> prelude and
 -- foreign merge -> desugar/effects/preconds -> typecheck -> safety ->
 -- linearity -> resource bounds -> `emitNative`.
-module Compile (compileMain, checkedInterface, recordedInterface, parseFile) where
+module Compile (compileMain, checkedInterface, recordedInterface, parseFile, checkUnknownTypes) where
 
 import Data.Maybe (fromMaybe, isJust)
 import System.IO (hPutStrLn, stderr)

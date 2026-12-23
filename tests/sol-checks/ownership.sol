@@ -5,6 +5,13 @@
 H = use "helpers".
 base = "profile base.\nToken 1 = Type (Token Int).\nconsume : Token -> Int.\nconsume owner = Token n = owner; u = print \"consume \{n\}\"; n.\n".
 probes = [
+  # Entry points and actor bodies have no caller to receive an owner.
+  ("main_unit", "main u = Token 7."),
+  ("main_result", "main = Token 7."),
+  ("main_nested", "main = Some (Token 7, 1)."),
+  ("main_closure", "main = t = Token 7; fn x -> consume t + x."),
+  ("actor_result", "main = _ = spawn (fn self -> Token 7); Unit."),
+  ("actor_indirect", "launchOwner f = spawn f.\nwork self = Some (Token 7).\nmain = _ = launchOwner work; Unit."),
   ("direct_control", "main = t = Token 7; print (consume t, consume t)."),
   # A skipped operand can strand a token. A skipped error can hide a second use.
   ("and_skips", "guarded b t = b and (consume t > 0).\nmain = print (guarded False (Token 7))."),

@@ -35,6 +35,8 @@ import qualified Data.Array as A
 import Data.Unique (Unique)
 import qualified Sol.FMath as FMath
 import Sol.Lang (ConstructorDisplay)
+import Compiler.DataLayout (tupleTypeId)
+import qualified Data.Map.Strict as M
 import Sol.Effects (DeferredRef)
 import qualified Sol.Cap as Cap
 import qualified Sol.Digest as Digest
@@ -171,6 +173,21 @@ veq _ _ = False
 conNames :: IORef ConstructorDisplay
 conNames = unsafePerformIO (newIORef [])
 
+-- Intent: records have per-program shape IDs. Install their field names
+-- together with constructors on fresh, cached and interactive runs.
+{-# NOINLINE recordNames #-}
+recordNames :: IORef (IM.IntMap [String])
+recordNames = unsafePerformIO (newIORef IM.empty)
+
+installDisplay :: M.Map [String] Int -> ConstructorDisplay -> IO ()
+installDisplay shapes display = do
+  writeIORef conNames display
+  writeIORef recordNames (IM.fromList [(i,fs) | (fs,i) <- M.toList shapes])
+
+{-# NOINLINE fieldsFor #-}
+fieldsFor :: Int -> Maybe [String]
+fieldsFor tid = unsafePerformIO (IM.lookup tid <$> readIORef recordNames)
+
 renderField :: Int -> Value -> String
 renderField digits (VNum d) | digits > 0 =
   let s = FMath.dtoa d digits
@@ -191,7 +208,7 @@ render :: Value -> String
 render (VInt i) = show i
 render (VNum d) = renderNum d
 render (VStr s) = s
-render (VBytes bs) = "<bytes " ++ show (BS.length bs) ++ ">"
+render (VBytes bs) = "BytesOf " ++ decodeRoundTrip (BS.unpack bs)
 render (VByteReader _ _) = "<byte reader>"
 render (VByteWriter _ _) = "<byte writer>"
 render (VProcessJob _ _) = "<process job>"
@@ -210,15 +227,16 @@ render (VData 3 0 [x]) = "Ok " ++ renderArgument x
 render (VData 3 1 [x]) = "Err " ++ renderArgument x
 render (VData 7 0 []) = "None"
 render (VData 7 1 [x]) = "Some " ++ renderArgument x
-render (VData 4 0 [a, b]) = "(" ++ render a ++ ", " ++ render b ++ ")"
-render (VData 5 0 [a, b, c]) = "(" ++ render a ++ ", " ++ render b ++ ", " ++ render c ++ ")"
--- wide tuples: tids 10..14 = Tup4..Tup8 (FPRISC builtinCons / fpr.h)
-render (VData t 0 fs) | t >= 10 && t <= 14 && length fs == t - 6 = "(" ++ intercalate ", " (map render fs) ++ ")"
+render (VData 9005 0 [_]) = "<9005.0>"
+render (VData t 0 fs) | length fs >= 2, t == tupleTypeId (length fs) = "(" ++ intercalate ", " (map render fs) ++ ")"
+render (VData t v fs)
+  | v == length fs, Just names <- fieldsFor t, length names == v =
+      "{" ++ intercalate ", " (zipWith (\name x -> name ++ " = " ++ render x) names fs) ++ "}"
 render (VData t v fs)
   | Just (n, digits) <- lookup (t, v, length fs) (unsafePerformIO (readIORef conNames)) =
       unwords (n : zipWith renderField digits fs)
 render (VData t v fs) = "<" ++ show t ++ "." ++ show v ++ (if null fs then "" else " " ++ unwords (map render fs)) ++ ">"
-render (VPap g _ n) = "<fn " ++ g ++ "/" ++ show n ++ ">"
+render (VPap _ _ _) = "<fn>"
 render (VDeferred _ _) = "<deferred>"
 render (VLater _ _) = "<deferred>"
 render (VVec _) = "<vector>"

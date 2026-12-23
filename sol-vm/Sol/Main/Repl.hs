@@ -213,7 +213,7 @@ runReplCommandWith compileSession base scriptArgs dataFile journalFile ptops isT
   trusted <- readIORef trustRef
   prepared <- compileSession session "<repl>" trial ptops tops expanded trusted
   let Prepared cons shapes prog bprog runList sigs _ display = prepared
-  writeIORef VM.conNames display
+  VM.installDisplay shapes display
   let newRuns = drop evalsDone runList
       consTV = M.map (\(t, v, _) -> (t, v)) cons
       shapeNames = M.fromList [(tid, fields) | (fields, tid) <- M.toList shapes]

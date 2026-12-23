@@ -2,8 +2,7 @@
 # (decided 9 Dec 2026: `print` output is stable) and native Bytes
 # (docs/2026-12-09-NATIVE-BYTES.md). Natively a `Bytes` value prints as its
 # constructor applied to its bytes, `BytesOf ...`, with the bytes written as
-# they are. Sol prints `<bytes N>` instead; print `Bytes.toList b` for output
-# both sides agree on.
+# they are. Sol uses the same byte-preserving representation.
 profile base.
 bytes : List Int -> Bytes.
 bytes xs = case Bytes.fromList xs of Ok b -> b | Err e -> Bytes.empty Unit.

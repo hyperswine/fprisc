@@ -98,9 +98,16 @@ runSolCase dir work checks runs name =
       (_, code, out, err) = lookupBytes name runs;
       checkRunOutput key dir name code out err.
 
-main : unsafe Unit -> Unit.
-main u = root = H.root Unit; dir = "{root}/tests/conformance"; work = tempDir "fpr-conformance";
+# Intent: replay a reduced assurance fixture without copying it over the
+# permanent corpus. Only a full run can detect stale known failures.
+main : unsafe List String -> Unit.
+main argv = root = H.root Unit; work = tempDir "fpr-conformance";
+  dir = (case argv of
+      [] -> "{root}/tests/conformance"
+    | ["--fixtures", path] -> if String.startsWith "/" path then path else "{root}/{path}"
+    | _ -> error "usage: sol tests/sol-checks/conformance.sol [--fixtures DIR]");
   names = conformanceCases dir;
+  _ = (if names == [] then error "no conformance fixtures in {dir}" else Unit);
   cpus = H.cpus Unit;
   nativeBuilds = H.parallel cpus (List.map (nativeBuildJob root dir work) names);
   nativeFailed = List.concat (List.map (runNativeCase root dir work nativeBuilds) names);
@@ -110,5 +117,6 @@ main u = root = H.root Unit; dir = "{root}/tests/conformance"; work = tempDir "f
   solFailed = List.concat (List.map (runSolCase dir work solChecks solRuns) names);
   failed = List.append nativeFailed solFailed;
   _ = print "conformance: {List.len names} cases; native failed {List.len nativeFailed}, sol failed {List.len solFailed}";
-  H.settle "conformance" root failed.
->! main Unit.
+  if argv == [] then H.settle "conformance" root failed
+  else if failed == [] then Unit else error "failed regression fixtures: {failed}".
+>! main (args Unit).

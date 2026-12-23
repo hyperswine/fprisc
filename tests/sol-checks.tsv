@@ -2,6 +2,7 @@
 # Heaviest first: tests/run.sol starts checks in this order.
 config-differential	3600	tests/sol-checks/config-differential.sol	push
 std-golden	2400	tests/sol-checks/std-golden.sol	push
+assurance	3600	tests/sol-checks/assurance.sol	push
 pagination	900	tests/sol-checks/pagination.sol	push
 decline-census	900	tests/sol-checks/decline-census.sol	push
 assume-facts	900	tests/sol-checks/assume-facts.sol	push

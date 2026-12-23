@@ -73,6 +73,8 @@ import qualified Sol.Hal as Hal
 import Sol.HandJIT (JitCtx, initJIT, withBinderSigs, reportJitStats)
 import Sol.Infer (builtinNames, inferChecked, inferResult, inferSession, solBuiltins)
 import Sol.Lang
+import Compile (checkUnknownTypes)
+import qualified Infer.Builtins as Native
 import Sol.Main.Imports
 import Sol.Main.Repl
 import Sol.Main.Statements
@@ -240,7 +242,7 @@ runFileWith report editor as0 = do
   let Prepared cons shapes prog bprog runList sigs _ display = prepared
   -- user constructors only (the builtins have their own spellings in render),
   -- by their BASE name: `L.O.Some` prints as `Some`
-  writeIORef VM.conNames display
+  VM.installDisplay shapes display
   when dumpAsm $ do
     forM_ (M.toList bprog) $ \(n, fn) -> putStrLn (disasm n fn)
 
@@ -722,10 +724,21 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       -- declares with a signature, such as `run`, is different: a user
       -- definition with its own signature replaces that one.)
       preludeBindNames = S.fromList [n | TBind n _ _ _ <- ptopsAll0]
-      shadowedPrelude = S.toList (S.intersection preludeBindNames (S.fromList [n | TBind n _ _ _ <- utops]))
-  unless (null shadowedPrelude) $ do
-    let msgs = [n ++ " is defined by the Sol prelude; a definition of the same name joins the prelude's instead of replacing it -- rename yours"
-               | n <- shadowedPrelude]
+      rootBinds = S.fromList [n | TBind n _ _ _ <- utops]
+      shadowedPrelude = S.toList (S.intersection preludeBindNames rootBinds)
+      -- Portable .fpr files keep the native primitive contract. Sol
+      -- scripts can shadow signature-only runtime names such as read.
+      called = S.fromList [n | t@TBind{} <- ptopsAll0, n <- topFree t, '.' `notElem` n]
+      protected = if takeExtension path == ".fpr" then M.keysSet Native.builtinEnv else S.empty
+      primitives = (protected `S.intersection` called) S.\\ preludeBindNames
+      -- Bytes is a structure in the native prelude and an opaque VM type.
+      structures = S.fromList ("Bytes" : [n | TStruct n _ _ <- ptopsAll0])
+      msgs = [n ++ " is defined in the prelude; choose another name" | n <- shadowedPrelude]
+        ++ [n ++ " is a builtin primitive, in every program; a program cannot define it again: choose another name"
+           | n <- S.toList (rootBinds `S.intersection` primitives)]
+        ++ ["constructor " ++ c ++ " has the name of the prelude's " ++ c ++ " structure; choose another name"
+           | TType _ _ _ cs <- utops, (c,_) <- cs, S.member c structures]
+  unless (null msgs) $ do
     Editor.legacy report "prelude-name" msgs
     diagnostic "=== NAMES: ERRORS ==="
     mapM_ (diagnostic . ("  * " ++)) msgs
@@ -850,6 +863,9 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       then pure (inferInput, [], noUses, Nothing) -- ops stay Int prims; debugging only
       else do
         previous <- maybe (pure Nothing) readIORef session
+        -- Diagnose a misspelled root type before inference treats it as
+        -- an opaque type and blames a later argument.
+        checkUnknownTypes report path src utops utopsX1 checkedTops ptopsAll
         -- Floats are F64 as native has them (docs/2026-11-27-SOL-F64.md);
         -- mixing Int and F64 is a type error, in scripts and the REPL alike.
         let (result, candidate, reused) = case session of
@@ -973,7 +989,14 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       renamed = maybe M.empty (const (statementNames combined)) session
       inferred = M.fromList linsigs
       li0 = buildLinInfo typed
-      li = li0 {liSigs = liSigs li0 `M.union` inferred
+      -- Named results are checked at Stmt.result. Unnamed statements
+      -- and a script's implicit main have no consumer after they return.
+      keptSlots = S.fromList (M.elems (statementResults' typed))
+      -- A portable entry with a Unit parameter runs on native as well.
+      exits = if null evalNames && takeExtension path == ".fpr" then ["main"] else mainRoot
+      discarded = exits ++ [n | (i,n) <- zip [0..] evalNames, S.notMember i keptSlots]
+      li = li0 {liDiscarded = S.fromList discarded,
+                liSigs = liSigs li0 `M.union` inferred
                           `M.union` M.mapKeys (renamed M.!) (inferred `M.intersection` renamed)
                           `M.union` builtinLinShapesFor solBuiltins (liOwners li0),
                 liUses = maybe uses (const (underNames renamed uses)) session}
@@ -1119,7 +1142,7 @@ runEval expr scriptArgs = do
   ptops <- preludeTops
   prepared <- compilePrepared "<eval>" src ptops utops expanded trusted
   let Prepared cons shapes prog bprog runList sigs _ display = prepared
-  writeIORef VM.conNames display
+  VM.installDisplay shapes display
   jitFlag <- lookupEnv "SOL_JIT"
   initialJit <- case jitFlag of
     Just "0" -> pure Nothing

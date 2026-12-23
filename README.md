@@ -7,7 +7,7 @@
 The FP-RISC language implementation: compiler, Sol interpreter, language libraries,
 checks, and standalone bare-metal runtime. QOS lives in the sibling `qos` repository.
 
-[FP-RISC and Sol brand assets](assets/brand/README.md)
+[Release notes and upgrade guides](RELEASE.md) · [FP-RISC and Sol brand assets](assets/brand/README.md)
 
 ```sh
 make fpr
@@ -49,7 +49,13 @@ cabal test test:if-precedence-check test:module-path-check
 ```sh
 ./fpr sol tools/sol-only-check.sol
 ./fpr sol tests/sol-main-smoke.sol
+sol tests/run.sol --only assurance
 ```
+
+The [semantic property suite](docs/2026-12-24-SEMANTIC-PROPERTIES.md)
+compares native FP-RISC and Sol with an independent evaluator. It runs
+16 fixed programs on pushes to main and PRs, and 256 rotating programs
+nightly. Each also has an invalid variant.
 
 The former Python/Bash suites and automation were deliberately removed from
 `main`. See the [Sol-only transition](docs/2026-11-13-SOL-ONLY.md) for the archive

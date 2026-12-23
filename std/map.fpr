@@ -58,10 +58,14 @@ Map k v = Type (Map (Ops k) Int (Tree k v)).
 
 # ---- making --------------------------------------------------------------------
 empty : (k -> Int) -> (k -> k -> Ord.Ordering) -> Map k v .
-empty hash cmp = Map (Ops hash cmp) 0 Leaf.
+# Intent: a trie distinguishes exactly 16 nibbles. Custom hashes are exact
+# integers, so compare only the same low 64 bits that routing can inspect.
+# Higher bits alone must never send two entries past the end of pair.
+empty hash cmp = Map (Ops (fn k -> band (hash k) 18446744073709551615) cmp) 0 Leaf.
 
-strings = empty strHash Ord.string.
-ints = empty intHash Ord.int.
+# Runtime hashes already fit a word. Keep the direct calls on hot paths.
+strings = Map (Ops strHash Ord.string) 0 Leaf.
+ints = Map (Ops intHash Ord.int) 0 Leaf.
 
 fromList : (k -> Int) -> (k -> k -> Ord.Ordering) -> List (k, v) -> Map k v .
 fromList hash cmp kvs = insertAll kvs (empty hash cmp).
@@ -463,8 +467,8 @@ mapBucket : (v -> w) -> (kvs : List (k, v) | measure kvs) -> List (k, w) .
 mapBucket f kvs = case kvs of Nil -> Nil | (k, v) :: r -> (k, f v) :: mapBucket f r.
 
 filter : (k -> v -> Bool) -> Map k v -> Map k v .
-filter p m = case m of Map (Ops hash cmp) _ _ ->
-  fold (fn acc k v -> if p k v then insert k v acc else acc) (empty hash cmp) m.
+filter p m = case m of Map ops _ _ ->
+  fold (fn acc k v -> if p k v then insert k v acc else acc) (Map ops 0 Leaf) m.
 
 # every key of either; where both have it, `a`'s value
 union : Map k v -> Map k v -> Map k v .
