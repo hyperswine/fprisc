@@ -453,7 +453,9 @@ prelude =
       "listLen xs = List.len xs.",
       "serve : unsafe Self q -> (st -> q -> st) -> st -> a.",
       "serve self h st =",
-      "  last = Sys.loop st (serveTurn self h);", -- not `_`, which would discard a linear state
+      -- `last` and not `_`, which would discard a linear state (a comment after the string
+      -- would hide the line from lsp/tools/mkbuiltins.js)
+      "  last = Sys.loop st (serveTurn self h);",
       "  error \"serve: the loop ended\".",
       "serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st).",
       "serveTurn self h st = (True, h st (receive self)).",

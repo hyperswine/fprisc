@@ -291,18 +291,28 @@ listSubGo a b la lb = case listPrefEq (listDrop a (la - lb)) b of True -> listTa
 # callers stay safe -- the library boundary is the trust line)
 listFold : (a -> b -> b) -> b -> (l : List a | measure l) -> b .
 listFold f z l = case l of Nil -> z | x :: r -> listFold f (f x z) r.
+# List.fold's worker: listFold with the result so far as the step's first argument.
+# It is a loop of its own: a wrapper around listFold costs a second call for each element
+# when the step is not known at compile time (1.7 times the instructions).
+listFoldFrom : (b -> a -> b) -> b -> (l : List a | measure l) -> b .
+listFoldFrom f z l = case l of Nil -> z | x :: r -> listFoldFrom f (f z x) r.
 listMap : (a -> b) -> (l : List a | measure l) -> List b .
 listMap f l = case l of Nil -> Nil | x :: r -> f x :: listMap f r.
 
+# Intent: List's operations take their arguments in the order of std/list and of Sol's
+# List (sol-vm/Sol/Preamble.hs), so that one source means the same on both sides: fold's
+# step is (result so far, element), and take and drop have the count first. The bare
+# functions above are older and have the list, or the element, first.
+
 List = Struct Add Functor {
-  fold = fn f z l -> listFold f z l,
+  fold = fn f z l -> listFoldFrom f z l,
   map = fn f l -> listMap f l,
   (+) = fn a b -> listAppend a b,
   (-) = fn a b -> listSub a b,
   zero = Nil,
   len = fn l -> listLen l,
-  take = fn l n -> listTake l n,
-  drop = fn l n -> listDrop l n
+  take = fn n l -> listTake l n,
+  drop = fn n l -> listDrop l n
 }.
 
 # ---- List helpers (bare functions; List is the built-in `::`/Nil type) ------

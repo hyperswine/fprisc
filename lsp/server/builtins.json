@@ -7675,7 +7675,7 @@
    },
    "fpr": {
     "sig": "List.fold f z l",
-    "doc": "```\nList.fold = fn f z l -> listFold f z l\n```",
+    "doc": "```\nList.fold = fn f z l -> listFoldFrom f z l\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -7762,8 +7762,8 @@
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "List.take l n",
-    "doc": "```\nList.take = fn l n -> listTake l n\n```",
+    "sig": "List.take n l",
+    "doc": "```\nList.take = fn n l -> listTake l n\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -7780,8 +7780,8 @@
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "List.drop l n",
-    "doc": "```\nList.drop = fn l n -> listDrop l n\n```",
+    "sig": "List.drop n l",
+    "doc": "```\nList.drop = fn n l -> listDrop l n\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -12032,17 +12032,17 @@
  "serve": {
   "sig": "serve : unsafe Self q -> (st -> q -> st) -> st -> a",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nserve self h st =\n  _ = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nserve self h st =\n  last = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
   "profile": "both",
   "variants": {
    "sol": {
     "sig": "serve : unsafe Self q -> (st -> q -> st) -> st -> a",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nserve self h st =\n  _ = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nserve self h st =\n  last = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
     "sig": "serve : unsafe Self q -> (st -> q -> st) -> st -> a",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nserve self h st =\n  _ = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nserve self h st =\n  last = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -12104,12 +12104,12 @@
  "ask": {
   "sig": "ask : unsafe Me -> Actor q -> (Reply r -> q) -> r",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nask me a request =\n  id = Sys.nextId Unit;\n  m = request (Handle.toReply (Handle.ofMe me, id, Handle.ofActor a));\n  inbox = handleBox me;\n  _ = Sys.loop Unit (fn _ -> case send a m of\n      Ok u -> (False, u)\n    | Err why -> if why == \"mailbox full\" then _ = yield inbox; (True, Unit) else error \"ask: {why}\");\n  case Sys.loop (a, Err \"\") (fn st ->\n    (holder, _) = st;\n    case receiveFromRes inbox holder of\n        Err why -> (False, (holder, Err why))\n      | Ok answer ->\n          (rid, r) = answer;\n          v = (if rid == id then Ok (keep r) else Err \"\");\n          _ = drop answer;\n          if rid >= 0 then (rid != id, (holder, v)) else\n          case receiveFromRes (handleBox me) hold …\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nask me a request =\n  id = Sys.nextId Unit;\n  m = Handle.message (request (Handle.toReply (Handle.ofMe me, id, Handle.ofActor a)));\n  inbox = handleBox me;\n  _ = Sys.loop Unit (fn _ -> case send a m of\n      Ok u -> (False, u)\n    | Err why -> if why == \"mailbox full\" then _ = yield inbox; (True, Unit) else error \"ask: {why}\");\n  case Sys.loop (a, Err \"\") (fn st ->\n    (holder, _) = st;\n    case receiveFromRes inbox holder of\n        Err why -> (False, (holder, Err why))\n      | Ok answer ->\n          (rid, r) = answer;\n          v = (if rid == id then Ok (keep r) else Err \"\");\n          _ = drop answer;\n          if rid >= 0 then (rid != id, (holder, v)) else\n          case receiveFromRes (h …\n```",
   "profile": "both",
   "variants": {
    "sol": {
     "sig": "ask : unsafe Me -> Actor q -> (Reply r -> q) -> r",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nask me a request =\n  id = Sys.nextId Unit;\n  m = request (Handle.toReply (Handle.ofMe me, id, Handle.ofActor a));\n  inbox = handleBox me;\n  _ = Sys.loop Unit (fn _ -> case send a m of\n      Ok u -> (False, u)\n    | Err why -> if why == \"mailbox full\" then _ = yield inbox; (True, Unit) else error \"ask: {why}\");\n  case Sys.loop (a, Err \"\") (fn st ->\n    (holder, _) = st;\n    case receiveFromRes inbox holder of\n        Err why -> (False, (holder, Err why))\n      | Ok answer ->\n          (rid, r) = answer;\n          v = (if rid == id then Ok (keep r) else Err \"\");\n          _ = drop answer;\n          if rid >= 0 then (rid != id, (holder, v)) else\n          case receiveFromRes (handleBox me) hold …\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nask me a request =\n  id = Sys.nextId Unit;\n  m = Handle.message (request (Handle.toReply (Handle.ofMe me, id, Handle.ofActor a)));\n  inbox = handleBox me;\n  _ = Sys.loop Unit (fn _ -> case send a m of\n      Ok u -> (False, u)\n    | Err why -> if why == \"mailbox full\" then _ = yield inbox; (True, Unit) else error \"ask: {why}\");\n  case Sys.loop (a, Err \"\") (fn st ->\n    (holder, _) = st;\n    case receiveFromRes inbox holder of\n        Err why -> (False, (holder, Err why))\n      | Ok answer ->\n          (rid, r) = answer;\n          v = (if rid == id then Ok (keep r) else Err \"\");\n          _ = drop answer;\n          if rid >= 0 then (rid != id, (holder, v)) else\n          case receiveFromRes (h …\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
@@ -12558,7 +12558,7 @@
    },
    "fpr": {
     "sig": "List ",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nList = Struct Add Functor {\n  fold = fn f z l -> listFold f z l,\n  map = fn f l -> listMap f l,\n  (+) = fn a b -> listAppend a b,\n  (-) = fn a b -> listSub a b,\n  zero = Nil,\n  len = fn l -> listLen l,\n  take = fn l n -> listTake l n,\n  drop = fn l n -> listDrop l n\n}.\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nList = Struct Add Functor {\n  fold = fn f z l -> listFoldFrom f z l,\n  map = fn f l -> listMap f l,\n  (+) = fn a b -> listAppend a b,\n  (-) = fn a b -> listSub a b,\n  zero = Nil,\n  len = fn l -> listLen l,\n  take = fn n l -> listTake l n,\n  drop = fn n l -> listDrop l n\n}.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14435,6 +14435,19 @@
    "fpr": {
     "sig": "listFold : (a -> b -> b) -> b -> (l : List a | measure l) -> b",
     "doc": "the blessed list recursion scheme (recursive INSIDE, marked honestly;\ncallers stay safe -- the library boundary is the trust line)",
+    "section": "FP-RISC prelude (core/builtin.fpr)"
+   }
+  }
+ },
+ "listFoldFrom": {
+  "sig": "listFoldFrom : (b -> a -> b) -> b -> (l : List a | measure l) -> b",
+  "section": "FP-RISC prelude (core/builtin.fpr)",
+  "doc": "List.fold's worker: listFold with the result so far as the step's first argument.\nIt is a loop of its own: a wrapper around listFold costs a second call for each element\nwhen the step is not known at compile time (1.7 times the instructions).",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "listFoldFrom : (b -> a -> b) -> b -> (l : List a | measure l) -> b",
+    "doc": "List.fold's worker: listFold with the result so far as the step's first argument.\nIt is a loop of its own: a wrapper around listFold costs a second call for each element\nwhen the step is not known at compile time (1.7 times the instructions).",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -16548,12 +16561,12 @@
  "parMapReply": {
   "sig": "parMapReply parent chunkFn chunk u",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparMapReply parent chunkFn chunk u = case send parent (chunkFn chunk) of\n    Ok v -> Unit\n  | Err why -> error \"parMap reply: {why}\".\n```",
+  "doc": "sendLinear, since the result may be a Vector: it is copied to the parent and\nreleased here.",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "parMapReply parent chunkFn chunk u",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparMapReply parent chunkFn chunk u = case send parent (chunkFn chunk) of\n    Ok v -> Unit\n  | Err why -> error \"parMap reply: {why}\".\n```",
+    "doc": "sendLinear, since the result may be a Vector: it is copied to the parent and\nreleased here.",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }

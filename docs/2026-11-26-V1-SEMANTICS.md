@@ -525,6 +525,12 @@ Precedence, loosest first:
   `name version hash`. The same hash is a no-op; a signature that only grows
   is a patch; anything else is a major version and needs `--major`.
   `fpr pin` writes pins into a file.
+- **[is] The built-in `List` takes its arguments in the order of `std/list`**
+  (23 December 2026), natively and in Sol: the step of `List.fold` is
+  `fn acc x -> ...`, and `List.take n xs` and `List.drop n xs` have the count
+  first. Natively all three were the other way round. See
+  [one argument order](2026-12-23-LIST-ARGUMENT-ORDER.md). Case
+  `list-argument-order`.
 - **[decide] What is frozen about the hash input?** BLAKE3, 128 bits, is
   collision-resistant, but the printout it covers is still the compiler's
   and can change when its syntax tree changes shape. The migration is

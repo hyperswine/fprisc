@@ -51,7 +51,7 @@ prog = "profile base.\n" +
   "  _ = print (s1, n1);\n" +
   "  _ = print (incr xs == ys);\n" +
   "  _ = print (xs == ys);\n" +
-  "  _ = print (List.take ys 2);\n" +
+  "  _ = print (List.take 2 ys);\n" +
   "  _ = print (incr (sweep 0 3 [T (I64.shl (I64.truncN 1) 63) 0]));\n" +
   "  shared = A.withMailbox (fn totals -> _ = sendFrozen arc (A.address totals, ys); receiveFrom totals arc);\n" +
   "  print shared).\n".
