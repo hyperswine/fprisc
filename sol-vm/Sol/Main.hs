@@ -122,7 +122,7 @@ runScript = do
   case as of
     ["--help"] -> putStrLn solHelp
     ["-h"] -> putStrLn solHelp
-    ["--version"] -> putStrLn "Sol 0.24.0 (scripting API 1)"
+    ["--version"] -> putStrLn "Sol 0.25.0-dev (scripting API 1)"
     ["state"] -> maintainState False
     ["recover"] -> maintainState True
     ("--repl" : rest) -> runRepl rest
