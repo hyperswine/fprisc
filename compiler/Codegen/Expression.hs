@@ -253,7 +253,7 @@ lowerVector cx env access = case access of
     let element = if typed == VectorRead.AnyElement then elementKind env handle else typed
     (env', view) <- viewOf (withElement element handle env) element handle
     result <- ScalarVector.lowerElement vectorBuilder callee view i handle
-    pure (env', result)
+    pure (env', (result, TVal))
   StoreElement typed callee index element vec -> do
     i <- indexOf index
     value <- emitValue cx env element >>= \case

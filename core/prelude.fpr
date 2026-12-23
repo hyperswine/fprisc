@@ -1,4 +1,8 @@
-# prelude.fpr -- the Base prelude: what a hosted program has beyond builtin.
+# Intent: prelude.fpr, the Base prelude: what a hosted program has beyond builtin.
+# It groups what the runtime provides (vectors, maps, actors, harts) and declares its
+# linear types; a function of the runtime appears here as its signature alone. Sol has
+# a prelude of its own, Sol.Preamble, and where both have a function they are kept
+# alike by hand.
 #
 # The compiler loads core/builtin.fpr first, then this file, for every
 # profile but builtin (a `--prelude=` file named prelude.fpr brings the
@@ -517,11 +521,13 @@ parWorker self =
 # (docs/2026-10-24-REGIONS-STAGE1.md).  The handler answers inside its arms,
 # with std/typedactor's `reply` on the Reply its request carries, and returns
 # the next state.  Replies may reference anything -- send deep-copies.  The
-# state may not hold a Vector (Sys.loop refuses it by name).
+# state may not hold a Vector (Sys.loop refuses it by name). It may be another
+# linear value: the loop has no end where it would be lost, which `last` says to the
+# linearity check (on the way to an `error` nothing is owed) and `_` would deny.
 
 serve : unsafe Self q -> (st -> q -> st) -> st -> a.
 serve self h st =
-  _ = Sys.loop st (serveTurn self h);
+  last = Sys.loop st (serveTurn self h);
   error "serve: the loop ended".
 serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st).
 serveTurn self h st = (True, h st (receive self)).
@@ -550,7 +556,8 @@ handleNext who = Handle.toActor who.
 ask : unsafe Me -> Actor q -> (Reply r -> q) -> r.
 ask me a request =
   id = Sys.nextId Unit;
-  m = request (Handle.toReply (Handle.ofMe me, id, Handle.ofActor a));
+  # used once by handing it over, here: the tries below copy plain data
+  m = Handle.message (request (Handle.toReply (Handle.ofMe me, id, Handle.ofActor a)));
   # `me` is the running actor: its own mailbox, read only for the answers of
   # whoever holds the request, (id, r) because only `call`s and `ask`s make a Reply
   inbox = handleBox me;
@@ -613,7 +620,9 @@ parMapAnswer me worker = case receiveFromNow (handleBox me) worker of
          Ok u -> _ = Sys.sleepUs 50; parMapAnswer me worker
        | Err reason -> _ = Par.abort Unit; error "parMap worker: {reason}")
      else _ = Par.abort Unit; error "parMap worker: {why}").
-parMapReply parent chunkFn chunk u = case send parent (chunkFn chunk) of
+# sendLinear, since the result may be a Vector: it is copied to the parent and
+# released here.
+parMapReply parent chunkFn chunk u = case sendLinear parent (chunkFn chunk) of
     Ok v -> Unit
   | Err why -> error "parMap reply: {why}".
 parMapHart offset = (hartId 0 + offset) % Sys.harts Unit.

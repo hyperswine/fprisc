@@ -1,0 +1,8 @@
+# clause: v1.0 semantics §10 (linear values). What a function asks of its argument
+# is asked wherever the function is kept: here in a constant record.
+Box 1 = Type (Box Int).
+unbox w = case w of Box n -> n.
+ops = { dup = fn x -> (x, x) }.
+main =
+  (a, b) = ops.dup (Box 3);
+  print (unbox a + unbox b).

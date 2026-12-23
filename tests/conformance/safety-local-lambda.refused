@@ -1,0 +1,1 @@
+its local function `go` is recursive: in its body `go` is itself, not the `go` outside it

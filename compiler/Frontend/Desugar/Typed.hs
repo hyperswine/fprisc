@@ -1,4 +1,11 @@
 {-# LANGUAGE LambdaCase, TupleSections #-}
+-- Intent: The way from a checked program to typed semantic Core. `prepareChecked`
+-- makes a plan for each definition from the evidence that inference recorded, never
+-- from a second look at the source; `specializeCheckedSource` copies generic
+-- definitions for the structures they are used with; the `select...` functions lower
+-- the definitions that a caller picks. One without a plan, or clauses that are not the
+-- checked ones, is an error: there is no other lowering to fall back on.
+--
 -- Inference-guided semantic Core construction. This frontend owns source
 -- evidence and selection, without performing native layout, closing or erasure.
 module Frontend.Desugar.Typed
@@ -264,7 +271,6 @@ eraseInfShape :: LShape -> LShape
 eraseInfShape = \case
   LCon "Inf" _ _ -> LU
   LCon n own as -> LCon n own (map eraseInfShape as)
-  LAns n as -> LAns n (map eraseInfShape as)
   LTupS as -> LTupS (map eraseInfShape as)
   LRecS fs open -> LRecS [(f, eraseInfShape s) | (f, s) <- fs] open
   s -> s
@@ -616,6 +622,8 @@ planUses uid (EP _ n) =
 
 -- Evaluate the selector and block prefixes exactly once, then tie the
 -- selected closure to itself. No recursive value exists in strict prefixes.
+-- Safety.callGraphOf's `selected` walks the same shapes to find the recursion
+-- made here: a shape added to one belongs in the other.
 tieInitializer :: T.Binder -> EPlan -> Either PlanningProblem EPlan
 tieInitializer b rhs@(EP e n)
   | not (planUses (T.binderId b) rhs) = Right rhs

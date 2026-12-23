@@ -1,6 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 
--- Sol.Hal -- the Sol VM's HAL primitive table (prims, BStr ref table,
+-- Intent: Sol.Hal -- the Sol VM's HAL primitive table (prims, BStr ref table,
 -- transactional filesystem/process/git/archive/HTTP/digest/format ops).
 -- Split out of Sol.VM so the interpreter loop, actor shim, and JIT/Vec
 -- dispatch stay separate from the host primitive surface.
@@ -221,7 +221,7 @@ mkHal cons scriptArgs tx preempts rt =
       -- (String.split / indexOf / replace / upper / lower / trim / join in
       -- the preamble dispatch here; semantics are the preamble's own:
       -- split "" = [], a trailing separator ends the list, indexOf is
-      -- 0-based with -1 = miss and "" never found, replace is leftmost
+      -- 0-based with -1 = miss and "" found at 0 (as native), replace is leftmost
       -- non-overlapping, case folding is ASCII, trim strips 32/9/10/13)
       ("strSplit", (2, \[VInt c, sv] -> vsStr sv >>= \s -> pure (strList (splitCodes (toEnum (fromIntegral c)) s)))),
       -- the first match at or after a 0-based position; -1 = none (runtime.c g_strIndexFrom)
@@ -234,7 +234,7 @@ mkHal cons scriptArgs tx preempts rt =
                 hit = byteIndexOf (BS.pack (encodeRoundTrip p)) (BS.drop from sb)
              in VInt (fromIntegral (if from > BS.length sb then -1 else if null p then from else if hit < 0 then -1 else hit + from))) (vsStr pv) (vsStr sv)
           _ -> pure (VInt (-1)))),
-      ("strIndexOf", (2, \[pv, sv] -> liftA2 (\p s -> VInt (fromIntegral (if null p then -1 else byteIndexOf (BS.pack (encodeRoundTrip p)) (BS.pack (encodeRoundTrip s))))) (vsStr pv) (vsStr sv))),
+      ("strIndexOf", (2, \[pv, sv] -> liftA2 (\p s -> VInt (fromIntegral (if null p then 0 else byteIndexOf (BS.pack (encodeRoundTrip p)) (BS.pack (encodeRoundTrip s))))) (vsStr pv) (vsStr sv))),
       ("strReplace", (3, \[ov, nv, sv] -> do o <- vsStr ov; n <- vsStr nv; s <- vsStr sv; pure (VStr (replaceStr o n s)))),
       ("strUpper", (1, \[v] -> VStr . map (\ch -> if ch >= 'a' && ch <= 'z' then toEnum (fromEnum ch - 32) else ch) <$> vsStr v)),
       ("strLower", (1, \[v] -> VStr . map (\ch -> if ch >= 'A' && ch <= 'Z' then toEnum (fromEnum ch + 32) else ch) <$> vsStr v)),

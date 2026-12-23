@@ -1,0 +1,225 @@
+# Verify viewless reactive services (MU) and Persistent.Every N dirty tracking
+# and batched flushes with delayed ack across revision 101 and write failure/retry
+# (docs/2026-12-19-REACTIVE-SERVICES-PROPOSAL.md).
+profile extbase.
+
+M = use "std/mvu".
+P = use "std/persistent".
+L = use "std/list".
+Test = use "std/test".
+
+# ---- Sensor service: model + update + subscriptions (no view) --------------
+Eff = Type (
+    PublishReading Int Int
+  | FlushHistory Int (List Int)
+).
+
+Msg = Type (
+    Sample Int Int
+  | SearchEdit String Int
+  | MultiEdit Int Int Int
+  | FlushAck Int
+  | FlushFail Int String
+  | RetryFlush Int
+  | ForceFlush Int
+).
+
+# Bounded ring history: keep at most `cap` most-recent samples (newest first).
+ringPush cap x xs =
+  next = x :: xs;
+  if L.length next > cap then L.take cap next else next.
+
+# Update returns (nextModel, Cmd Eff Msg).
+# Unrelated edits (SearchEdit) never mark `history` dirty.
+# MultiEdit mutates `history` twice in one turn -> counts as 1 dirty turn.
+updateSensor msg m =
+  (m1, nowMs, extra) = case msg of
+      Sample reading t ->
+        nextSeq = m.seq + 1;
+        nextHist = P.modify (fn xs -> ringPush m.cap reading xs) m.history;
+        ({ m | current = Some reading, seq = nextSeq, history = nextHist },
+         t,
+         [M.Perform (PublishReading nextSeq reading)])
+    | SearchEdit q t ->
+        ({ m | search = q }, t, Nil)
+    | MultiEdit a b t ->
+        h1 = P.modify (fn xs -> ringPush m.cap a xs) m.history;
+        h2 = P.modify (fn xs -> ringPush m.cap b xs) h1;
+        ({ m | current = Some b, seq = m.seq + 2, history = h2 }, t, Nil)
+    | FlushAck rev ->
+        ({ m | history = P.ackFlush rev m.history, flushesAcked = m.flushesAcked + 1 },
+         m.lastMs, Nil)
+    | FlushFail rev why ->
+        ({ m | history = P.failFlush rev why m.history, lastError = why },
+         m.lastMs, Nil)
+    | RetryFlush t ->
+        ({ m | history = P.retryFlush m.history }, t, Nil)
+    | ForceFlush t ->
+        ({ m | history = P.requestFlush m.history }, t, Nil);
+  hCommitted = P.commitTurn nowMs m1.history;
+  (hPolled, maybeFlush) = P.pollFlush nowMs hCommitted;
+  flushCmds = case maybeFlush of
+      None -> Nil
+    | Some (rev, snap) -> [M.Perform (FlushHistory rev snap)];
+  ({ m1 | history = hPolled, lastMs = nowMs }, M.Batch (L.append extra flushCmds)).
+
+sensorService batchSize =
+  M.service {
+    init = fn cap ->
+      ({ current = None,
+         seq = 0,
+         cap = cap,
+         search = "",
+         lastMs = 0,
+         flushesAcked = 0,
+         lastError = "",
+         history = P.every batchSize Nil },
+       M.none),
+    update = updateSensor,
+    subs = fn _ -> M.Every 100 (Sample 0 0)
+  }.
+
+# Generate N samples: Sample 1 10, Sample 2 20, ...
+genSamples : (i : Int) -> (n : Int | measure (n - i + 1)) -> List Msg .
+genSamples i n =
+  if i > n then Nil
+  else Sample i (i * 10) :: genSamples (i + 1) n.
+
+# Count FlushHistory commands in a command list.
+flushRevs cmds = L.concatMap (fn c -> case c of
+    M.Perform (FlushHistory rev _) -> [rev]
+  | _ -> Nil) cmds.
+
+# ---- 1. Headless vs graphical replay parity --------------------------------
+checkParity =
+  svc = sensorService 4;
+  inputs = [Sample 21 10, Sample 22 20, SearchEdit "temp" 25, Sample 23 30, Sample 24 40];
+  # Headless MU replay (no view at all)
+  headlessRes = M.serviceReplay svc 8 (fn _ -> Nil) inputs;
+  # Graphical MVU replay (attach a display view to the exact same service)
+  displayApp = M.withView svc (fn m -> case m.current of None -> "no-sample" | Some v -> "{v}C");
+  displayRes = M.replay displayApp 8 (fn _ -> Nil) inputs;
+  # Round-trip toService strips the view back cleanly
+  strippedRes = M.serviceReplay (M.toService displayApp) 8 (fn _ -> Nil) inputs;
+  case (headlessRes, displayRes, strippedRes) of
+      (Ok hm, Ok dm, Ok sm) ->
+        P.value hm.history == P.value dm.history
+        and P.value hm.history == P.value sm.history
+        and hm.current == Some 24
+        and dm.current == Some 24
+        and P.pendingRevision hm.history == 4
+        and P.isFlushing hm.history
+    | _ -> False.
+
+# ---- 2. Unrelated edits & multi-edit turn coalescing -----------------------
+checkDirtyTracking =
+  svc = sensorService 3;
+  (m0, _) = M.serviceInit svc 8;
+  # 5 unrelated search edits must not dirty history or bump revision
+  (m1, c1) = M.servicePlay svc 8 [SearchEdit "a" 1, SearchEdit "ab" 2, SearchEdit "abc" 3, SearchEdit "abcd" 4, SearchEdit "abcde" 5];
+  noFlushOnSearch = (P.pendingRevision m1.history == 0) and (not (P.isDirty m1.history)) and (flushRevs c1 == Nil);
+  # MultiEdit modifies history twice in one turn -> only 1 revision bump
+  (m2, _) = M.serviceStep svc (MultiEdit 10 11 100) m0;
+  coalesced = (P.pendingRevision m2.history == 1) and (P.value m2.history == [11, 10]);
+  noFlushOnSearch and coalesced.
+
+# ---- 3. Persistent.Every 100: delayed ack across revision 101 --------------
+checkDelayedAck101 =
+  svc = sensorService 100;
+  samples100 = genSamples 1 100;
+  # Run 100 samples: flush should fire at revision 100
+  (m100, c100) = M.servicePlay svc 256 samples100;
+  flushed100 = (flushRevs c100 == [100])
+               and (P.pendingRevision m100.history == 100)
+               and (P.durableRevision m100.history == 0)
+               and (P.isFlushing m100.history);
+  # Revision 101 arrives while 100 is still flushing (no duplicate flush starts)
+  (m101, c101) = M.serviceStep svc (Sample 101 1010) m100;
+  stillFlushing100 = (flushRevs c101 == Nil)
+                     and (P.pendingRevision m101.history == 101)
+                     and (P.durableRevision m101.history == 0)
+                     and (P.isFlushing m101.history);
+  # Ack 100 -> durable becomes 100, but 101 MUST remain dirty!
+  (mAcked, cAcked) = M.serviceStep svc (FlushAck 100) m101;
+  stillDirty101 = (P.durableRevision mAcked.history == 100)
+                  and (P.pendingRevision mAcked.history == 101)
+                  and (P.isDirty mAcked.history)
+                  and (not (P.isFlushing mAcked.history))
+                  and (flushRevs cAcked == Nil);
+  # Explicit flush now flushes revision 101
+  (mForce, cForce) = M.serviceStep svc (ForceFlush 1020) mAcked;
+  flushed101 = (flushRevs cForce == [101]) and (P.isFlushing mForce.history);
+  (mClean, _) = M.serviceStep svc (FlushAck 101) mForce;
+  cleanAfter101 = (P.durableRevision mClean.history == 101) and (not (P.isDirty mClean.history));
+  flushed100 and stillFlushing100 and stillDirty101 and flushed101 and cleanAfter101.
+
+# ---- 4. Write failure injection and retry ----------------------------------
+checkFailureAndRetry =
+  svc = sensorService 2;
+  (m2, c2) = M.servicePlay svc 16 [Sample 50 10, Sample 51 20];
+  startedRev2 = (flushRevs c2 == [2]);
+  # Inject write failure on rev 2
+  (mFail, cFail) = M.serviceStep svc (FlushFail 2 "disk full") m2;
+  recordedFailure = case P.flushState mFail.history of
+      P.Failed 2 "disk full" ->
+        P.durableRevision mFail.history == 0
+        and P.isDirty mFail.history
+        and flushRevs cFail == Nil
+    | _ -> False;
+  # Another sample arrives while failed (rev 3) — still does not auto-flush until retry
+  (m3, c3) = M.serviceStep svc (Sample 52 30) mFail;
+  blockedWhileFailed = (P.pendingRevision m3.history == 3) and (flushRevs c3 == Nil);
+  # Retry flushes latest revision (3) with latest value
+  (mRetry, cRetry) = M.serviceStep svc (RetryFlush 40) m3;
+  retriedRev3 = (flushRevs cRetry == [3]) and (P.isFlushing mRetry.history);
+  (mDone, _) = M.serviceStep svc (FlushAck 3) mRetry;
+  recovered = (P.durableRevision mDone.history == 3) and (not (P.isDirty mDone.history));
+  startedRev2 and recordedFailure and blockedWhileFailed and retriedRev3 and recovered.
+
+# ---- 5. Quiet service time-limit flush (EveryOrMs) -------------------------
+checkQuietTimeLimit =
+  p0 = P.everyOrMs 100 5000 Nil;
+  p1 = P.commitTurn 1000 (P.set [42] p0);
+  (p2, r2) = P.pollFlush 3000 p1;
+  notYet = case r2 of None -> True | Some _ -> False;
+  (p3, r3) = P.pollFlush 6000 p2;
+  firedOnTime = case r3 of Some (1, [42]) -> True | _ -> False;
+  p4 = P.ackFlush 1 p3;
+  notYet and firedOnTime and (not (P.isDirty p4)).
+
+# ---- 6. Acks and failures that do not match the flush in flight -------------
+flushed r = case r of Some (rev, _) -> rev | None -> 0 - 1.
+
+checkStrayAcks =
+  # an ack for a revision never handed out does not hide the next edit
+  a1 = P.commitTurn 0 (P.set [1] (P.every 1 Nil));
+  a2 = P.ackFlush 5 a1;
+  unissued = (P.durableRevision a2 == 0) and (P.isDirty a2);
+  (a3, ra) = P.pollFlush 0 a2;
+  a4 = P.commitTurn 0 (P.set [2] (P.ackFlush 9 a3));
+  capped = (flushed ra == 1) and (P.durableRevision a4 == 1) and (P.isDirty a4);
+  # a late ack for a failed revision leaves the newer flush in flight
+  (b1, _) = P.pollFlush 0 (P.commitTurn 0 (P.set [1] (P.every 1 Nil)));
+  b2 = P.commitTurn 0 (P.set [2] (P.failFlush 1 "disk full" b1));
+  (b3, rb) = P.pollFlush 0 (P.retryFlush b2);
+  b4 = P.ackFlush 1 b3;
+  (b5, rb2) = P.pollFlush 0 b4;
+  oneFlush = (flushed rb == 2) and (P.durableRevision b4 == 1) and (P.isFlushing b4) and (flushed rb2 == 0 - 1);
+  # a late failure for an older revision does not replace the newer flush
+  lateFail = P.isFlushing (P.failFlush 1 "late" b5);
+  done = P.ackFlush 2 b5;
+  settled = (not (P.isDirty done)) and (not (P.isFlushing done));
+  # a flush asked of a clean field does not make the next edit skip its batch
+  c1 = P.commitTurn 0 (P.set [1] (P.requestFlush (P.every 100 Nil)));
+  (_, rc) = P.pollFlush 0 c1;
+  batched = flushed rc == 0 - 1;
+  unissued and capped and oneFlush and lateFail and settled and batched.
+
+main = Test.run [
+  Test.that "headless MU and graphical MVU replay match identically" checkParity,
+  Test.that "unrelated edits skip dirty tracking and same-turn edits coalesce" checkDirtyTracking,
+  Test.that "Every 100 delayed ack across revision 101 leaves 101 dirty" checkDelayedAck101,
+  Test.that "injected flush failure stays dirty and retry flushes latest rev" checkFailureAndRetry,
+  Test.that "EveryOrMs flushes quiet service after time limit" checkQuietTimeLimit,
+  Test.that "stray acks and failures neither hide edits nor repeat a flush" checkStrayAcks
+].

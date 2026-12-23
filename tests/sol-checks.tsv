@@ -34,6 +34,7 @@ commit-pin	300	tests/sol-checks/commit-pin.sol	push
 repin	300	tests/sol-checks/repin.sol	push
 module-hash-positions	300	tests/sol-checks/module-hash-positions.sol	push
 x64-bump-spill	300	tests/sol-checks/x64-bump-spill.sol	push
+allocator-bucket	120	tests/sol-checks/allocator-bucket.sol	push
 layout-raw	300	tests/sol-checks/layout-raw.sol	push
 layout-raw-i64	300	tests/sol-checks/layout-raw-i64.sol	push
 i64-raw-locals	300	tests/sol-checks/i64-raw-locals.sol	push
@@ -50,6 +51,7 @@ sol-lib-hidden-unsafe	600	tests/sol-checks/sol-lib-hidden-unsafe.sol	push
 std-layers	120	tests/sol-checks/std-layers.sol	push
 layer-gate	300	tests/sol-checks/layer-gate.sol	push
 mvu-dispatch	300	tests/sol-checks/mvu-dispatch.sol	push
+reactive-service	300	tests/sol-checks/reactive-service.sol	push
 mvu-drivers	1500	tests/sol-checks/mvu-drivers.sol	push
 builtin-prelude	1500	tests/sol-checks/builtin-prelude.sol	push
 viewcss	300	tests/sol-checks/viewcss.sol	push
@@ -58,7 +60,10 @@ publish-release-index	120	tests/sol-checks/publish-release-index.sol	push
 wcet	300	tests/sol-checks/wcet.sol	push
 rv32-buddy	120	tests/sol-checks/rv32-buddy.sol	push
 fpr-pkg	600	tests/sol-checks/fpr-pkg.sol	push
+project-describe	600	tests/sol-checks/project-describe.sol	push
 sol-preconds	300	tests/sol-checks/sol-preconds.sol	push
+sol-session-functions	300	tests/sol-checks/sol-session-functions.sol	push
+game-view	300	tests/sol-checks/game-view.sol	push
 map-cores	300	tests/sol-checks/map-cores.sol	push
 sol-ml	300	tests/sol-checks/ml.sol	push
 metal-map	300	tests/sol-checks/metal-map.sol	push
@@ -67,8 +72,10 @@ effects-scripts	600	tests/sol-checks/effects-scripts.sol	push
 region-close	420	tests/sol-checks/region-close.sol	push
 heap-evidence	120	tests/sol-checks/heap-evidence.sol	push
 pvector	300	tests/sol-checks/pvector.sol	push
+std-sol	300	tests/sol-checks/std-sol.sol	push
 arc-removal	300	tests/sol-checks/arc-removal.sol	push
 decision-trace	300	tests/sol-checks/decision-trace.sol	push
 typed-handles	900	tests/sol-checks/typed-handles.sol	push
 compile-options	120	tests/sol-checks/compile-options.sol	push
 artifact-cache	240	tests/sol-checks/artifact-cache.sol	push
+neomath	300	tools/neomath/conformance.sol	push

@@ -18,6 +18,8 @@
  *
  * kind byte: bit 0 RAW (an untagged machine word, not a V); bit 1 FLOAT
  * (the raw word is IEEE bits); bit 2 NARROW (32-bit float in the word).
+ * bit 3 WIDE: an Int column that has taken an Int outside the small range
+ * (see VK_WIDE below).
  * Physical width is the machine word for every column. On RV32 float
  * cells hold boxed V pointers, so VK_RAW below clears their raw property
  * for copying/ownership without changing the declared kind bytes.
@@ -30,11 +32,31 @@
  * and region boundaries and the release path treat it like any vector:
  * three columns (hash raw, key, value), len = the slot capacity, eltid =
  * the entry count, elvar = the key kind (bits 0-1; a FixedMap, std/fixedmap,
- * also sets bit 2 and keeps its entry limit above).  No Vec.* operation can reach one:
+ * also sets bit 2 and keeps its entry limit above).  The key column of an Int-keyed
+ * one is VK_INT, or VK_WIDE from its first T_BIGINT key on.  No Vec.* operation can reach one:
  * the type checker keeps `MapLin k v` and `Vector a` apart. */
-enum { VR_UNSET = 0, VR_INT = 1, VR_BOX = 2, VR_SOA = 3, VR_FLT = 4, VR_TREE = 5, VR_MAP = 6 };
+enum { VR_UNSET = 0, VR_INT = 1, VR_BOX = 2, VR_SOA = 3, VR_FLT = 4, VR_TREE = 5, VR_MAP = 6, VR_WIDE = 7 };
 
-enum { VK_BOX = 0, VK_INT = 1, VK_F64 = 3, VK_F32 = 7 };
+enum { VK_BOX = 0, VK_INT = 1, VK_F64 = 3, VK_F32 = 7, VK_WIDE = 8 };
+/* Intent: a WIDE column (rep VR_WIDE when it is the only one) is an Int column
+ * that a T_BIGINT was stored into. Its small Ints stay the raw words they were,
+ * so a compiled loop that looked at the kind before that store still reads and
+ * writes them rightly; a T_BIGINT is a word no small Int has (the top two bits
+ * differ: 01, then the address without its two low zero bits), which such a
+ * loop tests for at each read (Codegen.VectorRead). A loop that starts later
+ * sees another kind and takes the C entries. RAW is clear, so whoever copies
+ * vectors looks inside; it must use vcell_value and vcell_word, never the
+ * word itself. */
+#define VW_SMALL(w) (!((((uw)(w)) ^ ((uw)(w) << 1)) >> (sizeof(uw) * 8 - 1)))
+#define VW_REF(v) (((uw)(v) >> 2) | ((uw)1 << (sizeof(uw) * 8 - 2)))
+#define VW_DEREF(w) ((V)((uw)(w) << 2))
+/* the value in a cell that is not RAW, and the word that holds a value there */
+static inline V vcell_value(uint8_t kind, uw w) {
+  return kind != VK_WIDE ? (V)w : VW_SMALL(w) ? TAG((sw)w) : VW_DEREF(w);
+}
+static inline uw vcell_word(uint8_t kind, V v) {
+  return kind != VK_WIDE ? (uw)v : ISINT(v) ? (uw)UNTAG(v) : VW_REF(v);
+}
 #define VK_FLOAT(k) ((k) & 2u)
 #if UINTPTR_MAX > 0xFFFFFFFFu
 #define VK_RAW(k) ((k) & 1u)

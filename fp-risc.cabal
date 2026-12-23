@@ -1,6 +1,6 @@
 cabal-version:      2.4
 name:               fp-risc
-version:            0.23.0
+version:            0.24.0
 synopsis:           The FP-RISC compiler: one grammar, five backends, one binary
 description:
   fpr -- AOT (rv32/rv64/a64/a64mac/x64/qx64/qa64), the HostedBytecode
@@ -139,6 +139,7 @@ library
       Frontend.Lexer
       Frontend.LinearForms
       Frontend.LinearTypes
+      Frontend.RecordNames
       Frontend.Parser
       Frontend.Normalize
       Frontend.ProjectProfile
@@ -147,6 +148,7 @@ library
       Frontend.Desugar
       Frontend.Traverse
       Frontend.Diagnostics
+      Ownership.Primitives
       Ownership.Shape
       Ownership.TypeShape
       Frontend.Linearity

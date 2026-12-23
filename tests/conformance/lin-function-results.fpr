@@ -1,0 +1,30 @@
+# clause: v1.0 semantics §10 (linear values). A function that a record keeps or a
+# call gives back is handed on like any other, and so is one that makes a linear
+# value for the closure it gives back. Here each closure that holds one is called
+# once. A parameter can be given the value itself, and a name can have two different
+# uses in one statement.
+unsafe program.
+Box 1 = Type (Box Int).
+unbox w = case w of Box n -> n.
+app g x = g x.
+same x = x.
+flip g x y = g y x.
+pairUp f x g y = (f x, g y).
+ops = { once = fn f -> f 1, twice = fn f -> f 1 + f 2 }.
+mkOps k = { once = fn f -> f k, make = fn j -> (w = Box (j + k); fn n -> unbox w + n) }.
+make k = w = Box k; fn n -> unbox w + n.
+start f = e = f 1; e 10.
+both f = f 1 10 + f 2 20.
+outer g = g (Box 9).
+main =
+  w = Box 3;
+  _ = print "kept {app ops.once (fn n -> unbox w + n)} {app ops.twice (fn n -> n)}";
+  o = mkOps 5;
+  u = Box 4;
+  _ = print "given back {app o.once (fn n -> unbox u + n)}";
+  _ = print "made {start make} {both make} {start o.make} {List.map (fn e -> e 1) (List.map make [1, 2])}";
+  v = Box 6;
+  (h, k) = pairUp same (fn n -> unbox v + n) same (fn n -> n + 1);
+  _ = print "paired {h 1} {k 1} {k 2}";
+  _ = print "taken {outer unbox}";
+  print "two uses {flip app (app same (Box 7)) unbox} {flip app (app same 8) (fn n -> n + n)}".

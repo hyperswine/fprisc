@@ -7,7 +7,7 @@ const inside = (root, file) => { const rel = path.relative(root, file); return !
 function createIndex({ analyze, limit = 5000, maxBytes = 1024 * 1024, onLimit = () => {} }) {
   let roots = [], generation = 0, ready = Promise.resolve(), truncated = false;
   const entries = new Map(), overlays = new Map();
-  const eligible = file => /\.(fpr|sol)$/.test(file) && roots.some(root => inside(root, file) &&
+  const eligible = file => /\.(fpr|sol|srs)$/.test(file) && roots.some(root => inside(root, file) &&
     !path.relative(root, file).split(path.sep).some(p => p.startsWith('.') || SKIP.has(p)));
   const decls = (file, text) => analyze(pathToFileURL(file).href, text).decls.filter(d => d.name !== '>');
   function update(file) {
@@ -52,7 +52,7 @@ function createIndex({ analyze, limit = 5000, maxBytes = 1024 * 1024, onLimit = 
         if (q && !d.name.toLowerCase().includes(q)) continue;
         const col = d.col || 0;
         out.push({ name: d.name, kind: d.kind, containerName: path.relative(roots.find(r => inside(r, file)), file),
-          location: { uri: pathToFileURL(file).href, range: { start: { line: d.line, character: col }, end: { line: d.line, character: col + d.name.length } } } });
+          location: { uri: pathToFileURL(file).href, range: d.range || { start: { line: d.line, character: col }, end: { line: d.line, character: col + d.name.length } } } });
         if (out.length >= 500) return out;
       }
     }

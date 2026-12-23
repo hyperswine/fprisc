@@ -91,6 +91,9 @@ enum {
   IMM_NIL  = 2,
   IMM_BYTE = 3,
   IMM_NONE = 4,
+#ifdef FPR_PROCESS_HANDLES
+  IMM_ACTOR = 5,
+#endif
 };
 #define V_UNIT  IMM_MAKE(IMM_UNIT, 0) /* 0x002 */
 #define V_FALSE IMM_MAKE(IMM_BOOL, 0) /* 0x00A */
@@ -107,6 +110,9 @@ static inline uint32_t fpr_imm_tid(V v) {
     case IMM_BOOL: return T_BOOL;
     case IMM_NIL:  return T_LIST;
     case IMM_NONE: return T_OPTION;
+#ifdef FPR_PROCESS_HANDLES
+    case IMM_ACTOR: return T_ACTOR;
+#endif
     default: return 0xffffffffu;
   }
 }
@@ -310,11 +316,21 @@ void fpr_bkt_put(void **b);
 #define FPR_NATIVE_ABI 26u
 #endif
 #endif
-#define FPR_PLANE_ACTORS_ABI 7u /* v7: deadline receives (receive_until, receive_from_until); v6: packed integer-pair send; v5: fused flat-string send; v4: recyclable actor execution state; v3: opt-in transactional spawn_inbox; v2: receive_from_now */
-#ifdef FPR_COMPACT_CELLS
-#define FPR_PLANE_MEMORY_ABI 5u
+#ifdef FPR_PROCESS_HANDLES
+/* A kernel that loads process images, and every such image, at either word
+ * size (actors.c, actor_value). v9: the kernel says whether it numbers its
+ * handles, so one image runs under kernels of one hart or many; v8: numbered
+ * handles and lookup_actor, one RV32 hart only. */
+#define FPR_PLANE_ACTORS_ABI 9u
+V fpr_current_handle(void);
+uw fpr_retire_process(uw pid);
 #else
-#define FPR_PLANE_MEMORY_ABI 4u /* v4: loop_turn, the compiler-placed turn that moves owned Vectors; v3: sized stack reservation before a generated frame */
+#define FPR_PLANE_ACTORS_ABI 7u /* v7: deadline receives (receive_until, receive_from_until); v6: packed integer-pair send; v5: fused flat-string send; v4: recyclable actor execution state; v3: opt-in transactional spawn_inbox; v2: receive_from_now */
+#endif
+#ifdef FPR_COMPACT_CELLS
+#define FPR_PLANE_MEMORY_ABI 7u /* v7: as v6, with compact cells (v5: as v4) */
+#else
+#define FPR_PLANE_MEMORY_ABI 6u /* v6: the plane copies Vectors, and an Int column may be wide (vec_layout.h); v4: loop_turn, the compiler-placed turn that moves owned Vectors; v3: sized stack reservation before a generated frame */
 #endif
 typedef struct fpr_plane_actors {
   uw abi;                             /* FPR_PLANE_ACTORS_ABI of the exporter */
@@ -342,6 +358,10 @@ typedef struct fpr_plane_actors {
   V (*send_int_pair)(V target, V left, V right);
   V (*receive_until)(V me, V deadline_ms);           /* v7: Some message | None at the deadline */
   V (*receive_from_until)(V me, V from, V deadline_ms); /* v7: Ok | Err deadline | Err dead actor */
+#ifdef FPR_PROCESS_HANDLES
+  struct fpr_acb *(*lookup_actor)(V handle);
+  uw numbered;                        /* v9: process actors are named by number, not address */
+#endif
 } fpr_plane_actors_t;
 typedef struct fpr_plane_memory {
   uw abi;                             /* FPR_PLANE_MEMORY_ABI of the exporter */

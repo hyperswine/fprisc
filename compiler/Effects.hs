@@ -1,5 +1,12 @@
 {-# LANGUAGE LambdaCase #-}
 
+-- Intent: Effects, coeffects and purity. `checkEffects` (and `checkEffectsIn`, with
+-- what a front end knows of its files) finds what every function does and holds it
+-- against what its signature says; `lowerCoeffects` and `lowerEffects` then turn
+-- contexts and handlers into hidden arguments, so the passes after them, inference
+-- included, see ordinary functions. An error about an effect has to be found here,
+-- in the source's own terms: later ones can only name the hidden argument.
+--
 -- Static checking and lowering for restricted coeffects, algebraic effects,
 -- and explicit purity contracts (docs/2026-12-02-EFFECTS-PROPOSAL.md).
 --
@@ -70,7 +77,10 @@ import Control.Monad.State.Strict (State, evalState, get, put)
 import Core.Syntax (Name)
 import Data.Char (toLower)
 import Data.Graph (SCC (..), stronglyConnComp)
+import Frontend.LinearTypes (owners)
+import Frontend.Linearity (shapeOfTyIn)
 import Frontend.Normalize (effectiveFeatures, fileFeatures)
+import Frontend.Paths (shapeTyTable)
 import Data.List (foldl', intercalate, isInfixOf, isPrefixOf, nub, sort, (\\))
 import qualified Data.Map.Strict as M
 import Data.Sequence (Seq (..))
@@ -96,7 +106,8 @@ import Frontend.Syntax
     Ty (..),
     mapGuardE,
   )
-import Frontend.Traverse (patVars, sFree, transformEP, unmark)
+import Frontend.Traverse (bindingScope, bindsFunction, patVars, sFree, transformEP, unmark)
+import Ownership.Shape (isLin, writtenName)
 
 data EffectContract = EffectContract
   { ecCoeffects :: S.Set Name,
@@ -954,19 +965,15 @@ universe e = e : concatMap universe (kids e)
 -- requiring function need not read it at all; a linear value must be used
 -- exactly once, so a linear coeffect failed with an error naming `$ce.0`
 -- (review bug 9). A resource is owned by whoever uses it (a managed
--- provider, or an argument), not shared as context.
+-- provider, or an argument), not shared as context. What holds a linear value
+-- (a list of them, a type with one in a field) is linear with it.
 linearCoeffectErrors :: [STop] -> [Diagnostic]
 linearCoeffectErrors tops =
   [ aboutDefinition c (diagnostic EffectError Nothing
-      ("coeffect '" ++ displayName c ++ "' has the linear type '" ++ h
+      ("coeffect '" ++ displayName c ++ "' has the linear type '" ++ renderTy t
          ++ "': a coeffect is read-only context that any callee may read, so it cannot hold a value that must be used exactly once"))
-    | TCoeffect c t <- tops, Just h <- [linearHead t]
+    | TCoeffect c t <- tops, isLin (shapeOfTyIn (owners tops) (shapeTyTable tops) t)
   ]
-  where
-    linear = S.fromList (["VectorLin", "Handle", "MapLin", "FixedMap"] ++ [n | TType n True _ _ <- tops])
-    linearHead = \case
-      TCon n _ | S.member n linear -> Just n
-      _ -> Nothing
 
 --------------------------------------------------------------------------------
 -- `exit` cannot leave a function value
@@ -1054,7 +1061,7 @@ lambdaExitErrors contracts hofMap tops
         nameErr v = concat [refuse fn v e | e <- take 1 (unhandled v)]
         callErr f = if inLam then nameErr f else []
         stmt (errs, b) st = case st of
-          SBind n ps e -> (errs ++ walk fn inLam handled (S.union b (S.fromList (n : ps))) e, S.insert n b)
+          SBind n ps e -> (errs ++ walk fn inLam handled (bindingScope b n ps e) e, S.insert n b)
           SBindPat p e -> (errs ++ walk fn inLam handled b e, S.union b (S.fromList (patVars p)))
           SUnit e -> (errs ++ walk fn inLam handled b e, b)
 
@@ -1639,8 +1646,8 @@ formatPlanReport path blocks res tops =
 
 renderTy :: Ty -> String
 renderTy = \case
-  TCon n [] -> displayName n
-  TCon n ts -> displayName n ++ " " ++ unwords (map renderAtom ts)
+  TCon n [] -> writtenName (displayName n)
+  TCon n ts -> writtenName (displayName n) ++ " " ++ unwords (map renderAtom ts)
   TVarT v -> v
   TTup ts -> "(" ++ intercalate ", " (map renderTy ts) ++ ")"
   TArrT a b -> renderAtom a ++ " -> " ++ renderTy b
@@ -1710,7 +1717,7 @@ inlineLocalCallbacks = go M.empty
     stmts env [] = ([], env)
     stmts env (st : rest) = case st of
       SBind n ps x ->
-        let x' = go (hide (n : ps) env) x
+        let x' = go (if bindsFunction ps x then hide (n : ps) env else env) x
             rhs = if null ps then x' else SLam ps x'
             env1 = hide [n] env
             env2 = if callbackish rhs && n `notElem` sFree rhs then M.insert n rhs env1 else env1
@@ -1814,9 +1821,8 @@ exprSites inH provC handE bs = \case
 stmtsSites :: Bool -> S.Set Name -> S.Set Name -> S.Set Name -> [SStmt] -> ([Site], S.Set Name)
 stmtsSites _ _ _ bs [] = ([], bs)
 stmtsSites inH provC handE bs (SBind n ps e : rest) =
-  let bs1 = S.insert n bs
-      rs1 = exprSites inH provC handE (bs1 `S.union` S.fromList ps) e
-      (rs2, bs2) = stmtsSites inH provC handE bs1 rest
+  let rs1 = exprSites inH provC handE (bindingScope bs n ps e) e
+      (rs2, bs2) = stmtsSites inH provC handE (S.insert n bs) rest
    in (rs1 ++ rs2, bs2)
 stmtsSites inH provC handE bs (SBindPat p e : rest) =
   let rs1 = exprSites inH provC handE bs e
@@ -2949,9 +2955,8 @@ lowerPureE ctx cEnv eEnv bs = \case
 lowerPureStmts :: LowerCtx -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> [SStmt] -> State Int ([SStmt], S.Set Name)
 lowerPureStmts _ _ _ bs [] = pure ([], bs)
 lowerPureStmts ctx cEnv eEnv bs (SBind n ps e : rest) = do
-  let bs1 = S.insert n bs
-  e' <- lowerPureE ctx cEnv eEnv (bs1 `S.union` S.fromList ps) e
-  (rest', bs2) <- lowerPureStmts ctx cEnv eEnv bs1 rest
+  e' <- lowerPureE ctx cEnv eEnv (bindingScope bs n ps e) e
+  (rest', bs2) <- lowerPureStmts ctx cEnv eEnv (S.insert n bs) rest
   pure (SBind n ps e' : rest', bs2)
 lowerPureStmts ctx cEnv eEnv bs (SBindPat p e : rest) = do
   e' <- lowerPureE ctx cEnv eEnv bs e
@@ -3293,7 +3298,7 @@ lowerExitStmts ctx exitCbs tagIn cEnv eEnv bs (SBind n [] rhs : rest) fin
             (PCon "Ok" [PVar n], cont)
           ]
   | otherwise = do
-      rhs' <- lowerPureE ctx cEnv eEnv bs rhs
+      rhs' <- lowerPureE ctx cEnv eEnv (bindingScope bs n [] rhs) rhs
       cont <- lowerExitStmts ctx exitCbs tagIn cEnv eEnv (S.insert n bs) rest fin
       pure (SBlock [SBind n [] rhs'] cont)
 lowerExitStmts ctx exitCbs tagIn cEnv eEnv bs (SBind n ps rhs : rest) fin = do

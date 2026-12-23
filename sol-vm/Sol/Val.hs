@@ -2,15 +2,19 @@
 {-# LANGUAGE PatternSynonyms #-}
 {-# OPTIONS_GHC -Wno-missing-export-lists #-}
 
--- Val.hs — VM values + the builtin Vector: a LINEAR, growable,
--- automatically-SoA container.
+-- Intent: The VM's values (`Value`), and the store behind its linear Vector
+-- (`pushVec`, `getVec`, `setVec`): growable, and laid out in columns by itself so that
+-- the JIT and GPU tiers (Sol.VM.Vector) can read numbers in place. The layout is only
+-- about speed. A program sees the elements it put in, as in a native build, so every
+-- value of the element type has to be storable whatever came first.
 --
--- Layout is fixed by the first push:
+-- The first push chooses the layout:
 --   * VInt              --> scalar layout, one unboxed i64 column
---   * product (record / single-variant data / tuple) --> SoA: one column
---     per field, Int fields unboxed (i64, malloc'd — JIT-ready), everything
---     else boxed
+--   * product (record / tuple / a type's first constructor, with fields) --> SoA:
+--     one column per field, Int fields unboxed (i64, malloc'd — JIT-ready),
+--     everything else boxed
 --   * anything else     --> scalar boxed column
+-- A later value that does not fit moves the store to a wider layout (`fitRow`).
 --
 -- push is std::vector push_back: amortized O(1), doubling realloc + copy
 -- when full. get is O(1) and RECONSTRUCTS the product from the columns —
@@ -26,6 +30,7 @@
 
 module Sol.Val where
 
+import Control.Monad (zipWithM)
 import qualified Data.Array as A
 import Data.Unique (Unique)
 import qualified Sol.FMath as FMath
@@ -355,14 +360,16 @@ colCap (CI c _) = c
 colCap (CD c _) = c
 colCap (CB c _) = c
 
+-- `fitRow` has made the column fit the value: the two panics are for a caller that
+-- did not ask it.
 writeCol :: Col -> Int -> Value -> IO ()
 writeCol (CI _ fp) i (VInt x) = withForeignPtr fp $ \p -> pokeElemOff p i (fromIntegral x)
-writeCol (CI _ _) _ v = ioError (userError ("*** SOL PANIC: Vec: Int column got " ++ render v ++ " (SoA layout is fixed by first push) ***"))
+writeCol (CI _ _) _ v = ioError (userError ("*** SOL PANIC: Vec: Int column got " ++ render v ++ " ***"))
 writeCol (CD _ fp) i (VNum x) = withForeignPtr fp $ \p -> pokeElemOff p i x
 -- numeric contagion: an exact int pushed into an inexact column promotes
 -- on contact, exactly as `+` would ([1.5, 2] is a Numeric column)
 writeCol (CD _ fp) i (VInt x) = withForeignPtr fp $ \p -> pokeElemOff p i (fromIntegral x)
-writeCol (CD _ _) _ v = ioError (userError ("*** SOL PANIC: Vec: Numeric column got " ++ render v ++ " (SoA layout is fixed by first push) ***"))
+writeCol (CD _ _) _ v = ioError (userError ("*** SOL PANIC: Vec: Numeric column got " ++ render v ++ " ***"))
 writeCol (CB _ a) i v = writeArray a i v
 
 readCol :: Col -> Int -> IO Value
@@ -401,14 +408,6 @@ recT0 = 100
 soaVar :: Int -> [k] -> Int
 soaVar tid ks = if tid >= recT0 then length ks else 0
 
--- what one pushed value decomposes into, per the store's rep
-fieldsFor :: VecRep -> Value -> IO [Value]
-fieldsFor (RScalar _) v = pure [v]
-fieldsFor (RSoA tid ks) (VData t v fs) | t == tid, v == soaVar tid ks, length fs == length ks = pure fs
-fieldsFor (RSoA tid _) v =
-  ioError (userError ("*** SOL PANIC: Vector.Lin.push: expected product <" ++ show tid ++ ".0 ...>, got " ++ render v ++ " ***"))
-fieldsFor RUnset _ = ioError (userError "*** SOL PANIC: Vec: unset layout ***")
-
 -- decide the layout from the first pushed value.  var-0 products AND
 -- records (var == field count, tid >= recT0) both take one column per
 -- field -- the record case is what puts {x1,x2,y}-style ML rows into
@@ -418,32 +417,40 @@ repFor (VData t 0 fs) | not (null fs), t /= listT = RSoA t (map kindOf fs)
 repFor (VData t v fs) | t >= recT0, v == length fs, not (null fs) = RSoA t (map kindOf fs)
 repFor v = RScalar (kindOf v)
 
--- If an unboxed i64 column receives an exact Integer outside Int64 range,
--- promote that column to boxed (CB) so no value is silently truncated.
-promoteBignumCols :: VecStore -> [Value] -> IO VecStore
-promoteBignumCols st fs =
-  if any needsBox (zip (vCols st) fs)
-    then do
-      cols' <- mapM (\(c, f) -> if needsBox (c, f) then boxCol (vLen st) c else pure c) (zip (vCols st) fs)
-      let kinds' = map colKind cols'
-          rep' = case vRep st of
-            RScalar _ -> case kinds' of (k : _) -> RScalar k; [] -> RUnset
-            RSoA tid _ -> RSoA tid kinds'
-            RUnset -> RUnset
-      pure st {vCols = cols', vRep = rep'}
-    else pure st
+-- The store made fit for `v`, and what `v` puts into each column.
+--
+-- The layout is a guess from one value, which says neither what other constructors its
+-- type has nor what else a field may hold: `Err "x"` comes after `Ok 1`, an Int outside
+-- i64 after a small one and, with `C = Type (Show x | Stop).`, a String after an Int in
+-- the same field. Where the guess turns out wrong the store gives it up, a column at a
+-- time for a field and all rows at once for another constructor. Each column is copied
+-- for this at most once, since a boxed one holds anything.
+fitRow :: VecStore -> Value -> IO (VecStore, [Value])
+fitRow st v = case fields of
+  Just fs | and (zipWith holds (vCols st) fs) -> pure (st, fs)
+  Just fs | RSoA tid _ <- vRep st -> do
+    cols <- zipWithM (\c f -> if holds c f then pure c else boxed (colCap c) (readCol c)) (vCols st) fs
+    pure (st {vCols = cols, vRep = RSoA tid (map colKind cols)}, fs)
+  _ -> do
+    rows <- boxed (maximum (1 : map colCap (vCols st))) (readRow st)
+    pure (st {vCols = [rows], vRep = RScalar KBox}, [v])
   where
-    needsBox (CI _ _, VInt x) = not (fitsI64Val x)
-    needsBox _ = False
+    fields = case (vRep st, v) of
+      (RSoA tid ks, VData t var fs) | t == tid, var == soaVar tid ks, length fs == length ks -> Just fs
+      (RSoA _ _, _) -> Nothing
+      _ -> Just [v]
+    -- an Int fits an F64 column: writeCol stores it as the F64
+    holds (CI _ _) f = case f of VInt x -> fitsI64Val x; _ -> False
+    holds (CD _ _) f = case f of VNum _ -> True; VInt _ -> True; _ -> False
+    holds (CB _ _) _ = True
     colKind CI {} = KInt
     colKind CD {} = KNum
     colKind CB {} = KBox
-    boxCol len (CI cap fp) = do
+    boxed :: Int -> (Int -> IO Value) -> IO Col
+    boxed cap at = do
       a <- newArray_ (0, cap - 1)
-      withForeignPtr fp $ \p ->
-        mapM_ (\idx -> peekElemOff p idx >>= writeArray a idx . VInt . fromIntegral) [0 .. len - 1]
+      mapM_ (\i -> at i >>= writeArray a i) [0 .. vLen st - 1]
       pure (CB cap a)
-    boxCol _ c = pure c
 
 pushVec :: IORef VecStore -> Value -> IO ()
 pushVec ref v = do
@@ -459,8 +466,7 @@ pushVec ref v = do
     if vLen st1 >= minimum (map colCap (vCols st1))
       then do cols' <- mapM (growCol (vLen st1)) (vCols st1); pure st1 {vCols = cols'}
       else pure st1
-  fs <- fieldsFor (vRep st2) v
-  st3 <- promoteBignumCols st2 fs
+  (st3, fs) <- fitRow st2 v
   mapM_ (\(c, f) -> writeCol c (vLen st3) f) (zip (vCols st3) fs)
   writeIORef ref st3 {vLen = vLen st3 + 1}
 
@@ -470,12 +476,16 @@ getVec ref i = do
   st <- readIORef ref
   if i < 0 || i >= vLen st
     then ioError (userError ("*** SOL PANIC: Vec: index " ++ show (i + 1) ++ " out of range (len " ++ show (vLen st) ++ ") ***"))
-    else do
-      fs <- mapM (`readCol` i) (vCols st)
-      pure $ case (vRep st, fs) of
-        (RScalar _, f0 : _) -> f0
-        (RSoA tid ks, _) -> VData tid (soaVar tid ks) fs
-        _ -> vUnit
+    else readRow st i
+
+-- the element at an index that is in range
+readRow :: VecStore -> Int -> IO Value
+readRow st i = do
+  fs <- mapM (`readCol` i) (vCols st)
+  pure $ case (vRep st, fs) of
+    (RScalar _, f0 : _) -> f0
+    (RSoA tid ks, _) -> VData tid (soaVar tid ks) fs
+    _ -> vUnit
 
 setVec :: IORef VecStore -> Int -> Value -> IO ()
 setVec ref i v = do
@@ -483,8 +493,7 @@ setVec ref i v = do
   if i < 0 || i >= vLen st
     then ioError (userError "*** SOL PANIC: Vector.Lin.set: index out of range ***")
     else do
-      fs <- fieldsFor (vRep st) v
-      st' <- promoteBignumCols st fs
+      (st', fs) <- fitRow st v
       mapM_ (\(c, f) -> writeCol c i f) (zip (vCols st') fs)
       writeIORef ref st'
 

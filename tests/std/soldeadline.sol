@@ -1,4 +1,7 @@
-# Sol profile: the deadline receives and std/actor deadline calls (manual: fpr sol tests/std/soldeadline.sol).
+# Intent: The receives with a deadline (`receiveUntil`, `receiveFromUntil`) and
+# std/actor's `callWithin`, on the Sol VM. Each has to wait until its deadline, answer a
+# message that is there or comes in time, and say when the other actor is dead. The
+# native side is tests/std/timedrecv.fpr.
 AC = use "std/actor".
 T = use "std/typedactor".
 # answers nothing: it takes one call and the next message, and ends

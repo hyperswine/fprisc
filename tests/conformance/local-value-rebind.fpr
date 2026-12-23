@@ -1,10 +1,12 @@
 # clause: v1.0 semantics (local bindings; decided 5 Dec 2026). A local value
 # binding is not in scope in its own right side: `e = e + 1` names the previous
-# `e`. A selected recursive closure can refer to itself when called.
-count : Int -> Int .
+# `e`. A selected recursive closure can refer to itself when called, which is
+# recursion, so its function carries the marker (safety-local-lambda).
+count : unsafe Int -> Int .
 count n =
   go = fn k -> if k <= 0 then 0 else 1 + go (k - 1);
   go n.
+main : unsafe _ .
 main =
   e = 1;
   e = e + 1;

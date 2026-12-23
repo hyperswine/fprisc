@@ -1,0 +1,8 @@
+# clause: v1.0 semantics §10 (linear values). `make` makes a linear value for the
+# closure it gives back, so each such closure is used once, also where another
+# function calls `make`.
+Box 1 = Type (Box Int).
+unbox w = case w of Box n -> n.
+make k = w = Box k; fn n -> unbox w + n.
+reuse f = e = f 1; e 1 + e 2.
+main = print (reuse make).

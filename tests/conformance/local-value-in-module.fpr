@@ -1,0 +1,6 @@
+# clause: v1.0 semantics §6 (local definitions; decided 5 Dec 2026). A local
+# value reads the previous meaning of its name in a module too, where that may be
+# the module's own top-level definition. A local function still binds its own.
+M = use "mods/own_names".
+main : unsafe _ .
+main = print "{M.bump 5} {M.bumpTwice 5} {M.scaled 2} {M.upTo 4}".

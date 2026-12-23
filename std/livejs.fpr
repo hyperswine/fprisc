@@ -390,6 +390,8 @@ applyBody43 u = [
      JS.ReturnVoid] [],
   JS.If (JS.Binary JS.Equal (JS.Unary JS.TypeOf (JS.Field (JS.Name "res") "title")) (JS.Text "string"))
     [JS.Do (JS.AssignValue (JS.Field (JS.Name "document") "title") (JS.Field (JS.Name "res") "title")), JS.ReturnVoid] [],
+  JS.If (JS.Field (JS.Name "res") "init") [JS.Do (JS.AssignValue (JS.Name "initSpec") (JS.Field (JS.Name "res") "init")), JS.Do (JS.AssignValue (JS.Name "initSent") (JS.Boolean False)), JS.Do (JS.AssignValue (JS.Name "initPending") (JS.Boolean True)), JS.Do (JS.Call (JS.Name "tryFinishInit") []), JS.ReturnVoid] [],
+  JS.If (JS.Binary JS.NotEqual (JS.Field (JS.Name "res") "initDone") (JS.Name "undefined")) [JS.If (JS.Binary JS.And (JS.Name "initSpec") (JS.Binary JS.Equal (JS.Field (JS.Name "initSpec") "gen") (JS.Field (JS.Name "res") "initDone"))) [JS.Do (JS.AssignValue (JS.Name "initPending") (JS.Boolean False)), JS.Do (JS.AssignValue (JS.Name "initSpec") JS.Null)] [], JS.ReturnVoid] [],
   JS.If (JS.Field (JS.Name "res") "sync") [JS.Do (JS.Call (JS.Name "startSync") [(JS.Field (JS.Name "res") "sync")]), JS.ReturnVoid] [],
   # the server's assignment (Live.setClient): an input bound to the field shows it
   # even while it has the focus -- a cleared draft is cleared where it is typed
@@ -438,9 +440,15 @@ bodyBody47 u = [
 ].
 
 bodyBody48 u = [
+  JS.Do (JS.AssignValue (JS.Name "initSpec") JS.Null),
+  JS.Do (JS.AssignValue (JS.Name "initSent") (JS.Boolean False)),
+  JS.Do (JS.AssignValue (JS.Name "initPending") (JS.Boolean False)),
+  JS.If (JS.Name "syncTimer") [JS.Do (JS.Call (JS.Name "clearInterval") [(JS.Name "syncTimer")]), JS.Do (JS.AssignValue (JS.Name "syncTimer") JS.Null), JS.Do (JS.AssignValue (JS.Name "sync") JS.Null)] [],
   JS.Do (JS.Call (JS.Field (JS.Name "document") "dispatchEvent") [(JS.New (JS.Name "Event") [(JS.Text "live:disconnected")])]),
   JS.Do (JS.Call (JS.Name "status") [(JS.Binary JS.Add (JS.Binary JS.Add (JS.Text "offline (") (JS.Field (JS.Name "ev") "code")) (JS.Text ")"))]),
+  JS.If (JS.Name "retrying") [JS.Do (JS.AssignValue (JS.Name "retrying") (JS.Boolean False)), JS.Do (JS.Call (JS.Name "setTimeout") [(JS.Name "connect"), (JS.Number 0)]), JS.ReturnVoid] [],
   JS.If (JS.Binary JS.Or (JS.Binary JS.Equal (JS.Field (JS.Name "ev") "code") (JS.Number 1000)) (JS.Binary JS.Equal (JS.Field (JS.Name "ev") "code") (JS.Number 1001))) [JS.ReturnVoid] [],
+  JS.If (JS.Binary JS.Equal (JS.Field (JS.Name "ev") "code") (JS.Number 4003)) [JS.Do (JS.Call (JS.Name "setTimeout") [(JS.Name "connect"), (JS.Number 0)]), JS.ReturnVoid] [],
   JS.Do (JS.Call (JS.Name "setTimeout") [(JS.Name "connect"), (JS.Name "wait")]),
   JS.Do (JS.AssignValue (JS.Name "wait") (JS.Call (JS.Field (JS.Name "Math") "min") [(JS.Binary JS.Multiply (JS.Name "wait") (JS.Number 2)), (JS.Number 8000)]))
 ].
@@ -514,6 +522,11 @@ bodyBody1 u = [
   JS.Var "sync" (JS.Null),
   JS.Var "syncTimer" (JS.Null),
   JS.Var "dirty" (JS.Boolean False),
+  JS.Var "initSpec" (JS.Null),
+  JS.Var "initSent" (JS.Boolean False),
+  JS.Var "initPending" (JS.Boolean False),
+  JS.Var "retrying" (JS.Boolean False),
+  JS.If (JS.Unary JS.Not (JS.Field (JS.Name "window") "__LV_SOURCES__")) [JS.Assign (JS.Field (JS.Name "window") "__LV_SOURCES__") (JS.Call (JS.Field (JS.Name "Object") "create") [JS.Null])] [],
   JS.Var "secrets" (JS.Call (JS.Field (JS.Name "Object") "create") [(JS.Null)]),
   JS.Var "initial" (JS.Call (JS.Field (JS.Name "Object") "create") [JS.Null]),
   JS.Var "families" (JS.Call (JS.Field (JS.Name "Object") "create") [JS.Null]),
@@ -531,6 +544,7 @@ bodyBody1 u = [
   JS.Var "soon" (JS.Null),
   JS.Define "flushSoon" [] (flushSoonBody23 Unit),
   JS.Define "startSync" ["spec"] (startSyncBody25 Unit),
+  JS.Define "tryFinishInit" [] (tryFinishInitBody Unit),
   JS.Define "argOf" ["el"] (argOfBody26 Unit),
   JS.Define "wire" [] (wireBody28 Unit),
   JS.Define "send" ["msg", "arg"] (sendBody40 Unit),
@@ -573,8 +587,49 @@ bodyBody1 u = [
      JS.If (JS.Binary JS.Or (JS.Binary JS.Or (JS.Unary JS.Not (JS.Name "d")) (JS.Binary JS.NotEqual (JS.Unary JS.TypeOf (JS.Name "d")) (JS.Text "object")))
              (JS.Binary JS.NotEqual (JS.Unary JS.TypeOf (JS.Field (JS.Name "d") "msg")) (JS.Text "string"))) [JS.ReturnVoid] [],
      JS.Do (JS.Call (JS.Name "send") [JS.Field (JS.Name "d") "msg", JS.Call (JS.Name "String") [JS.Binary JS.Nullish (JS.Field (JS.Name "d") "arg") (JS.Text "")]])]]),
+  JS.Do (JS.Call (JS.Field (JS.Name "document") "addEventListener") [JS.Text "live:source-ready", JS.Function ["e"]
+    [JS.Const "d" (JS.Field (JS.Name "e") "detail"),
+     JS.If (JS.Binary JS.And (JS.Name "d") (JS.Binary JS.Equal (JS.Unary JS.TypeOf (JS.Field (JS.Name "d") "name")) (JS.Text "string")))
+       [JS.Assign (JS.Index (JS.Field (JS.Name "window") "__LV_SOURCES__") (JS.Field (JS.Name "d") "name")) (JS.Name "d")] [],
+     JS.Do (JS.Call (JS.Name "tryFinishInit") [])]]),
+  JS.Do (JS.Call (JS.Field (JS.Name "document") "addEventListener") [JS.Text "click", JS.Function ["e"] (retryClickBody Unit)]),
   JS.Do (JS.Call (JS.Name "build") []),
   JS.Do (JS.Call (JS.Name "connect") [])
+].
+
+tryFinishInitBody u = [
+  JS.If (JS.Binary JS.Or (JS.Binary JS.Or (JS.Unary JS.Not (JS.Name "initSpec")) (JS.Name "initSent")) (JS.Binary JS.Or (JS.Unary JS.Not (JS.Name "ws")) (JS.Binary JS.NotEqual (JS.Field (JS.Name "ws") "readyState") (JS.Number 1)))) [JS.ReturnVoid] [],
+  JS.Const "srcs" (JS.Binary JS.Or (JS.Field (JS.Name "initSpec") "sources") (JS.Array [])),
+  JS.Const "reg" (JS.Binary JS.Or (JS.Field (JS.Name "window") "__LV_SOURCES__") (JS.Call (JS.Field (JS.Name "Object") "create") [JS.Null])),
+  JS.For [JS.Var "i" (JS.Number 0)] (JS.Binary JS.Less (JS.Name "i") (JS.Field (JS.Name "srcs") "length")) (JS.Increment (JS.Name "i"))
+    [JS.Const "sname" (JS.Index (JS.Name "srcs") (JS.Name "i")),
+     JS.Const "st" (JS.Index (JS.Name "reg") (JS.Name "sname")),
+     JS.If (JS.Unary JS.Not (JS.Name "st")) [JS.ReturnVoid] [],
+     JS.If (JS.Binary JS.Equal (JS.Field (JS.Name "st") "ok") (JS.Boolean False))
+       [JS.Do (JS.AssignValue (JS.Name "initSent") (JS.Boolean True)),
+        JS.Do (JS.Call (JS.Field (JS.Name "ws") "send") [JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Object [("init", JS.Field (JS.Name "initSpec") "gen"), ("error", JS.Call (JS.Name "String") [JS.Binary JS.Or (JS.Field (JS.Name "st") "error") (JS.Binary JS.Add (JS.Text "source failed: ") (JS.Name "sname"))])]]]),
+        JS.ReturnVoid] [],
+     JS.If (JS.Binary JS.And (JS.Field (JS.Name "st") "refused") (JS.Field (JS.Name "initSpec") "failOnRefusal"))
+       [JS.Do (JS.AssignValue (JS.Name "initSent") (JS.Boolean True)),
+        JS.Do (JS.Call (JS.Field (JS.Name "ws") "send") [JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Object [("init", JS.Field (JS.Name "initSpec") "gen"), ("error", JS.Binary JS.Add (JS.Text "storage refused: ") (JS.Name "sname"))]]]),
+        JS.ReturnVoid] []],
+  JS.Do (JS.AssignValue (JS.Name "initSent") (JS.Boolean True)),
+  JS.Do (JS.AssignValue (JS.Name "dirty") (JS.Boolean False)),
+  JS.Do (JS.AssignValue (JS.Name "t0") (JS.Call (JS.Field (JS.Name "performance") "now") [])),
+  JS.Const "payload" (JS.Choose (JS.Binary JS.Equal (JS.Index (JS.Field (JS.Name "initSpec") "msg") (JS.Number 0)) (JS.Text "*")) (JS.Array [JS.Call (JS.Name "mirrored") []]) (JS.Call (JS.Name "mirrored") [])),
+  JS.Do (JS.Call (JS.Field (JS.Name "ws") "send") [JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Object [("init", JS.Field (JS.Name "initSpec") "gen"), ("msg", JS.Field (JS.Name "initSpec") "msg"), ("arg", JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Name "payload"])]]]),
+  JS.Do (JS.Call (JS.Field (JS.Name "document") "dispatchEvent") [JS.New (JS.Name "Event") [JS.Text "live:sent"]])
+].
+
+retryClickBody u = [
+  JS.Const "btn" (JS.Choose (JS.Binary JS.InstanceOf (JS.Field (JS.Name "e") "target") (JS.Name "Element"))
+    (JS.Call (JS.Field (JS.Field (JS.Name "e") "target") "closest") [JS.Text "[data-lv-retry]"]) JS.Null),
+  JS.If (JS.Unary JS.Not (JS.Name "btn")) [JS.ReturnVoid] [],
+  JS.Do (JS.Call (JS.Field (JS.Name "e") "preventDefault") []),
+  JS.Do (JS.Call (JS.Field (JS.Name "document") "dispatchEvent") [JS.New (JS.Name "Event") [JS.Text "live:retry"]]),
+  JS.If (JS.Binary JS.And (JS.Name "ws") (JS.Binary JS.Or (JS.Binary JS.Equal (JS.Field (JS.Name "ws") "readyState") (JS.Number 0)) (JS.Binary JS.Equal (JS.Field (JS.Name "ws") "readyState") (JS.Number 1))))
+    [JS.Do (JS.AssignValue (JS.Name "retrying") (JS.Boolean True)), JS.Do (JS.Call (JS.Field (JS.Name "ws") "close") [JS.Number 4003, JS.Text "retry"])]
+    [JS.Do (JS.Call (JS.Name "connect") [])]
 ].
 
 paintOwnedBody u = [

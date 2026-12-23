@@ -56,7 +56,7 @@ preludeProg =
   "mk : (n : Int | measure n) -> List Int -> List Int .\n" +
   "mk n acc = if n <= 0 then acc else mk (n - 1) (n :: acc).\n" +
   "rep : unsafe List Int -> Int -> Int -> Int .\n" +
-  "rep xs k acc = if k == 0 then acc else rep xs (k - 1) (acc + List.fold (fn x a -> a + x * k) 0 xs).\n" +
+  "rep xs k acc = if k == 0 then acc else rep xs (k - 1) (acc + List.fold (fn a x -> a + x * k) 0 xs).\n" +
   "main : unsafe Unit -> Unit .\n" +
   "main u =\n" +
   "  b = big Unit;\n" +

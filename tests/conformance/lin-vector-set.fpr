@@ -1,0 +1,5 @@
+# clause: v1.0 semantics §10 (linear values; decided 26 Nov 2026). `Vector.Lin.set`
+# drops the element that it replaces, so nothing would release what that one owned.
+main =
+  rows = Vector.Lin.fromList [Vector.Lin.fromList [1]];
+  List.map Vector.Lin.free (Vector.Lin.toList (Vector.Lin.set 0 (Vector.Lin.fromList [2]) rows)).

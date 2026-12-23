@@ -1,0 +1,5 @@
+# clause: v1.0 semantics §1 (string patterns). A message that quotes a string
+# pattern writes it as source, since it can suggest the pattern as an arm.
+main =
+  "café\n" = "x";
+  print "unreached".

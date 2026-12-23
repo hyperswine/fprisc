@@ -1,0 +1,7 @@
+# clause: v1.0 semantics §8 (`| pure` is checked) with §6 (a local value reads
+# the previous meaning of its name). `print = print "..."` calls the primitive.
+f : Int -> Int | pure .
+f k =
+  print = print "effect";
+  k.
+main = print (f 1).

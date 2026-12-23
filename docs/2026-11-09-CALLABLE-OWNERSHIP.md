@@ -45,6 +45,9 @@ twin that must build and run identically in native and HostedBytecode.
   scheme), which native already refused through `std/list`'s body. `Sys.arena`
   and `spawn*` call their callback once and are not listed. A source
   definition with the same name (a module's own `map`) is read from its body.
+  *Since 23 December 2026 `Ownership/Primitives.hs` lists the other kind,
+  `callsOnce`: a primitive that nothing is said of may call it any number of
+  times.*
 - **Function types nested in a parameter** (`((Int -> Int), Int)`, a record
   field, `List (Int -> Int)`): symbolic too, named by their path (`->0.1/1`).
   The diagnostic says "a function inside its argument #1".
@@ -79,18 +82,24 @@ twin that must build and run identically in native and HostedBytecode.
 
 ## Not covered
 
+The second and third of these were closed on 23 December 2026
+([linear parameters](2026-12-23-LINEAR-PARAMETERS.md)).
+
 - **A linear value in a top-level constant.** `c = mk 7` (or `g = Token 7`)
   can be referenced from any number of places. Global references are not
   counted, so `c 1 + c 2` is accepted. This predates callables (`g = Token 7`
   is accepted the same way). It needs a rule for linear globals: refuse them,
-  or count them per program.
-- **An unknown-arity local applied to an owner** (`(fn h -> h t) at`, where
+  or count them per program. *23 December 2026:* each reference evaluates the
+  definition again and makes a new value, so no value is used twice, and it was
+  [decided](2026-12-23-LINEAR-COMPARISON-AND-RESULTS.md#a-linear-value-in-a-constant-it-stays)
+  that such a constant stays.
+- **[closed] An unknown-arity local applied to an owner** (`(fn h -> h t) at`, where
   `h` is a lambda parameter with no signature). A local callable with a known
   arity (a callable parameter, a function name, a constructor field) is
   checked. One without a known arity is treated as fully applied, as before.
   Treating it as partial would be sound. Whether it refuses current code has
   not been measured; see open questions.
-- **Named record types with function fields used as parameters**
+- **[closed] Named record types with function fields used as parameters**
   (`Handlers = { on : Int -> Int }` spelled by name in a signature). A
   record written out in the signature is covered; a named one reads through
   `shapeTyTable` without the callable walk.
@@ -143,7 +152,8 @@ For Jack, before treating this as done beyond the four audit probes:
 
 1. **Linear top-level constants.** `c = mk 7` (or `g = Token 7`) can be
    referenced from any number of places because global references are not
-   counted. Refuse linear globals, or count them per program?
+   counted. Refuse linear globals, or count them per program? *Decided 23 December
+   2026: neither; each reference makes a new value.*
 2. **Unknown-arity locals applied to an owner.** `(fn h -> h t) at` still
    treats `h` as fully applied. Treat unknown-arity application as partial
    (sound, may refuse more code)? A sweep of how often that fires has not

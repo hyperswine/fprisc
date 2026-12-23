@@ -27,8 +27,36 @@ base =
       "fpr = \"0.12.0\""
     ]
 
+-- the sections `fpr describe` resolves (features, paths, aliases)
+extrasRefused :: String -> String -> String -> IO ()
+extrasRefused label section expected = case parseManifestExtras (base ++ section) of
+  Right e -> error (label ++ ": accepted " ++ show e)
+  Left why -> require (expected `isInfixOf` why) (label ++ ": said " ++ show why)
+
+describeChecks :: IO ()
+describeChecks = do
+  case parseManifestExtras (base ++ "[features]\nopt = true\n[feature_roots]\nopt = [\"opt\"]\n[paths]\nroots = [\"extra\"]\n[aliases]\nui = \"vendor/ui\"\nlist = \"std/list\"\n[metadata]\nteam = \"desktop\"\n") of
+    Right e -> require (meFeatures e == [("opt", True)] && meRoots e == ["extra"] && meFeatureRoots e == [("opt", ["opt"])]
+                 && meAliases e == [("ui", "vendor/ui"), ("list", "std/list")] && meMetadata e == [("team", "desktop")]) ("extras: " ++ show e)
+    Left why -> error ("extras refused: " ++ why)
+  extrasRefused "feature value" "[features]\nopt = \"yes\"\n" "must be true or false"
+  extrasRefused "root outside" "[paths]\nroots = [\"../x\"]\n" "must be a relative path inside the project"
+  -- an alias stays in the project, is one name, and is not a toolchain root
+  extrasRefused "alias outside" "[aliases]\nui = \"../../etc\"\n" "must be a relative path inside the project"
+  extrasRefused "alias absolute" "[aliases]\nui = \"/etc\"\n" "must be a relative path inside the project"
+  extrasRefused "alias named std" "[aliases]\nstd = \"vendor/ui\"\n" "cannot be used"
+  extrasRefused "alias empty" "[aliases]\nui = \"\"\n" "[aliases] must be"
+  -- --feature on any project command; the rest of the arguments are kept in order
+  require (takeFeatures ["--release", "--feature=a=true", "x", "--feature=b=false"] == Right ([("a", True), ("b", False)], ["--release", "x"])) "takeFeatures"
+  require (either (isInfixOf "NAME=true or NAME=false") (const False) (takeFeatures ["--feature=a=1"])) "takeFeatures refuses a value"
+  require (either (isInfixOf "NAME=true or NAME=false") (const False) (takeFeatures ["--feature=a"])) "takeFeatures refuses a bare name"
+  -- a manifest target is the compiler target Build.hs gives its --target
+  require (map compileTargetFlag ["host", "linux-aarch64", "linux-riscv64", "linux-x86_64", "macos-x86_64"]
+            == [Nothing, Just "--target=a64", Just "--target=rv64", Just "--target=x64", Just "--target=x64mac"]) "compileTargetFlag"
+
 main :: IO ()
 main = do
+  describeChecks
   -- the smallest manifest: target defaults to host, no dependencies
   case parseManifest base of
     Right m -> require (mName m == "hello" && mKind m == Cli && mTarget m == "host" && null (mDeps m)) ("base: " ++ show m)

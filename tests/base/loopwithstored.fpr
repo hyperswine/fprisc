@@ -1,0 +1,20 @@
+# Intent: a Sys.loopWith step stores values it made itself in the one buffer. The buffer
+# outlives the step's arena and the state the step was given, so what is stored must be
+# copied out (runtime/regions.inc, vec_settle); it used to be left behind, and the loop
+# answered eight times the last String. `text` stores a new String, the state's own and one
+# taken from another cell; `large` stores Ints too large for a raw word.
+# tests/sol-checks/region-close.sol compares the output.
+text : (Int, String) -> Vector 1 String -> (Bool, (Int, String), Vector 1 String) .
+text (n, last) v =
+  (old, v) = Vector.Lin.at (n % 7) v;
+  v = Vector.Lin.set (n % 8) "{last}!" v;
+  v = Vector.Lin.set ((n + 3) % 8) last v;
+  v = Vector.Lin.set ((n + 5) % 8) old v;
+  (n < 5000, (n + 1, "s{n * 1000003}"), v).
+large : Int -> Vector 1 Int -> (Bool, Int, Vector 1 Int) .
+large n v = (n < 20000, n + 1, Vector.Lin.set (n % 4) (n * 4611686018427387903) v).
+main =
+  ((n, last), v) = Sys.loopWith (Vector.Lin.fromList ["a", "b", "c", "d", "e", "f", "g", "h"]) (0, "first") text;
+  _ = print "{n} {last} {Vector.Lin.toList v}";
+  (n, v) = Sys.loopWith (Vector.Lin.fromList [1, 2, 3, 4]) 0 large;
+  print "{n} {Vector.Lin.toList v}".

@@ -1,0 +1,17 @@
+{
+  "name": "Sol Rewriting System",
+  "scopeName": "source.srs",
+  "patterns": [
+    { "name": "comment.line.number-sign.srs", "match": "#.*$" },
+    { "name": "string.quoted.double.srs", "match": "\"[^\"\\n]*\"?" },
+    { "name": "entity.name.tag.srs", "match": "(?<=\\.)[ \\t]*\\[\\s*[a-zA-Z][a-zA-Z0-9_]*\\s*\\](?!\\s*(?:-->|=))" },
+    { "name": "keyword.control.srs", "match": "\\b(?:init|import|check)\\b" },
+    { "name": "keyword.operator.logical.srs", "match": "\\b(?:always|eventually|next|not|until|and|or)\\b" },
+    { "name": "keyword.operator.srs", "match": "-->|->|::|=|-" },
+    { "name": "constant.language.srs", "match": "\\b(?:true|false|z)\\b" },
+    { "name": "support.function.srs", "match": "\\bs(?=\\s*\\()" },
+    { "name": "constant.numeric.srs", "match": "\\b[0-9]+\\b" },
+    { "name": "variable.parameter.srs", "match": "\\b[A-Z][a-zA-Z_0-9]*\\b" },
+    { "name": "punctuation.terminator.srs", "match": "\\." }
+  ]
+}

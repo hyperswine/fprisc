@@ -45,7 +45,7 @@ import GHC.IO.Encoding (mkTextEncoding, setFileSystemEncoding, setLocaleEncoding
 -- than Paths_fp_risc because the Makefile's fallback path builds with raw
 -- ghc, where that module does not exist.
 version :: String
-version = "0.24.0-dev"
+version = "0.25.0-dev"
 
 usage :: String
 usage =
@@ -56,6 +56,8 @@ usage =
       "  fpr check [FILE...]                    type and safety check every module of the project (no main needed)",
       "  fpr build [--release]                  in a project: its entry point into build/ (build/release/)",
       "  fpr run [-- args...]                   in a project: build and run its entry point",
+      "  fpr describe [--json] [--write]        in a project: its resolved roots, aliases, features, flags and target",
+      "    check, build, run, test and describe take --feature=NAME=true|false for a feature of fpr.toml's [features]",
       "  fpr test [-v] [FILE...]                in a project: run tests/*.fpr|*.sol; exit 0 passes each",
       "  fpr pkg add|install|list|remove|pack   manage source-only library packages (.fpr/deps, fpr.lock)",
       "  fpr cache stats|doctor|compact|gc [--dry-run] [--max-mib=N]",
@@ -117,6 +119,7 @@ main = do
     ("pkg" : rest) -> Pkg.pkgMain version rest
     ("cache" : rest) -> BuildCache.command rest
     ("doctor" : rest) -> Project.doctorMain version rest
+    ("describe" : rest) -> Project.describeMain version rest
     ("build" : rest) | Project.projectMode rest -> Project.buildMain version rest
     ("run" : rest) | Project.projectMode rest -> Project.runMain version rest
     ("build" : rest) -> Build.buildMain rest

@@ -1,12 +1,43 @@
 # FP-RISC for VS Code
 
-Language support for `.fpr` and `.sol`, maintained with the compiler in
+Language support for `.fpr`, `.sol` and `.srs`, maintained with the compiler in
 [`fprisc/lsp`](https://github.com/hyperswine/fprisc/tree/main/lsp).
 The Marketplace identity is **hyperswine.fpr-lang**. Requires VS Code 1.82+.
 
 If you installed an older `jasen.fpr-lang` VSIX, disable or uninstall it before
 installing this extension. The publisher ID changed because `jasen` is unavailable
 to this publisher account; existing installations do not automatically migrate.
+
+## Sol Rewriting System (.srs)
+
+Open a model in VS Code and select **Sol Rewriting System** if another
+extension owns the file association. The FP-RISC server highlights rules,
+equations, properties and labels. Try this model or open
+[the SRS examples](https://github.com/hyperswine/fprisc/tree/main/examples/srs).
+
+```srs
+red light --> green light. [go]
+green light --> red light. [stop]
+init = red light.
+red light isRed = true.
+green light isRed = false.
+check always eventually isRed. [returns]
+```
+
+* Use F12 on `isRed` to see its equations. Hover over `eventually` for
+  its meaning, or use Ctrl+Space in a property to see observation names.
+* Use the outline to jump to `go`, `stop` or `returns`. Workspace symbol
+  search includes unopened models. Find References follows symbols in the
+  open model and its imports. Uppercase variables belong to one rule.
+* Relative imports include unsaved edits. `import Nat.` supplies built-in
+  subtraction equations. Import cycles, duplicate labels, unbound variables,
+  non-ground initial states and malformed terms and formulas are checked
+  while editing. An equation library can omit `init`.
+
+The editor performs structural checks in JavaScript and uses the final
+top-level symbol in a pattern as its navigation target. These checks run
+without the compiler or Spot. To explore a saved model and verify temporal
+properties, run `fpr srs check model.srs` with the Spot helper installed.
 
 ## File icons
 

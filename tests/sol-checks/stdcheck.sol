@@ -17,16 +17,19 @@ judge kn r = (n, c, o, e) = r; ok = passed r;
   if not ok and not (List.has n kn) then _ = print "FAIL {n}: {firstError (o + e)}"; 1
   else if ok and List.has n kn then _ = print "NOW PASSES {n}: remove it from tests/reliability/stdcheck-known-failures.txt"; 1
   else 0.
-rejectTurn root work src original replacement reason =
-  path = "{work}/turn-{reason}.fpr";
-  _ = H.writeFile path (unwrap (Utf8.encode (String.replace original replacement src)));
+rejects root path src reason =
+  _ = H.writeFile path (unwrap (Utf8.encode src));
   ProcessResult code out err = H.call ["{root}/fpr","stdcheck",path] [("FPR_HOME",root)] 30000;
   if code != 0 and String.contains reason (out + err) then Unit else error "expected {reason}: {out}{err}".
+rejectTurn root work src original replacement reason =
+  rejects root "{work}/turn-{reason}.fpr" (String.replace original replacement src) reason.
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-stdcheck";
   src = readPath "{root}/std/gameframe.fpr";
   _ = rejectTurn root work src "delay (eventTurn step next outcome)" "eventTurn step next outcome" "must be wrapped in";
   _ = rejectTurn root work src "consumeTurn rest (force" "consumeTurn events (force" "measure does not decrease";
+  # a statement with no name is outside the fragment, like any other effect
+  _ = rejects root "{work}/bare.fpr" "shout : Int -> Int .\nshout n =\n  print n;\n  n + 1.\n" "NOT in the checkable fragment";
   mods = List.append (fprFiles "{root}/std") (fprFiles "{root}/tests/reliability/stdcheck");
   results = H.parallel (H.cpus Unit) (List.map (job root work) mods);
   kn = known root;

@@ -1,9 +1,8 @@
-/* runtime.c — allocator, generic apply, core prims, panic.
- *
- * The core prims here are exactly the names the DESUGARER can emit
- * (operators, str/strcat from interpolation, error). Everything else a
- * program references is deliberately NOT here: it arrives as a fpr_g_*
- * extern that hal.c (or any other module) satisfies at link time.
+/* Intent: Provide the allocator, generic function application, core
+ * primitives and panic handling shared by native targets (ABI in fpr.h).
+ * The desugarer emits calls to operators, str/strcat and error directly.
+ * Target-specific services arrive as fpr_g_* externs that hal.c or another
+ * linked module supplies.
  */
 #include "fpr.h"
 #ifdef FPR_BUILTIN
@@ -161,14 +160,35 @@ static fpr_image_t *img_list;
 static fpr_image_t *img_pid_hit; /* first matching registry entry at last lookup */
 static fpr_image_t *img_recent; /* protected by img_lock */
 static uw img_count; /* writers serialized by img_lock */
+static uw img_inside; /* images in buddy blocks: with none, no map to read */
 static fpr_lock_t img_lock;
+#ifdef FPR_IMAGE_WINDOW_START
+/* An optional, separately reserved single-hart executable region. It
+ * never belongs to buddy. A positive range test still requires the
+ * ordinary registry lookup to determine the actual image and owner. */
+_Static_assert(FPR_NHARTS == 1 && FPR_IMAGE_WINDOW_START < FPR_IMAGE_WINDOW_END, "bad reserved window");
+static int external_image(fpr_image_t *im) {
+  return (uw)im->lo >= FPR_IMAGE_WINDOW_START && (uw)im->hi > (uw)im->lo &&
+         (uw)im->hi <= FPR_IMAGE_WINDOW_END &&
+         FPR_IMAGE_WINDOW_START >= (uw)img_base + (img_units << img_shift);
+}
+#endif
 static int in_image(const void *p) {
+#ifdef FPR_IMAGE_WINDOW_START
+  if ((uw)p >= FPR_IMAGE_WINDOW_START && (uw)p < FPR_IMAGE_WINDOW_END) return 1;
+#endif
+  if (!__atomic_load_n(&img_inside, __ATOMIC_ACQUIRE)) return 0;
   uint8_t *b = __atomic_load_n(&img_bits, __ATOMIC_ACQUIRE);
   if (!b || (const char *)p < img_base) return 0;
   uw u = (uw)((const char *)p - img_base) >> img_shift;
   return u < img_units && ((__atomic_load_n(&b[u >> 3], __ATOMIC_RELAXED) >> (u & 7)) & 1);
 }
 static void img_mark(fpr_image_t *im, int on) {
+#ifdef FPR_IMAGE_WINDOW_START
+  if (external_image(im)) return;
+#endif
+  /* counted before its bits appear and until after they are gone */
+  if (on) __atomic_fetch_add(&img_inside, 1, __ATOMIC_RELEASE);
   uw u0 = (uw)(im->lo - img_base) >> img_shift;
   uw u1 = (uw)(im->hi - img_base + ((uw)1 << img_shift) - 1) >> img_shift;
   if (u1 > img_units) u1 = img_units;
@@ -183,6 +203,7 @@ static void img_mark(fpr_image_t *im, int on) {
     __atomic_store_n(byte, value, __ATOMIC_RELEASE);
     u0 += span;
   }
+  if (!on) __atomic_fetch_sub(&img_inside, 1, __ATOMIC_RELEASE);
 }
 void fpr_image_add(fpr_image_t *im) {
   fpr_lock(&img_lock);
@@ -198,8 +219,21 @@ void fpr_image_add(fpr_image_t *im) {
     img_base = base; img_units = units; img_shift = shift;
     __atomic_store_n(&img_bits, b, __ATOMIC_RELEASE);
   }
-  if (im->lo < img_base || (uw)(im->hi - img_base) > (img_units << img_shift))
+  if (
+#ifdef FPR_IMAGE_WINDOW_START
+      !external_image(im) &&
+#endif
+      ((uw)im->lo < (uw)img_base || (uw)im->hi <= (uw)im->lo ||
+       (uw)im->hi - (uw)img_base > (img_units << img_shift)))
     fpr_cpanic("images: an image block outside the buddy span");
+#ifdef FPR_IMAGE_WINDOW_START
+  /* Several disjoint images can share a reserved range. Never allow
+   * two live owners for a static value. */
+  if (external_image(im))
+    for (fpr_image_t *it=img_list; it; it=it->next)
+      if ((uw)im->lo < (uw)it->hi && (uw)it->lo < (uw)im->hi)
+        fpr_cpanic("images: overlapping reserved images");
+#endif
   im->next = img_list;
   img_list = im;
   img_pid_hit = 0;
@@ -480,11 +514,19 @@ static fpr_pool_t *cur_pool(fpr_hart_t *h) {
   return h->current ? fpr_acb_pool(h->current) : &h->pool;
 }
 
+/* free_block can publish from another hart while alloc_window checks for
+ * recycled space. A relaxed atomic read is enough to choose a path. Missing
+ * a concurrent push only delays reuse. Only bucket_take's acquire exchange
+ * gives the owner a list whose links it can safely follow. */
+static inline int bucket_nonempty(void **buckets, uw idx) {
+  return __atomic_load_n(&buckets[idx], __ATOMIC_RELAXED) != 0;
+}
+
 /* pop from this pool's bucket: the bucket head is CAS-pushed by any
  * hart (cross-actor drop-to-zero), so the owner drains by atomic
  * exchange -- ABA-free, and everything taken is exclusively ours. */
 static void *bucket_take(fpr_pool_t *pool, uw idx) {
-  if (!pool->buckets) return 0;
+  if (!pool->buckets || !bucket_nonempty(pool->buckets, idx)) return 0;
   void *head = __atomic_exchange_n(&pool->buckets[idx], (void *)0, __ATOMIC_ACQUIRE);
   if (!head) return 0;
   void *rest = *(void **)head;
@@ -707,18 +749,21 @@ static inline void alloc_zero_pad(char *payload, uw raw_bytes, uw total, uw pref
   for (uw o = raw_bytes & ~(uw)(sizeof(uw) - 1); o < end; o += sizeof(uw)) *(uw *)(payload + o) = 0;
 }
 /* The inline bump window (fpr.h, bump_slab).  Opened at the end of every
- * fpr_alloc over the pool that is then current; generated code then bumps
- * that pool's slab itself until the slab is full or the size class has a
- * recycled block, when it calls fpr_alloc (through the unit's register-saving
- * wrapper) and the window reopens here.  Never opened:
- *   - in a cost-probe build, so cost_alloc_requests/bytes count every
- *     allocation on the call path, exactly as before (the probe measures
- *     the program's requests, not the allocator's speed);
- *   - in a process routed through the shared plane, whose pools grow in the
- *     kernel and whose actors the kernel's scheduler switches. */
+ * fpr_alloc over the pool that is then current; generated code (and
+ * fpr_alloc's own leaf fast path) then bumps that pool's slab directly
+ * until the slab is full or the size class has a recycled block, when it
+ * refills through alloc_slow and reopens here.  Never opened:
+ *   - in a cost-probe or compact-layout-check build, so every allocation
+ *     stays on the counted/checked path;
+ *   - over a bucketless pool in a plane-routed process (whose static
+ *     bump_nobuckets array would not belong to the kernel).  Actor base
+ *     pools and Sys.arena/Sys.loop pools all carry kernel-owned buckets,
+ *     and the kernel closes bump_slab on every actor switch and arena
+ *     transition on the shared fpr_hart_t. */
 static void *bump_nobuckets[FPR_NBUCKETS]; /* a region arena's: always empty */
 static inline void bump_set(fpr_hart_t *h, fpr_pool_t *pool) {
   if (!pool->cur) return;
+  if (fpr_plane_memory && !pool->buckets) return;
   h->bump_bkt = pool->buckets ? pool->buckets : bump_nobuckets;
   h->bump_slab = pool->cur;
 }
@@ -727,7 +772,6 @@ static inline void bump_open_pool(fpr_hart_t *h, fpr_pool_t *pool) {
 #if defined(FPR_COST_PROBE) || (defined(FPR_COMPACT_CELLS) && defined(FPR_LAYOUT_CHECK))
   (void)h; (void)pool;
 #else
-  if (fpr_plane_memory) return;
   bump_set(h, pool);
 #endif
 }
@@ -735,7 +779,6 @@ static inline void bump_open(fpr_hart_t *h) {
 #if defined(FPR_COST_PROBE) || (defined(FPR_COMPACT_CELLS) && defined(FPR_LAYOUT_CHECK))
   (void)h;
 #else
-  if (fpr_plane_memory) return;
   bump_set(h, cur_pool(h));
 #endif
 }
@@ -754,7 +797,7 @@ void fpr_bump_check(fpr_hart_t *h) {
   if (!sl) return;
   __atomic_fetch_add(&bump_checks_open, 1, __ATOMIC_RELAXED);
   fpr_pool_t *pool = cur_pool(h);
-  if (fpr_plane_memory) fpr_cpanic("bump check: a window in a plane-routed process");
+  if (fpr_plane_memory && !pool->buckets) fpr_cpanic("bump check: a bucketless window in a plane-routed process");
   if (sl != pool->cur) fpr_cpanic("bump check: the window is not the current pool's bump slab");
   if (sl->owner != pool) fpr_cpanic("bump check: the window's slab belongs to another pool");
   if (h->bump_bkt != (pool->buckets ? pool->buckets : bump_nobuckets))
@@ -968,7 +1011,26 @@ static V alloc_in(fpr_hart_t *h,fpr_pool_t *pool,V bytes,int bulk) {
 static V alloc_raw_in(fpr_hart_t *h,fpr_pool_t *pool,V bytes,int bulk) {
   return alloc_in_size(h,pool,bytes,bulk,FPR_RAW_PREFIX);
 }
-V fpr_alloc(V raw_bytes) {
+/* A managed object from the inline bump window (fpr.h, bump_slab), as
+ * generated code and fpr_alloc take a constructor cell: the window is always
+ * the current pool's bump slab, so this is fpr_alloc's fast path without the
+ * pool lookup or stack frame. 0 when the window is closed (a cost-probe
+ * build, before the first fpr_alloc), the cell does not fit, or its size
+ * class has a recycled block: the caller then falls through to alloc_slow. */
+static inline __attribute__((always_inline)) V alloc_window(fpr_hart_t *h, uw raw_bytes) {
+  fpr_slab_t *sl = h->bump_slab;
+  if (!sl || raw_bytes > (uw)16 * FPR_NBUCKETS - FPR_MANAGED_PREFIX) return 0;
+  uw total = (raw_bytes + FPR_MANAGED_PREFIX + 15) & ~(uw)15;
+  if (total > (uw)(sl->end - sl->hp) || bucket_nonempty(h->bump_bkt, total / 16 - 1)) return 0;
+  char *p = sl->hp;
+  sl->hp += total;
+  sl->owner->allocated += total;
+  h->region_bytes += total;
+  allocation_header(p, total, sl, FPR_MANAGED_PREFIX);
+  alloc_zero_pad(p + FPR_MANAGED_PREFIX, raw_bytes, total, FPR_MANAGED_PREFIX);
+  return (V)(p + FPR_MANAGED_PREFIX);
+}
+static __attribute__((noinline)) V alloc_slow(V raw_bytes) {
   fpr_hart_t *h = fpr_hart();
 #ifdef FPR_BUMP_CHECK
   fpr_bump_check(h);
@@ -999,24 +1061,12 @@ V fpr_alloc(V raw_bytes) {
   bump_open(fpr_hart()); /* the allocation can park: the actor can migrate */
   return r;
 }
-/* A managed object from the inline bump window (fpr.h, bump_slab), as
- * generated code takes a constructor cell: the window is always the current
- * pool's bump slab, so this is fpr_alloc's bucketless fast path without the
- * pool lookup. 0 when the window is closed (a cost-probe build, the shared
- * plane, before the first fpr_alloc), the cell does not fit, or its size
- * class has a recycled block: the caller then calls fpr_alloc. */
-static inline __attribute__((always_inline)) V alloc_window(fpr_hart_t *h, uw raw_bytes) {
-  fpr_slab_t *sl = h->bump_slab;
-  if (!sl || raw_bytes > (uw)16 * FPR_NBUCKETS - FPR_MANAGED_PREFIX) return 0;
-  uw total = (raw_bytes + FPR_MANAGED_PREFIX + 15) & ~(uw)15;
-  if (total > (uw)(sl->end - sl->hp) || h->bump_bkt[total / 16 - 1]) return 0;
-  char *p = sl->hp;
-  sl->hp += total;
-  sl->owner->allocated += total;
-  h->region_bytes += total;
-  allocation_header(p, total, sl, FPR_MANAGED_PREFIX);
-  alloc_zero_pad(p + FPR_MANAGED_PREFIX, raw_bytes, total, FPR_MANAGED_PREFIX);
-  return (V)(p + FPR_MANAGED_PREFIX);
+V fpr_alloc(V raw_bytes) {
+#if !defined(FPR_BUMP_CHECK) && !defined(FPR_COST_PROBE) && !(defined(FPR_COMPACT_CELLS) && defined(FPR_LAYOUT_CHECK))
+  V cell = alloc_window(fpr_hart(), raw_bytes);
+  if (__builtin_expect(cell != 0, 1)) return cell;
+#endif
+  return alloc_slow(raw_bytes);
 }
 /* a Vector's storage: the base pool, never a turn's arena (fpr.h) */
 V fpr_alloc_bulk(V raw_bytes) { fpr_hart_t *h = fpr_hart(); return alloc_raw_in(h, base_pool(h), raw_bytes, 1); }

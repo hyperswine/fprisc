@@ -113,6 +113,8 @@ const docs = {
   'Sys.logKeep': 'Change the log service’s retained-line limit.',
   str: 'Render a value as a string. Also used by string interpolation.',
   strcat: 'Concatenate two byte strings, in argument order.',
+  'String.cat': 'Concatenate two strings, in argument order.',
+  'String.fromCode': 'Construct a single-byte string from a byte character code.',
   strlen: 'Return the length of a string in bytes, not Unicode code points.',
   'String.len': 'Return the length of a string in bytes, not Unicode code points.',
   charAt: 'Read the byte code at a zero-based string offset.',
@@ -415,6 +417,29 @@ module.exports = function describe(name, profile) {
     if (maths[member]) return `${maths[member]}. Operates in ${family === 'Num' ? 'F64' : family} precision.`;
   }
   if (pvectors[name]) return pvectors[name];
+  if (name.startsWith('Packed.')) {
+    const packed = {
+      bfloat: 'Convert floating-point values into a packed BF16 buffer.',
+      widen: 'Widen a packed BF16 buffer into F32 values.',
+      floats: 'Construct a packed floating-point buffer from numeric values.',
+      values: 'Read the numeric values of a packed buffer.',
+      pack: 'Pack numeric values into a compact packed buffer.',
+      unpack: 'Unpack a compact packed buffer into scalar values.',
+      fill: 'Fill a packed buffer with a constant scalar value.',
+      bias: 'Add a bias vector across rows of a packed matrix buffer.',
+      sum: 'Sum the elements of a packed buffer.',
+      trainAdam: 'Perform an Adam optimizer update step on packed parameter, gradient, and moment buffers.',
+      dense: 'Compute a dense linear layer over packed weight, input, and bias buffers.',
+      mm: 'Multiply two packed matrix buffers.',
+      unary: 'Apply an elementwise unary operation to a packed buffer.',
+      binary: 'Apply an elementwise binary operation to two packed buffers.',
+      rows: 'Select or slice rows from a packed matrix buffer.',
+    };
+    const pmember = name.slice('Packed.'.length);
+    if (packed[pmember]) return packed[pmember];
+  }
+  const vexp = name.startsWith('Vector.Lin.Experimental.') ? name.slice('Vector.Lin.Experimental.'.length) : null;
+  if (vexp && vectors[vexp]) return vectors[vexp] + ' Experimental linear vector operation; preserve linear ownership using the returned vector(s).';
   const vmember = name.startsWith('Vector.Lin.') ? name.slice('Vector.Lin.'.length) : null;
   if (vmember && vectors[vmember]) return vectors[vmember] + ' Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.';
   if (/^Mem\.(read|write)(8|16|32|64)$/.test(name)) return `${member.startsWith('read') ? 'Read' : 'Write'} ${member.match(/\d+/)[0]} bits at an Addr. A misaligned address traps; the caller is responsible for a valid address and access permissions.`;

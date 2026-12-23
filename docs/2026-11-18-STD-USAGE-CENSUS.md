@@ -295,6 +295,9 @@ was shaped like pos1, not because std is missing those names.
 
 These are the swaps that are **not** mechanical.
 
+*(Since 23 December 2026 both have the order of `std/list`:
+[one argument order](2026-12-23-LIST-ARGUMENT-ORDER.md).)*
+
 **Prelude `List` vs `std/list` — argument order.** The prelude structure
 (`core/prelude.fpr:701`) is:
 

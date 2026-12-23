@@ -56,7 +56,7 @@ clobbersRegisters inlineFloats = \case
   OFloatTree {} -> not inlineFloats; OFloatCmpTree {} -> not inlineFloats
   OFloat32Bin {} -> not inlineFloats; OFloat32Cmp {} -> not inlineFloats
   OFloat32Tree {} -> not inlineFloats; OFloat32CmpTree {} -> not inlineFloats
-  OSafepoint -> False; OSafepointN {} -> False; OKernelArith {} -> False; OArithU {} -> False; OArithFits {} -> False
+  OSafepoint -> False; OSafepointN {} -> False; OKernelArith {} -> False; OArithU {} -> False; OArithFits {} -> False; OSmallWord {} -> False
   OConstRaw64 {} -> False; OConstF64 {} -> False; OSolArith {} -> False; OSolArithU {} -> False
   ORawCmp {} -> False; OF64Bin {} -> False; OF64Unary {} -> False; OF64Cmp {} -> False
   OF64FromRaw64 {} -> False; ORaw64FromF64 {} -> False; ORaw64OfPred {} -> False; OPredOfRaw64 {} -> False

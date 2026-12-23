@@ -323,10 +323,22 @@ rev xs acc = ListCore.revOnto xs acc.
 # broadcasts, not as a reply
 # Preview url: the first paint of a page opened there (routes):
 # the number the session would have, and its projection
-Reg msg view = Type (Finished String Int msg | Event (Ev msg) | Join (Actor (Ans view)) String (Reply Int) | Leave Int | Snapshot (Reply view) |
+# ---- client initialization (opt-in via Live.withClientInit) ----------------------------
+InitState = Type (InitPending | InitReady | InitFailed String).
+initOnSnapshot : Int -> m -> InitState .
+initOnSnapshot _ _ = InitReady.
+retryInit : G.Attr .
+retryInit = G.Att "data-lv-retry" "".
+withClientInit initCfg opts = { opts | presentation = { opts.presentation | clientInit = O.Some initCfg } }.
+
+SessionInit msg = Type (InitWait Int Bool (List (Ev msg)) | InitDone | InitFail Int String).
+WelcomeKind view = Type (WelcomeView Int view | WelcomeInit Int (List String) (List String)).
+
+Reg msg view = Type (Finished String Int msg | Event (Ev msg) | InitSnapshot Int Int (Result msg String) | InitError Int Int String | InitTimeout Int Int |
+  Join (Actor (Ans view)) String (Reply Int) | Leave Int | Snapshot (Reply view) |
   Preview String (Reply (Int, view)) | Pull Int (Actor (Ans view)) | TickDue Int String (Reply Bool) | Reload | SaveDue String).
 # from the register
-Ans view = Type (Welcome Int view | Model Int view | Changed Int | Pong String | Push String | Stop).
+Ans view = Type (Welcome Int view | WelcomeRaw Int (List String) (List String) | Model Int view | Raw (List String) (List String) | Changed Int | Pong String | Push String | Stop).
 # to a session's writer.  The register broadcasts only a VERSION: a writer pulls
 # the model when it is ready for it, so a busy session skips straight to the
 # newest and at most one copy of the model is in flight per session.  (Pushing
@@ -341,7 +353,7 @@ Ans view = Type (Welcome Int view | Model Int view | Changed Int | Pong String |
 # sessions leaving at once queued a million sends in front of whatever came next.
 # told is keyed by sid, never by a writer's actor id: an actor id is an address, not
 # an Int, and ordering it (Ord.int, <) traps under exact Int.
-Rs = Type (Rs cfg app model sessions nextSid db saved tickers version told).
+Rs = Type (Rs cfg app model sessions nextSid db saved tickers version told inits).
 
 # Session-specific projection, rendering and routing belong to the driver.
 # Writers own their evolving caches. The register sends only the projection
@@ -360,7 +372,7 @@ withStatus cfg spec = options NoReads cfg spec (O.Some spec.route) (O.Some spec.
 options routes server spec route title status =
   {routes = routes, server = server, flags = Unit, presentation =
     {fields = spec.fields, codec = spec.codec, css = spec.css, cache = spec.cache,
-     view = spec.view, same = spec.same, route = route, title = title, status = status}}.
+     view = spec.view, same = spec.same, route = route, title = title, status = status, clientInit = O.None}}.
 
 # The core view projects the model for a session. Only that projection
 # travels to the writer, whose private cache and renderer stay in the driver.
@@ -401,7 +413,7 @@ runDriver options application =
     subs = (fn m -> L.map liveSub (Core.flattenSub (subs m))), css = presentation.css,
     cache = presentation.cache, view = presentation.view, project = (fn sid m -> project m sid),
     same = presentation.same, route = presentation.route, title = presentation.title,
-    status = presentation.status, tickets = M.empty S.compare, serial = 0};
+    status = presentation.status, clientInit = presentation.clientInit, tickets = M.empty S.compare, serial = 0};
   startServer options.routes options.server app (L.map liveCommand initial).
 
 startServer : unsafe Reads v h -> { store : String | b } -> { init : c | d } -> List (Cmd msg) -> String .
@@ -417,7 +429,7 @@ startServer routes cfg app initial =
   T.withMailbox (fn main ->
   last = T.address main;
   reg = T.startWith (A.Dynamic 256) (fn self ->
-    state = Rs cfg app model (M.empty Ord.int) 1 db saved Nil 1 (M.empty Ord.int);
+    state = Rs cfg app model (M.empty Ord.int) 1 db saved Nil 1 (M.empty Ord.int) (M.empty Ord.int);
     opened = case initial of Nil -> O.Some (startTickers self state)
       | _ -> finishTurn self state (processTurn (fn ev -> if cfg.journal then journal app.codec db ev else Unit)
           app.update (model,L.map (fn c -> (0,c)) initial));
@@ -470,18 +482,19 @@ register me listener stInit tInit =
 
 # None = stop serving
 handle : Self (Reg msg view) -> Reg msg view -> Rs -> O.Option Rs .
-handle me q st = case st of Rs cfg app model sessions nextSid db saved tickers version told ->
+handle me q st = case st of Rs cfg app model sessions nextSid db saved tickers version told inits ->
   (case q of
       Finished key serial msg -> (case M.get key app.tickets of
           O.Some id -> if serial == id then
             next = {app | tickets = M.remove key app.tickets};
-            advance me (Msg 0 (keep msg)) (Rs cfg next model sessions nextSid db saved tickers version told)
+            advance me (Msg 0 (keep msg)) (Rs cfg next model sessions nextSid db saved tickers version told inits)
             else O.Some st
         | O.None -> O.Some st)
     | Snapshot rt -> _ = T.replySure (T.me me) rt (app.project 0 model);
         O.Some st
-    | Pull sid writer -> _ = T.tellSure (T.me me) writer (Model version (app.project sid model));
-        O.Some (Rs cfg app model sessions nextSid db saved tickers version (M.remove sid told))
+    | Pull sid writer ->
+        _ = (if isReadySession inits sid then _ = T.tellSure (T.me me) writer (Model version (app.project sid model)); Unit else Unit);
+        O.Some (Rs cfg app model sessions nextSid db saved tickers version (M.remove sid told) inits)
     | Join writer url rt ->
         # A session's arrival is its first events: Joined, then (for an app
         # with routes) the address its page was opened at.  The WRITER hears
@@ -491,20 +504,31 @@ handle me q st = case st of Rs cfg app model sessions nextSid db saved tickers v
         # pushed to it and skips the broadcasts, which the Welcome supersedes;
         # `told` then forgets it, so the next change tells it again.
         sid = nextSid;
-        joined = advance me (Joined sid) (Rs cfg app model (M.insert sid writer sessions) (sid + 1) db saved tickers version told);
+        inits0 = (case app.clientInit of O.Some _ -> M.insert sid (InitWait sid False Nil) inits | O.None -> inits);
+        joined = advanceRaw me (Joined sid) (Rs cfg app model (M.insert sid writer sessions) (sid + 1) db saved tickers version told inits0);
         arrived = (case joined of
             O.None -> O.None
           | O.Some st2 -> (case app.route of
-                O.Some f -> (if String.len url == 0 then joined else advance me (Msg sid (f url)) st2)
+                O.Some f -> (if String.len url == 0 then joined else advanceRaw me (Msg sid (f url)) st2)
               | O.None -> joined));
         (case arrived of
             O.None -> _ = T.replySure (T.me me) rt 0; O.None
-          | O.Some st3 -> (case st3 of Rs cfg3 app3 model3 sessions3 nextSid3 db3 saved3 tickers3 version3 told3 ->
-              _ = T.tellSure (T.me me) writer (Welcome sid (app3.project sid model3));
-              # ...and, in order behind it, how this page is to mirror its client state
-              _ = (case syncFrame app3.codec (app3.subs model3) of O.Some text -> _ = T.tellSure (T.me me) writer (Push text); Unit | O.None -> Unit);
-              _ = T.replySure (T.me me) rt sid;
-              O.Some (Rs cfg3 app3 model3 sessions3 nextSid3 db3 saved3 tickers3 version3 (M.remove sid told3))))
+          | O.Some st3 -> (case st3 of Rs cfg3 app3 model3 sessions3 nextSid3 db3 saved3 tickers3 version3 told3 inits3 ->
+              (case app3.clientInit of
+                  O.None ->
+                    _ = T.tellSure (T.me me) writer (Welcome sid (app3.project sid model3));
+                    # ...and, in order behind it, how this page is to mirror its client state
+                    _ = (case syncFrame app3.codec (app3.subs model3) of O.Some text -> _ = T.tellSure (T.me me) writer (Push text); Unit | O.None -> Unit);
+                    _ = T.replySure (T.me me) rt sid;
+                    O.Some (Rs cfg3 app3 model3 sessions3 nextSid3 db3 saved3 tickers3 version3 (M.remove sid told3) inits3)
+                | O.Some initCfg ->
+                    (s0, d0) = initCfg.initView sid;
+                    _ = T.tellSure (T.me me) writer (WelcomeRaw sid s0 d0);
+                    initFrame = J.render (J.object (("init", J.object (("gen", J.Integer sid) :: ("msg", J.Text (openWire app3.codec initCfg.msg)) :: ("sources", J.strings initCfg.sources) :: ("timeoutMs", J.Integer initCfg.timeoutMs) :: ("failOnRefusal", J.Boolean initCfg.failOnRefusal) :: Nil)) :: Nil));
+                    _ = T.tellSure (T.me me) writer (Push initFrame);
+                    _ = (if initCfg.timeoutMs > 0 then initTimer me sid sid initCfg.timeoutMs else Unit);
+                    _ = T.replySure (T.me me) rt sid;
+                    O.Some (Rs cfg3 app3 model3 sessions3 nextSid3 db3 saved3 tickers3 version3 (M.remove sid told3) inits3))))
     | Preview url rt ->
         # the first paint of a page opened at `url`: what a session that joined
         # there would see -- Joined and the route, run on a COPY of the model
@@ -516,45 +540,132 @@ handle me q st = case st of Rs cfg app model sessions nextSid db saved tickers v
           | O.None -> seen1);
         _ = T.replySure (T.me me) rt (psid, app.project psid seen2);
         O.Some st
-    | Leave sid -> advance me (Left sid) (Rs cfg app model (M.remove sid sessions) nextSid db saved tickers version (M.remove sid told))
-    | Event ev -> advance me (keep ev) st
+    | Leave sid -> advance me (Left sid) (Rs cfg app model (M.remove sid sessions) nextSid db saved tickers version (M.remove sid told) (M.remove sid inits))
+    | Event ev ->
+        sid = evSid ev;
+        (case (if sid > 0 then M.get sid inits else O.None) of
+            O.Some (InitWait gen snap queued) ->
+              q2 = (if L.length queued < 64 then keep ev :: queued else queued);
+              O.Some (Rs cfg app model sessions nextSid db saved tickers version told (M.insert sid (InitWait gen snap q2) inits))
+          | O.Some (InitFail _ _) -> O.Some st
+          | _ -> advance me (keep ev) st)
+    | InitSnapshot sid gen res -> (case app.clientInit of
+        O.None -> O.Some st
+      | O.Some initCfg -> (case M.get sid inits of
+            O.Some (InitWait expectedGen False queued) ->
+              (if gen != expectedGen then O.Some st
+               else (case res of
+                   Err why -> O.Some (failInit me initCfg sid gen why st)
+                 | Ok msg ->
+                     st2 = Rs cfg app model sessions nextSid db saved tickers version told (M.insert sid (InitWait expectedGen True queued) inits);
+                     advance me (Msg sid (keep msg)) st2))
+          | _ -> O.Some st))
+    | InitError sid gen why -> (case app.clientInit of
+        O.None -> O.Some st
+      | O.Some initCfg -> (case M.get sid inits of
+            O.Some (InitWait expectedGen _ _) -> if gen == expectedGen then O.Some (failInit me initCfg sid gen (keep why) st) else O.Some st
+          | _ -> O.Some st))
+    | InitTimeout sid gen -> (case app.clientInit of
+        O.None -> O.Some st
+      | O.Some initCfg -> (case M.get sid inits of
+            O.Some (InitWait expectedGen _ _) -> if gen == expectedGen then O.Some (failInit me initCfg sid gen "initialization timed out" st) else O.Some st
+          | _ -> O.Some st))
     | TickDue ms key rt ->
         due = wanted app.codec ms key (app.subs model);
         _ = T.replySure (T.me me) rt (O.isSome due);
         (case due of
             O.Some msg -> advance me (Msg 0 msg) st
-          | O.None -> O.Some (Rs cfg app model sessions nextSid db saved (without ms key tickers) version told))
+          | O.None -> O.Some (Rs cfg app model sessions nextSid db saved (without ms key tickers) version told inits))
     | SaveDue key ->
-        O.Some (Rs cfg app model sessions nextSid db (persist me app.fields db model (settled key saved)) tickers version told)
+        O.Some (Rs cfg app model sessions nextSid db (persist me app.fields db model (settled key saved)) tickers version told inits)
     | Reload ->
         _ = settle app.fields db model saved;
         _ = Sys.stderr "live: restarting into the rebuilt program\n";
         _ = (case OS.exec cfg.restart of Err why -> Sys.stderr "live: restart failed: {why}\n" | Ok _ -> Unit);
         O.Some st).
 
+isReadySession : M.SortedMap Int (SessionInit msg) -> Int -> Bool .
+isReadySession inits sid = case M.get sid inits of
+    O.Some (InitWait _ _ _) -> False
+  | O.Some (InitFail _ _) -> False
+  | _ -> True.
+
+evSid : Ev msg -> Int .
+evSid ev = case ev of Msg sid _ -> sid | Joined sid -> sid | Left sid -> sid | Refused sid _ -> sid.
+
+initTimer me sid gen ms =
+  reg = T.address me;
+  _ = T.start (fn self -> _ = Sys.sleepUs (ms * 1000); T.tellSure (T.me self) reg (InitTimeout sid gen));
+  Unit.
+
+failInit me initCfg sid gen why st = case st of Rs cfg app model sessions nextSid db saved tickers version told inits ->
+  _ = (case M.get sid sessions of
+      O.Some w -> (case initCfg.failView sid why of (sFail, dFail) -> _ = T.tellSure (T.me me) w (Raw sFail dFail); Unit)
+    | O.None -> Unit);
+  Rs cfg app model sessions nextSid db saved tickers version (M.remove sid told) (M.insert sid (InitFail gen why) inits).
+
+drainQueued : Self (Reg m view) -> (evs : List (Ev m) | measure evs) -> Rs -> O.Option Rs .
+drainQueued me evs st = case evs of
+    Nil -> O.Some st
+  | ev :: r -> (case advanceRaw me ev st of
+        O.None -> O.None
+      | O.Some st2 -> drainQueued me r st2).
+
+resolvePendingInits me initCfg st = case st of Rs cfg app model sessions nextSid db saved tickers version told inits ->
+  resolveGo me initCfg (M.keys inits) st.
+resolveGo : Self (Reg m view) -> { ready : Int -> model -> InitState, failView : Int -> String -> (List String, List String) | r } -> (sids : List Int | measure sids) -> Rs -> O.Option Rs .
+resolveGo me initCfg sids st = case sids of
+    Nil -> O.Some st
+  | sid :: r -> (case st of Rs cfg app model sessions nextSid db saved tickers version told inits ->
+      (case M.get sid inits of
+          O.Some (InitWait gen True queued) ->
+            (case initCfg.ready sid model of
+                InitPending -> resolveGo me initCfg r st
+              | InitFailed why -> resolveGo me initCfg r (failInit me initCfg sid gen why st)
+              | InitReady ->
+                  (case drainQueued me (L.reverse queued) st of
+                      O.None -> O.None
+                    | O.Some st2 -> (case st2 of Rs cfg2 app2 model2 sessions2 nextSid2 db2 saved2 tickers2 version2 told2 inits2 ->
+                        _ = (case M.get sid sessions2 of
+                            O.Some w ->
+                              _ = T.tellSure (T.me me) w (Model version2 (app2.project sid model2));
+                              _ = (case syncFrame app2.codec (app2.subs model2) of O.Some text -> _ = T.tellSure (T.me me) w (Push text); Unit | O.None -> Unit);
+                              _ = T.tellSure (T.me me) w (Push (J.render (J.object (("initDone", J.Integer gen) :: Nil))));
+                              Unit
+                          | O.None -> Unit);
+                        resolveGo me initCfg r (Rs cfg2 app2 model2 sessions2 nextSid2 db2 saved2 tickers2 version2 (M.remove sid told2) (M.insert sid InitDone inits2)))))
+        | _ -> resolveGo me initCfg r st)).
+
 # one update: the event (journaled first), then its effects, then everyone sees the model
-advance : Self (Reg m view) -> Ev m -> Rs -> O.Option Rs .
-advance me ev st = case st of Rs cfg app model sessions nextSid db saved tickers version told ->
+advanceRaw : Self (Reg m view) -> Ev m -> Rs -> O.Option Rs .
+advanceRaw me ev st = case st of Rs cfg app model sessions nextSid db saved tickers version told inits ->
   seen = (fn e -> if cfg.journal then journal app.codec db e else Unit);
   finishTurn me st (turn seen app.update ev model).
-finishTurn me st result = case st of Rs cfg app model sessions nextSid db saved tickers version told ->
+advance : Self (Reg m view) -> Ev m -> Rs -> O.Option Rs .
+advance me ev st = case advanceRaw me ev st of
+    O.None -> O.None
+  | O.Some st2 -> (case st2 of Rs _ app2 _ _ _ _ _ _ _ _ _ ->
+      (case app2.clientInit of
+          O.None -> O.Some st2
+        | O.Some initCfg -> resolvePendingInits me initCfg st2)).
+finishTurn me st result = case st of Rs cfg app model sessions nextSid db saved tickers version told inits ->
   (case result of (model2, cmds, held) ->
       saved2 = persist me app.fields db model2 saved;
       (quit,tickets,serial) = perform (T.address me) app.route sessions cmds app.tickets app.serial;
       next = {app | tickets = tickets, serial = serial};
-      told2 = (if held then told else broadcast me sessions (M.keys sessions) (version + 1) told);
+      told2 = (if held then told else broadcast me sessions inits (M.keys sessions) (version + 1) told);
       (if quit then _ = settle app.fields db model2 saved2; _ = goodbye (M.values sessions); O.None
-       else O.Some (startTickers me (Rs cfg next model2 sessions nextSid db saved2 tickers (version + 1) told2)))).
+       else O.Some (startTickers me (Rs cfg next model2 sessions nextSid db saved2 tickers (version + 1) told2 inits)))).
 
 # tell every session's writer that has not already been told; answers who has now been told
-broadcast : Self (Reg msg view) -> M.SortedMap Int (Actor (Ans view)) -> (sids : List Int | measure sids) -> Int -> M.SortedMap Int Bool -> M.SortedMap Int Bool .
-broadcast me sessions sids version told = case sids of
+broadcast : Self (Reg msg view) -> M.SortedMap Int (Actor (Ans view)) -> M.SortedMap Int (SessionInit msg) -> (sids : List Int | measure sids) -> Int -> M.SortedMap Int Bool -> M.SortedMap Int Bool .
+broadcast me sessions inits sids version told = case sids of
     Nil -> told
   | sid :: r ->
-      if M.member sid told then broadcast me sessions r version told
+      if M.member sid told or not (isReadySession inits sid) then broadcast me sessions inits r version told
       else case M.get sid sessions of
-          O.Some w -> _ = T.tellSure (T.me me) w (Changed version); broadcast me sessions r version (M.insert sid True told)
-        | O.None -> broadcast me sessions r version told.
+          O.Some w -> _ = T.tellSure (T.me me) w (Changed version); broadcast me sessions inits r version (M.insert sid True told)
+        | O.None -> broadcast me sessions inits r version told.
 goodbye : (writers : List (Actor (Ans view)) | measure writers) -> Unit .
 goodbye writers = case writers of Nil -> Unit | w :: r -> _ = T.tell w Stop; goodbye r.
 
@@ -788,8 +899,8 @@ syncFrame codec subs = L.fold (fn found s -> case found of
 openWire codec msg = G.openWire 1 "*" codec msg.
 
 startTickers : Self (Reg msg view) -> Rs -> Rs .
-startTickers me st = case st of Rs cfg app model sessions nextSid db saved tickers version told ->
-  Rs cfg app model sessions nextSid db saved (startGo (T.address me) app.codec (app.subs model) tickers) version told.
+startTickers me st = case st of Rs cfg app model sessions nextSid db saved tickers version told inits ->
+  Rs cfg app model sessions nextSid db saved (startGo (T.address me) app.codec (app.subs model) tickers) version told inits.
 startGo reg codec subs running0 = L.fold (fn running s -> case s of
     Every ms msg -> (if has ms (keyOf codec msg) running then running
       else _ = T.start (ticker reg ms (keyOf codec msg)); (ms, keyOf codec msg) :: running)
@@ -871,16 +982,23 @@ pageResponse reg cfg app req = case app.route of
     O.Some _ -> (case page reg cfg app (if String.len req.query == 0 then req.path else "{req.path}?{req.query}") of (code, html) -> H.html code html)
   | O.None -> (if req.path == "/" then (case page reg cfg app req.path of (code, html) -> H.html code html) else H.text 404 "no such page\n").
 
-page reg cfg app url = case app.route of
-    O.Some _ ->
-      routedPageOf cfg app (ask (T.current Unit) reg (Preview url))
-  | O.None ->
-      (200, document cfg app 0 (ask (T.current Unit) reg Snapshot) cfg.title).
+page reg cfg app url = case app.clientInit of
+    O.Some initCfg ->
+      view = ask (T.current Unit) reg Snapshot;
+      (s, d) = initCfg.initView 0;
+      (200, documentRaw cfg app view s d cfg.title)
+  | O.None -> (case app.route of
+      O.Some _ ->
+        routedPageOf cfg app (ask (T.current Unit) reg (Preview url))
+    | O.None ->
+        (200, document cfg app 0 (ask (T.current Unit) reg Snapshot) cfg.title)).
 # the page of an app with routes: drawn for the session-to-be, titled by the app
 routedPageOf cfg app seen = case seen of
     (sid, view) -> (case app.status of O.Some f -> f view | O.None -> 200,
       document cfg app sid view (case app.title of O.Some f -> f view | O.None -> cfg.title)).
 document cfg app sid view title = case app.view sid view app.cache of ((s, d), _) ->
+  documentRaw cfg app view s d title.
+documentRaw cfg app view s d title =
   strJoin "" ("<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>"
     :: G.esc title :: "</title><style>" :: G.localCss (G.atomNames (G.localAtoms cfg.body)) :: app.css view
     :: "</style></head><body" :: G.attrsOf cfg.body :: "><div id=\"lv-root\">" :: firstPaint s d :: "</div><script>"
@@ -937,7 +1055,7 @@ readingRouted reg codec route writer sid r0 conn t0 = case T.tidyHere (r0, t0) o
   (case WS.receiveOnly 16777216 r conn of (msg, r2) ->
       (case msg of
           WS.Text text ->
-            _ = T.tellSure (T.current Unit) reg (Event (frameEvent codec route sid text));
+            _ = T.tellSure (T.current Unit) reg (frameToReg codec route sid text);
             readingRouted reg codec route writer sid r2 conn t
         | WS.Ping payload -> _ = T.tell writer (Pong payload); readingRouted reg codec route writer sid r2 conn t
         | WS.Binary _ -> readingRouted reg codec route writer sid r2 conn t
@@ -954,6 +1072,14 @@ writerFinished writer =
   _ = T.tellSureUntil deadline (T.current Unit) writer Stop;
   _ = T.awaitEnd deadline (T.any writer);
   T.stop writer.
+
+frameToReg codec route sid text = case J.parse text of
+    Err why -> Event (Refused sid "not JSON: {why}")
+  | Ok v -> (case J.intField "init" v of
+        O.Some gen -> (case J.field "error" v of
+              O.Some errV -> InitError sid gen (O.withDefault "initialization failed" (J.asString errV))
+            | O.None -> InitSnapshot sid gen (decodeWire codec (O.withDefault "" (O.andThen J.asString (J.field "msg" v))) (O.withDefault "" (O.andThen J.asString (J.field "arg" v)))))
+      | O.None -> Event (frameEvent codec route sid text)).
 
 eventOf codec sid text = frameEvent codec O.None sid text.
 frameEvent codec route sid text = case J.parse text of
@@ -979,18 +1105,23 @@ writerStart patches reg app conn self =
   (got, held) = Sys.loop (O.None, Nil) (fn st -> case st of (_, held0) ->
     m = T.take self;
     (case m of
-        Welcome sid view -> v = keep view; _ = drop m; (False, (O.Some (sid, v), held0))
+        Welcome sid view -> v = keep view; _ = drop m; (False, (O.Some (WelcomeView sid v), held0))
+      | WelcomeRaw sid s d -> s0 = keep s; d0 = keep d; _ = drop m; (False, (O.Some (WelcomeInit sid s0 d0), held0))
       | Push text -> kept = keep text; _ = drop m; (True, (O.None, kept :: held0))
       | Changed _ -> _ = drop m; (True, (O.None, held0))
       | _ -> _ = drop m; (False, (O.None, held0))));
   (case got of
       O.None -> Unit
-    | O.Some (sid, view) -> (case app.view sid view app.cache of ((s, d), cache) ->
+    | O.Some (WelcomeView sid view) -> (case app.view sid view app.cache of ((s, d), cache) ->
         _ = WS.sendText (full s d) conn;
         title = titleOf app view;
         _ = (if String.len title > 0 then WS.sendText (titleFrame title) conn else Ok Unit);
         _ = L.each (fn text -> _ = WS.sendText text conn; Unit) (L.reverse held);
-        writing patches reg app conn sid self (Wr (keep s) (keep d) 0 False 0 (keep cache) view (keep title)) A.tidySmall)).
+        writing patches reg app conn sid self (Wr (keep s) (keep d) 0 False 0 (keep cache) (O.Some view) (keep title)) A.tidySmall)
+    | O.Some (WelcomeInit sid s d) ->
+        _ = WS.sendText (full s d) conn;
+        _ = L.each (fn text -> _ = WS.sendText text conn; Unit) (L.reverse held);
+        writing patches reg app conn sid self (Wr s d 0 False 0 app.cache O.None "") A.tidySmall).
 
 # the document's title for a projection ("" for an app without routes: never sent)
 titleOf app view = case app.title of O.Some f -> f view | O.None -> "".
@@ -1000,7 +1131,7 @@ titleFrame t = J.render (J.object (("title", J.Text t) :: Nil)).
 # the writer's state: the page on screen (statics, dynamics), the version it
 # shows, whether a pull is in flight, the newest version heard of, the view
 # cache, the projection the page was rendered from, and the title it has
-Wr cache view = Type (Wr (List String) (List String) Int Bool Int cache view String).
+Wr cache view = Type (Wr (List String) (List String) Int Bool Int cache (O.Option view) String).
 # `app` is spelled out: this loop renders through it, so a bare `a` promised
 # the caller any type at all for something it projects `.view` from.
 writing : Int -> Actor (Reg msg p) -> { view : Int -> p -> cache -> ((List String, List String), cache), same : p -> p -> Bool, title : O.Option (p -> String) | r } -> ST.Stream -> Int -> Self (Ans p) -> Wr cache p -> A.Tidy -> Unit .
@@ -1016,7 +1147,8 @@ writing patches reg app conn sid self wInit tInit =
         | Model v view2 ->
             more = latest > v;
             _ = (if more then T.tellSure (T.me self) reg (Pull sid (T.address self)) else Ok Unit);
-            (if app.same view2 view then
+            sameView = (case view of O.Some prev -> app.same view2 prev | O.None -> False);
+            (if sameView then
                # nothing this session shows has changed: no render, nothing on the wire
                _ = drop m;
                (True, (Wr s d v more latest cache view title, t))
@@ -1032,8 +1164,17 @@ writing patches reg app conn sid self wInit tInit =
                title3 = keep title2;
                _ = drop m;
                (case (sent, retitled) of
-                   (Ok _, Ok _) -> (True, (Wr s3 d3 v more latest cache3 view3 title3, t))
-                 | _ -> (False, (Wr s3 d3 v more latest cache3 view3 title3, t)))))
+                   (Ok _, Ok _) -> (True, (Wr s3 d3 v more latest cache3 (O.Some view3) title3, t))
+                 | _ -> (False, (Wr s3 d3 v more latest cache3 (O.Some view3) title3, t)))))
+        | Raw s2 d2 ->
+            sent = (if s2 == s then (case delta d d2 0 Nil of Nil -> Ok Unit | changes -> WS.sendText (strJoin "" ("\{\"d\":\{" :: strJoin "," (rev changes Nil) :: "}}" :: Nil)) conn)
+                    else WS.sendText (structural patches s d s2 d2) conn);
+            s3 = keep s2;
+            d3 = keep d2;
+            _ = drop m;
+            (case sent of
+                Ok _ -> (True, (Wr s3 d3 seen asked latest cache O.None title, t))
+              | _ -> (False, (Wr s3 d3 seen asked latest cache O.None title, t)))
         | Pong payload -> _ = WS.sendPong payload conn; _ = drop m; (True, (Wr s d seen asked latest cache view title, t))
         | Push text -> _ = WS.sendText text conn; _ = drop m; (True, (Wr s d seen asked latest cache view title, t))
         | _ -> _ = WS.sendClose 1001 conn; (False, (Wr s d seen asked latest cache view title, t))));

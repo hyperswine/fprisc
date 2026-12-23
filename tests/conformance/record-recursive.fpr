@@ -1,0 +1,29 @@
+# clause: v1.0 semantics §2 (decided 23 Dec 2026). A constructor gives a recursive type
+# the name that a record alone does not have: around the record's fields (`Dir`), or on
+# the way from the record back to itself (`Item`, `Menu`). A record may also be used
+# many times in others.
+L = use "std/list".
+Dir = Type (Dir { name : String, subs : List Dir }).
+Item = Record { label : String, menu : Menu }.
+Menu = Type (Closed | Open (List Item)).
+Counter = Type (Counter { count : Int, next : Int -> Counter }).
+Point = Record { x : Int, y : Int }.
+Line = Record { from : Point, to : Point }.
+
+names : unsafe Dir -> List String .
+names d = case d of Dir { name, subs } -> name :: L.concat (List.map names subs).
+
+labels : unsafe Item -> List String .
+labels i = i.label :: (case i.menu of Closed -> [] | Open items -> L.concat (List.map labels items)).
+
+counter : unsafe Int -> Counter .
+counter n = Counter { count = n, next = fn by -> counter (n + by) }.
+
+rise : Line -> Int .
+rise l = l.to.y - l.from.y.
+
+main =
+  _ = print (names (Dir { name = "a", subs = [Dir { name = "b", subs = [] }, Dir { name = "c", subs = [Dir { name = "d", subs = [] }] }] }));
+  _ = print (labels { label = "File", menu = Open [{ label = "New", menu = Closed }, { label = "Recent", menu = Open [{ label = "x", menu = Closed }] }] });
+  _ = print (case counter 1 of Counter c -> (case c.next 4 of Counter d -> d.count));
+  print (rise { from = { x = 1, y = 2 }, to = { x = 3, y = 9 } }).

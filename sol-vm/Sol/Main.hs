@@ -1,5 +1,15 @@
 {-# LANGUAGE LambdaCase, PatternSynonyms, ScopedTypeVariables #-}
 
+-- Intent: The `sol` command, from its arguments to a script's run. `runFileWith` loads
+-- a script and its libraries, has it compiled (`compilePrepared`, behind the compile
+-- cache) and runs its statements. `compileScriptSession` is the whole pipeline, for
+-- scripts and for the REPL. The checks are those of the native compiler, given Sol's
+-- own tables (`solBuiltins`, `halArities`); each group (names, structures, effects,
+-- preconditions, types, safety, statements, linearity) stops the compile by itself, in
+-- that order, so that a message is never about a program that an earlier check would
+-- have refused. A compile against a part of the prelude is a trial: where it fails,
+-- the program is compiled again with all of it, for the message.
+--
 -- Main.hs — `sol script.sol`
 --
 -- Pipeline (front half reused verbatim from the FPRISC compiler):
@@ -41,12 +51,11 @@ import qualified Diagnostic.Render as SourceDiagnostic
 import Frontend.Desugar.Typed (checkedDeclines, prepareChecked, specializeCheckedSourceFor, specializedTops)
 import Frontend.Parser (immediateMarker)
 import GHC.IO.Encoding (setLocaleEncoding)
-import Infer (builtinLinShapes, builtinLinShapesFor)
-import Infer.Builtins (receiveLinShapes)
+import Infer (builtinLinShapesFor)
 import Infer.Handles (oldHandleNote)
 import Infer.Result
 import Infer.Session (CheckedDefinitions)
-import Ownership.Shape (noUses)
+import Ownership.Shape (noUses, underNames)
 import Sol.Specialize (specializeFunctions)
 import Numeric (showHex)
 import Compiler.Compile.Support (impureViewPrimitives)
@@ -113,7 +122,7 @@ runScript = do
   case as of
     ["--help"] -> putStrLn solHelp
     ["-h"] -> putStrLn solHelp
-    ["--version"] -> putStrLn "Sol 0.24.0-dev (scripting API 1)"
+    ["--version"] -> putStrLn "Sol 0.25.0-dev (scripting API 1)"
     ["state"] -> maintainState False
     ["recover"] -> maintainState True
     ("--repl" : rest) -> runRepl rest
@@ -533,7 +542,7 @@ compilePreparedSession session path src ptops utops expanded trusted = do
   cacheOff <- (== Just "0") <$> lookupEnv "SOL_CACHE"
   noSafety <- (== Just "1") <$> lookupEnv "SOL_NO_SAFETY"
   envNoTypes <- (== Just "1") <$> lookupEnv "SOL_NOTYPES"
-  options <- mapM lookupEnv ["SOL_NOTYPES", "SOL_NO_SAFETY", "FPR_HOME", "FPR_PATH", "FPR_NO_SPEC", "SOL_TYPED_CORE"]
+  options <- mapM lookupEnv ["SOL_NOTYPES", "SOL_NO_SAFETY", "FPR_HOME", "FPR_PATH", "FPR_ALIASES", "FPR_NO_SPEC", "SOL_TYPED_CORE"]
   let pragmaNoTypes = any ("sol:notypes" `isPrefixOf`) (map (dropWhile (`elem` "# \t")) (take 20 (lines src)))
       libEligible = nLib > 0 && not cacheOff && libMode /= Just "0" && mode /= Just "0" && not noSafety && not envNoTypes && not pragmaNoTypes
   digest <- if not libEligible then pure "" else do
@@ -859,7 +868,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
           hPutStrLn stderr ("[sol repl-check] reused " ++ show reused ++ "/" ++ show total ++ " definitions; evals rechecked")
         (terrs, notes, holes, rewritten) <- phase "typecheck" $ pure (terrs0, notes0, holes0, map plainFloatOps rewritten0)
         let preludeNames = trusted <> S.fromList [n | TBind n _ _ _ <- ptopsExp]
-            safety = checkSafety preludeNames (map evalForSafety (ptopsExp ++ topsExp)) notes
+            safety = checkSafety (M.keysSet solBuiltins) preludeNames (map evalForSafety (ptopsExp ++ topsExp)) notes
             serrs = safetyDiagnostics safety
             ssug = safetySuggestions safety
             userNames = S.fromList [n | TBind n _ _ _ <- topsExp]
@@ -957,14 +966,21 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
     exitFailure
 
   -- Use the shared checker's explicit, inferred and primitive ownership
-  -- signatures in the same priority order as the native frontend.
-  let li0 = buildLinInfo tops
-      li = li0 {liSigs = liSigs li0 `M.union` M.fromList linsigs
-                          `M.union` receiveLinShapes (liAnswers li0) (liLinTys li0)
-                          `M.union` builtinLinShapes (liLinTys li0)
-                          `M.union` builtinLinShapesFor solBuiltins (liLinTys li0),
-                liUses = uses}
-      linearity = checkLinearity li tops
+  -- signatures in the same priority order as the native frontend, on the same
+  -- program: the one inference typed, before structures are specialized. The
+  -- REPL's statements are typed under the names they had before they were numbered.
+  let typed = maybe combined (const (fst (numberEvals combined))) session
+      renamed = maybe M.empty (const (statementNames combined)) session
+      inferred = M.fromList linsigs
+      li0 = buildLinInfo typed
+      li = li0 {liSigs = liSigs li0 `M.union` inferred
+                          `M.union` M.mapKeys (renamed M.!) (inferred `M.intersection` renamed)
+                          `M.union` builtinLinShapesFor solBuiltins (liOwners li0),
+                liUses = maybe uses (const (underNames renamed uses)) session}
+      -- Sol's prelude writes `print` in terms of `write`. Here it is the built-in that
+      -- it is natively, whose message says what is wrong with rendering an owner. A
+      -- script cannot define a `print` of its own (`print` is a name of the prelude).
+      linearity = checkLinearity li [t | t <- typed, case t of TBind "print" _ _ _ -> False; _ -> True]
       lerrs = linearityDiagnostics linearity
   unless (null lerrs) $ do
     Editor.diagnostics report "linearity" lerrs
@@ -986,7 +1002,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
         diagnostic ("  * " ++ why)
         exitFailure
     Nothing ->
-      pure (decodeProgStrings (fst (runState (compileTop tops >>= liftFix) (DEnv 0 cons shapes [] [] M.empty))), M.empty)
+      pure (decodeProgStrings (fst (runState (compileTop tops >>= liftFixWith (M.keysSet solBuiltins)) (DEnv 0 cons shapes [] [] M.empty))), M.empty)
   let specialized = case specSource of
         Just _ -> prog
         Nothing -> if noSpec then prog else specializeFunctions "sol" halArities prog

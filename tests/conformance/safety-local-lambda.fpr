@@ -1,0 +1,10 @@
+# clause: v1.0 semantics §6 (recursion must be accounted for). A lambda bound to
+# a name can call itself, as `go n = ...` can, and needs the marker as that
+# does. Another `go` outside does not change what the name means in here.
+go : Int -> Int .
+go n = 100.
+count : Int -> Int .
+count k =
+  go = fn n -> if n == 0 then 0 else 1 + go (n - 1);
+  go k.
+main = print (count 5).

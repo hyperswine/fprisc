@@ -2,6 +2,7 @@
 -- flattened by substitution. Only observation application extends a state.
 module SRS.Syntax where
 
+import qualified Control.Exception as E
 import Control.Monad (foldM, unless, when)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Except (ExceptT, runExceptT, throwError)
@@ -126,13 +127,15 @@ clause = do
         row <- sourceLine <$> getSourcePos
         _ <- sym "."
         next <- sourceLine <$> getSourcePos
-        if row == next then option "" (try (between (sym "[") (sym "]") ident)) else pure ""
+        if row == next
+          then option "" (try (between (sym "[") (sym "]") ident <* notFollowedBy (sym "-->" <|> sym "=")))
+          else pure ""
       end = sym "."
       path = L.lexeme spaceP (char '"' *> some (noneOf "\"\n\r") <* char '"')
   item <- choice
-    [ word "import" *> (Import <$> (path <|> ident)) <* end
-    , word "init" *> sym "=" *> (Init <$> term) <* end
-    , word "check" *> (Check <$> formula <*> tagged)
+    [ try (word "import" *> (Import <$> (path <|> ident)) <* end)
+    , try (word "init" *> sym "=") *> (Init <$> term) <* end
+    , try (word "check" *> (Check <$> formula <*> tagged))
     , do a <- term
          step <- (True <$ sym "-->") <|> (False <$ sym "=")
          b <- term
@@ -147,21 +150,23 @@ parseClauses file = either (Left . errorBundlePretty) Right . parse (spaceP *> m
 -- clauses once, at its first appearance. Check the active stack first.
 loadModel :: FilePath -> IO (Either String Model)
 loadModel file = runExceptT $ do
-  root <- liftIO (canonicalizePath file)
+  root <- io (canonicalizePath file)
   (_,items) <- visit [] S.empty root
   either throwError pure (validate items)
   where
+    io :: IO a -> ExceptT String IO a
+    io act = liftIO (E.try act) >>= either (throwError . (show :: E.IOException -> String)) pure
     visit :: [FilePath] -> S.Set FilePath -> FilePath -> ExceptT String IO (S.Set FilePath,[Located])
     visit stack seen path
       | path `elem` stack = throwError ("import cycle: " ++ intercalate " -> " (reverse (path:stack)))
       | path `S.member` seen = pure (seen,[])
       | otherwise = do
         src <- if path == "<Nat>" then pure "X - z = X.\ns(X) - s(Y) = X - Y.\nz - s(Y) = z.\n"
-                                 else liftIO (readFile' path)
+                                 else io (readFile' path)
         rows <- either throwError pure (parseClauses path src)
         let expand (done,acc) (_, Import name) = do
               dest <- if name == "Nat" then pure "<Nat>" else
-                liftIO (canonicalizePath (takeDirectory path </> if null (takeExtension name) then name ++ ".srs" else name))
+                io (canonicalizePath (takeDirectory path </> if null (takeExtension name) then name ++ ".srs" else name))
               (done',more) <- visit (path:stack) done dest
               pure (done',reverse more ++ acc)
             expand (done,acc) row = pure (done,row:acc)

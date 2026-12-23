@@ -734,5 +734,21 @@ they began.
 
 ## 18 December: compiler assurance and semantic transparency
 
+- [The resolved project description: `fpr describe`](2026-12-21-PROJECT-DESCRIPTION.md) — reference: the manifest sections it resolves (paths, features, aliases), `--feature` on the project commands, `FPR_ALIASES`, and how far the editor believes a published description.
 - [FP-RISC 1.0 assurance suite and semantic transparency](2026-12-18-V1-ASSURANCE-SUITE-PROPOSAL.md) — proposal for independently generated composite programs, property and cross-target differential testing, code quality, modeled actor concurrency, small-model interpretation experiments, direct and honest diagnostics, reproducible evidence and staged 1.0 qualification.
 - [Reactive services with an optional view](2026-12-19-REACTIVE-SERVICES-PROPOSAL.md) — proposal for headless updates, field persistence and FPRLive tasks.
+
+## 21 December: Live client initialization
+
+- [FPRLive client initialization and the first visible frame](2026-12-21-LIVE-CLIENT-INITIALIZATION-PROPOSAL.md) covers Inventory's login flash, an opt-in initialization handshake and render gate, typed client restoration, compatibility and browser-level acceptance checks.
+
+## 23 December: linear values and recursive records
+
+- [Linear parameters of lambdas and local functions](2026-12-23-LINEAR-PARAMETERS.md): they are used exactly once, like a definition's, and so is what a lambda, a local function or a function from a field gives back. What a function value asks of its arguments, the types inference records for the linearity check, a cheaper fixpoint, and the prelude code that relied on the gap.
+- [Linear values: comparison, statement results and constants](2026-12-23-LINEAR-COMPARISON-AND-RESULTS.md): `==` and `!=` refuse a linear value, and so does the named result of a Sol statement, which gave a wrong answer when used twice. Why a linear value in a top-level constant is accepted (decided: it stays); two gaps found on the way.
+- [Linear values in fields and in collections](2026-12-23-LINEAR-FIELDS-AND-ELEMENTS.md): a type is as linear as what its fields hold, with or without the `1`, and a built-in that would copy or lose an element takes no linear one. What to write for a loop whose state may hold an owner and for a vector of vectors, which operations take linear elements, and the table that a new built-in needs a row in.
+- [Records that contain themselves, and Sol's vectors of sum types](2026-12-23-RECURSIVE-RECORDS-AND-SOL-VECTORS.md): such a record is refused where it is declared, where the compiler used up all memory, and what to write instead. A linear vector in Sol takes every constructor of its element type. The five Sol tests of the standard library that no check ran are in `std-sol`. Three differences between native and Sol that are left.
+- [Large Ints in linear vectors, and an empty text to look for](2026-12-23-LARGE-INTS-IN-LINEAR-VECTORS.md): a native linear vector takes every Int, where a large one stopped the program or gave wrong numbers; how such a column is laid out, what the test costs, and what QOS changes at its next pin. `Sys.loopWith` keeps what a step stores in its buffer. An empty text is found at the start in Sol too.
+- [Large Ints as map keys](2026-12-23-LARGE-INT-MAP-KEYS.md): `Map`, `Map 1`, `FixedMap` and the folds that the compiler builds in a hash table take an Int key of any size, where a large one stopped a native program. How such a key is hashed, stored and kept over a loop's turns.
+- [One argument order for the built-in List](2026-12-23-LIST-ARGUMENT-ORDER.md): native `List.fold`, `List.take` and `List.drop` now take their arguments as Sol and `std/list` do. How to move a program that uses them, and which mistakes the compiler cannot see.
+- [FP-RISC 0.24.0 release (23 December)](2026-12-23-FPRISC-0.24.0-RELEASE.md): release record. Most 0.23 programs need edits, with links to how; no transition version; three archives from `138106ad`, how each was built and tested, checksums, the signed index.

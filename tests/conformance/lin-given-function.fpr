@@ -1,0 +1,8 @@
+# clause: v1.0 semantics §10 (linear values). What a function asks of its argument
+# is asked also when a call gave that function back.
+Box 1 = Type (Box Int).
+unbox w = case w of Box n -> n.
+mkOps k = { lose = fn x -> k }.
+main =
+  o = mkOps 1;
+  print (o.lose (Box 3)).

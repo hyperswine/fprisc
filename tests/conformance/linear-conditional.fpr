@@ -1,0 +1,23 @@
+# Intent: Keep valid short-circuit uses of linear values working in both
+# frontends. A skipped error leaves the token for check to consume. With
+# |>? the selected path owns the token carried by Ok or forwarded by Err.
+# The matching rejection cases are in tests/sol-checks/ownership.sol.
+profile base.
+Token 1 = Type (Token Int).
+consume t = case t of Token n -> n.
+check b t =
+  _ = b or error "expected True";
+  _ = (not b) and error "expected False";
+  consume t > 0 and b.
+readToken : Result Token String -> Int -> Result Int String.
+readToken source k = source |>? (fn t -> Ok (consume t + k)).
+recover : Result Int Token -> Int.
+recover source = case (source |>? (fn n -> Ok (n + 1))) of
+    Ok n -> n
+  | Err t -> consume t.
+main =
+  _ = print (check True (Token 1));
+  _ = print (readToken (Ok (Token 4)) 3);
+  _ = print (readToken (Err "missing") 3);
+  _ = print (recover (Ok 3));
+  print (recover (Err (Token 9))).

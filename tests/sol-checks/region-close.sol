@@ -1,6 +1,11 @@
+# Intent: what the runtime does where a region ends, on programs of tests/base: a loop's
+# turns (regionclose, regionfeedback) and the buffer of Sys.loopWith, which stays while
+# each step's memory goes (loopwithstored).
 # Build against the same cache twice. Profiling affects the runtime objects
 # and must not leak into the next ordinary build.
 H = use "helpers".
+storedLines = ["5001 s5000015000 [s4999014997!, s4997014991, s4998014994, s4999014997, s4997014991, s4998014994, s4997014991!, s4998014994!]",
+  "20001 [92233720368547758060000, 92219885310492475896291, 92224496996510903284194, 92229108682529330672097]"].
 check root work mode =
   bin = "{work}/close";
   env = [("FPR_HOME",root),("FPR_REGION_PROFILE",mode)];
@@ -31,4 +36,9 @@ check root work mode =
   _ = if status == 0 and String.trim result == "100" and String.contains "region delayed=" counters
       and not (String.contains "region delayed=0 " counters)
       then Unit else error "no compiler-driven feedback {result}{counters}";
+  kept = "{work}/stored";
+  ProcessResult built outk errk = H.call ["{root}/fpr","build","{root}/tests/base/loopwithstored.fpr","-o",kept] [("FPR_HOME",root)] 180000;
+  _ = if built == 0 then Unit else error "{outk}{errk}";
+  ProcessResult ran stored whyk = H.call [kept] [] 30000;
+  _ = if ran == 0 and String.trim stored == String.join "\n" storedLines then Unit else error "the buffer of Sys.loopWith lost a value\n{stored}{whyk}";
   print "region close and profiling passed".

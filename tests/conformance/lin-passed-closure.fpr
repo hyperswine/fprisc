@@ -1,0 +1,11 @@
+# clause: v1.0 semantics §10 (linear values). A function that holds a linear value
+# is itself used once, also where one function hands it to another: here `twice`
+# would call it twice, and neither `app` nor the call to it says so by itself.
+Box 1 = Type (Box Int).
+unbox w = case w of Box n -> n.
+app g x = g x.
+twice f = f 1 + f 2.
+main =
+  w = Box 3;
+  hold = fn n -> unbox w + n;
+  print (app twice hold).

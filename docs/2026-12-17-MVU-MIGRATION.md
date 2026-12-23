@@ -10,6 +10,9 @@ whose files match the tested shell exactly.
 No release has taken place. Allow a release with the adapters before
 promoting the breaking version.
 
+**Since 23 December:** [0.24.0](2026-12-23-FPRISC-0.24.0-RELEASE.md) was published without that release,
+by the owner's decision. The adapters are in no release after 0.23.0.
+
 ## Downstream check on 17 December
 
 Local ports of Inventory and Logbook now compose `Live.projected`, `Live.driver`,

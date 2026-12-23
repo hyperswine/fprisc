@@ -1,3 +1,9 @@
+-- Intent: the loops compiled code runs over a whole column (`lowerKernel`: map,
+-- filter, fold and their fusions; `lowerRecordKernel`: columns of records;
+-- `lowerMapAsKernel`: a new column kind). A descriptor guard sends any other
+-- shape to runtime/vec.c, and an Int result that is not small is stored there
+-- (`storeInt`), so a loop answers what the C entry would. Codegen.VectorRead has
+-- the single reads and stores.
 -- Column kernels are ordinary typed CFGs. No target registers or assembly
 -- enter this module. The only memory operations follow descriptor guards;
 -- the hosted/loaded-app profiles have non-moving storage across safepoints.
@@ -14,7 +20,8 @@ import Codegen.Kernel.Plan
 import Codegen.Verify
 import qualified Codegen.Simplify as Simplify
 import Compiler.DataLayout (Kind(..))
-import Codegen.Builder (L, buildFunction, fresh, freshB, open, close, emit, emitDo)
+import Codegen.VectorRead (wideningEntry)
+import Codegen.Builder (L, buildFunction, fresh, freshB, open, close, emit, emitDo, chill)
 import Control.Monad (forM, forM_, unless, when, foldM, guard)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -131,6 +138,24 @@ assertGuard fallback pred = do next <- freshB; close (TCondBr pred next [] fallb
 load :: Ty -> VId -> Int -> L VId
 load ty a off = emit ty (OLoad ty a off)
 
+-- An Int column's cell takes the callback's answer. An Int has no largest value,
+-- so the answer may be a T_BIGINT, which is no raw word: the runtime stores that
+-- one and makes the column wide (runtime/vec_layout.h). The loop goes on as it
+-- is: it reads only rows it has not written, and those are still small.
+storeInt :: VId -> VId -> VId -> VId -> VId -> L ()
+storeInt vec column row dest word = do
+  small <- emit TPred (OIsInt word)
+  raw <- freshB; large <- freshB; stored <- freshB
+  chill large
+  close (TCondBr small raw [] large [])
+  open raw []
+  emit TInt (OUntag word) >>= emitDo . OStore TInt dest 0
+  close (TBr stored [])
+  open large []
+  _ <- emit TVal (OCall (Callee wideningEntry (Foreign wideningEntry) [TInt,TInt,TVal,TVal] TVal) [column,row,word,vec])
+  close (TBr stored [])
+  open stored []
+
 -- Callback calls use the generated ABI even when the target is too large
 -- to inline. Ordinary and record kernels splice their eligible sites together
 -- once the enclosing CFG is available.
@@ -237,8 +262,8 @@ lowerCheckedKernel inlining plan = finishKernel policy inlining callbacks (kerne
       -- compacts the final mapped values and preserves their order.
       unless (all (\(Stage op _ _) -> op == Fold) stages) $ do
         dest <- emit TAddr (OIndex base (fst kept))
-        output <- if elemTy == TInt then emit TInt (OUntag el) else pure el
-        emitDo (OStore elemTy dest 0 output)
+        if elemTy == TInt then storeInt vec zero (fst kept) dest el
+          else emitDo (OStore elemTy dest 0 el)
       kept' <- emit TInt (OKernelArith Add (fst kept) one)
       close (TBr next [kept',a])
       open next [nextKept,nextAcc]
@@ -263,7 +288,8 @@ lowerCheckedKernel inlining plan = finishKernel policy inlining callbacks (kerne
       foldM generic vec stages >>= close . TRet
     -- the SIMD pair loop ahead of the scalar loop: two lanes a step while two
     -- remain, each step charged both elements' entry ticks (two
-    -- per pair); the scalar loop takes the tail from where the pairs stopped
+    -- per pair); the scalar loop takes the tail from where the pairs stopped:
+    -- fewer than two left, or a pair with a result that is not a small Int
     simdPrefix args base count zero acc0 (expr,ticks) = do
       caps <- forM (take (length (kernelCaptures k)) args) $ \a ->
         if kernelElement k == KI then emit TInt (OUntag a) else pure a
@@ -278,7 +304,13 @@ lowerCheckedKernel inlining plan = finishKernel policy inlining callbacks (kerne
       open pairBody []
       when (polFuel policy) (emitDo (OSafepointN (2*(ticks+1))))
       cursor <- emit TAddr (OIndex base (fst i2))
-      emitDo (OSimdPair (kernelElement k == KI) expr caps cursor)
+      if kernelElement k == KI
+        then do
+          fits <- emit TPred (OSimdPair True expr caps cursor)
+          pairDone <- freshB
+          close (TCondBr fits pairDone [] after [])
+          open pairDone []
+        else emitDo (OSimdPair False expr caps cursor)
       i2' <- emit TInt (OKernelArith Add (fst i2) two)
       close (TBr pairLoop [i2'])
       open after []
@@ -446,8 +478,9 @@ lowerCheckedRecord plan = finishKernel policy InlineCallbacks callbacks (recordS
           outputs <- mapM (run temps) fields
           forM_ (zip columns outputs) $ \((n,ty),out) -> do
             dest <- indexed (bases M.! n) (fst i)
-            raw <- if ty == KI then emit TInt (OUntag out) else pure out
-            emitDo (OStore (if ty == KI then TInt else TVal) dest 0 raw)
+            if ty == KI
+              then constant (fromIntegral n) >>= \column -> storeInt vec column (fst i) dest out
+              else emitDo (OStore TVal dest 0 out)
           close (TBr next [fst kept,fst acc])
         RecordFilter f -> do
           out <- callback f (map ((values M.!) . fst) columns)

@@ -31,7 +31,16 @@
 
 static void buddy_free_locked(void *p); /* the coalescing free, under buddy_lock */
 #define BUDDY_ORDER(w) ((int)((w) & 0xff))
-#define BUDDY_TAG(w) ((uw)(w) >> 8)
+/* The header is eight bytes on both targets. RV32 cannot store a
+ * 0x80xxxxxx policy address in the high 24 bits of a single word, so a
+ * kernel that confines processes uses all eight bytes for order and tag. */
+#ifdef FPR_PROCESS_HANDLES
+typedef uint64_t buddy_header_t;
+#else
+typedef uw buddy_header_t;
+#endif
+_Static_assert(sizeof(buddy_header_t) <= FPR_BUDDY_HEADER, "buddy header overflow");
+#define BUDDY_TAG(w) ((uw)((w) >> 8))
 /* a charged block's bytes going home (actors.c installs it) */
 void (*fpr_buddy_uncharge)(uw tag, uw bytes);
 
@@ -71,7 +80,7 @@ static uw block_size(int order) { return BUDDY_MIN_BLOCK << order; }
 /* the order a request of `bytes` is served from, and the order of a live
  * block (actors.c's per-hart cache keys blocks by it) */
 int buddy_order_for(uw bytes) { return order_of(bytes); }
-int buddy_block_order(void *p) { return BUDDY_ORDER(*(uw *)((char *)p - FPR_BUDDY_HEADER)); }
+int buddy_block_order(void *p) { return BUDDY_ORDER(*(buddy_header_t *)((char *)p - FPR_BUDDY_HEADER)); }
 uw buddy_order_bytes(int order) { return block_size(order); }
 
 /* the span and its unit, for a per-block side table (runtime.c's image map) */
@@ -135,7 +144,7 @@ static void *alloc_locked(int want) {
   if (order > max_order) return 0;
   void *blk = split_down(order, want);
   BUDDY_COUNT(fpr_cost_buddy_allocs);
-  *(uw *)blk = (uw)want;
+  *(buddy_header_t *)blk = (uw)want;
   return (char *)blk + FPR_BUDDY_HEADER;
 }
 
@@ -238,7 +247,7 @@ void buddy_release_range(void *addr, uw bytes) {
     int order = range_order(off, remaining);
     uw size = block_size(order);
     char *block = arena_base + off;
-    *(uw *)block = (uw)order;
+    *(buddy_header_t *)block = (uw)order;
     buddy_free(block + FPR_BUDDY_HEADER);
     off += size;
     remaining -= size;
@@ -247,16 +256,16 @@ void buddy_release_range(void *addr, uw bytes) {
 
 /* charge a block to `tag` (a budget record; 0 clears) */
 void buddy_tag(void *p, uw tag) {
-  uw *h = (uw *)((char *)p - FPR_BUDDY_HEADER);
-  *h = (uw)BUDDY_ORDER(*h) | (tag << 8);
+  buddy_header_t *h = (buddy_header_t *)((char *)p - FPR_BUDDY_HEADER);
+  *h = (uw)BUDDY_ORDER(*h) | ((buddy_header_t)tag << 8);
 }
-uw buddy_tag_of(void *p) { return BUDDY_TAG(*(uw *)((char *)p - FPR_BUDDY_HEADER)); }
-static void uncharge(uw w) {
+uw buddy_tag_of(void *p) { return BUDDY_TAG(*(buddy_header_t *)((char *)p - FPR_BUDDY_HEADER)); }
+static void uncharge(buddy_header_t w) {
   if (BUDDY_TAG(w) && fpr_buddy_uncharge) fpr_buddy_uncharge(BUDDY_TAG(w), block_size(BUDDY_ORDER(w)));
 }
 void buddy_free(void *p) {
   if (!p) return;
-  uw w = *(uw *)((char *)p - FPR_BUDDY_HEADER); /* the tag, before the block is anyone's */
+  buddy_header_t w = *(buddy_header_t *)((char *)p - FPR_BUDDY_HEADER); /* the tag, before the block is anyone's */
   fpr_lock(&buddy_lock);
   buddy_free_locked(p);
   fpr_unlock(&buddy_lock);
@@ -279,7 +288,7 @@ __attribute__((weak)) void hal_heap_release(void *p, uw bytes) { (void)p; (void)
 
 static void buddy_free_locked(void *p) { /* under buddy_lock */
   char *hdr = (char *)p - FPR_BUDDY_HEADER;
-  int order = BUDDY_ORDER(*(uw *)hdr);
+  int order = BUDDY_ORDER(*(buddy_header_t *)hdr);
   free_bytes += block_size(order);
   BUDDY_COUNT(fpr_cost_buddy_frees);
   uw off = offset_of(hdr);
@@ -331,8 +340,8 @@ static void buddy_free_locked(void *p) { /* under buddy_lock */
 void *buddy_realloc(void *p, uw bytes) {
   if (!p) return buddy_alloc(bytes);
   char *hdr = (char *)p - FPR_BUDDY_HEADER;
-  int have = BUDDY_ORDER(*(uw *)hdr);
-  uw tag = BUDDY_TAG(*(uw *)hdr);
+  int have = BUDDY_ORDER(*(buddy_header_t *)hdr);
+  uw tag = BUDDY_TAG(*(buddy_header_t *)hdr);
   int want = order_of(bytes);
   if (want == have) return p;
   if (want > max_order) return 0;
@@ -346,7 +355,7 @@ void *buddy_realloc(void *p, uw bytes) {
       free_lists[have] = upper;
     }
     fpr_unlock(&buddy_lock);
-    *(uw *)hdr = (uw)want | (tag << 8);
+    *(buddy_header_t *)hdr = (uw)want | ((buddy_header_t)tag << 8);
     return p;
   }
   /* grow: absorb the free buddy above while we are the low half */
@@ -366,7 +375,7 @@ void *buddy_realloc(void *p, uw bytes) {
   }
   free_bytes -= block_size(order) - block_size(have);
   fpr_unlock(&buddy_lock);
-  *(uw *)hdr = (uw)order | (tag << 8); /* record any partial growth for free() */
+  *(buddy_header_t *)hdr = (uw)order | ((buddy_header_t)tag << 8); /* record any partial growth for free() */
   if (order == want) return p;
   void *n = buddy_alloc(bytes);
   if (!n) return 0; /* exhausted; original (possibly grown) intact */
@@ -382,7 +391,7 @@ void *buddy_realloc(void *p, uw bytes) {
  * more, without needing to remember what it asked for. */
 uw buddy_block_usable_size(void *p) {
   char *hdr = (char *)p - FPR_BUDDY_HEADER;
-  int order = BUDDY_ORDER(*(uw *)hdr);
+  int order = BUDDY_ORDER(*(buddy_header_t *)hdr);
   return block_size(order) - FPR_BUDDY_HEADER;
 }
 
@@ -411,7 +420,7 @@ void *buddy_alloc_try(uw bytes, int *busy) {
 /* the same for a free: 1 done, 0 the lock was held (queue it) */
 int buddy_free_try(void *p) {
   if (!p) return 1;
-  uw w = *(uw *)((char *)p - FPR_BUDDY_HEADER);
+  buddy_header_t w = *(buddy_header_t *)((char *)p - FPR_BUDDY_HEADER);
   if (!buddy_trylock()) return 0;
   buddy_free_locked(p);
   fpr_unlock(&buddy_lock);

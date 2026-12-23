@@ -38,11 +38,11 @@ import qualified Diagnostic.Remark as Remark
 import Infer.Result
 import Frontend.Desugar.Typed (prepareChecked, specializeCheckedSource, specializedTops, specializedArities, checkedTransportCatalog, selectUnit, selectSpecialized)
 import Infer (inferTopsChecked, aotProf, builtinLinShapes, canonicalTypeWith)
-import Infer.Builtins (builtinEnv, receiveLinShapes)
+import Infer.Builtins (builtinEnv)
 import Infer.Handles (oldHandleNote)
 import Infer.State (IProf (..))
 import Frontend.Traverse (sFree, patVars)
-import Ownership.Shape (LShape, Uses)
+import Ownership.Shape (LShape, Owners (..), Uses)
 import Safety (Measure, measureCheck, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
 import Effects (EffectEnv (..), checkEffectsIn, effectDiagnostics, fileHasEffects, lowerCoeffects, usesEffectSurface)
 import qualified Resource.NativeBudget as Budget
@@ -324,7 +324,7 @@ compileWithReport opts0 accepted report = do
             | Options.cgAssumeCheck codegen = Regions.resultProgram costTurns
             | otherwise = M.map (fmap withoutAssumptions) (Regions.resultProgram costTurns)
       checkTidCollisions preludeHash preludeE rootHash root' units
-      checkLinearityPhase report anchoredDiagnostics linsigs (inferenceUses inferred) finalTops
+      checkLinearityPhase report anchoredDiagnostics linsigs (inferenceUses inferred) (inferenceTops inferred)
       -- ---- resource equations (docs/2026-10-02-RESOURCE-BOUNDS.md) ----
       -- The pass runs when a signature declares a bound (`| work f <= ...`),
       -- or on --cost for the report.  A declared bound is checked against
@@ -936,7 +936,7 @@ checkSafetyPhase report anchoredDiagnostics diagnostic opts showTimings unitAnch
           -- on the tops BEFORE precondition insertion (as Sol does): the
           -- inserted guards wrap call arguments, and a measure must read
           -- the user's arguments to verify the descent
-          safety = checkSafety preludeNames tops notes
+          safety = checkSafety (M.keysSet builtinEnv) preludeNames tops notes
           serrs = safetyDiagnostics safety
           ssug = safetySuggestions safety
       unless (null serrs) $ do
@@ -993,22 +993,27 @@ checkTidCollisions preludeHash preludeE rootHash root' units = do
 -- compile "linearity OK": the checker only knew declared
 -- sigs, so let-bound results of Vec prims were untracked
 -- and sigless params defaulted to unrestricted.
+-- The program is the one inference typed, so that the types of
+-- its uses can be found: before Struct copies a function that
+-- takes a structure for each structure it is given.
 checkLinearityPhase :: Editor.Report -> ([Diagnostic] -> [String]) -> [(Name, ([LShape], LShape))] -> Uses -> [STop] -> IO ()
-checkLinearityPhase report anchoredDiagnostics linsigs uses finalTops = do
-  let li0 = buildLinInfo finalTops
+checkLinearityPhase report anchoredDiagnostics linsigs uses tops = do
+  let li0 = buildLinInfo tops
       li =
         li0
           { liSigs =
               liSigs li0
                 `M.union` M.fromList linsigs
-                `M.union` receiveLinShapes (liAnswers li0) (liLinTys li0)
-                `M.union` builtinLinShapes (liLinTys li0),
+                `M.union` builtinLinShapes (liOwners li0),
             liUses = uses
           }
-      linearity = checkLinearity li finalTops
+      linearity = checkLinearity li tops
       lerrs = linearityDiagnostics linearity
-  unless (null (liLinTys li)) $
-    putStrLn ("linear types: " ++ unwords (liLinTys li))
+  -- those that are linear whatever they are used at: declared `T 1`, or with an
+  -- owner in a field
+  let linearTypes = S.toList (declaredOwners (liOwners li) `S.union` M.keysSet (heldOwners (liOwners li)))
+  unless (null linearTypes) $
+    putStrLn ("linear types: " ++ unwords linearTypes)
   unless (null lerrs) $ do
     putStrLn "=== LINEARITY: ERRORS ==="
     mapM_ (putStrLn . ("  * " ++)) (anchoredDiagnostics lerrs)

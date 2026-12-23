@@ -1,5 +1,5 @@
 # ============================================================================
-# typedactor.fpr -- std.typedactor: actors whose messages are typed.
+# Intent: typedactor.fpr, std.typedactor: actors whose messages are typed.
 #
 # The type belongs to the mailbox, and a message or a reply of the wrong type does
 # not compile:
@@ -442,8 +442,10 @@ unanswered : q -> Unit .
 unanswered request = _ = Handle.message request; Unit.
 
 # One turn per message: the handler replies inside its arms and returns the
-# next state. A Reply kept in the state can be answered in a later turn.
+# next state. A Reply kept in the state can be answered in a later turn. The state may
+# own something: the loop has no end where it would be lost, which `last` says to the
+# linearity check (on the way to an `error` nothing is owed) and `_` would deny.
 serveEach : Self q -> (st -> q -> st) -> st -> a .
 serveEach self step st =
-  _ = Sys.loop st (fn now -> (True, step now (take self)));
+  last = Sys.loop st (fn now -> (True, step now (take self)));
   error "typedactor serveEach: the loop ended".

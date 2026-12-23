@@ -32,7 +32,7 @@ import Data.Maybe (isJust)
 import qualified Data.Set as S
 
 x64SelectionRev :: Int
-x64SelectionRev = 44 -- shared block dominance for float parameter hoists
+x64SelectionRev = 45 -- OSmallWord, an Int SIMD pair answers whether it fits (44: shared block dominance for float parameter hoists)
 -- 43 -- G11: guarded OArithFits+OArithU reuse, immediate OArithFits and OBit (42: OBitVal)
 
 -- Module ABI identity is independent of native selector/cache revisions.
@@ -269,6 +269,7 @@ selectBlock cfg fn facts next b = do
               OIsInt {} -> Just op
               ONot {} -> Just op
               ORegionRoom {} -> Just op
+              OSmallWord {} -> Just op
               OArithFits {} -> Just op
               OCmpVal _ a b' | isJust (rawOfF a) && isJust (rawOfF b') -> Just op
               OEqVal _ a b' | isJust (rawOfF a) || isJust (rawOfF b') -> Just op
@@ -316,6 +317,10 @@ selectBlock cfg fn facts next b = do
           emitI (rri O.ShiftLeftImmediate scaled used 3)
           emitI (cmpi scaled (65536 * 8))
           flags O.UnsignedBelow
+        OSmallWord v -> do
+          twice <- freshV False
+          emitI (rri O.ShiftLeftImmediate twice (vreg v) 1) -- overflows unless the word is a small Int
+          flags O.NoOverflow
         OArithFits o a b' -> testBranchWith O.NoOverflow $ \miss -> do
           tmp <- maybe (freshV False) (pure . vreg) (M.lookup (bId b) (sfReusedFits base))
           case immediateForm (xfImmediates facts) op of
@@ -452,7 +457,9 @@ selectInstr cfg facts (Instr d op) = case op of
   OSafepointN n -> freshL "tick" >>= emitI . Protocol.countedTickInstruction Calling.X86_64 n
   OSimdPair int e caps a -> do
     when (simdRegisters e > 7) (refuse "an SSE2 pair exceeds seven scratch temporaries")
-    x64SimdPair int e (map vreg caps) (vreg a)
+    if int
+      then x64Def d op (\r' -> x64SimdPair (Just r') e (map vreg caps) (vreg a))
+      else x64SimdPair Nothing e (map vreg caps) (vreg a)
   ORvvVlMax -> refuse "a RISC-V vector length on x86-64"
   ORvvLanes _ _ -> refuse "RISC-V vector lanes on x86-64"
   ORvvSumLoaded _ -> refuse "a RISC-V vector sum on x86-64"
@@ -538,6 +545,10 @@ selectInstr cfg facts (Instr d op) = case op of
   OKernelArith o a b -> x64Def d op (\r' -> x64Arith cfg True o r' (vreg a) (vreg b))
   OArith o _ _ | Just (x, _, n) <- immediateForm (xfImmediates facts) op -> x64Def d op (\r' -> x64ArithImm cfg o r' (vreg x) n)
   OArith o a b -> x64Def d op (\r' -> x64Arith cfg False o r' (vreg a) (vreg b))
+  OSmallWord v -> x64Def d op $ \r' -> do
+    twice <- freshV False
+    emitI (rri O.ShiftLeftImmediate twice (vreg v) 1)
+    emitI (cset O.NoOverflow r')
   OArithFits o a b -> x64Def d op (x64ArithFits facts op o a b)
   OArithVal o a b | Just ua <- x64RawOf base a, Just ub <- x64RawOf base b -> x64Def d op (\r' -> x64ArithSmall cfg base o r' (Just ua) (Just ub) a b)
   OArithVal Add a b | Just k <- x64ConstOf base b -> x64Def d op (\r' -> x64AddConst cfg base r' (vreg a) (2 * k) a b Add)
@@ -910,21 +921,28 @@ x64MakeCell cfg tid variant fields rd = do
   forM_ (zip [0..] fields) $ \(index, value) ->
     emitI (plain (O.X64 O.StoreField) [] [any' rd, any' (vreg value), OI (8 + 8 * index)])
 
-x64SimdPair :: Bool -> SimdExpr -> [VReg] -> VReg -> Se ()
-x64SimdPair int e caps basePtr = do
-  trap <- freshL "lanes"
-  done <- freshL "lanesok"
+-- As a64SimdPair: the scratch register 8 keeps the words the lanes came from.
+x64SimdPair :: Maybe VReg -> SimdExpr -> [VReg] -> VReg -> Se ()
+x64SimdPair fits e caps basePtr = do
   emitI (plain (O.X64 O.PairLoad) [] [any' basePtr, OI 8])
   (res, _) <- x64SimdGo caps e (9 :: Int)
   emitI (plain (O.X64 O.PairStore) [] [any' basePtr, OI (fromIntegral res)])
-  when int $ forM_ [0, 8] $ \off -> do
-    t <- freshV False
-    emitI (plain (O.X64 O.LoadField) [any' t] [any' basePtr, OI off])
-    x64Fit t trap
-  emitI (jump done)
-  emitL trap
-  trapCall "fpr_int_overflow_kernel"
-  emitL done
+  forM_ fits $ \answer -> do
+    known <- freshL "lanes"
+    done <- freshL "lanesok"
+    let look off = do
+          t <- freshV False
+          emitI (plain (O.X64 O.LoadField) [any' t] [any' basePtr, OI off])
+          n <- freshV False
+          emitI (rri O.ShiftLeftImmediate n t 1) -- the overflow flag: not a small Int
+    look 0
+    emitI (bcond O.Overflow known)
+    look 8
+    emitL known
+    emitI (cset O.NoOverflow answer)
+    emitI (bcond O.NoOverflow done)
+    emitI (plain (O.X64 O.PairStore) [] [any' basePtr, OI 8])
+    emitL done
 
 x64SimdGo :: [VReg] -> SimdExpr -> Int -> Se (Int, Int)
 x64SimdGo caps e next = case e of

@@ -1,6 +1,12 @@
 {-# LANGUAGE LambdaCase #-}
 {-# OPTIONS_GHC -Wno-missing-export-lists #-}
 
+-- Intent: From a script's text to one program: `expandUses` splices in the modules
+-- that it names, each once by its content hash and under names of its own;
+-- `aliasStructRefs` then writes the target for every alias, in expressions, patterns
+-- and types, so that no later pass has to know that a name has two spellings. The
+-- native compiler does both in Modules and Frontend.LinearForms.
+--
 -- Sol.Main.Imports — compile-time `use` module expansion and struct/alias
 -- reference rewriting.
 
@@ -173,7 +179,7 @@ gateSolImports report = do
 -- merged program DEFINES: structs (the original case), and -- for the
 -- .fpr sketch tier -- types, constructors and values re-exported from a
 -- spliced module (`MQuit = MV.MQuit.`, `STick = MV.STick.`).  Renames
--- expressions, PATTERNS (a case arm `ETick -> ...` is a PCon), and sig
+-- expressions, PATTERNS (a case arm `ETick -> ...` is a PCon), and written
 -- types; alias chains resolve transitively (bounded).  Alias names are
 -- capitalized by grammar, locals lowercase, so shadowing cannot occur.
 aliasStructRefs :: [STop] -> [STop]
@@ -202,11 +208,7 @@ aliasStructRefs tops
       PCon c ps -> PCon (ren c) (map rp ps)
       PTup ps -> PTup (map rp ps)
       o -> o
-    rt = \case
-      TCon n as -> TCon (tyName n) (map rt as)
-      TTup ts -> TTup (map rt ts)
-      TArrT a b -> TArrT (rt a) (rt b)
-      o -> o
+    rt = renameTypeNames tyName
     re bs = transformEP (\_ e -> case e of SVar v -> SVar (ren v); _ -> e) rp bs
     top = \case
       TBind n ps g b ->
@@ -215,4 +217,12 @@ aliasStructRefs tops
       TEval e -> TEval (re S.empty e)
       TStruct n sigs fs -> TStruct n sigs [(f, re S.empty e) | (f, e) <- fs]
       TSig n (ps, r) pcs -> TSig n (map rt ps, rt r) pcs
+      -- Declared types too: the linearity check reads off a type's fields what it
+      -- holds, and a field left as `Vector 1 Int` named no type that owns anything.
+      TType n linear ps cs -> TType n linear ps [(c, map rt ts) | (c, ts) <- cs]
+      TShape n fs -> TShape n [(f, rt t) | (f, t) <- fs]
+      TSigDef n fs -> TSigDef n [(f, rt <$> t) | (f, t) <- fs]
+      TRefine n v t p -> TRefine n v (rt t) p
+      TCoeffect n t -> TCoeffect n (rt t)
+      TEffect n ops -> TEffect n [(op, rt t) | (op, t) <- ops]
       other -> other

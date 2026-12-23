@@ -142,6 +142,7 @@ opSignatureProfile NativeIR tyOf = \case
   OArith _ a b -> expect a TInt >> expect b TInt >> pure (Just TInt)
   OArithVal _ a b -> expect a TVal >> expect b TVal >> pure (Just TVal)
   OArithU _ a b -> expect a TInt >> expect b TInt >> pure (Just TInt)
+  OSmallWord v -> expect v TInt >> pure (Just TPred)
   OArithFits _ a b -> expect a TInt >> expect b TInt >> pure (Just TPred)
   OBit _ a b -> expect a TInt >> expect b TInt >> pure (Just TInt)
   OShlImm a k -> if k < 1 || k > 62 then Left ("shl by " ++ show k ++ " is outside 1..62") else expect a TInt >> pure (Just TInt)
@@ -202,7 +203,7 @@ opSignatureProfile NativeIR tyOf = \case
     mapM_ (`expect` (if int then TInt else TVal)) caps
     unless (all (\n -> n >= 0 && n < length caps) (simdCaptures e)) (Left "SIMD capture index outside its operand list")
     simdExprOk int e
-    pure Nothing
+    pure (if int then Just TPred else Nothing)
   ORvvVlMax -> pure (Just TInt)
   ORvvLanes a n -> expect a TAddr >> expect n TInt >> pure (Just TPred)
   ORvvSumLoaded acc -> expect acc TInt >> pure (Just TInt)

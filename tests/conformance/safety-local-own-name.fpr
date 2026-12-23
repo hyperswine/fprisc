@@ -1,0 +1,8 @@
+# clause: v1.0 semantics §6 (recursion must be accounted for). The right side of
+# a value binding uses the previous meaning of its name, so this calls the
+# function itself.
+spin : Int -> Int .
+spin n =
+  spin = spin (n + 1);
+  spin.
+main = print (spin 1).

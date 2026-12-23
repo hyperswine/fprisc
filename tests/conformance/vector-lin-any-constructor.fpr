@@ -1,0 +1,28 @@
+# clause: v1.0 semantics §10 (23 Dec 2026). A linear vector holds every value of its
+# element type, whichever came first: each constructor, and any type in a field that
+# declares none (`Show x`). Sol laid the vector out for the first element and stopped at
+# another constructor.
+L = use "std/list".
+Slot = Type (Full Int | Free | Both Int String).
+Note = Type (Show x | Stop).
+
+text s = case s of Full n -> "f{n}" | Free -> "-" | Both n t -> "{n}{t}".
+texts v = print (List.map text (Vector.Lin.toList v)).
+kind n = case n of Show x -> "show" | Stop -> "stop".
+result r = case r of Ok n -> "ok {n}" | Err why -> why.
+number n = if n % 40 == 39 then Free else Full n.
+
+main =
+  _ = texts (Vector.Lin.fromList [Full 1, Free, Both 2 "x"]);
+  _ = texts (Vector.Lin.push Free (Vector.Lin.fromList [Full 1, Full 2]));
+  _ = texts (Vector.Lin.set 0 (Both 3 "y") (Vector.Lin.fromList [Full 1, Full 2]));
+  _ = texts (Vector.Lin.map (fn n -> if n > 2 then Free else Full n) (Vector.Lin.fromList [1, 2, 3, 4]));
+  _ = texts (Vector.Lin.push Free (Vector.Lin.filter (fn s -> text s == "-") (Vector.Lin.fromList [Full 1, Full 2])));
+  _ = print (List.map text (Vector.toList (Vector.push Free (Vector.Lin.freeze (Vector.Lin.fromList [Full 1, Free])))));
+  _ = print (List.map result (Vector.Lin.toList (Vector.Lin.fromList [Ok 1, Err "bad", Ok 3])));
+  _ = print (List.map kind (Vector.Lin.toList (Vector.Lin.fromList [Show 1, Show "a", Stop])));
+  (s, v) = Vector.Lin.get 39 (Vector.Lin.map number (Vector.Lin.fromList (L.range 0 99)));
+  _ = print (text s);
+  (n, w) = Vector.Lin.fold (fn a s -> case s of Full k -> a + k | _ -> a - 1) 0 v;
+  _ = Vector.Lin.free w;
+  print n.

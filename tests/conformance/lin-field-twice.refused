@@ -1,0 +1,1 @@
+linear variable 'w' used 2 time(s), expected exactly 1; `W` is linear because a field of it holds a `Box`

@@ -234,6 +234,7 @@ data Op
   | OKernelArith ArithOp VId VId -- checked TInt arithmetic with the vector-kernel overflow/zero diagnostics
   | OArith ArithOp VId VId -- TInt TInt -> TInt; traps in program order with the primitive's message
   | OArithVal ArithOp VId VId -- TVal TVal -> TVal: exact Int + - * / (fast tagged path, slow path promotes/computes T_BIGINT)
+  | OSmallWord VId -- TInt -> TPred: a word read from an Int column is a small Int, not the reference to a large one a wide column holds (runtime/vec_layout.h)
   | OArithFits ArithOp VId VId -- TInt TInt -> TPred: the exact result of a op b on two small Ints is a small Int (Div: and b /= 0); the raw-Int loop copies (Codegen.RawInts) branch on it before OArithU, and Codegen.Interval discharges it from the operands' bounds
   | OArithU ArithOp VId VId -- TInt TInt -> TInt, proven not to trap: no overflow check (Add/Sub: a difference-bound proof, Codegen.Interval; Div by a literal other than 0 and -1, and the Mul/Sub of a remainder by it: Simplify.foldDivisors), no zero test
   | OBit BitOp VId VId -- TInt TInt -> TInt: and, or, xor of the untagged values
@@ -258,7 +259,7 @@ data Op
   | OFloat32Bin FloatOp VId VId -- TVal TVal -> TVal: F32 arithmetic on the low 32 bits of the word (the runtime's F32 word), inline (F32.+ - * /)
   | OFloat32Cmp CmpOp VId VId -- TVal TVal -> TPred: F32 ordered comparison, as OFloatCmp
   | OSafepointN Int -- n fuel ticks before a bounded SIMD pair or callback-free compaction strip
-  | OSimdPair Bool SimdExpr [VId] VId -- raw captures (TInt or F64 bits), TAddr: the two Int (True) or F64 (False) lanes at the address, mapped in place through the expression (NEON/SSE2, one 128-bit register); an Int lane that leaves the 63-bit range traps with the kernel diagnostic
+  | OSimdPair Bool SimdExpr [VId] VId -- raw captures (TInt or F64 bits), TAddr: the two Int (True) or F64 (False) lanes at the address, mapped in place through the expression (NEON/SSE2, one 128-bit register). An Int pair answers a TPred: False when a lane leaves the 63-bit range, and then the two words are as they were
   | ORvvVlMax -- :: TInt; RISC-V V: the lanes one vector register holds at the word's element width (vsetvli x0)
   | ORvvLanes VId VId -- TAddr, TInt n -> TPred: RISC-V V: vl = n, the n Int lanes at the address loaded into the vector unit, true when every lane is within rvvLaneBound; the lanes stay loaded for ORvvSumLoaded, which follows with no other vector operation between
   | ORvvSumLoaded VId -- TInt acc -> TInt: acc plus the lanes ORvvLanes loaded (vredsum), unchecked: the builder proved the bound
@@ -408,6 +409,7 @@ opEffect = \case
   OArith _ _ _ -> MayTrap
   OArithVal _ _ _ -> RuntimeCall -- slow path promotes to T_BIGINT in the runtime
   OArithU _ _ _ -> Pure -- proven: no zero divisor, no overflow
+  OSmallWord _ -> Pure
   OArithFits _ _ _ -> Pure
   OBit _ _ _ -> Pure
   OSarImm _ _ -> Pure
@@ -497,6 +499,7 @@ opUses = \case
   OArith _ a b -> [a, b]
   OArithVal _ a b -> [a, b]
   OArithU _ a b -> [a, b]
+  OSmallWord v -> [v]
   OArithFits _ a b -> [a, b]
   OBit _ a b -> [a, b]
   OSarImm a _ -> [a]
@@ -595,6 +598,7 @@ mapOpUses f = \case
   OArith o a b -> OArith o (f a) (f b)
   OArithVal o a b -> OArithVal o (f a) (f b)
   OArithU o a b -> OArithU o (f a) (f b)
+  OSmallWord v -> OSmallWord (f v)
   OArithFits o a b -> OArithFits o (f a) (f b)
   OBit o a b -> OBit o (f a) (f b)
   OSarImm a k -> OSarImm (f a) k

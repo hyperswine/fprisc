@@ -1039,6 +1039,30 @@ static int vec_same(const vec_snap_t *sn, V v) {
   }
   return 1;
 }
+/* The buffer of a Sys.loopWith stays where it is while each step's arena, and
+ * the state the step was given, go. What a step stored in it by reference (a
+ * String, a record, a large Int) is copied into the pool the loop runs in. Only
+ * the top cell is asked: a value that pool owns is older than the step, or a
+ * whole copy made here, and points at nothing the step made. A value the step
+ * replaced stays allocated until that pool goes: another cell may hold it too. */
+static void vec_settle(V vec, struct fpr_pool **slot, struct fpr_pool *prev) {
+  vec_t *x = (vec_t *)vec;
+  struct fpr_pool *arena = *slot;
+  int outside = 0; /* allocating from the loop's own pool */
+  for (uw k = 0; k < x->ncols; k++) {
+    if (!x->cols[k] || VK_RAW(x->kinds[k])) continue;
+    if (!outside) { fpr_bump_close(fpr_hart()); *slot = prev; outside = 1; }
+    struct fpr_pool *own = (struct fpr_pool *)cur_pool(fpr_hart());
+    uw *cell = x->cols[k]->base;
+    for (uw i = 0; i < x->len; i++) {
+      V e = vcell_value(x->kinds[k], cell[i]);
+      if (!CANDIDATE(e) || !fpr_in_heap(e) || TID(e) == T_ACTOR) continue;
+      fpr_slab_t *sl = slab_of(e);
+      if (!sl || __atomic_load_n(&sl->owner, __ATOMIC_RELAXED) != own) cell[i] = vcell_word(x->kinds[k], kp_dup(e));
+    }
+  }
+  if (outside) { fpr_bump_close(fpr_hart()); *slot = arena; }
+}
 /* Sys.loop state step -> finalState. The value-only form of loopWith is
  * the default engine for library receive/frame loops. A callback cannot
  * smuggle mutable storage around the state check through a capture. */
@@ -1208,6 +1232,7 @@ static V g_loop_with(V vec, V s, V f) {
                  "new vector)");
     V t = transfer_copy(nx, &scope, "Sys.loopWith: the state may not hold a Vector "
                                     "(thread the one buffer, keep the rest in it)");
+    vec_settle(vec, slot, prev);
     scope_roots_die(&scope);
     int more = BOOL_VAL(go);
     arena_reset(&ap);

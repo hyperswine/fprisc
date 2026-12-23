@@ -28,7 +28,7 @@ import Control.Monad (filterM)
 import Data.Bits (xor)
 import Data.Char (ord)
 import Data.List (foldl', isPrefixOf, isSuffixOf, partition)
-import Home (inHome, inPackages, underHome)
+import Home (inAliases, inHome, inPackages, underHome)
 import Blake3 (PinForm (..), moduleHashHex, pinForm, showModuleHash)
 import Modules (legacyPinMessage)
 import Frontend.Parser (programWith)
@@ -112,9 +112,11 @@ resolveModuleParsedWith record prefExt baseDir spec = do
       bare = not ('/' `elem` name)
       libCands = if bare then map ("sol/lib" </>) cands else []
   ownHits <- if away then mapM inHome (cands ++ libCands) else pure []
-  pkgHit <- if away && null [h | Just h <- ownHits] then inPackages exts baseDir name else pure Nothing
-  homeHits <- if away && pkgHit == Nothing then mapM underHome cands else pure []
-  let homeFound = [h | Just h <- pkgHit : homeHits]
+  -- the project's module aliases (fpr.toml [aliases]) come before its packages
+  aliasHit <- if away && null [h | Just h <- ownHits] then inAliases exts baseDir name else pure Nothing
+  pkgHit <- if away && null [h | Just h <- ownHits] && aliasHit == Nothing then inPackages exts baseDir name else pure Nothing
+  homeHits <- if away && pkgHit == Nothing && aliasHit == Nothing then mapM underHome cands else pure []
+  let homeFound = [h | Just h <- aliasHit : pkgHit : homeHits]
   libHits <- if away && null homeFound then mapM underHome libCands else pure []
   let path = case (hits, homeFound, [h | Just h <- libHits]) of
         (f : _, _, _) -> mkPath f

@@ -1,0 +1,1 @@
+a linear value is DISCARDED by `_` -- bind it and give it to its type's own consumer (Vector.Lin.free, close, ...); `State` is linear because a field of it holds a `Box`

@@ -1,0 +1,8 @@
+# clause: v1.0 semantics §10 (linear values). A local function that never uses a
+# parameter takes any type there, so the call that gives it a linear value is
+# refused.
+Box 1 = Type (Box Int).
+unbox w = case w of Box n -> n.
+main =
+  put w n = n;
+  print (put (Box 3) 1).

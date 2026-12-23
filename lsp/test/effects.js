@@ -75,8 +75,8 @@ const textAt = (source, d) => source.split('\n')[d.range.start.line].slice(d.ran
     'remote : String -> Int | effect H.Process .',
     'remote c = perform H.Process.run c.',
     'main =',
-    '  n = handle Process.run cmd -> exit (strlen cmd) in { step "ls" };',
-    '  m = with "cfg" as H.Config in { strlen (get H.Config) };',
+    '  n = handle Process.run cmd -> exit (String.len cmd) in { step "ls" };',
+    '  m = with "cfg" as H.Config in { String.len (get H.Config) };',
     '  print "{n} {m}".',
   ].join('\n');
   open(app, appSource);

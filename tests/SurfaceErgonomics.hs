@@ -1,4 +1,4 @@
--- Regression suite for unary minus, automatic Unit discard, and prelude
+-- Intent: Regression suite for unary minus, automatic Unit discard, and prelude
 -- bounded range iteration (docs/2026-12-02-SURFACE-ERGONOMICS-IMPACT-ANALYSIS.md).
 module Main (main) where
 
@@ -9,7 +9,7 @@ import qualified Data.Set as S
 import FPRISC
 import Frontend.Normalize (mergePreludeParts)
 import Home (preludeParts)
-import Frontend.Linearity (buildLinInfo, lcheck, liLinTys, liSigs)
+import Frontend.Linearity (buildLinInfo, lcheck, liOwners, liSigs)
 import Infer (aotProf, builtinLinShapes, inferTopsInterfaces)
 import Safety (safetyCheck)
 import Struct (expandStructs, sigTable, structTable)
@@ -40,10 +40,10 @@ checkProgram preludeTops src =
       structs = structTable merged
       (terrs, notes, _, linSigs, _, _) = inferTopsInterfaces aotProf sigs structs expanded
       li0 = buildLinInfo expanded
-      li = li0 {liSigs = M.unions [M.fromList linSigs, liSigs li0, builtinLinShapes (liLinTys li0)]}
+      li = li0 {liSigs = M.unions [M.fromList linSigs, liSigs li0, builtinLinShapes (liOwners li0)]}
       lerrs = lcheck li expanded
       preludeNames = S.fromList [n | TBind n _ _ _ <- preludeTops]
-      (saferrs, _) = safetyCheck preludeNames expanded notes
+      (saferrs, _) = safetyCheck S.empty preludeNames expanded notes
    in (serrs ++ terrs, lerrs, saferrs)
 
 sameAst :: String -> String -> String -> IO ()

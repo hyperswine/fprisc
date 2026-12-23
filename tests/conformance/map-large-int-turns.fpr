@@ -1,0 +1,59 @@
+# clause: v1.0 semantics §2 and §10 (23 Dec 2026). A linear map with large Int keys outlives
+# the memory its keys were made in: over the turns of a receive loop and of a recursive one
+# that make garbage, and in a message. Natively such a table stays in place while each
+# turn's memory goes, so its new keys have to be copied out and written back.
+unsafe program.
+T = use "std/typedactor".
+L = use "std/list".
+O = use "std/option".
+Ord = use "std/order".
+M = use "std/sortedmap".
+Map = use "std/map".
+S = use "std/string".
+Msg = Type (Put Int Int | Del Int | Look Int | Ping | Done).
+key n = if n % 5 == 0 then n else (n % 97 - 48) * 4611686018427387903 * (n % 3 + 1) + n % 11.
+mix n = (n * 7919 + n * n * 13) % 4001.
+total : Int -> Map.Map 1 Int Int -> Int .
+total n m = L.fold (fn a kv -> case kv of (k, v) -> (a * 31 + k * v) % 1000000007) n (M.entries (Map.Lin.freeze Ord.int m)).
+keeper : Actor Int -> Self Msg -> Unit .
+keeper to self = hold to self 0 (Map.Lin.ints Unit).
+hold : Actor Int -> Self Msg -> Int -> Map.Map 1 Int Int -> Unit .
+hold to self h m = case receive self of
+    Put k v -> junk = L.map (fn j -> j * k) (L.range 0 12); hold to self ((h + L.length junk) % 1000003) (Map.Lin.insertWith (fn a b -> a + b) k v m)
+  | Del k -> hold to self h (Map.Lin.remove k m)
+  | Look k -> (r, m) = Map.Lin.get k m; hold to self ((h * 7 + O.withDefault 5 r) % 1000003) m
+  | Ping -> _ = send to 0; hold to self h m
+  | Done -> _ = send to (total h m); Unit.
+sums : Actor Int -> Self (Map.Map 1 Int Int) -> Unit .
+sums to self = _ = send to (total 0 (Map.Lin.insert (2 ^ 90) 3 (receive self))); Unit.
+drive : Self Int -> Int -> Actor Msg -> Unit .
+drive self n a | n <= 0 = Unit.
+drive self n a = k = key (mix n);
+  _ = T.tellSure (myself Unit) a (if n % 7 == 0 then Del k else if n % 7 == 1 then Look k else Put k n);
+  _ = if n % 500 == 0 then (_ = T.tellSure (myself Unit) a Ping; receiveFrom self a) else 0;
+  drive self (n - 1) a.
+model : Int -> (Int, M.SortedMap Int Int) -> (Int, M.SortedMap Int Int) .
+model n st | n <= 0 = st.
+model n (h, m) = k = key (mix n);
+  model (n - 1) (if n % 7 == 0 then (h, M.remove k m) else if n % 7 == 1 then ((h * 7 + O.withDefault 5 (M.get k m)) % 1000003, m)
+    else ((h + 13) % 1000003, M.insertWith (fn a b -> a + b) k n m)).
+turns : Int -> Map.Map 1 Int String .
+turns limit = turn limit 0 (Map.Lin.ints Unit).
+turn : Int -> Int -> Map.Map 1 Int String -> Map.Map 1 Int String .
+turn limit n m =
+  k = key (n % 300);
+  (old, m) = Map.Lin.get k m;
+  m = if n % 900 > 600 then Map.Lin.remove k m else Map.Lin.insert k "{S.length (O.withDefault "" old)}:{n}" m;
+  if n < limit then turn limit (n + 1) m else m.
+main = T.withMailbox (fn self ->
+  a = spawn (keeper (T.address self));
+  _ = drive self 3000 a;
+  _ = T.tellSure (myself Unit) a Done;
+  got = receiveFrom self a;
+  (h, m) = model 3000 (0, M.ints);
+  want = L.fold (fn a kv -> case kv of (k, v) -> (a * 31 + k * v) % 1000000007) h (M.entries m);
+  _ = print "{M.size m} {got} {got == want}";
+  _ = print (M.entries (Map.Lin.freeze Ord.int (turns 3000)));
+  b = spawn (sums (T.address self));
+  _ = sendLinear b (L.fold (fn m i -> Map.Lin.insert (key i) i m) (Map.Lin.ints Unit) (L.range 0 300));
+  print (receiveFrom self b)).
