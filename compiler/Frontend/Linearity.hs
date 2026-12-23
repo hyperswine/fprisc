@@ -337,6 +337,26 @@ plusCnt :: Maybe Cnt -> Maybe Cnt -> Maybe Cnt
 plusCnt (Just a) (Just b) = Just (M.unionWith (+) a b)
 plusCnt _ _ = Nothing
 
+-- Only returning branches owe the same uses of outer owners. Short-circuit
+-- operators have a returning branch that never evaluates the right side,
+-- even when that side is an unconditional error (see Frontend.Desugar).
+joinBranches :: M.Map Name LShape -> String -> LRes -> [LRes] -> LRes
+joinBranches env message (se, sc, _) arms =
+  let errs = se ++ concat [es | (es, _, _) <- arms]
+      live = [(c, s) | (_, Just c, s) <- arms]
+      agree c0 c =
+        let names = disagreeing c0 c
+         in concat [demandOwnership (M.findWithDefault LU v env) (message ++ show names) | v <- names]
+   in case live of
+        [] -> (errs, Nothing, LU)
+        (c0, s0) : rest ->
+          (errs ++ concatMap (agree c0 . fst) rest, plusCnt sc (Just c0), foldl' joinLShape s0 (map snd rest))
+
+shortCircuit :: M.Map Name LShape -> Name -> LRes -> LRes -> LShape -> LRes
+shortCircuit env op source taken skipped =
+  joinBranches env ("the right side of '" ++ op ++ "' may be skipped, so it cannot consume linear variable(s) ")
+    source [taken, ([], Just M.empty, skipped)]
+
 linSExpr :: LinInfo -> M.Map Name LShape -> SExpr -> LRes
 linSExpr li env = \case
   SMark offset e | offset < 0 -> linSExpr li {liNth = negate offset} env e
@@ -350,15 +370,20 @@ linSExpr li env = \case
   e@SApp {} -> applyTo li env e []
   SBin "|>" a f -> linSExpr li env (SApp f a)
   SBin "::" a b -> linSExpr li env (SApp (SApp (SVar "Cons") a) b)
+  SBin op a b | op `elem` ["and", "or"] ->
+    shortCircuit env op (linSExpr li env a) (linSExpr li env b) LU
   SBin "|>?" a f ->
-    let (e1, c1, s1) = linSExpr li env a
+    let source@(_, _, s1) = linSExpr li env a
         (payload, failure) = result s1
         (e2, c2, s2) = applyTo li env f [payload]
         (value, failure') = result s2
         result = \case
           LCon "Result" _ [x, e] -> (x, e)
           s -> (s, if hardLin s then s else LU)
-     in (e1 ++ e2, plusCnt c1 c2, lcon "Result" [value, joinLShape failure failure'])
+        -- Err forwards its payload without constructing or calling f.
+        skipped = lcon "Result" [LU, failure]
+        applied = (e2, c2, lcon "Result" [value, failure'])
+     in shortCircuit env "|>?" source applied skipped
   SBin ">>" a b ->
     let (e1, c1, s1) = linSExpr li env a; (e2, c2, s2) = linSExpr li env b
         e1d = demandOwnership s1 "(>>) discards a linear value -- bind it and consume it (or drop it explicitly)"
@@ -398,18 +423,8 @@ linSExpr li env = \case
      in (concat [e | (e, _, _) <- rs], foldl' plusCnt (Just M.empty) [c | (_, c, _) <- rs], LTupS [s | (_, _, s) <- rs])
   SLam ps body -> linFunction li env Nothing ps body
   SCase scrut arms ->
-    let (se, sc, sshape) = linSExpr li env scrut
-        armRes = map (checkArm li env sshape) arms
-        errs = se ++ concat [e | (e, _, _) <- armRes]
-        live = [(c, s) | (_, Just c, s) <- armRes]
-        agree = case live of
-          [] -> []
-          ((c0, _) : rest) -> concat [demandOwnership (M.findWithDefault LU v env) ("case branches disagree on use of linear variable(s) " ++ show (disagreeing c0 c)) | (c, _) <- rest, v <- disagreeing c0 c]
-        total = case live of
-          [] -> Nothing
-          ((c0, _) : _) -> plusCnt sc (Just c0)
-        shape = foldl' joinLShape LU (map snd live)
-     in (errs ++ agree, total, shape)
+    let source@(_, _, sshape) = linSExpr li env scrut
+     in joinBranches env "case branches disagree on use of linear variable(s) " source (map (checkArm li env sshape) arms)
   SBlock stmts final -> linBlock li env stmts final
   SDelay body ->
     -- `delay e` is call-by-name and unrestricted (it may be forced 0 or many

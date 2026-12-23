@@ -7,6 +7,14 @@ H = use "helpers".
 base = "profile base.\nToken 1 = Type (Token Int).\nconsume : Token -> Int.\nconsume owner = Token n = owner; u = print \"consume \{n\}\"; n.\n".
 probes = [
   ("direct_control", "main = t = Token 7; print (consume t, consume t)."),
+  # The right side may never run. An error there still leaves a returning path.
+  ("and_skips", "guarded b t = b and (consume t > 0).\nmain = print (guarded False (Token 7))."),
+  ("or_skips", "guarded b = fn t -> b or (consume t > 0).\nmain = print (guarded True (Token 7))."),
+  ("or_error", "guarded b t = _ = b or error \"stopped\"; consume t + consume t.\nmain = print (guarded True (Token 7))."),
+  ("and_error", "guarded b t = _ = b and error \"stopped\"; 0.\nmain = print (guarded False (Token 7))."),
+  ("result_skips_capture", "bump source t = source |>? (fn n -> Ok (n + consume t)).\nmain = print (bump (Err \"no\") (Token 7))."),
+  ("result_skips_closure", "bump source t = f = fn n -> Ok (n + consume t); source |>? f.\nmain = print (bump (Err \"no\") (Token 7))."),
+  ("result_skips_partial", "add t n = Ok (n + consume t).\nbump source t = source |>? add t.\nmain = print (bump (Err \"no\") (Token 7))."),
   ("lambda_control", "main = t = Token 7; f = fn u -> consume t; print (f 0, f 1)."),
   ("tuple_control", "main = t = Token 7; pair = (t, 0); (owned, n) = pair; print (consume owned, consume owned)."),
   ("direct_pap_control", "at : Token -> Int -> Int.\nat t n = consume t + n.\nmain = t = Token 7; f = at t; print (f 0, f 1)."),
