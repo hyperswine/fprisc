@@ -328,9 +328,9 @@ uw fpr_retire_process(uw pid);
 #define FPR_PLANE_ACTORS_ABI 7u /* v7: deadline receives (receive_until, receive_from_until); v6: packed integer-pair send; v5: fused flat-string send; v4: recyclable actor execution state; v3: opt-in transactional spawn_inbox; v2: receive_from_now */
 #endif
 #ifdef FPR_COMPACT_CELLS
-#define FPR_PLANE_MEMORY_ABI 5u
+#define FPR_PLANE_MEMORY_ABI 7u /* v7: as v6, with compact cells (v5: as v4) */
 #else
-#define FPR_PLANE_MEMORY_ABI 4u /* v4: loop_turn, the compiler-placed turn that moves owned Vectors; v3: sized stack reservation before a generated frame */
+#define FPR_PLANE_MEMORY_ABI 6u /* v6: the plane copies Vectors, and an Int column may be wide (vec_layout.h); v4: loop_turn, the compiler-placed turn that moves owned Vectors; v3: sized stack reservation before a generated frame */
 #endif
 typedef struct fpr_plane_actors {
   uw abi;                             /* FPR_PLANE_ACTORS_ABI of the exporter */

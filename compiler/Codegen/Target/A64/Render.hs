@@ -271,6 +271,7 @@ renderInst env op ds us = case (op, ds, us) of
   (O.A64 o, [d], [a, b]) | Just mnemonic <- a64BinaryMnemonic o -> [mnemonic ++ " " ++ a64Reg d ++ ", " ++ a64Reg a ++ ", " ++ a64Reg b]
   (O.A64 A.ShiftLeft, [d], [a, b]) -> ["lsl " ++ a64Reg d ++ ", " ++ a64Reg a ++ ", " ++ a64Reg b] -- the register-count form (lslv)
   (O.A64 A.ShiftRight, [d], [a, b]) -> ["lsr " ++ a64Reg d ++ ", " ++ a64Reg a ++ ", " ++ a64Reg b]
+  (O.A64 A.CompareNegative, [], [a, b]) -> ["cmn " ++ a64Reg a ++ ", " ++ a64Reg b]
   (O.A64 A.Compare, [], [a, b]) -> ["cmp " ++ a64Reg a ++ ", " ++ a64Reg b]
   (O.A64 A.CompareImmediate, [], [a, n]) -> ["cmp " ++ a64Reg a ++ ", #" ++ show (a64Imm n)]
   (O.A64 (A.Set c), [d], []) -> ["cset " ++ a64Reg d ++ ", " ++ a64Condition c]

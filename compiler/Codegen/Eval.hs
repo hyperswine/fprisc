@@ -232,6 +232,7 @@ callFn width program name args = do
           when (o == Div && y == 0) (trap "division by zero")
           let r = case o of Add -> x + y; Sub -> x - y; Mul -> x * y; Div -> x `div` y
           pure (Just (VVal (RInt r)))
+        OSmallWord v -> Just . VPred . intFitsWidth width <$> int env v
         OArithFits o a b -> do
           x <- int env a
           y <- int env b

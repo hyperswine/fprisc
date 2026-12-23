@@ -439,8 +439,15 @@ buildRawInts plan = do
   -- the original header with the same values
   (g0, rawIds) <- emitEntryGuard plan
   -- 3. the copy, dominators first
-  forM_ (rpRpo plan) (copyRegionBlock plan rawIds contOf extra)
-  out <- gets stOut
+  entry <- gets stOut
+  copies <- forM (rpRpo plan) $ \b -> do
+    modify (\s -> s {stOut = []})
+    copyRegionBlock plan rawIds contOf extra b
+    (bId b,) <$> gets stOut
+  -- laid out as the original is, which has its rarely run blocks (a C entry
+  -- for what compiled code does not read itself) after the others
+  let copyOf = M.fromList copies
+      out = concat (reverse [c | b <- fnBlocks (rpFn plan), Just c <- [M.lookup (bId b) copyOf]]) ++ entry
   let segOf g = M.findWithDefault (bId g) (bId g) segParent
       originalOrder = concatMap (\b -> if rpInRegion plan (bId b) then [g | g <- generic, segOf g == bId b] else [retargetHeader (rpHeader plan) g0 b]) (fnBlocks (rpFn plan))
       -- with nothing to test on the way in, the original loop is reached

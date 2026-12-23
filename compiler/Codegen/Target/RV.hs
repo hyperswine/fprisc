@@ -34,7 +34,7 @@ import Data.Maybe (isJust)
 import qualified Data.Set as S
 
 rvSelectionRev :: Int
-rvSelectionRev = 35 -- OBitVal exact-Int band/bor/bxor (34: OVariantOf multi-arm dispatch)
+rvSelectionRev = 36 -- OSmallWord (35: OBitVal exact-Int band/bor/bxor; 34: OVariantOf multi-arm dispatch)
 
 -- Native startup, shared by every RVV unit. The runtime calls the surviving
 -- COMDAT definition on each hart; ordinary builds retain its weak no-op.
@@ -809,6 +809,11 @@ rvSelectValue ctx d = \case
   OCharAt s n -> do i <- boxed (vreg n); t <- fresh; call (CodeSymbol (halCallSymbol "String.at" 2)) Calling.RuntimeCall [vreg s, i] (Just t) False; ri R.ShiftRightArithmeticImmediate d t 1
   OKernelArith op a b -> arith (rvWordBytes ctx) True op d (vreg a) (vreg b)
   OArith op a b -> arith (rvWordBytes ctx) False op d (vreg a) (vreg b)
+  OSmallWord v -> do
+    twice <- fresh; back <- fresh
+    ri R.ShiftLeftImmediate twice (vreg v) 1
+    ri R.ShiftRightArithmeticImmediate back twice 1
+    rr (R.Compare Eq) d back (vreg v)
   OArithFits op a b -> arithFits (rvWordBytes ctx) op d (vreg a) (vreg b)
   OArithVal op a b | Just ua <- rvRawOf ctx a, Just ub <- rvRawOf ctx b -> rvArithSmall ctx op d (Just ua) (Just ub) a b
   OArithVal Add a b | Just k <- rvConstOf ctx b -> rvAddConst ctx d (vreg a) (2 * k) a b Add

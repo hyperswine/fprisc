@@ -52,7 +52,7 @@ a64HostedInterfaceRev = 16
 -- bump when the selection, placement, layout or rendering changes what is
 -- emitted (a unit-cache and run-cache identity component)
 a64SelectionRev :: Int
-a64SelectionRev = 37 -- G11: guarded OArithFits+OArithU reuse, immediate OArithFits and OBit (36: OBitVal)
+a64SelectionRev = 38 -- OSmallWord, an Int SIMD pair answers whether it fits (37: G11: guarded OArithFits+OArithU reuse, immediate OArithFits and OBit; 36: OBitVal)
 
 -- ---- registers ---------------------------------------------------------
 
@@ -119,6 +119,9 @@ cmp a b = (plain (O.A64 A.Compare) [] [any' a, any' b]) {siFlags = FlagsDef}
 cmpi :: VReg -> Integer -> SInstr
 cmpi a n = (plain (O.A64 A.CompareImmediate) [] [any' a, OI n]) {siFlags = FlagsDef}
 
+-- flags of a word added to itself: it overflows unless the word is a small Int
+doubled :: VReg -> SInstr
+doubled a = (plain (O.A64 A.CompareNegative) [] [any' a, any' a]) {siFlags = FlagsDef}
 cset :: O.Condition -> VReg -> SInstr
 cset cond d = (plain (O.A64 (A.Set cond)) [any' d] []) {siFlags = FlagsUse}
 
@@ -285,6 +288,7 @@ selectBlock cfg fn facts imms next b = do
         OEqVal _ a b' -> isJust (M.lookup a tagSrc) || isJust (M.lookup b' tagSrc)
         OVariantTest {} -> bare
         OTagTest {} -> bare
+        OSmallWord {} -> True
         OArithFits {} -> bare
         _ -> False
       -- a small constant this block makes for the comparison alone: an
@@ -426,6 +430,10 @@ selectBlock cfg fn facts imms next b = do
           dst <- maybe (freshV False) (pure . vreg) (M.lookup (bId b) reusedFits)
           fitsCompare immediates o dst x' y (blockLabel e)
           branch O.Equal O.NotEqual
+        OSmallWord v -> do
+          run (init rest)
+          emitI (doubled (vreg v))
+          branch O.NoOverflow O.Overflow
         _ -> refuse "internal: an unfusable branch condition"
     Nothing -> do
       run rest
@@ -503,7 +511,9 @@ selectInstrK cfg immediates bitImms small (Instr d op) = case op of
   OStackCheck -> refuse "internal: a stack check reached selection"
   OSafepoint -> freshL "tick" >>= emitI . entrySeq Protocol.FuelOnly -- an inlined callee's tick mid-block
   OSafepointN n -> freshL "tick" >>= emitI . Protocol.countedTickInstruction Calling.AArch64 n
-  OSimdPair int e caps a -> a64SimdPair int e (map vreg caps) (vreg a)
+  OSimdPair int e caps a
+    | int -> a64Def d op (\r -> a64SimdPair (Just r) e (map vreg caps) (vreg a))
+    | otherwise -> a64SimdPair Nothing e (map vreg caps) (vreg a)
   ORvvVlMax -> refuse "a RISC-V vector length on A64"
   ORvvLanes _ _ -> refuse "RISC-V vector lanes on A64"
   ORvvSumLoaded _ -> refuse "a RISC-V vector sum on A64"
@@ -592,6 +602,7 @@ selectInstrK cfg immediates bitImms small (Instr d op) = case op of
   OArith o a b | o `elem` [Add, Sub], Just n <- M.lookup b immediates -> a64Def d op (\r -> a64ArithImm o r (vreg a) n)
   OArith Add a b | Just n <- M.lookup a immediates -> a64Def d op (\r -> a64ArithImm Add r (vreg b) n)
   OArith o a b -> a64Def d op (\r -> a64Arith False o r (vreg a) (vreg b))
+  OSmallWord v -> a64Def d op (\r -> emitI (doubled (vreg v)) >> emitI (cset O.NoOverflow r))
   OArithFits o a b -> a64Def d op (a64ArithFits immediates o a b)
   OArithVal o a b | Just ua <- a64RawOf small a, Just ub <- a64RawOf small b -> a64Def d op (\r -> a64ArithSmall small o r (Just ua) (Just ub) a b)
   OArithVal Add a b | Just k <- a64ConstOf small b -> a64Def d op (\r -> a64AddConst small r (vreg a) (2 * k) a b Add)
@@ -863,24 +874,31 @@ a64MakeCell cfg tid variant fields rd = do
   forM_ (zip [0..] fields) $ \(index, value) ->
     emitI (plain (O.A64 A.StoreField) [] [any' rd, any' (vreg value), OI (8 + 8 * index)])
 
-a64SimdPair :: Bool -> SimdExpr -> [VReg] -> VReg -> Se ()
-a64SimdPair int e caps base = do
-  trap <- freshL "lanes"
-  done <- freshL "lanesok"
+-- `fits` is an Int pair's answer. Its lanes are stored first and looked at in
+-- memory; the scratch register 16 still holds the words they came from, which go
+-- back when one of them is not a small Int.
+a64SimdPair :: Maybe VReg -> SimdExpr -> [VReg] -> VReg -> Se ()
+a64SimdPair fits e caps base = do
   emitI (plain (O.A64 A.PairLoad) [] [any' base, OI 16])
   (res, _) <- a64SimdGo caps e (17 :: Int)
   emitI (plain (O.A64 A.PairStore) [] [any' base, OI (fromIntegral res)])
-  when int $ forM_ [0, 8] $ \off -> do
-    t <- freshV False
-    emitI (plain (O.A64 A.LoadField) [any' t] [any' base, OI off])
-    n <- freshV False
-    emitI (rri A.SignExtend63 n t 0)
-    emitI (cmp n t)
-    emitI (bcond O.NotEqual trap)
-  emitI (jump done)
-  emitL trap
-  trapCall "fpr_int_overflow_kernel"
-  emitL done
+  forM_ fits $ \answer -> do
+    known <- freshL "lanes"
+    done <- freshL "lanesok"
+    let look off = do
+          t <- freshV False
+          emitI (plain (O.A64 A.LoadField) [any' t] [any' base, OI off])
+          n <- freshV False
+          emitI (rri A.SignExtend63 n t 0)
+          emitI (cmp n t)
+    look 0
+    emitI (bcond O.NotEqual known)
+    look 8
+    emitL known
+    emitI (cset O.Equal answer)
+    emitI (bcond O.Equal done)
+    emitI (plain (O.A64 A.PairStore) [] [any' base, OI 16])
+    emitL done
 
 a64SimdGo :: [VReg] -> SimdExpr -> Int -> Se (Int, Int)
 a64SimdGo caps e next = case e of

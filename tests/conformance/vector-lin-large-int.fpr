@@ -1,0 +1,44 @@
+# clause: v1.0 semantics §2 and §10 (23 Dec 2026). An Int has no largest value inside a
+# linear vector either: a vector that began with small Ints takes a large one from every
+# operation, and gives it back. Native code keeps small Ints as raw words, in loops of its
+# own (map, filter, fold) and in the reads and stores it compiles inline; each used to stop
+# the program or, in a map and an inline read, to answer another number.
+L = use "std/list".
+top = 4611686018427387903.
+shown v = print (Vector.Lin.toList v).
+
+# reads cells it has just made large, while its view of the column is the one from before
+grow : (n : Int | measure n) -> Int -> Vector 1 Int -> (Int, Vector 1 Int) .
+grow n a v | n <= 0 = (a, v).
+grow n a v =
+  (x, v) = Vector.Lin.get (n - 1) v;
+  v = Vector.Lin.set 0 (x * top) v;
+  (y, v) = Vector.Lin.get 0 v;
+  (z, v) = Vector.Lin.get 1 v;
+  grow (n - 1) (a + y - z) v.
+total : (n : Int | measure n) -> Int -> Vector 1 Int -> (Int, Vector 1 Int) .
+total n a v | n <= 0 = (a, v).
+total n a v = (x, v) = Vector.Lin.get (n - 1) v; total (n - 1) (a + x) v.
+
+main =
+  _ = shown (Vector.Lin.push (2 ^ 70) (Vector.Lin.fromList [1, 2]));
+  _ = shown (Vector.Lin.set 1 (0 - top - 2) (Vector.Lin.fromList [1, 2, 3]));
+  _ = shown (Vector.Lin.set 0 5 (Vector.Lin.push 6 (Vector.Lin.fromList [2 ^ 70])));
+  # a pair of lanes: neither, one and both past the end of the range
+  _ = shown (Vector.Lin.map (fn x -> x + top) (Vector.Lin.fromList [0 - 1, 0, 0, 1, 2, 3, 0 - 4]));
+  _ = shown (Vector.Lin.map (fn x -> 0 - top - x) (Vector.Lin.fromList [0, 1, 2, 0, 3]));
+  _ = shown (Vector.Lin.map (fn x -> x * top) (Vector.Lin.fromList (L.range 0 4)));
+  _ = shown (Vector.Lin.map (fn x -> x - top) (Vector.Lin.map (fn x -> x * 3) (Vector.Lin.fromList [0 - top, 0, top])));
+  _ = shown (Vector.Lin.map (fn p -> case p of (a, b) -> (a + b, a * b)) (Vector.Lin.fromList [(1, 2), (top, 1), (3, top)]));
+  _ = shown (Vector.Lin.push (1, 2 ^ 65) (Vector.Lin.fromList [(1, 2)]));
+  (sum, v) = Vector.Lin.fold (fn a x -> a + x) 0 (Vector.Lin.filter (fn x -> x > 5) (Vector.Lin.map (fn x -> x * top) (Vector.Lin.fromList [0, 1, 2])));
+  _ = print sum;
+  _ = shown v;
+  (sum, v) = grow 5 0 (Vector.Lin.fromList [1, 2, 3, 4, 5]);
+  _ = print sum;
+  (sum, v) = total 5 0 v;
+  _ = print sum;
+  _ = shown v;
+  (bytes, v) = Vector.Lin.pack 0 2 (Vector.Lin.set 0 72 (Vector.Lin.fromList [2 ^ 70, 105]));
+  _ = Vector.Lin.free v;
+  print bytes.
