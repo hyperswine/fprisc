@@ -1,11 +1,17 @@
 {-# OPTIONS_GHC -O2 #-}
 {-# LANGUAGE LambdaCase, TupleSections #-}
 
--- Typed path/schema expansion as a source-to-source transformation.
+-- Intent: Typed path/schema expansion as a source-to-source transformation:
+-- `expandPathLits` replaces each `@Model.hp`, `@Msg` and `@Query.mailbox` by ordinary
+-- code made from the declaration that it names (a lens, a wire codec, a mailbox
+-- witness), and says why where it cannot. It runs before inference, which checks that
+-- code like any other. The names in it may be a module's, `T.Model` in Sol and
+-- `Model@HASH` natively; `bareName` gives the name as the declaration writes it.
 module Frontend.Paths
   ( shapeTyTable,
     typeTyTable,
     expandPathLits,
+    bareName,
   )
 where
 

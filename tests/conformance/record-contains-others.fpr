@@ -1,0 +1,6 @@
+# clause: v1.0 semantics §2 (decided 23 Dec 2026). Two records that contain each other
+# have no end either, whatever is between them: a tuple and a function here.
+Room = Record { name : String, doors : List (Int, Door) }.
+Door = Record { open : Int -> Room }.
+
+main = print 1.

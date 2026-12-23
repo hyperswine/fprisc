@@ -42,7 +42,7 @@ import Data.Graph (SCC (..), stronglyConnComp)
 import qualified Data.IntSet as IS
 import qualified Data.IntMap.Strict as IM
 import qualified Data.List
-import Data.List (foldl', nub)
+import Data.List (foldl', intercalate, nub)
 import Data.Char (isAlphaNum)
 import qualified Data.Map.Strict as M
 import qualified Data.Map.Lazy as Lazy
@@ -52,6 +52,8 @@ import Core.Syntax (Name)
 import Compiler.VectorLayout
 import Compiler.Trap
 import Frontend.LinearTypes (declaredLinear, owners)
+import Frontend.Paths (bareName)
+import Frontend.RecordNames (Endless (..), endlessRecords)
 import Frontend.Syntax
 import Frontend.Traverse
 import Ownership.Shape
@@ -762,7 +764,8 @@ inferTopsSession session previous capture prof sigs structs tops =
       reused = if eligible then matchingDefinitions contextKey tops previous else Nothing
       seeds = maybe M.empty checkedSchemes reused
       oldBinds = [(n, ps, g, b) | t <- maybe [] checkedTops reused, TBind n ps g b <- [t]]
-      aliases = M.fromList [(n, fs) | TShape n fs <- tops]
+      endless = endlessRecords tops
+      aliases = M.fromList [(n, fs) | TShape n fs <- tops] `M.withoutKeys` S.fromList (map endlessName endless)
       -- every bind's clauses in source order, indexed once per run (inferSCC
       -- and the dependency graph used to rescan all of `tops` per name)
       clauseMap = M.fromListWith (flip (++)) [(n, [(ps, g, b)]) | TBind n ps g b <- tops]
@@ -776,6 +779,7 @@ inferTopsSession session previous capture prof sigs structs tops =
           seSeeds = seeds,
           seOldBinds = oldBinds,
           seAliases = aliases,
+          seEndless = endless,
           seClauseMap = clauseMap
         }
       ((tops', proof, sites, schemes, layouts, found), st) = runState (sessionRun se) (initialIEnv capture)
@@ -822,7 +826,9 @@ data SessionEnv = SessionEnv
     seEligible :: Bool,
     seSeeds :: M.Map Name Scheme,
     seOldBinds :: [(Name, [SPat], [SGuard], SExpr)],
+    -- the named records, without those that contain themselves, which are refused
     seAliases :: M.Map Name [(Name, Ty)],
+    seEndless :: [Endless],
     seClauseMap :: M.Map Name [([SPat], [SGuard], SExpr)]
   }
 
@@ -896,6 +902,10 @@ sessionRun se0 = do
   modify (\st -> st {iLinSigs = [(n, (replicate (hiddenCount n) LU ++ ps, r)) | (n, (ps, r)) <- iLinSigs st]})
   uses <- sessionUses hiddenCount
   let tops' = sessionRebuildTops se hzt availableGlobals tgts layoutPlans rwBinds rwEvals
+  -- A refused record's name stood for a type of its own up to here, and what else was
+  -- found may only follow from that.
+  unless (null (seEndless se)) $
+    modify (\st -> st {iErrs = map endlessError (seEndless se)})
   errors <- gets iErrs
   namedHoles <- gets (any (not . null . fst) . iHoles)
   let ok = null errors && not namedHoles
@@ -908,6 +918,15 @@ sessionRun se0 = do
   sites <- sessionCollectSites (seCapture se) tgts
   (schemes, layouts) <- sessionFinalizeLayouts se ok env cons
   pure (tops', proof, sites, schemes, layouts, uses)
+
+endlessError :: Endless -> Diag.Diagnostic
+endlessError (Endless n field through) =
+  Diag.aboutDefinition n $ Diag.diagnostic Diag.InferenceError Nothing $
+    "the record " ++ visibleName n ++ " contains itself, in field " ++ field
+      ++ (if null through then "" else " through " ++ intercalate " and " (map visibleName through))
+      ++ ": a record's name only stands for its fields, and these would never end; "
+      ++ "use a constructor instead, `" ++ own ++ " = Type (" ++ own ++ " { ... }).`"
+  where own = bareName n -- as the module that declares it writes it
 
 -- What the linearity checker reads of the types (Ownership.Shape.Uses): most of
 -- it only where a value may be owned, so each is solved when it is asked for,
