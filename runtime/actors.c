@@ -1174,6 +1174,12 @@ static uw next_id;                 /* atomic fetch_add */
  * always safe; readers tolerate concurrent pushes -- push is a single
  * release store of the head) */
 static acb_t *g_all;
+/* Set from outside the harts (a signal on a hosted machine) to ask for the state of
+ * every actor on the console.  A hart loop takes the request on its next pass
+ * (within one park, 20 ms, on an idle machine) and prints what deadlock_dump prints,
+ * without the panic.  For a program that still runs but has stopped answering:
+ * which actor is parked, on what, and whether a sleeper is still on a list. */
+volatile int fpr_state_dump_request;
 static void wake_watchers(acb_t *s); /* receiveFromRes: a dying actor wakes its watchers */
 static int p_from_dead(acb_t *a, uw sid);
 static void ledger_push(acb_t *a) {

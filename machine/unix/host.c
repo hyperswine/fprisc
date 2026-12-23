@@ -148,6 +148,11 @@ static void fault_handler(int sig, siginfo_t *info, void *ctx) {
   signal(sig, SIG_DFL); /* not ours: let it be the crash it is */
 }
 
+extern volatile int fpr_state_dump_request __attribute__((weak)); /* absent in a build with no actor runtime */
+static void state_dump_handler(int sig) {
+  (void)sig;
+  fpr_state_dump_request = 1;
+}
 /* once per hart THREAD: an alternate stack is a per-thread thing */
 void hal_fault_altstack(void) {
   stack_t ss = {0};
@@ -164,6 +169,21 @@ void hal_fault_init(void) {
   sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
   sigaction(SIGSEGV, &sa, 0);
   sigaction(SIGBUS, &sa, 0);
+  /* The state dump: SIGINFO where it exists (macOS and the BSDs, where a program
+   * without this handler ignores it; Ctrl-T on a terminal), SIGUSR1 elsewhere.
+   * The handler only raises the flag; a hart loop prints (runtime/actors.c). */
+  if (&fpr_state_dump_request) {
+    struct sigaction dump;
+    memset(&dump, 0, sizeof dump);
+    dump.sa_handler = state_dump_handler;
+    sigemptyset(&dump.sa_mask);
+    dump.sa_flags = SA_ONSTACK | SA_RESTART;
+#ifdef SIGINFO
+    sigaction(SIGINFO, &dump, 0);
+#else
+    sigaction(SIGUSR1, &dump, 0);
+#endif
+  }
 }
 
 /* ---- the heap: a reservation, not a size --------------------------------

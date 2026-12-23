@@ -765,10 +765,12 @@ static void dl_num(char **p, const char *e, uw u) {
  * includes this file after it (tests/check_actor_claim.py) stopped compiling */
 #undef WAIT_ANY
 enum wait_kind { WAIT_ANY = 1, WAIT_FROM, WAIT_RESULT };
+static int dl_live; /* a requested dump of a running program: the dead are left out */
 static void deadlock_dump(void) {
-  for (acb_t *a = g_all; a; a = a->all_nx) {
+  for (acb_t *a = __atomic_load_n(&g_all, __ATOMIC_ACQUIRE); a; a = a->all_nx) {
     uint32_t st = __atomic_load_n(&a->var, __ATOMIC_ACQUIRE);
-    char buf[128], *p = buf, *e = buf + sizeof buf - 1;
+    if (dl_live && st == ST_DEAD) continue;
+    char buf[224], *p = buf, *e = buf + sizeof buf - 1;
     dl_put(&p, e, "dl: actor "); dl_num(&p, e, a->id);
     dl_put(&p, e, " hart "); dl_num(&p, e, a->hart);
     dl_put(&p, e, a->pin ? " pinned" : " free");
@@ -776,6 +778,13 @@ static void deadlock_dump(void) {
     if (st == ST_BLOCKED) {
       dl_put(&p, e, a->wait_kind == WAIT_FROM ? " waits from " : (a->wait_kind == WAIT_RESULT ? " waits res" : " waits any"));
       if (a->wait_kind == WAIT_FROM) dl_num(&p, e, ((acb_t *)a->wait_arg)->id);
+    }
+    /* a sleeper: the hart whose list holds it, and how far its deadline is (ms; "late" once passed) */
+    if (__atomic_load_n(&a->slp_on, __ATOMIC_ACQUIRE)) {
+      uint64_t now = hal_mtime(), at = a->wake_at;
+      dl_put(&p, e, " sleeper-on-hart "); dl_num(&p, e, a->slp_hart);
+      dl_put(&p, e, at > now ? " due-in-ms " : " late-ms "); dl_num(&p, e, (uw)((at > now ? at - now : now - at) / 10000));
+      if (__atomic_load_n(&a->slp_cancel, __ATOMIC_ACQUIRE)) dl_put(&p, e, " cancel-asked");
     }
     uw held = 0;
     if (a->ch) for (int i = 0; i < MAXSND; i++) if (a->ch[i].sender) held += ch_count(&a->ch[i]);
@@ -906,6 +915,17 @@ static void hart_loop(fpr_hart_t *h) {
   for (;;) {
     h->epoch++; /* the quiescence clock (see chblk above) */
     if (fpr_process_done) return; /* process mode: clean C return to the loader */
+    if (__atomic_load_n(&fpr_state_dump_request, __ATOMIC_RELAXED) &&
+        __atomic_exchange_n(&fpr_state_dump_request, 0, __ATOMIC_ACQ_REL)) {
+      /* asked from outside (see actors.c): one hart answers, the program goes on */
+      static const char open[] = "dl: state dump requested", shut[] = "dl: state dump ends";
+      dl_out(open, sizeof open - 1);
+      dl_live = 1;
+      deadlock_dump();
+      dl_live = 0;
+      dl_out(shut, sizeof shut - 1);
+      hal_console_flush();
+    }
     if (__atomic_load_n(&fpr_shutdown, __ATOMIC_ACQUIRE))
       for (;;) hal_wfi();
     /* hot path first, NO MMIO: fuel preempts and local yields bounce
