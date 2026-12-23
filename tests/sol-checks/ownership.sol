@@ -1,17 +1,17 @@
-# Intent: Linear ownership audit (port of the retired tools/audit_linear_ownership.py;
-# docs/2026-11-09-CALLABLE-OWNERSHIP.md). Every invalid ownership probe, built on a
-# harmless nominal Token, must be refused by both the native frontend
-# (fprc --check-only) and Sol. keep_escape is the one explicit escape and is
-# only reported. A probe that either frontend accepts fails the check.
+# Intent: Catch ownership violations that slip through either native checking
+# or Sol. Each probe must fail specifically for LINEARITY so a broken example
+# cannot pass by failing to parse. keep_escape records the explicit opt-out.
+# See Frontend.Linearity and docs/2026-11-09-CALLABLE-OWNERSHIP.md.
 H = use "helpers".
 base = "profile base.\nToken 1 = Type (Token Int).\nconsume : Token -> Int.\nconsume owner = Token n = owner; u = print \"consume \{n\}\"; n.\n".
 probes = [
   ("direct_control", "main = t = Token 7; print (consume t, consume t)."),
-  # The right side may never run. An error there still leaves a returning path.
+  # A skipped operand can strand a token. A skipped error can hide a second use.
   ("and_skips", "guarded b t = b and (consume t > 0).\nmain = print (guarded False (Token 7))."),
   ("or_skips", "guarded b = fn t -> b or (consume t > 0).\nmain = print (guarded True (Token 7))."),
   ("or_error", "guarded b t = _ = b or error \"stopped\"; consume t + consume t.\nmain = print (guarded True (Token 7))."),
   ("and_error", "guarded b t = _ = b and error \"stopped\"; 0.\nmain = print (guarded False (Token 7))."),
+  # Err bypasses the callback whether it is written inline, named or partially applied.
   ("result_skips_capture", "bump source t = source |>? (fn n -> Ok (n + consume t)).\nmain = print (bump (Err \"no\") (Token 7))."),
   ("result_skips_closure", "bump source t = f = fn n -> Ok (n + consume t); source |>? f.\nmain = print (bump (Err \"no\") (Token 7))."),
   ("result_skips_partial", "add t n = Ok (n + consume t).\nbump source t = source |>? add t.\nmain = print (bump (Err \"no\") (Token 7))."),

@@ -1,4 +1,7 @@
-# Linear ownership follows the paths that return from and, or and |>?.
+# Intent: Keep valid short-circuit uses of linear values working in both
+# frontends. A skipped error leaves the token for check to consume. With
+# |>? the selected path owns the token carried by Ok or forwarded by Err.
+# The matching rejection cases are in tests/sol-checks/ownership.sol.
 profile base.
 Token 1 = Type (Token Int).
 consume t = case t of Token n -> n.

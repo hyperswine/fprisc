@@ -1,21 +1,15 @@
 {-# OPTIONS_GHC -O2 #-}
 {-# LANGUAGE LambdaCase, TupleSections #-}
 
--- Intent: The source-level linearity check: a value that owns a resource is used
--- exactly once on every path. `checkLinearity` checks each definition by itself,
--- counting the uses of what may own something, and finds what a definition asks of
--- its callers: a type variable that its body copies or loses has to stand for plain
--- data, a function argument that it calls twice may not be a closure over an owner.
--- Those constraints go from callee to caller until nothing new is asked.
+-- Intent: Native FP-RISC and Sol call checkLinearity on the inferred surface
+-- program. Each returning path must use each linear owner exactly once.
+-- linSExpr counts uses. A definition that copies or loses a generic value
+-- requires plain data there. A callback used twice cannot hold an owner.
+-- These requirements propagate from callees to callers until they stabilize.
 --
--- What a value may own is a shape (Ownership.Shape), from the types that inference
--- found; which types own something is Frontend.LinearTypes; and what a function
--- without a body does, a built-in or a foreign one, is Ownership.Primitives. The
--- check runs on the program as inference typed it, natively and in Sol, before any
--- pass rewrites it, and decides only whether the program is accepted: nothing it
--- finds changes the code that is made.
---
--- Linearity checking over surface syntax and ownership-shape evidence.
+-- Frontend.LinearTypes identifies owning types, Ownership.Shape tracks
+-- what a value holds, and Ownership.Primitives describes calls without
+-- bodies. The check decides acceptance before rewriting the program.
 module Frontend.Linearity
   (LinInfo(..), LinearityResult, checkLinearity, linearityDiagnostics, linearityConstraints,
    shapeOfTyIn, buildLinInfo, builtinConSh,
@@ -141,6 +135,9 @@ conFields li c s = do
 
 type Cnt = M.Map Name Int
 
+-- An expression reports findings, uses of outer owners and the result shape.
+-- Nothing means control never returns (e.g. error). Just M.empty returns
+-- without consuming anything, so a later expression still owes every use.
 type LRes = ([Finding], Maybe Cnt, LShape)
 
 -- The unrestricted-variable constraints come from the bodies and from the
@@ -341,9 +338,8 @@ plusCnt :: Maybe Cnt -> Maybe Cnt -> Maybe Cnt
 plusCnt (Just a) (Just b) = Just (M.unionWith (+) a b)
 plusCnt _ _ = Nothing
 
--- Only returning branches owe the same uses of outer owners. Short-circuit
--- operators have a returning branch that never evaluates the right side,
--- even when that side is an unconditional error (see Frontend.Desugar).
+-- The scrutinee runs once. Only one arm runs, so its counts can stand for
+-- the whole choice only if all returning arms agree on each linear owner.
 joinBranches :: M.Map Name LShape -> String -> LRes -> [LRes] -> LRes
 joinBranches env message (se, sc, _) arms =
   let errs = se ++ concat [es | (es, _, _) <- arms]
@@ -356,6 +352,9 @@ joinBranches env message (se, sc, _) arms =
         (c0, s0) : rest ->
           (errs ++ concatMap (agree c0 . fst) rest, plusCnt sc (Just c0), foldl' joinLShape s0 (map snd rest))
 
+-- Mirror the cases in Frontend.Desugar. In `ok or error "stop"`, the
+-- skipped arm is the only way to reach the next expression. Treating the
+-- operands as a sequence would hide a missing or duplicate use there.
 shortCircuit :: M.Map Name LShape -> Name -> LRes -> LRes -> LShape -> LRes
 shortCircuit env op source taken skipped =
   joinBranches env ("the right side of '" ++ op ++ "' may be skipped, so it cannot consume linear variable(s) ")

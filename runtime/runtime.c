@@ -1,9 +1,8 @@
-/* runtime.c — allocator, generic apply, core prims, panic.
- *
- * The core prims here are exactly the names the DESUGARER can emit
- * (operators, str/strcat from interpolation, error). Everything else a
- * program references is deliberately NOT here: it arrives as a fpr_g_*
- * extern that hal.c (or any other module) satisfies at link time.
+/* Intent: Provide the allocator, generic function application, core
+ * primitives and panic handling shared by native targets (ABI in fpr.h).
+ * The desugarer emits calls to operators, str/strcat and error directly.
+ * Target-specific services arrive as fpr_g_* externs that hal.c or another
+ * linked module supplies.
  */
 #include "fpr.h"
 #ifdef FPR_BUILTIN
@@ -515,8 +514,10 @@ static fpr_pool_t *cur_pool(fpr_hart_t *h) {
   return h->current ? fpr_acb_pool(h->current) : &h->pool;
 }
 
-/* Any hart may publish a block here. This is only a hint: the owner
- * acquires the list in bucket_take, and a racing push can wait a turn. */
+/* free_block can publish from another hart while alloc_window checks for
+ * recycled space. A relaxed atomic read is enough to choose a path. Missing
+ * a concurrent push only delays reuse. Only bucket_take's acquire exchange
+ * gives the owner a list whose links it can safely follow. */
 static inline int bucket_nonempty(void **buckets, uw idx) {
   return __atomic_load_n(&buckets[idx], __ATOMIC_RELAXED) != 0;
 }

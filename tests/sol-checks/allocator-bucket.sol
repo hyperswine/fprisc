@@ -1,5 +1,7 @@
-# A cross-actor free publishes with CAS. An ordinary load often emits the
-# same assembly as a relaxed load, so check LLVM IR inside fpr_alloc itself.
+# Intent: Catch a plain read of a free-list head while another actor can
+# publish a block. Plain and relaxed loads can produce identical assembly,
+# so check LLVM IR in fpr_alloc. The actor sums separately check that a
+# window still belongs to the right pool after a switch.
 H = use "helpers".
 scan (inside, seen) line =
   if String.startsWith "define " line then (String.contains "@fpr_alloc(" line, seen)
