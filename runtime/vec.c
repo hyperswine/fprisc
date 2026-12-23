@@ -1247,7 +1247,8 @@ FPR_FN(fpr_g_Vector_x2eLin_x2eExperimental_x2eeqS, h_eqS, 2);
 
 /* ---- the hashes: deterministic, unseeded, not cryptographic -------------
  * 64-bit words: Int keys go through splitmix64's finalizer (a bijection, so
- * distinct Ints never collide before the slot mask); String bytes through
+ * distinct small Ints never collide before the slot mask; a T_BIGINT is hashed
+ * by its low word, as in Sol, and may); String bytes through
  * XXH64's single-lane round and avalanche (8-byte words, then 4, then
  * bytes), with seed 0 and the length mixed in first.  Only 64x64->64
  * multiplies: no 128-bit product, so no libgcc call on bare metal.
@@ -1336,10 +1337,15 @@ static uw mm_str_hash(V s) {
 /* strHash / intHash: the table's hashes as Ints, nonnegative (the top two
  * bits dropped so the result is a tagged Int on every word size) */
 static V g_strHash(V s) { return TAG((sw)(mm_str_hash(s) >> 2)); }
-static V g_intHash(V k) {
-  if (!ISINT(k)) fpr_cpanic("intHash: not an Int");
-  return TAG((sw)(mm_int_hash(UNTAG(k)) >> 2));
+/* the low word of an Int, in two's complement: what it is hashed by */
+static inline sw mm_int_word(V k, const char *who) {
+  if (ISINT(k)) return UNTAG(k);
+  if (!ISPTR(k) || TID(k) != T_BIGINT) fpr_cpanic(who);
+  const bigint_t *b = (const bigint_t *)k;
+  uw lo = (uw)b->limbs[0];
+  return (sw)(b->var ? (uw)0 - lo : lo);
 }
+static V g_intHash(V k) { return TAG((sw)(mm_int_hash(mm_int_word(k, "intHash: not an Int")) >> 2)); }
 
 static vec_t *mchk(V m, const char *who) {
   vec_t *x = vchk(m, who);
@@ -1361,16 +1367,29 @@ static inline uw *mm_v(vec_t *x) { return x->cols[2]->base; }
 /* the key's stored hash (top bit set), checking it is the map's key kind */
 static uw mm_key_hash(vec_t *x, V k) {
   if (MM_KIND(x) == MM_KINT) {
-    if (!ISINT(k)) fpr_cpanic("Map 1: an Int-keyed map got a non-Int key");
-    return mm_int_hash(UNTAG(k)) | MM_TOP;
+    return mm_int_hash(mm_int_word(k, "Map 1: an Int-keyed map got a non-Int key")) | MM_TOP;
   }
   if (!ISPTR(k) || TID(k) != T_STR) fpr_cpanic("Map 1: a String-keyed map got a non-String key");
   return mm_str_hash(k) | MM_TOP;
 }
-static inline uw mm_key_raw(vec_t *x, V k) { return MM_KIND(x) == MM_KINT ? (uw)UNTAG(k) : (uw)k; }
+/* The key column of an Int-keyed map holds words as a WIDE column does
+ * (vec_layout.h): small Ints raw, a T_BIGINT by a marked address. Its kind says
+ * VK_INT until the first T_BIGINT, so that a map of small keys is copied
+ * without looking inside; these functions read it the same way under either. */
+static inline uw mm_key_raw(vec_t *x, V k) { return MM_KIND(x) == MM_KINT ? vcell_word(VK_WIDE, k) : (uw)k; }
+static int mm_big_eq(V a, V b) {
+  const bigint_t *s = (const bigint_t *)a, *t = (const bigint_t *)b;
+  if (s->var != t->var || s->len != t->len) return 0;
+  for (uw i = 0; i < s->len; i++)
+    if (s->limbs[i] != t->limbs[i]) return 0;
+  return 1;
+}
 static int mm_key_eq(vec_t *x, uw slot, V k) {
   uw s = mm_k(x)[slot];
-  if (MM_KIND(x) == MM_KINT) return s == (uw)UNTAG(k);
+  if (MM_KIND(x) == MM_KINT) {
+    if (ISINT(k)) return s == (uw)UNTAG(k);
+    return !VW_SMALL(s) && mm_big_eq(VW_DEREF(s), k);
+  }
   if (s == (uw)k) return 1;
   str_t *a = (str_t *)s, *b = (str_t *)k;
   if (a->len != b->len) return 0;
@@ -1396,7 +1415,7 @@ static int mm_key_eq(vec_t *x, uw slot, V k) {
 }
 static inline V mm_key_val(vec_t *x, uw slot) {
   uw s = mm_k(x)[slot];
-  return MM_KIND(x) == MM_KINT ? TAG((sw)s) : (V)s;
+  return MM_KIND(x) == MM_KINT ? vcell_value(VK_WIDE, s) : (V)s;
 }
 static void mm_clear(vec_t *x, uw slot) {
   mm_h(x)[slot] = 0;
@@ -1508,7 +1527,8 @@ static void mm_place_new(vec_t *x, V k, uw h, V v, uw empty) {
   mm_h(x)[empty] = h;
   mm_k(x)[empty] = mm_key_raw(x, k);
   mm_v(x)[empty] = (uw)v;
-  if (MM_KIND(x) != MM_KINT) fpr_mapLin_note(x, k);
+  if (MM_KIND(x) == MM_KINT && !ISINT(k)) x->kinds[1] = VK_WIDE;
+  if (!ISINT(k)) fpr_mapLin_note(x, k);
   fpr_mapLin_note(x, v);
   x->eltid++;
 }

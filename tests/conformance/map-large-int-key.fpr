@@ -1,0 +1,55 @@
+# clause: v1.0 semantics §2 and §5 (23 Dec 2026). A map with Int keys takes a key of any
+# size: the persistent Map, the linear Map 1 and FixedMap. Natively the hash of a large Int
+# stopped the program. A thousand operations on each table agree with a SortedMap, whose
+# keys are only compared. Keys lie on both sides of the small range (2^62), and some differ
+# by 2^64 or in the sign only, so equal hashes and equal low words are told apart. The two
+# last folds name no hash table: natively the compiler builds them in one.
+unsafe program.
+L = use "std/list".
+O = use "std/option".
+Ord = use "std/order".
+M = use "std/sortedmap".
+Map = use "std/map".
+Fixed = use "std/fixedmap".
+key : Int -> Int .
+key n =
+  small = n % 7 - 3;
+  case n % 6 of
+      0 -> small
+    | 1 -> small + 4611686018427387904
+    | 2 -> small - 4611686018427387904
+    | 3 -> small + 18446744073709551616
+    | 4 -> small - 18446744073709551616
+    | _ -> small * 1180591620717411303424.
+pick i = (i * i * 31 + i * 17) % 1009.
+steps = L.range 0 999.
+add a b = a + b.
+sorted = L.fold (fn m i -> k = key (pick i); if i % 4 == 3 then M.remove k m else M.insertWith add k i m) M.ints steps.
+persistent = L.fold (fn m i -> k = key (pick i); if i % 4 == 3 then Map.remove k m else Map.insertWith add k i m) Map.ints steps.
+linear : Unit -> Map.Map 1 Int Int .
+linear u = L.fold (fn m i -> k = key (pick i); if i % 4 == 3 then Map.Lin.remove k m else Map.Lin.insertWith add k i m) (Map.Lin.ints Unit) steps.
+fixed : Unit -> FixedMap Int Int .
+fixed u = L.fold (fn m i ->
+  k = key (pick i);
+  if i % 4 == 3 then Fixed.remove k m else (_, m) = Fixed.insertWith add k i m; m) (Fixed.ints 42) steps.
+counted = L.fold (fn m x -> M.insertWith add (x * 4611686018427387903) 1 m) M.ints [1, 2, 3, 2, 1].
+Item = Record { id : Int, n : Int }.
+put : List Item -> Item -> List Item .
+put items it = case L.find (fn x -> x.id == it.id) items of
+    O.None -> it :: items
+  | O.Some old -> new = { it | n = old.n + it.n }; L.map (fn x -> if x.id == it.id then new else x) items.
+listed = L.fold (fn items x -> put items { id = x * 4611686018427387903, n = x }) [] [1, 2, 3, 2, 1].
+main =
+  want = M.entries sorted;
+  _ = print "{L.length want} {want}";
+  _ = print (M.entries (Map.toMap Ord.int persistent) == want);
+  _ = print (M.entries (Map.Lin.freeze Ord.int (linear Unit)) == want);
+  _ = print (M.entries (Fixed.freeze Ord.int (fixed Unit)) == want);
+  (a, m) = Map.Lin.get (2 ^ 70) (Map.Lin.insert (2 ^ 70) "big" (Map.Lin.insert 0 "zero" (Map.Lin.ints Unit)));
+  (b, m) = Map.Lin.get (0 - 2 ^ 70) m;
+  (n, m) = Map.Lin.size (Map.Lin.remove (2 ^ 70) m);
+  _ = Map.Lin.free m;
+  _ = print "{O.withDefault "none" a} {O.withDefault "none" b} {n}";
+  _ = print "{intHash 42 == intHash (2 ^ 70 + 42)} {intHash (2 ^ 62)}";
+  _ = print (M.entries counted);
+  print (L.map (fn x -> (x.id, x.n)) listed).
