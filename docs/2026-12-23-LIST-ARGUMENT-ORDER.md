@@ -16,7 +16,7 @@ It is 123 on both sides.
 
 **Why this order.** Sol and `std/list` already had it, and so did the compiler's own rewrite of
 [map folds](2026-11-18-OWNED-MAP-FOLDS.md), which therefore never applied to the built-in fold.
-In the owner's repositories 879 uses in Sol scripts have it, against 99 native uses of the other.
+In the owner's repositories 877 uses in Sol scripts have it, against 101 native uses of the other.
 The [feature audit](2026-11-18-FEATURE-SET-AUDIT.md) of November asked for the change.
 
 ## Moving a program
