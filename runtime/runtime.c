@@ -515,13 +515,17 @@ static fpr_pool_t *cur_pool(fpr_hart_t *h) {
   return h->current ? fpr_acb_pool(h->current) : &h->pool;
 }
 
+/* Any hart may publish a block here. This is only a hint: the owner
+ * acquires the list in bucket_take, and a racing push can wait a turn. */
+static inline int bucket_nonempty(void **buckets, uw idx) {
+  return __atomic_load_n(&buckets[idx], __ATOMIC_RELAXED) != 0;
+}
+
 /* pop from this pool's bucket: the bucket head is CAS-pushed by any
  * hart (cross-actor drop-to-zero), so the owner drains by atomic
  * exchange -- ABA-free, and everything taken is exclusively ours. */
 static void *bucket_take(fpr_pool_t *pool, uw idx) {
-  /* Most takes find nothing. Only this owner pops, so a plain look settles
-   * it: a block freed at this moment waits for the next take. */
-  if (!pool->buckets || !__atomic_load_n(&pool->buckets[idx], __ATOMIC_RELAXED)) return 0;
+  if (!pool->buckets || !bucket_nonempty(pool->buckets, idx)) return 0;
   void *head = __atomic_exchange_n(&pool->buckets[idx], (void *)0, __ATOMIC_ACQUIRE);
   if (!head) return 0;
   void *rest = *(void **)head;
@@ -1016,7 +1020,7 @@ static inline __attribute__((always_inline)) V alloc_window(fpr_hart_t *h, uw ra
   fpr_slab_t *sl = h->bump_slab;
   if (!sl || raw_bytes > (uw)16 * FPR_NBUCKETS - FPR_MANAGED_PREFIX) return 0;
   uw total = (raw_bytes + FPR_MANAGED_PREFIX + 15) & ~(uw)15;
-  if (total > (uw)(sl->end - sl->hp) || h->bump_bkt[total / 16 - 1]) return 0;
+  if (total > (uw)(sl->end - sl->hp) || bucket_nonempty(h->bump_bkt, total / 16 - 1)) return 0;
   char *p = sl->hp;
   sl->hp += total;
   sl->owner->allocated += total;

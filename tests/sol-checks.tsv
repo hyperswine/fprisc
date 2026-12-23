@@ -34,6 +34,7 @@ commit-pin	300	tests/sol-checks/commit-pin.sol	push
 repin	300	tests/sol-checks/repin.sol	push
 module-hash-positions	300	tests/sol-checks/module-hash-positions.sol	push
 x64-bump-spill	300	tests/sol-checks/x64-bump-spill.sol	push
+allocator-bucket	120	tests/sol-checks/allocator-bucket.sol	push
 layout-raw	300	tests/sol-checks/layout-raw.sol	push
 layout-raw-i64	300	tests/sol-checks/layout-raw-i64.sol	push
 i64-raw-locals	300	tests/sol-checks/i64-raw-locals.sol	push
