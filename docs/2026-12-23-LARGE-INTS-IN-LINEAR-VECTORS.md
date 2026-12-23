@@ -75,7 +75,8 @@ answered `False` and `None`.
 ## Found on the way, not changed
 
 - **A `Map 1` with Int keys** stops a native program at a large key ("an Int-keyed map got
-  a non-Int key"). Sol takes it. It is a defect of the same kind in another table.
+  a non-Int key"). Sol takes it. It is a defect of the same kind in another table, and was
+  changed the same day: [large Ints as map keys](2026-12-23-LARGE-INT-MAP-KEYS.md).
 - **Printing a very large Int** natively takes time by the square of its length: 1.1
   million digits take over a minute.
 
