@@ -958,14 +958,18 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
 
   -- Use the shared checker's explicit, inferred and primitive ownership
   -- signatures in the same priority order as the native frontend, on the same
-  -- program: the one inference typed, before structures are specialized.
+  -- program: the one inference typed, before structures are specialized. The
+  -- REPL's statements are typed under the names they had before they were numbered.
   let typed = maybe combined (const (fst (numberEvals combined))) session
+      renamed = maybe M.empty (const (statementNames combined)) session
+      inferred = M.fromList linsigs
       li0 = buildLinInfo typed
-      li = li0 {liSigs = liSigs li0 `M.union` M.fromList linsigs
+      li = li0 {liSigs = liSigs li0 `M.union` inferred
+                          `M.union` M.mapKeys (renamed M.!) (inferred `M.intersection` renamed)
                           `M.union` receiveLinShapes (liAnswers li0) (liLinTys li0)
                           `M.union` builtinLinShapes (liLinTys li0)
                           `M.union` builtinLinShapesFor solBuiltins (liLinTys li0),
-                liUses = maybe uses (const (underNames (statementNames combined) uses)) session}
+                liUses = maybe uses (const (underNames renamed uses)) session}
       linearity = checkLinearity li typed
       lerrs = linearityDiagnostics linearity
   unless (null lerrs) $ do

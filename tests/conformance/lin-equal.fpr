@@ -1,0 +1,5 @@
+# clause: v1.0 semantics §10 (linear values; found 23 December 2026). (==) and
+# (!=) take both values and hand neither back: the comparison would be the one
+# use of each, and release nothing.
+Box 1 = Type (Box Int).
+main = a = Box 3; print (a == Box 3).

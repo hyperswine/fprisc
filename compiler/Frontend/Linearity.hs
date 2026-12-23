@@ -317,6 +317,16 @@ bindPat li p s = case p of
 renderLinear :: String
 renderLinear = "rendering counts as the linear value's one use and releases nothing; give its type a show that hands it back, (String, T)"
 
+-- the message for comparing an owner with (==) or (!=)
+compareLinear :: Name -> String
+compareLinear op = "(" ++ op ++ ") counts as a linear value's one use and releases nothing; give its type a comparison that hands both back, (Bool, T, T)"
+
+-- The message for an owner in what a Sol statement answers to a name
+-- (`x = > e.`). The statement runs once, and its answer is one value for every
+-- later statement; a constant is evaluated at each use, and makes a new one.
+keptLinear :: String
+keptLinear = "a statement's result is kept, and later statements can use it any number of times, so it cannot hold a linear value; use the value in the statement that makes it, and answer plain data"
+
 -- one expression, outside any definition
 linExpr :: LinInfo -> M.Map Name LShape -> SExpr -> LRes
 linExpr = linSExpr . withGlobals
@@ -353,9 +363,10 @@ linSExpr li env = \case
     let (e1, c1, s1) = linSExpr li env a; (e2, c2, s2) = linSExpr li env b
         e1d = demandOwnership s1 "(>>) discards a linear value -- bind it and consume it (or drop it explicitly)"
      in (e1 ++ e1d ++ e2, plusCnt c1 c2, s2)
-  SBin _ a b ->
-    let (e1, c1, _) = linSExpr li env a; (e2, c2, _) = linSExpr li env b
-     in (e1 ++ e2, plusCnt c1 c2, LU)
+  SBin op a b ->
+    let (e1, c1, s1) = linSExpr li env a; (e2, c2, s2) = linSExpr li env b
+        compared = concat [demandOwnership s (compareLinear op ++ closureNote s) | op `elem` ["==", "!="], s <- [s1, s2]]
+     in (e1 ++ e2 ++ compared, plusCnt c1 c2, LU)
   SUnary _ a ->
     let (e1, c1, _) = linSExpr li env a
      in (e1, c1, LU)
@@ -549,6 +560,10 @@ applyName li env v args
       let (found, value) = applyUse li (localName v) v s args
        in (found, Just (if isLin s then M.singleton v 1 else M.empty), value)
   | v == "error", not (null args) = ([], Nothing, LU)
+  -- what a Sol statement answered (`x = > e.`), as its thunk gives it
+  | v == "Stmt.result", [_, thunk] <- args =
+      let (found, value) = apply li "a statement" thunk [LU]
+       in (found ++ demandOwnership (eraseVars value) (keptLinear ++ closureNote value), Just M.empty, value)
   | otherwise =
       let (found, value) = applyUse li (sourceName v) v global args
        in (found ++ answers ++ [x | hasAnswer typed || not (null answers), x <- unsettled li uses], Just M.empty, if hasAnswer value then value else joinLShape typed value)

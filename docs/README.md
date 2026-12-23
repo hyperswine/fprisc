@@ -745,3 +745,4 @@ they began.
 ## 23 December: linear parameters
 
 - [Linear parameters of lambdas and local functions](2026-12-23-LINEAR-PARAMETERS.md): they are used exactly once, like a definition's, and so is what a lambda, a local function or a function from a field gives back. What a function value asks of its arguments, the types inference records for the linearity check, a cheaper fixpoint, and the prelude code that relied on the gap.
+- [Linear values: comparison, statement results and constants](2026-12-23-LINEAR-COMPARISON-AND-RESULTS.md): `==` and `!=` refuse a linear value, and so does the named result of a Sol statement, which gave a wrong answer when used twice. Why a linear value in a top-level constant is accepted, and the decision that is left; two gaps found on the way.

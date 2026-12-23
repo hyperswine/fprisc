@@ -86,7 +86,9 @@ The second and third of these were closed on 23 December 2026
   can be referenced from any number of places. Global references are not
   counted, so `c 1 + c 2` is accepted. This predates callables (`g = Token 7`
   is accepted the same way). It needs a rule for linear globals: refuse them,
-  or count them per program.
+  or count them per program. *23 December 2026:* each reference evaluates the
+  definition again and makes a new value, so no value is used twice; what is left
+  is a [decision](2026-12-23-LINEAR-COMPARISON-AND-RESULTS.md#a-linear-value-in-a-constant-open).
 - **[closed] An unknown-arity local applied to an owner** (`(fn h -> h t) at`, where
   `h` is a lambda parameter with no signature). A local callable with a known
   arity (a callable parameter, a function name, a constructor field) is
