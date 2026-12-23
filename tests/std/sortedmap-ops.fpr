@@ -1,0 +1,48 @@
+profile base.
+# Regression: SortedMap.remove, split, unionWith and Map.unionWith under both
+# owned-map loops (static reuse twins) and persistent sharing.
+SM = use "std/sortedmap".
+M = use "std/map".
+Option = use "std/option".
+
+buildSM : unsafe Int -> Int -> SM.SortedMap Int Int -> SM.SortedMap Int Int .
+buildSM i n m = if i >= n then m else buildSM (i + 1) n (SM.insert i (i * 10) m).
+
+removeEvens : unsafe Int -> Int -> SM.SortedMap Int Int -> SM.SortedMap Int Int .
+removeEvens i n m = if i >= n then m else removeEvens (i + 2) n (SM.remove i m).
+
+sumSM m = SM.fold (fn acc _ v -> acc + v) 0 m.
+
+main =
+  m0 = buildSM 0 20 SM.ints;
+  # Owned-loop delete
+  m1 = removeEvens 0 20 (buildSM 0 20 SM.ints);
+  _ = print "{SM.size m1}";
+  _ = print "{sumSM m1}";
+  # Persistent sharing: m0 must stay intact after remove & split
+  m0Del = SM.remove 10 m0;
+  _ = print "{SM.size m0}";
+  _ = print "{SM.size m0Del}";
+  # Split at existing key 10
+  (lt, mid, gt) = SM.split 10 m0;
+  _ = print "{SM.size lt}";
+  _ = print "{Option.withDefault (0 - 1) mid}";
+  _ = print "{SM.size gt}";
+  # Split at missing key 25
+  (lt2, mid2, gt2) = SM.split 25 m0;
+  _ = print "{SM.size lt2}";
+  _ = print "{Option.withDefault (0 - 1) mid2}";
+  _ = print "{SM.size gt2}";
+  # SortedMap.unionWith
+  a = buildSM 0 10 SM.ints;
+  b = buildSM 5 15 SM.ints;
+  u = SM.unionWith (fn x y -> x + y) a b;
+  _ = print "{SM.size u}";
+  _ = print "{sumSM u}";
+  _ = print "{SM.size a}";
+  # Map.unionWith
+  ha = M.insert 1 10 (M.insert 2 20 M.ints);
+  hb = M.insert 2 200 (M.insert 3 300 M.ints);
+  hu = M.unionWith (fn x y -> x + y) ha hb;
+  _ = print "{M.size hu}";
+  print "{M.fold (fn acc _ v -> acc + v) 0 hu}".

@@ -270,6 +270,66 @@ filter p m = case m of SortedMap cmp _ _ ->
 union : SortedMap k v -> SortedMap k v -> SortedMap k v .
 union a b = fold (fn acc k v -> insert k v acc) b a.
 
+# every key of either; where both have it, `f aVal bVal`
+unionWith : (v -> v -> v) -> SortedMap k v -> SortedMap k v -> SortedMap k v .
+unionWith f a b = case a of
+  SortedMap _ _ ta -> unionWithGo f ta b.
+unionWithGo : (v -> v -> v) -> (t : Tree k v | measure t) -> SortedMap k v -> SortedMap k v .
+unionWithGo f t acc = case t of
+    Leaf -> acc
+  | Node _ l k v r ->
+      acc1 = unionWithGo f l acc;
+      acc2 = insertWith (fn old new -> f new old) k v acc1;
+      unionWithGo f r acc2.
+
+treeSize : (t : Tree k v | measure t) -> Int .
+treeSize t = case t of
+    Leaf -> 0
+  | Node _ l _ _ r -> 1 + treeSize l + treeSize r.
+
+# join two AVL trees `l` and `r` with key `k` and value `v` strictly between them
+join : Tree k v -> k -> v -> Tree k v -> Tree k v .
+join l k v r =
+  hl = height l;
+  hr = height r;
+  if hl > hr + 1 then joinRight l k v r
+  else if hr > hl + 1 then joinLeft l k v r
+  else node l k v r.
+
+joinRight : (l : Tree k v | measure l) -> k -> v -> Tree k v -> Tree k v .
+joinRight l k v r = case l of
+    Leaf -> node l k v r
+  | Node _ ll lk lv lr ->
+      if height lr <= height r + 1 then
+        balance ll lk lv (node lr k v r)
+      else
+        balance ll lk lv (joinRight lr k v r).
+
+joinLeft : Tree k v -> k -> v -> (r : Tree k v | measure r) -> Tree k v .
+joinLeft l k v r = case r of
+    Leaf -> node l k v r
+  | Node _ rl rk rv rr ->
+      if height rl <= height l + 1 then
+        balance (node l k v rl) rk rv rr
+      else
+        balance (joinLeft l k v rl) rk rv rr.
+
+# split a map around key `k`: (keys < k, value at k if any, keys > k)
+split : k -> SortedMap k v -> (SortedMap k v, O.Option v, SortedMap k v) .
+split k (SortedMap cmp _ t) =
+  (lt, found, gt) = splitGo cmp k t;
+  (SortedMap cmp (treeSize lt) lt, found, SortedMap cmp (treeSize gt) gt).
+
+splitGo : (k -> k -> Ord.Ordering) -> k -> (t : Tree k v | measure t) -> (Tree k v, O.Option v, Tree k v) .
+splitGo cmp k t = case t of
+    Leaf -> (Leaf, O.None, Leaf)
+  | Node _ l k2 v2 r -> (case cmp k k2 of
+        Ord.Less -> (case splitGo cmp k l of
+            (lt, found, gt) -> (lt, found, join gt k2 v2 r))
+      | Ord.Greater -> (case splitGo cmp k r of
+            (lt, found, gt) -> (join l k2 v2 lt, found, gt))
+      | Ord.Equal -> (l, O.Some v2, r)).
+
 # the same keys with equal values, whatever order they were inserted in
 equal : SortedMap k v -> SortedMap k v -> Bool .
 equal a b = entries a == entries b.

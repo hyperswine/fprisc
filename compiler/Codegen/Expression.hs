@@ -502,24 +502,67 @@ unify a b
 
 -- A declared fused HAL entry opts the unit into direct outgoing construction.
 -- Preserve the ordinary argument order and leave every shadowed name alone.
+-- Intent: any 1..4-field constructor built directly in `send target (Mk ...)`
+-- skips heap allocation on the sender when HostedBase Sys.sendCon1..4 is declared.
+validSendCon :: Int -> Int -> Bool
+validSendCon tid var =
+  tid >= 0 && tid < 0x100000000 && not (tid >= 9000 && tid <= 9010)
+    && var >= 0 && var < 0x40000000
+
+sendConHeader :: Int -> Int -> Plan.TE
+sendConHeader tid var = Plan.PInt (toInteger var * 4294967296 + toInteger tid)
+
+declaredHal :: Cx -> Env -> Name -> Int -> Bool
+declaredHal cx env name arity =
+  isPrim cx env name && case M.lookup name (cxHal cx) of
+    Just (Prim n (Just entry) _) -> n == arity && entry == halCallSymbol name arity
+    _ -> False
+
 fusedSend :: Cx -> Env -> Name -> [Plan.TE] -> Maybe Plan.TE
 fusedSend cx env "send" [target,payload]
-  | polProfile (cxPolicy cx) == HostedBase, isPrim cx env "send",
-    declared "send" 2 =
+  | polProfile (cxPolicy cx) == HostedBase, declaredHal cx env "send" 2 =
       case form env payload of
         Apply hd [left,right] | GlobalName "String.cat" <- form env hd, isPrim cx env "String.cat" ->
           combine "Sys.sendConcat" left right
-        Construct 4 0 [left,right] ->
-          combine "Sys.sendIntPair" left right
+        Construct 4 0 [left,right] | Just r <- combine "Sys.sendIntPair" left right -> Just r
+        Construct tid var fields
+          | k <- length fields, k >= 1, k <= 4, validSendCon tid var,
+            let name = "Sys.sendCon" ++ show k,
+            declaredHal cx env name (k + 2) ->
+              Just (Plan.PApp name (target : sendConHeader tid var : fields))
         _ -> Nothing
   where
-    declared name arity = case M.lookup name (cxHal cx) of
-      Just (Prim n (Just entry) _) -> n == arity && entry == halCallSymbol name arity
-      _ -> False
     combine name left right
-      | isPrim cx env name, declared name 3 = Just (Plan.PApp name [target,left,right])
+      | declaredHal cx env name 3 = Just (Plan.PApp name [target,left,right])
       | otherwise = Nothing
 fusedSend _ _ _ _ = Nothing
+
+-- Single-use `let x = Construct tid var [f1..fk] in send target x`:
+-- evaluate fields first, then target (preserving exact left-to-right
+-- evaluation order), and call Sys.sendCon<k> directly without allocating x.
+fusedLetSend :: Cx -> Env -> Plan.TE -> Maybe (Callee, Int, Int, [Plan.TE], Plan.TE)
+fusedLetSend cx env (Plan.PLet pk rhs body)
+  | polProfile (cxPolicy cx) == HostedBase,
+    Plan.keyName pk /= "send",
+    declaredHal cx env "send" 2,
+    Construct tid var fields <- form env rhs,
+    k <- length fields, k >= 1, k <= 4, validSendCon tid var,
+    let name = "Sys.sendCon" ++ show k,
+    declaredHal cx env name (k + 2),
+    Just callee <- calleeOf cx name (k + 2),
+    Apply hd [target, payload] <- form env body,
+    GlobalName "send" <- form env hd,
+    Plan.PRef pk2 <- payload, pk2 == pk,
+    not (Plan.planOccurs pk target) =
+      Just (callee, tid, var, fields, target)
+fusedLetSend _ _ _ = Nothing
+
+lowerFusedLetArgs :: Cx -> Env -> Int -> Int -> [Plan.TE] -> Plan.TE -> L [(VId, Ty)]
+lowerFusedLetArgs cx env tid var fields target = do
+  fvals <- mapM (emitValue cx env) fields
+  tval <- emitValue cx env target
+  hdr <- integerValue (cxPolicy cx) (toInteger var * 4294967296 + toInteger tid)
+  pure (tval : hdr : fvals)
 
 -- The native emitter reads one scoped plan, including for ARC bodies.
 data Form
@@ -562,7 +605,11 @@ lowerPlanTail :: Cx -> Env -> Plan.TE -> L ()
 lowerPlanTail = emitTail
 
 emitTail :: Cx -> Env -> Plan.TE -> L ()
-emitTail cx env expr = ended (go (form env expr)) >> pure ()
+emitTail cx env expr
+  | Just (callee, tid, var, fields, target) <- fusedLetSend cx env expr =
+      let args = lowerFusedLetArgs cx env tid var fields target
+       in ended (directTail cx callee args (callValueWith callee args)) >> pure ()
+  | otherwise = ended (go (form env expr)) >> pure ()
   where
     go node = case node of
       Binding n a b -> bindExpression cx env n a >>= \env' -> emitTail cx env' b
@@ -880,7 +927,10 @@ lowerVal :: Cx -> Env -> Core -> L (VId, Ty)
 lowerVal cx env = emitValue cx env . Plan.ownershipExpression (M.keysSet env)
 
 emitValue :: Cx -> Env -> Plan.TE -> L (VId,Ty)
-emitValue cx env expr = valueForm cx env (form env expr)
+emitValue cx env expr
+  | Just (callee, tid, var, fields, target) <- fusedLetSend cx env expr =
+      callValueWith callee (lowerFusedLetArgs cx env tid var fields target)
+  | otherwise = valueForm cx env (form env expr)
 
 valueForm :: Cx -> Env -> Form -> L (VId,Ty)
 valueForm cx env node = case node of

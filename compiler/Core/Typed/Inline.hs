@@ -53,7 +53,7 @@ planListHelpers=planInliningSelected wanted
         _->False
 
 listCombinator :: String -> Bool
-listCombinator n=takeWhile (/='@') n `elem` ["map","filter","fold","sum","product","length","range","mapFilter","filterMapped","mapRange","buildRange","foldRange","lengthRange"]
+listCombinator n=takeWhile (/='@') n `elem` ["map","filter","fold","sum","product","length","range","mapFilter","filterMapped","mapRange","buildRange","foldRange","lengthRange","takeWhile","foldTakeWhile","lengthTakeWhile","mapTakeWhile","takeWhileMapped","concatMap","zipWith","zip","foldZipWith","lengthZipWith"]
 
 -- The preliminary helper pass has few candidates. Avoid importing/rechecking
 -- a code library or running hygiene for owners that cannot call any of them.

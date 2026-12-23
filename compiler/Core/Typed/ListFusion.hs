@@ -30,10 +30,16 @@ import qualified Data.Set as S
 data Kind
   = KFold | KMap | KFilter | KMapFilter | KFilterMapped
   | KMapRange | KForward | KBuildRange | KLengthRange | KRange | KSum | KProduct | KLength
+  | KTakeWhile | KFoldTakeWhile | KLengthTakeWhile | KMapTakeWhile | KTakeWhileMapped
+  | KConcatMap
+  | KZipWith | KZip | KFoldZipWith | KLengthZipWith
   deriving (Eq,Show)
 data Composition
   = FoldMap | FoldFilter | MapMap | FilterFilter
   | MapFilter | FilterMap | LengthMap | LengthFilter | MapRange | FilterRange
+  | FoldTakeWhile | LengthTakeWhile | TakeWhileTakeWhile | MapTakeWhile | TakeWhileMap
+  | FoldConcatMap | LengthConcatMap | ConcatMapMap | ConcatMapFilter | MapConcatMap | FilterConcatMap
+  | FoldZipWith | LengthZipWith | MapZipWith | ZipWithMapLeft | ZipWithMapRight
   deriving (Eq,Show)
 -- old, combinator, head, arguments (fold: [f,z,xs]; map/filter: [f,xs];
 -- mapFilter/filterMapped: [f,g,xs]; sum/product/length: [xs]; range: [a,b]),
@@ -164,7 +170,7 @@ floatProducer env counts e = mapChildrenM (floatProducer env counts) e >>= float
   where
     floatHere expr = case exprNode (unNote expr) of
       Let b rhs rest
-        | Just (Site _ kind _ _ _) <- matchSite (feSafety env) rhs, kind `elem` [KRange, KMap, KFilter]
+        | Just (Site _ kind _ _ _) <- matchSite (feSafety env) rhs, kind `elem` [KRange, KMap, KFilter, KTakeWhile, KConcatMap, KZipWith, KZip]
         -- A binder's occurrences cannot leave its binding's scope; this
         -- function count includes ordinary uses and closure captures.
         , M.lookup (binderId b) counts == Just 1
@@ -289,6 +295,12 @@ kindOf name = case baseName name of
   "buildRange" -> Just KBuildRange
   "sum" -> Just KSum; "product" -> Just KProduct; "length" -> Just KLength
   "range" -> Just KRange
+  "takeWhile" -> Just KTakeWhile; "foldTakeWhile" -> Just KFoldTakeWhile
+  "lengthTakeWhile" -> Just KLengthTakeWhile; "mapTakeWhile" -> Just KMapTakeWhile
+  "takeWhileMapped" -> Just KTakeWhileMapped
+  "concatMap" -> Just KConcatMap
+  "zipWith" -> Just KZipWith; "zip" -> Just KZip
+  "foldZipWith" -> Just KFoldZipWith; "lengthZipWith" -> Just KLengthZipWith
   _ -> Nothing
 
 matchSite :: Safety.Safety -> Expr -> Maybe Site
@@ -307,6 +319,10 @@ matchSite safety e = peel [] e
           (Just KProduct, [_]) -> Just (Site e KProduct head' args prefix)
           (Just KLength, [_]) -> Just (Site e KLength head' args prefix)
           (Just KRange, [_, _]) -> Just (Site e KRange head' args prefix)
+          (Just KTakeWhile, [_, _]) -> Just (Site e KTakeWhile head' args prefix)
+          (Just KConcatMap, [_, _]) -> Just (Site e KConcatMap head' args prefix)
+          (Just KZipWith, [_, _, _]) -> Just (Site e KZipWith head' args prefix)
+          (Just KZip, [_, _]) -> Just (Site e KZip head' args prefix)
           _ -> Nothing
         _ -> Nothing
 
@@ -343,6 +359,10 @@ fuseSite env scope (Site old kind head' args prefix) = case (kind, args) of
   (KLength, [src]) -> lengthWith env scope old head' src prefix
   (KMap, [f, src]) -> transformWith env scope old KMap head' f src prefix
   (KFilter, [p, src]) -> transformWith env scope old KFilter head' p src prefix
+  (KTakeWhile, [p, src]) -> transformWith env scope old KTakeWhile head' p src prefix
+  (KConcatMap, [f, src]) -> transformWith env scope old KConcatMap head' f src prefix
+  (KZipWith, [f, xs, ys]) -> zipWithFuse env scope old head' f xs ys prefix
+  (KZip, [xs, ys]) -> expandZip env scope old head' xs ys prefix
   _ -> pure Nothing
 
 -- sum/product are one-line fold wrappers; splice the checked body (its
@@ -364,6 +384,68 @@ expandFold env scope old which head' src prefix
           _ -> pure Nothing
   | otherwise = pure Nothing
 
+-- zip is a one-line zipWith wrapper; fuse directly with a concrete-typed
+-- TupleValue closure when either input is a fusible map (avoiding
+-- uninstantiated type variables from zip's polymorphic template).
+expandZip :: FusionEnv -> M.Map BinderId Binder -> Expr -> Expr -> Expr -> Expr -> [(Binder, Expr)] -> FusionM (Maybe Expr)
+expandZip env scope old head' xs ys prefix = do
+  zipOk <- verifiedCombinator env (globalName head') KZip
+  let zwName = "zipWith@" ++ moduleHash (globalName head')
+  zwOk <- verifiedCombinator env zwName KZipWith
+  if not (zipOk && zwOk) then pure Nothing else case matchSite (feSafety env) xs of
+    Just (Site _ KMap mh [g, xs'] innerPrefix) -> do
+      mapOk <- verifiedCombinator env (globalName mh) KMap
+      if not mapOk then pure Nothing else do
+        let prefixes = prefix ++ innerPrefix
+            scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
+        checked <- checkSingleCallbackArity env scope' 1 (globalName head') g True ZipWithMapLeft
+        case checked of
+          Nothing -> pure Nothing
+          Just cbG -> Just <$> buildZipMap env old zwName True xs' ys cbG prefixes
+    _ -> case matchSite (feSafety env) ys of
+      Just (Site _ KMap mh [h, ys'] innerPrefix) -> do
+        mapOk <- verifiedCombinator env (globalName mh) KMap
+        if not mapOk then pure Nothing else do
+          let prefixes = prefix ++ innerPrefix
+              scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
+          checked <- checkSingleCallbackArity env scope' 1 (globalName head') h True ZipWithMapRight
+          case checked of
+            Nothing -> pure Nothing
+            Just cbH -> Just <$> buildZipMap env old zwName False xs ys' cbH prefixes
+      _ -> pure Nothing
+
+buildZipMap :: FusionEnv -> Expr -> String -> Bool -> Expr -> Expr -> Callback -> [(Binder, Expr)] -> FusionM Expr
+buildZipMap env old zwName isLeft xs ys b@(Callback _ _ bc _ _) prefixes = do
+  let linears = feLinears env
+      count = length bc
+  (label, ns) <- freshFusionId env (2 * count + length prefixes + 2)
+  let spelling i = targetName (CodeTarget label) ++ ".$" ++ show i
+      capture i (_, scheme) = Binder (BinderId ns i) (spelling i) scheme
+        (linShapeT linears (case scheme of Forall _ _ ty -> ty))
+      capsB = zipWith capture [0 ..] bc
+      xTy = case exprType xs of TAp (TC "List") t -> t; _ -> error "list fusion: zip left source lost List type"
+      yTy = case exprType ys of TAp (TC "List") t -> t; _ -> error "list fusion: zip right source lost List type"
+      pairTy = case exprType old of TAp (TC "List") t -> t; _ -> error "list fusion: zip result lost List type"
+      laneX = Binder (BinderId ns count) (spelling count) (Forall [] [] xTy) (linShapeT linears xTy)
+      laneY = Binder (BinderId ns (count + 1)) (spelling (count + 1)) (Forall [] [] yTy) (linShapeT linears yTy)
+      pairArgs = if isLeft
+        then [F.invoke linears old b capsB [F.local linears old laneX], F.local linears old laneY]
+        else [F.local linears old laneX, F.invoke linears old b capsB [F.local linears old laneY]]
+      body = F.generated linears old pairTy (TupleValue pairArgs)
+      params = [laneX, laneY]
+      code = CodeFunction label ClosureCode capsB params body
+      staged = F.stageCaptures linears ns spelling (count + 2) bc
+      closureTy = foldr (TFn . binderType) pairTy params
+      closure = F.generated linears old closureTy (ClosureValue label (map fst staged))
+      args = [closure, xs, ys]
+      headTy = foldr (TFn . exprType) (exprType old) args
+      zwSc = M.findWithDefault (Forall [] [] headTy) zwName (catalogSchemas (feSnapshot env))
+      head' = F.generated linears old headTy (Var (Global zwName zwSc))
+      result = foldl (F.apply linears old) head' args
+      renamed = [(binder {binderName = spelling (2 * count + 2 + i)}, rhs) | (i, (binder, rhs)) <- zip [0 ..] prefixes]
+  modify (\(Build n cs notes v _) -> Build n (M.insert label code cs) notes v True)
+  pure (foldr (F.bind linears old) result (renamed ++ concatMap snd staged))
+
 foldWith :: FusionEnv -> M.Map BinderId Binder -> Expr -> Expr -> Expr -> Expr -> Expr -> [(Binder, Expr)] -> FusionM (Maybe Expr)
 foldWith env scope old head' f z src prefix = do
   foldOk <- verifiedCombinator env (globalName head') KFold
@@ -384,6 +466,44 @@ foldWith env scope old head' f z src prefix = do
       composeTwo env scope old KFold head' f (Just z) mh g src' (prefix ++ innerPrefix) FoldMap
     Just (Site _ KFilter ph [p, src'] innerPrefix) ->
       composeTwo env scope old KFold head' f (Just z) ph p src' (prefix ++ innerPrefix) FoldFilter
+    Just (Site _ KTakeWhile twh [p, src'] innerPrefix) -> do
+      twOk <- verifiedCombinator env (globalName twh) KTakeWhile
+      let ftwName = "foldTakeWhile@" ++ moduleHash (globalName twh)
+      ftwOk <- verifiedCombinator env ftwName KFoldTakeWhile
+      if not (twOk && ftwOk) then pure Nothing else do
+        let prefixes = prefix ++ innerPrefix
+            scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
+        checked <- checkCallbacks env scope' 2 f 1 p False FoldTakeWhile
+        case checked of
+          Nothing -> pure Nothing
+          Just _ -> do
+            let ty = TFn (exprType f) (TFn (exprType p) (TFn (exprType z) (TFn (exprType src') (exprType old))))
+                ftwSc = M.findWithDefault (Forall [] [] ty) ftwName (catalogSchemas (feSnapshot env))
+                ftw = F.generated (feLinears env) old ty (Var (Global ftwName ftwSc))
+                call = foldl (F.apply (feLinears env) old) ftw [f, p, z, src']
+            markChanged
+            pure (Just (foldr (F.bind (feLinears env) old) call prefixes))
+    Just (Site _ KConcatMap cmh [g, src'] innerPrefix) -> do
+      cmOk <- verifiedCombinator env (globalName cmh) KConcatMap
+      if not cmOk then pure Nothing else do
+        let prefixes = prefix ++ innerPrefix
+            scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
+        checked <- checkCallbacks env scope' 2 f 1 g False FoldConcatMap
+        case checked of
+          Just (_, cbG@(Callback _ _ bc _ _)) | 1 + length bc <= 7 ->
+            Just <$> buildFoldConcatMap env old head' f z src' cbG prefixes
+          _ -> pure Nothing
+    Just (Site _ KZipWith zwh [g, xs, ys] innerPrefix) -> do
+      zwOk <- verifiedCombinator env (globalName zwh) KZipWith
+      let fzwName = "foldZipWith@" ++ moduleHash (globalName zwh)
+      fzwOk <- verifiedCombinator env fzwName KFoldZipWith
+      if not (zwOk && fzwOk) then pure Nothing else do
+        let prefixes = prefix ++ innerPrefix
+            scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
+        checked <- checkCallbacks env scope' 2 f 2 g False FoldZipWith
+        case checked of
+          Nothing -> pure Nothing
+          Just (cbF, cbG) -> Just <$> buildFoldZipWith env old fzwName z xs ys cbF cbG prefixes
     _ -> pure Nothing
 
 lengthWith :: FusionEnv -> M.Map BinderId Binder -> Expr -> Expr -> Expr -> [(Binder, Expr)] -> FusionM (Maybe Expr)
@@ -429,6 +549,62 @@ lengthWith env scope old head' src prefix = do
         case checked of
           Nothing -> pure Nothing
           Just cb -> Just <$> buildLengthFilter env old foldName src' cb prefixes
+    Just (Site _ KTakeWhile twh [p, src'] innerPrefix) -> do
+      twOk <- verifiedCombinator env (globalName twh) KTakeWhile
+      let ltwName = "lengthTakeWhile@" ++ moduleHash (globalName twh)
+      ltwOk <- verifiedCombinator env ltwName KLengthTakeWhile
+      if not (twOk && ltwOk) then pure Nothing else do
+        let prefixes = prefix ++ innerPrefix
+            scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
+        checked <- checkSingleCallback env scope' (globalName head') p LengthTakeWhile
+        case checked of
+          Nothing -> pure Nothing
+          Just _ -> do
+            let ty = TFn (exprType p) (TFn (exprType src') (TC "Int"))
+                ltwSc = M.findWithDefault (Forall [] [] ty) ltwName (catalogSchemas (feSnapshot env))
+                ltw = F.generated (feLinears env) old ty (Var (Global ltwName ltwSc))
+                call = foldl (F.apply (feLinears env) old) ltw [p, src']
+            markChanged
+            pure (Just (foldr (F.bind (feLinears env) old) call prefixes))
+    Just (Site _ KConcatMap cmh [g, src'] innerPrefix) -> do
+      cmOk <- verifiedCombinator env (globalName cmh) KConcatMap
+      let foldName = "fold@" ++ moduleHash (globalName head')
+      foldOk <- verifiedCombinator env foldName KFold
+      if not (cmOk && foldOk) then pure Nothing else do
+        let prefixes = prefix ++ innerPrefix
+            scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
+        checked <- checkSingleCallback env scope' (globalName head') g LengthConcatMap
+        case checked of
+          Nothing -> pure Nothing
+          Just cb -> Just <$> buildLengthConcatMap env old foldName (globalName head') src' cb prefixes
+    Just (Site _ KZipWith zwh [g, xs, ys] innerPrefix) -> do
+      zwOk <- verifiedCombinator env (globalName zwh) KZipWith
+      let lzwName = "lengthZipWith@" ++ moduleHash (globalName zwh)
+      lzwOk <- verifiedCombinator env lzwName KLengthZipWith
+      if not (zwOk && lzwOk) then pure Nothing else do
+        let prefixes = prefix ++ innerPrefix
+            scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
+        checked <- checkSingleCallbackArity env scope' 2 (globalName head') g True LengthZipWith
+        case checked of
+          Nothing -> pure Nothing
+          Just _ -> do
+            let ty = TFn (exprType xs) (TFn (exprType ys) (TC "Int"))
+                lzwSc = M.findWithDefault (Forall [] [] ty) lzwName (catalogSchemas (feSnapshot env))
+                lzw = F.generated (feLinears env) old ty (Var (Global lzwName lzwSc))
+                call = foldl (F.apply (feLinears env) old) lzw [xs, ys]
+            markChanged
+            pure (Just (foldr (F.bind (feLinears env) old) call prefixes))
+    Just (Site _ KZip zh [xs, ys] innerPrefix) -> do
+      zipOk <- verifiedCombinator env (globalName zh) KZip
+      let lzwName = "lengthZipWith@" ++ moduleHash (globalName zh)
+      lzwOk <- verifiedCombinator env lzwName KLengthZipWith
+      if not (zipOk && lzwOk) then pure Nothing else do
+        let ty = TFn (exprType xs) (TFn (exprType ys) (TC "Int"))
+            lzwSc = M.findWithDefault (Forall [] [] ty) lzwName (catalogSchemas (feSnapshot env))
+            lzw = F.generated (feLinears env) old ty (Var (Global lzwName lzwSc))
+            call = foldl (F.apply (feLinears env) old) lzw [xs, ys]
+        markChanged
+        pure (Just (foldr (F.bind (feLinears env) old) call (prefix ++ innerPrefix)))
     _ -> pure Nothing
 
 transformWith :: FusionEnv -> M.Map BinderId Binder -> Expr -> Kind -> Expr -> Expr -> Expr -> [(Binder, Expr)] -> FusionM (Maybe Expr)
@@ -437,9 +613,50 @@ transformWith env scope old kind head' f src prefix = case matchSite (feSafety e
     composeTwo env scope old KMap head' f Nothing mh g src' (prefix ++ innerPrefix) MapMap
   Just (Site _ KFilter ph [q, src'] innerPrefix) | kind == KFilter ->
     composeTwo env scope old KFilter head' f Nothing ph q src' (prefix ++ innerPrefix) FilterFilter
+  Just (Site _ KTakeWhile twh [q, src'] innerPrefix) | kind == KTakeWhile ->
+    composeTwo env scope old KTakeWhile head' f Nothing twh q src' (prefix ++ innerPrefix) TakeWhileTakeWhile
+  Just (Site _ KMap mh [g, src'] innerPrefix) | kind == KConcatMap ->
+    composeTwo env scope old KConcatMap head' f Nothing mh g src' (prefix ++ innerPrefix) ConcatMapMap
+  Just (Site _ KFilter ph [p, src'] innerPrefix) | kind == KConcatMap ->
+    composeTwo env scope old KConcatMap head' f Nothing ph p src' (prefix ++ innerPrefix) ConcatMapFilter
+  Just (Site _ KZipWith zwh [g, xs, ys] innerPrefix) | kind == KMap -> do
+    mapOk <- verifiedCombinator env (globalName head') KMap
+    zwOk <- verifiedCombinator env (globalName zwh) KZipWith
+    if not (mapOk && zwOk) then pure Nothing else do
+      let prefixes = prefix ++ innerPrefix
+          scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
+      checked <- checkCallbacks env scope' 1 f 2 g False MapZipWith
+      case checked of
+        Nothing -> pure Nothing
+        Just (cbF, cbG) -> Just <$> buildMapZipWith env old zwh xs ys cbF cbG prefixes
   _ -> pure Nothing
 
--- Cross-kind map/filter composition on remaining list-producing chains.
+zipWithFuse :: FusionEnv -> M.Map BinderId Binder -> Expr -> Expr -> Expr -> Expr -> Expr -> [(Binder, Expr)] -> FusionM (Maybe Expr)
+zipWithFuse env scope old head' f xs ys prefix = do
+  zwOk <- verifiedCombinator env (globalName head') KZipWith
+  if not zwOk then pure Nothing else case matchSite (feSafety env) xs of
+    Just (Site _ KMap mh [g, xs'] innerPrefix) -> do
+      mapOk <- verifiedCombinator env (globalName mh) KMap
+      if not mapOk then pure Nothing else do
+        let prefixes = prefix ++ innerPrefix
+            scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
+        checked <- checkCallbacks env scope' 2 f 1 g True ZipWithMapLeft
+        case checked of
+          Nothing -> pure Nothing
+          Just (cbF, cbG) -> Just <$> buildZipWithMap env old head' True xs' ys cbF cbG prefixes
+    _ -> case matchSite (feSafety env) ys of
+      Just (Site _ KMap mh [h, ys'] innerPrefix) -> do
+        mapOk <- verifiedCombinator env (globalName mh) KMap
+        if not mapOk then pure Nothing else do
+          let prefixes = prefix ++ innerPrefix
+              scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
+          checked <- checkCallbacks env scope' 2 f 1 h True ZipWithMapRight
+          case checked of
+            Nothing -> pure Nothing
+            Just (cbF, cbH) -> Just <$> buildZipWithMap env old head' False xs ys' cbF cbH prefixes
+      _ -> pure Nothing
+
+-- Cross-kind map/filter/takeWhile/concatMap composition on remaining list-producing chains.
 fuseCross :: FusionEnv -> M.Map BinderId Binder -> Site -> FusionM (Maybe Expr)
 fuseCross env scope (Site old kind head' [f, src] prefix) = case (kind, matchSite (feSafety env) src) of
   (KMap, Just (Site _ KFilter ph [p, src'] innerPrefix)) -> do
@@ -478,6 +695,64 @@ fuseCross env scope (Site old kind head' [f, src] prefix) = case (kind, matchSit
               call = foldl (F.apply (feLinears env) old) fm [f, g, src']
           markChanged
           pure (Just (foldr (F.bind (feLinears env) old) call prefixes))
+  (KMap, Just (Site _ KTakeWhile twh [p, src'] innerPrefix)) -> do
+    outerOk <- verifiedCombinator env (globalName head') KMap
+    innerOk <- verifiedCombinator env (globalName twh) KTakeWhile
+    let mtwName = "mapTakeWhile@" ++ moduleHash (globalName head')
+    mtwOk <- verifiedCombinator env mtwName KMapTakeWhile
+    if not (outerOk && innerOk && mtwOk) then pure Nothing else do
+      let prefixes = prefix ++ innerPrefix
+          scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
+      checked <- checkTwoCallbacks env scope' f p MapTakeWhile
+      case checked of
+        Nothing -> pure Nothing
+        Just _ -> do
+          let ty = TFn (exprType f) (TFn (exprType p) (TFn (exprType src') (exprType old)))
+              mtwSc = M.findWithDefault (Forall [] [] ty) mtwName (catalogSchemas (feSnapshot env))
+              mtw = F.generated (feLinears env) old ty (Var (Global mtwName mtwSc))
+              call = foldl (F.apply (feLinears env) old) mtw [f, p, src']
+          markChanged
+          pure (Just (foldr (F.bind (feLinears env) old) call prefixes))
+  (KTakeWhile, Just (Site _ KMap mh [g, src'] innerPrefix)) -> do
+    outerOk <- verifiedCombinator env (globalName head') KTakeWhile
+    innerOk <- verifiedCombinator env (globalName mh) KMap
+    let twmName = "takeWhileMapped@" ++ moduleHash (globalName head')
+    twmOk <- verifiedCombinator env twmName KTakeWhileMapped
+    if not (outerOk && innerOk && twmOk) then pure Nothing else do
+      let prefixes = prefix ++ innerPrefix
+          scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
+      checked <- checkCallbacks env scope' 1 f 1 g True TakeWhileMap
+      case checked of
+        Nothing -> pure Nothing
+        Just _ -> do
+          let ty = TFn (exprType f) (TFn (exprType g) (TFn (exprType src') (exprType old)))
+              twmSc = M.findWithDefault (Forall [] [] ty) twmName (catalogSchemas (feSnapshot env))
+              twm = F.generated (feLinears env) old ty (Var (Global twmName twmSc))
+              call = foldl (F.apply (feLinears env) old) twm [f, g, src']
+          markChanged
+          pure (Just (foldr (F.bind (feLinears env) old) call prefixes))
+  (KMap, Just (Site _ KConcatMap cmh [g, src'] innerPrefix)) -> do
+    outerOk <- verifiedCombinator env (globalName head') KMap
+    innerOk <- verifiedCombinator env (globalName cmh) KConcatMap
+    if not (outerOk && innerOk) then pure Nothing else do
+      let prefixes = prefix ++ innerPrefix
+          scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
+      checked <- checkCallbacks env scope' 1 f 1 g False MapConcatMap
+      case checked of
+        Just (_, cbG@(Callback _ _ bc _ _)) | 1 + length bc <= 7 ->
+          Just <$> buildWrapConcatMap env old head' cmh f src' cbG prefixes
+        _ -> pure Nothing
+  (KFilter, Just (Site _ KConcatMap cmh [g, src'] innerPrefix)) -> do
+    outerOk <- verifiedCombinator env (globalName head') KFilter
+    innerOk <- verifiedCombinator env (globalName cmh) KConcatMap
+    if not (outerOk && innerOk) then pure Nothing else do
+      let prefixes = prefix ++ innerPrefix
+          scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
+      checked <- checkCallbacks env scope' 1 f 1 g False FilterConcatMap
+      case checked of
+        Just (_, cbG@(Callback _ _ bc _ _)) | 1 + length bc <= 7 ->
+          Just <$> buildWrapConcatMap env old head' cmh f src' cbG prefixes
+        _ -> pure Nothing
   _ -> pure Nothing
 fuseCross _ _ _ = pure Nothing
 
@@ -541,10 +816,13 @@ fuseRange _ _ _ = pure Nothing
 -- from the top of the range down: an overflow still traps, at another
 -- element, which is the relaxation; docs/2026-11-02-LIST-FUSION-TRAP-SAFETY.md.)
 checkSingleCallback :: FusionEnv -> M.Map BinderId Binder -> String -> Expr -> Composition -> FusionM (Maybe Callback)
-checkSingleCallback env scope' outerName innerCb composition = do
-  ic <- lookupCallback env 1 scope' innerCb
-  let strict = composition == LengthMap
-      capture = if strict then Safety.unsafeExpressionStrict (feSafety env) else Safety.unsafeExpression (feSafety env)
+checkSingleCallback env scope' outerName innerCb composition =
+  checkSingleCallbackArity env scope' 1 outerName innerCb (composition == LengthMap) composition
+
+checkSingleCallbackArity :: FusionEnv -> M.Map BinderId Binder -> Int -> String -> Expr -> Bool -> Composition -> FusionM (Maybe Callback)
+checkSingleCallbackArity env scope' arity outerName innerCb strict composition = do
+  ic <- lookupCallback env arity scope' innerCb
+  let capture = if strict then Safety.unsafeExpressionStrict (feSafety env) else Safety.unsafeExpression (feSafety env)
   case ic of
     Just b@(Callback innerKey _ bc _ _) -> do
       g <- if strict then safeTargetStrict env innerKey else safeTarget env innerKey
@@ -561,17 +839,23 @@ checkSingleCallback env scope' outerName innerCb composition = do
     _ -> pure Nothing
 
 checkTwoCallbacks :: FusionEnv -> M.Map BinderId Binder -> Expr -> Expr -> Composition -> FusionM (Maybe (Callback, Callback))
-checkTwoCallbacks env scope' outerCb innerCb composition = do
-  oc <- lookupCallback env 1 scope' outerCb
-  ic <- lookupCallback env 1 scope' innerCb
+checkTwoCallbacks env scope' outerCb innerCb composition =
+  checkCallbacks env scope' 1 outerCb 1 innerCb False composition
+
+checkCallbacks :: FusionEnv -> M.Map BinderId Binder -> Int -> Expr -> Int -> Expr -> Bool -> Composition -> FusionM (Maybe (Callback, Callback))
+checkCallbacks env scope' outerArity outerCb innerArity innerCb innerStrict composition = do
+  oc <- lookupCallback env outerArity scope' outerCb
+  ic <- lookupCallback env innerArity scope' innerCb
+  let innerCapCheck = if innerStrict then Safety.unsafeExpressionStrict (feSafety env) else Safety.unsafeExpression (feSafety env)
   case (oc, ic) of
     (Just a@(Callback outerKey _ ac _ _), Just b@(Callback innerKey _ bc _ _)) -> do
-      g <- safeTarget env innerKey
+      g <- if innerStrict then safeTargetStrict env innerKey else safeTarget env innerKey
       f <- safeTarget env outerKey
       let refusal = case (g, f) of
             (Just why, _) -> Just (CallbackEffect (targetName innerKey) why)
             (_, Just why) -> Just (CallbackEffect (targetName outerKey) why)
-            _ | any ((/= Nothing) . Safety.unsafeExpression (feSafety env) . fst) (ac ++ bc) -> Just CaptureEffect
+            _ | any ((/= Nothing) . Safety.unsafeExpression (feSafety env) . fst) ac -> Just CaptureEffect
+              | any ((/= Nothing) . innerCapCheck . fst) bc -> Just CaptureEffect
               | length ac + length bc > 7 -> Just CaptureBudget
               | otherwise -> Nothing
       case refusal of
@@ -584,28 +868,14 @@ checkTwoCallbacks env scope' outerCb innerCb composition = do
 composeTwo :: FusionEnv -> M.Map BinderId Binder -> Expr -> Kind -> Expr -> Expr -> Maybe Expr -> Expr -> Expr -> Expr -> [(Binder, Expr)] -> Composition -> FusionM (Maybe Expr)
 composeTwo env scope old consumerKind consumerHead outerCb seed innerHead innerCb innerSrc prefixes composition = do
   outerOk <- verifiedCombinator env (globalName consumerHead) consumerKind
-  innerOk <- verifiedCombinator env (globalName innerHead) (case composition of FoldMap -> KMap; FoldFilter -> KFilter; MapMap -> KMap; FilterFilter -> KFilter; _ -> KMap)
+  innerOk <- verifiedCombinator env (globalName innerHead) (case composition of FoldMap -> KMap; FoldFilter -> KFilter; MapMap -> KMap; FilterFilter -> KFilter; TakeWhileTakeWhile -> KTakeWhile; ConcatMapMap -> KMap; ConcatMapFilter -> KFilter; _ -> KMap)
   if not (outerOk && innerOk) then pure Nothing else do
     let scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
         arity = case consumerKind of KFold -> 2; _ -> 1
-    oc <- lookupCallback env arity scope' outerCb
-    ic <- lookupCallback env 1 scope' innerCb
-    case (oc, ic) of
-      (Just a@(Callback outerKey _ ac _ _), Just b@(Callback innerKey _ bc _ _)) -> do
-        g <- safeTarget env innerKey
-        f <- safeTarget env outerKey
-        let refusal = case (g, f) of
-              (Just why, _) -> Just (CallbackEffect (targetName innerKey) why)
-              (_, Just why) -> Just (CallbackEffect (targetName outerKey) why)
-              _ | any ((/= Nothing) . Safety.unsafeExpression (feSafety env) . fst) (ac ++ bc) -> Just CaptureEffect
-                | length ac + length bc > 7 -> Just CaptureBudget
-                | otherwise -> Nothing
-        case refusal of
-          Just why -> do
-            modify (\(Build n cs ns v ch) -> Build n cs (ListNote (feOwner env) (compositionName composition) (targetName outerKey) (targetName innerKey) why : ns) v ch)
-            pure Nothing
-          Nothing -> Just <$> buildComposite env old consumerHead seed innerSrc a b composition prefixes
-      _ -> pure Nothing
+    checked <- checkCallbacks env scope' arity outerCb 1 innerCb False composition
+    case checked of
+      Nothing -> pure Nothing
+      Just (a, b) -> Just <$> buildComposite env old consumerHead seed innerSrc a b composition prefixes
 
 targetName :: Target -> String
 targetName (RootTarget n) = n
@@ -622,6 +892,22 @@ compositionName LengthMap = "length after map"
 compositionName LengthFilter = "length after filter"
 compositionName MapRange = "map after range"
 compositionName FilterRange = "filter after range"
+compositionName FoldTakeWhile = "fold after takeWhile"
+compositionName LengthTakeWhile = "length after takeWhile"
+compositionName TakeWhileTakeWhile = "takeWhile after takeWhile"
+compositionName MapTakeWhile = "map after takeWhile"
+compositionName TakeWhileMap = "takeWhile after map"
+compositionName FoldConcatMap = "fold after concatMap"
+compositionName LengthConcatMap = "length after concatMap"
+compositionName ConcatMapMap = "concatMap after map"
+compositionName ConcatMapFilter = "concatMap after filter"
+compositionName MapConcatMap = "map after concatMap"
+compositionName FilterConcatMap = "filter after concatMap"
+compositionName FoldZipWith = "fold after zipWith"
+compositionName LengthZipWith = "length after zipWith"
+compositionName MapZipWith = "map after zipWith"
+compositionName ZipWithMapLeft = "zipWith after left map"
+compositionName ZipWithMapRight = "zipWith after right map"
 
 -- The synthesized step owns no mutable cursor: it either constructs a
 -- fresh cons or passes the accumulator through. Each mapped value is
@@ -727,6 +1013,11 @@ buildComposite env old consumerHead seed innerSrc a@(Callback _ _ ac _ _) b@(Cal
         MapMap -> ([lane], F.invoke linears old a capsA [F.invoke linears old b capsB [laneVar]])
         FilterFilter -> ([lane], F.generated linears old (TC "Bool")
           (If (F.invoke linears old b capsB [laneVar]) (F.invoke linears old a capsA [laneVar]) (F.generated linears old (TC "Bool") (BoolValue False))))
+        TakeWhileTakeWhile -> ([lane], F.generated linears old (TC "Bool")
+          (If (F.invoke linears old b capsB [laneVar]) (F.invoke linears old a capsA [laneVar]) (F.generated linears old (TC "Bool") (BoolValue False))))
+        ConcatMapMap -> ([lane], F.invoke linears old a capsA [F.invoke linears old b capsB [laneVar]])
+        ConcatMapFilter -> ([lane], F.generated linears old (exprType old)
+          (If (F.invoke linears old b capsB [laneVar]) (F.invoke linears old a capsA [laneVar]) (F.generated linears old (exprType old) (Construct "Nil" []))))
         FoldMap -> ([acc, lane], F.invoke linears old a capsA [F.local linears old acc, F.invoke linears old b capsB [laneVar]])
         FoldFilter -> ([acc, lane], F.generated linears old (exprType old)
           (If (F.invoke linears old b capsB [laneVar]) (F.invoke linears old a capsA [F.local linears old acc, laneVar]) (F.local linears old acc)))
@@ -738,6 +1029,210 @@ buildComposite env old consumerHead seed innerSrc a@(Callback _ _ ac _ _) b@(Cal
       args = closure : maybe [] (: []) seed ++ [innerSrc]
       headTy = foldr (TFn . exprType) (exprType old) args
       head' = F.generated linears consumerHead headTy (exprNode consumerHead)
+      result = foldl (F.apply linears old) head' args
+      renamed = [(binder {binderName = spelling (2 * count + 2 + i)}, rhs) | (i, (binder, rhs)) <- zip [0 ..] prefixes]
+  modify (\(Build n cs notes v _) -> Build n (M.insert label code cs) notes v True)
+  pure (foldr (F.bind linears old) result (renamed ++ concatMap snd staged))
+
+buildFoldConcatMap :: FusionEnv -> Expr -> Expr -> Expr -> Expr -> Expr -> Callback -> [(Binder, Expr)] -> FusionM Expr
+buildFoldConcatMap env old foldHead outerF seed innerSrc b@(Callback _ _ bc _ _) prefixes = do
+  let linears = feLinears env
+      values = (outerF, Forall [] [] (exprType outerF)) : bc
+      count = length values
+  (label, ns) <- freshFusionId env (2 * count + length prefixes + 2)
+  let spelling i = targetName (CodeTarget label) ++ ".$" ++ show i
+      capture i (_, scheme) = Binder (BinderId ns i) (spelling i) scheme
+        (linShapeT linears (case scheme of Forall _ _ ty -> ty))
+      fCap = capture 0 (outerF, Forall [] [] (exprType outerF))
+      capsB = zipWith capture [1 ..] bc
+      caps = fCap : capsB
+      elementTy = case exprType innerSrc of
+        TAp (TC "List") element -> element
+        _ -> error "list fusion: concatMap source lost its checked List type"
+      accTy = exprType seed
+      lane = Binder (BinderId ns count) (spelling count) (Forall [] [] elementTy) (linShapeT linears elementTy)
+      acc = Binder (BinderId ns (count + 1)) (spelling (count + 1)) (Forall [] [] accTy) (linShapeT linears accTy)
+      innerList = F.invoke linears old b capsB [F.local linears old lane]
+      innerFoldTy = TFn (exprType outerF) (TFn accTy (TFn (exprType innerList) accTy))
+      innerFoldSc = M.findWithDefault (Forall [] [] innerFoldTy) (globalName foldHead) (catalogSchemas (feSnapshot env))
+      innerFoldHead = F.generated linears old innerFoldTy (Var (Global (globalName foldHead) innerFoldSc))
+      body = foldl (F.apply linears old) innerFoldHead [F.local linears old fCap, F.local linears old acc, innerList]
+      params = [acc, lane]
+      code = CodeFunction label ClosureCode caps params body
+      staged = F.stageCaptures linears ns spelling (count + 2) values
+      closureTy = foldr (TFn . binderType) accTy params
+      closure = F.generated linears old closureTy (ClosureValue label (map fst staged))
+      args = [closure, seed, innerSrc]
+      headTy = foldr (TFn . exprType) accTy args
+      head' = F.generated linears foldHead headTy (exprNode foldHead)
+      result = foldl (F.apply linears old) head' args
+      renamed = [(binder {binderName = spelling (2 * count + 2 + i)}, rhs) | (i, (binder, rhs)) <- zip [0 ..] prefixes]
+  modify (\(Build n cs notes v _) -> Build n (M.insert label code cs) notes v True)
+  pure (foldr (F.bind linears old) result (renamed ++ concatMap snd staged))
+
+buildLengthConcatMap :: FusionEnv -> Expr -> String -> String -> Expr -> Callback -> [(Binder, Expr)] -> FusionM Expr
+buildLengthConcatMap env old foldName lenName innerSrc b@(Callback _ _ bc _ _) prefixes = do
+  let linears = feLinears env
+      count = length bc
+  (label, ns) <- freshFusionId env (2 * count + length prefixes + 2)
+  let spelling i = targetName (CodeTarget label) ++ ".$" ++ show i
+      capture i (_, scheme) = Binder (BinderId ns i) (spelling i) scheme
+        (linShapeT linears (case scheme of Forall _ _ ty -> ty))
+      capsB = zipWith capture [0 ..] bc
+      elementTy = case exprType innerSrc of
+        TAp (TC "List") element -> element
+        _ -> error "list fusion: concatMap source lost its checked List type"
+      intTy = TC "Int"
+      lane = Binder (BinderId ns count) (spelling count) (Forall [] [] elementTy) (linShapeT linears elementTy)
+      acc = Binder (BinderId ns (count + 1)) (spelling (count + 1)) (Forall [] [] intTy) (linShapeT linears intTy)
+      innerList = F.invoke linears old b capsB [F.local linears old lane]
+      lenTy = TFn (exprType innerList) intTy
+      lenSc = M.findWithDefault (Forall [] [] lenTy) lenName (catalogSchemas (feSnapshot env))
+      lenFn = F.generated linears old lenTy (Var (Global lenName lenSc))
+      plusTy = TFn intTy (TFn intTy intTy)
+      plusSc = M.findWithDefault (Forall [] [] plusTy) "+" (catalogSchemas (feSnapshot env))
+      plusFn = F.generated linears old plusTy (Var (Global "+" plusSc))
+      body = F.apply linears old (F.apply linears old plusFn (F.local linears old acc)) (F.apply linears old lenFn innerList)
+      params = [acc, lane]
+      code = CodeFunction label ClosureCode capsB params body
+      staged = F.stageCaptures linears ns spelling (count + 2) bc
+      closureTy = foldr (TFn . binderType) intTy params
+      closure = F.generated linears old closureTy (ClosureValue label (map fst staged))
+      zero = F.generated linears old intTy (IntValue 0)
+      args = [closure, zero, innerSrc]
+      headTy = foldr (TFn . exprType) intTy args
+      foldSc = M.findWithDefault (Forall [] [] headTy) foldName (catalogSchemas (feSnapshot env))
+      head' = F.generated linears old headTy (Var (Global foldName foldSc))
+      result = foldl (F.apply linears old) head' args
+      renamed = [(binder {binderName = spelling (2 * count + 2 + i)}, rhs) | (i, (binder, rhs)) <- zip [0 ..] prefixes]
+  modify (\(Build n cs notes v _) -> Build n (M.insert label code cs) notes v True)
+  pure (foldr (F.bind linears old) result (renamed ++ concatMap snd staged))
+
+buildWrapConcatMap :: FusionEnv -> Expr -> Expr -> Expr -> Expr -> Expr -> Callback -> [(Binder, Expr)] -> FusionM Expr
+buildWrapConcatMap env old outerHead cmHead outerF innerSrc b@(Callback _ _ bc _ _) prefixes = do
+  let linears = feLinears env
+      values = (outerF, Forall [] [] (exprType outerF)) : bc
+      count = length values
+  (label, ns) <- freshFusionId env (2 * count + length prefixes + 1)
+  let spelling i = targetName (CodeTarget label) ++ ".$" ++ show i
+      capture i (_, scheme) = Binder (BinderId ns i) (spelling i) scheme
+        (linShapeT linears (case scheme of Forall _ _ ty -> ty))
+      fCap = capture 0 (outerF, Forall [] [] (exprType outerF))
+      capsB = zipWith capture [1 ..] bc
+      caps = fCap : capsB
+      elementTy = case exprType innerSrc of
+        TAp (TC "List") element -> element
+        _ -> error "list fusion: concatMap source lost its checked List type"
+      lane = Binder (BinderId ns count) (spelling count) (Forall [] [] elementTy) (linShapeT linears elementTy)
+      innerList = F.invoke linears old b capsB [F.local linears old lane]
+      wrapTy = TFn (exprType outerF) (TFn (exprType innerList) (exprType old))
+      wrapSc = M.findWithDefault (Forall [] [] wrapTy) (globalName outerHead) (catalogSchemas (feSnapshot env))
+      wrapFn = F.generated linears outerHead wrapTy (Var (Global (globalName outerHead) wrapSc))
+      body = foldl (F.apply linears old) wrapFn [F.local linears old fCap, innerList]
+      params = [lane]
+      code = CodeFunction label ClosureCode caps params body
+      staged = F.stageCaptures linears ns spelling (count + 1) values
+      closureTy = TFn elementTy (exprType old)
+      closure = F.generated linears old closureTy (ClosureValue label (map fst staged))
+      args = [closure, innerSrc]
+      cmTy = foldr (TFn . exprType) (exprType old) args
+      cmSc = M.findWithDefault (Forall [] [] cmTy) (globalName cmHead) (catalogSchemas (feSnapshot env))
+      head' = F.generated linears cmHead cmTy (Var (Global (globalName cmHead) cmSc))
+      result = foldl (F.apply linears old) head' args
+      renamed = [(binder {binderName = spelling (2 * count + 1 + i)}, rhs) | (i, (binder, rhs)) <- zip [0 ..] prefixes]
+  modify (\(Build n cs notes v _) -> Build n (M.insert label code cs) notes v True)
+  pure (foldr (F.bind linears old) result (renamed ++ concatMap snd staged))
+
+buildFoldZipWith :: FusionEnv -> Expr -> String -> Expr -> Expr -> Expr -> Callback -> Callback -> [(Binder, Expr)] -> FusionM Expr
+buildFoldZipWith env old fzwName seed xs ys a@(Callback _ _ ac _ _) b@(Callback _ _ bc _ _) prefixes = do
+  let linears = feLinears env
+      values = ac ++ bc
+      count = length values
+  (label, ns) <- freshFusionId env (2 * count + length prefixes + 3)
+  let spelling i = targetName (CodeTarget label) ++ ".$" ++ show i
+      capture i (_, scheme) = Binder (BinderId ns i) (spelling i) scheme
+        (linShapeT linears (case scheme of Forall _ _ ty -> ty))
+      caps = zipWith capture [0 ..] values
+      capsA = take (length ac) caps
+      capsB = drop (length ac) caps
+      xTy = case exprType xs of TAp (TC "List") t -> t; _ -> error "list fusion: zipWith left source lost List type"
+      yTy = case exprType ys of TAp (TC "List") t -> t; _ -> error "list fusion: zipWith right source lost List type"
+      accTy = exprType seed
+      acc = Binder (BinderId ns count) (spelling count) (Forall [] [] accTy) (linShapeT linears accTy)
+      laneX = Binder (BinderId ns (count + 1)) (spelling (count + 1)) (Forall [] [] xTy) (linShapeT linears xTy)
+      laneY = Binder (BinderId ns (count + 2)) (spelling (count + 2)) (Forall [] [] yTy) (linShapeT linears yTy)
+      body = F.invoke linears old a capsA [F.local linears old acc, F.invoke linears old b capsB [F.local linears old laneX, F.local linears old laneY]]
+      params = [acc, laneX, laneY]
+      code = CodeFunction label ClosureCode caps params body
+      staged = F.stageCaptures linears ns spelling (count + 3) values
+      closureTy = foldr (TFn . binderType) accTy params
+      closure = F.generated linears old closureTy (ClosureValue label (map fst staged))
+      args = [closure, seed, xs, ys]
+      headTy = foldr (TFn . exprType) accTy args
+      fzwSc = M.findWithDefault (Forall [] [] headTy) fzwName (catalogSchemas (feSnapshot env))
+      head' = F.generated linears old headTy (Var (Global fzwName fzwSc))
+      result = foldl (F.apply linears old) head' args
+      renamed = [(binder {binderName = spelling (2 * count + 3 + i)}, rhs) | (i, (binder, rhs)) <- zip [0 ..] prefixes]
+  modify (\(Build n cs notes v _) -> Build n (M.insert label code cs) notes v True)
+  pure (foldr (F.bind linears old) result (renamed ++ concatMap snd staged))
+
+buildMapZipWith :: FusionEnv -> Expr -> Expr -> Expr -> Expr -> Callback -> Callback -> [(Binder, Expr)] -> FusionM Expr
+buildMapZipWith env old zwHead xs ys a@(Callback _ _ ac _ _) b@(Callback _ _ bc _ _) prefixes = do
+  let linears = feLinears env
+      values = ac ++ bc
+      count = length values
+  (label, ns) <- freshFusionId env (2 * count + length prefixes + 2)
+  let spelling i = targetName (CodeTarget label) ++ ".$" ++ show i
+      capture i (_, scheme) = Binder (BinderId ns i) (spelling i) scheme
+        (linShapeT linears (case scheme of Forall _ _ ty -> ty))
+      caps = zipWith capture [0 ..] values
+      capsA = take (length ac) caps
+      capsB = drop (length ac) caps
+      xTy = case exprType xs of TAp (TC "List") t -> t; _ -> error "list fusion: zipWith left source lost List type"
+      yTy = case exprType ys of TAp (TC "List") t -> t; _ -> error "list fusion: zipWith right source lost List type"
+      laneX = Binder (BinderId ns count) (spelling count) (Forall [] [] xTy) (linShapeT linears xTy)
+      laneY = Binder (BinderId ns (count + 1)) (spelling (count + 1)) (Forall [] [] yTy) (linShapeT linears yTy)
+      body = F.invoke linears old a capsA [F.invoke linears old b capsB [F.local linears old laneX, F.local linears old laneY]]
+      params = [laneX, laneY]
+      code = CodeFunction label ClosureCode caps params body
+      staged = F.stageCaptures linears ns spelling (count + 2) values
+      closureTy = foldr (TFn . binderType) (exprType body) params
+      closure = F.generated linears old closureTy (ClosureValue label (map fst staged))
+      args = [closure, xs, ys]
+      headTy = foldr (TFn . exprType) (exprType old) args
+      head' = F.generated linears zwHead headTy (exprNode zwHead)
+      result = foldl (F.apply linears old) head' args
+      renamed = [(binder {binderName = spelling (2 * count + 2 + i)}, rhs) | (i, (binder, rhs)) <- zip [0 ..] prefixes]
+  modify (\(Build n cs notes v _) -> Build n (M.insert label code cs) notes v True)
+  pure (foldr (F.bind linears old) result (renamed ++ concatMap snd staged))
+
+buildZipWithMap :: FusionEnv -> Expr -> Expr -> Bool -> Expr -> Expr -> Callback -> Callback -> [(Binder, Expr)] -> FusionM Expr
+buildZipWithMap env old zwHead isLeft xs ys a@(Callback _ _ ac _ _) b@(Callback _ _ bc _ _) prefixes = do
+  let linears = feLinears env
+      values = ac ++ bc
+      count = length values
+  (label, ns) <- freshFusionId env (2 * count + length prefixes + 2)
+  let spelling i = targetName (CodeTarget label) ++ ".$" ++ show i
+      capture i (_, scheme) = Binder (BinderId ns i) (spelling i) scheme
+        (linShapeT linears (case scheme of Forall _ _ ty -> ty))
+      caps = zipWith capture [0 ..] values
+      capsA = take (length ac) caps
+      capsB = drop (length ac) caps
+      xTy = case exprType xs of TAp (TC "List") t -> t; _ -> error "list fusion: zipWith left source lost List type"
+      yTy = case exprType ys of TAp (TC "List") t -> t; _ -> error "list fusion: zipWith right source lost List type"
+      laneX = Binder (BinderId ns count) (spelling count) (Forall [] [] xTy) (linShapeT linears xTy)
+      laneY = Binder (BinderId ns (count + 1)) (spelling (count + 1)) (Forall [] [] yTy) (linShapeT linears yTy)
+      body = if isLeft
+        then F.invoke linears old a capsA [F.invoke linears old b capsB [F.local linears old laneX], F.local linears old laneY]
+        else F.invoke linears old a capsA [F.local linears old laneX, F.invoke linears old b capsB [F.local linears old laneY]]
+      params = [laneX, laneY]
+      code = CodeFunction label ClosureCode caps params body
+      staged = F.stageCaptures linears ns spelling (count + 2) values
+      closureTy = foldr (TFn . binderType) (exprType body) params
+      closure = F.generated linears old closureTy (ClosureValue label (map fst staged))
+      args = [closure, xs, ys]
+      headTy = foldr (TFn . exprType) (exprType old) args
+      head' = F.generated linears zwHead headTy (exprNode zwHead)
       result = foldl (F.apply linears old) head' args
       renamed = [(binder {binderName = spelling (2 * count + 2 + i)}, rhs) | (i, (binder, rhs)) <- zip [0 ..] prefixes]
   modify (\(Build n cs notes v _) -> Build n (M.insert label code cs) notes v True)
@@ -760,7 +1255,7 @@ verifiedCombinator env name kind = do
     Just ok -> pure ok
     Nothing -> do
       source <- lookupTemplate env (RootTarget name)
-      let ok = maybe False (checkCombinatorShape (feReverses env) (feSnapshot env) (feSafety env) kind) source
+      let ok = maybe False (checkCombinatorShape (feReverses env) (feSnapshot env) (feSafety env) name kind) source
       modify (\(Build n cs ns v ch) -> Build n cs ns (M.insert name ok v) ch)
       pure ok
 
@@ -797,8 +1292,8 @@ functionClause safety params body = case exprNode (stripSafe safety body) of
       | otherwise = Nothing
     bindPattern p = case patNode p of Bind b -> Just b; _ -> Nothing
 
-checkCombinatorShape :: S.Set Target -> Catalog -> Safety.Safety -> Kind -> Template -> Bool
-checkCombinatorShape reverses snapshot safety kind (Template [] params body _ EntryCode) = case functionClause safety params body of
+checkCombinatorShape :: S.Set Target -> Catalog -> Safety.Safety -> String -> Kind -> Template -> Bool
+checkCombinatorShape reverses snapshot safety name kind (Template [] params body _ EntryCode) = case functionClause safety params body of
   Just (ps, body') -> case kind of
     KFold -> case ps of
       [f, z, xs] -> case applicationSpine (stripSafe safety body') of
@@ -848,8 +1343,47 @@ checkCombinatorShape reverses snapshot safety kind (Template [] params body _ En
       _ -> False
     KSum -> sumProductShape safety ps body'
     KProduct -> sumProductShape safety ps body'
+    KTakeWhile -> wrapperNil snapshot safety ps body' "twGo" (const (takeWhileWorker safety))
+    KFoldTakeWhile -> foldTakeWhileWorker safety name ps body'
+    KLengthTakeWhile -> case ps of
+      [p, xs] -> case applicationSpine (stripSafe safety body') of
+        (h, [vp, vxs, vzero]) | isLocalOf p vp, isLocalOf xs vxs, isIntLiteral vzero ->
+          workerShape snapshot safety (globalName h) "lengthTakeWhileGo" (lengthTakeWhileWorker safety)
+        _ -> False
+      _ -> False
+    KMapTakeWhile -> wrapperNil2 snapshot safety ps body' "mapTakeWhileGo" (mapTakeWhileWorker safety)
+    KTakeWhileMapped -> wrapperNil2 snapshot safety ps body' "takeWhileMappedGo" (takeWhileMappedWorker safety)
+    KConcatMap -> case ps of
+      [f, xs] -> case applicationSpine (stripSafe safety body') of
+        (ch, [mapped]) | baseName (globalName ch) == "concat" ->
+          case applicationSpine (stripSafe safety mapped) of
+            (mh, [vf, vxs]) | isLocalOf f vf, isLocalOf xs vxs ->
+              case M.lookup (RootTarget (globalName mh)) (catalogTemplates snapshot) of
+                Just tmpl -> checkCombinatorShape reverses snapshot safety (globalName mh) KMap tmpl
+                Nothing -> False
+            _ -> False
+        _ -> False
+      _ -> False
+    KZipWith -> case ps of
+      [f, xs, ys] -> case applicationSpine (stripSafe safety body') of
+        (h, [vf, vxs, vys, vnil]) | isLocalOf f vf, isLocalOf xs vxs, isLocalOf ys vys, isNilExpr vnil ->
+          workerShape snapshot safety (globalName h) "zipGo" (zipWithWorker safety (globalName h))
+        _ -> False
+      _ -> False
+    KZip -> case ps of
+      [xs, ys] -> case applicationSpine (stripSafe safety body') of
+        (h, [_, vxs, vys]) | kindOf (globalName h) == Just KZipWith, isLocalOf xs vxs, isLocalOf ys vys -> True
+        _ -> False
+      _ -> False
+    KFoldZipWith -> foldZipWithWorker safety name ps body'
+    KLengthZipWith -> case ps of
+      [xs, ys] -> case applicationSpine (stripSafe safety body') of
+        (h, [vxs, vys, vzero]) | isLocalOf xs vxs, isLocalOf ys vys, isIntLiteral vzero ->
+          workerShape snapshot safety (globalName h) "lengthZipWithGo" (lengthZipWithWorker safety)
+        _ -> False
+      _ -> False
   Nothing -> False
-checkCombinatorShape _ _ _ _ _ = False
+checkCombinatorShape _ _ _ _ _ _ = False
 
 -- map f xs = mapGo f xs Nil (filter likewise); the worker carries the
 -- semantic evidence, so the wrapper only has to forward its parameters.
@@ -1140,6 +1674,177 @@ filterMappedWorker safety [p, f, xs, acc] body = case listCase safety body of
         else isLocalOf bacc tail'
       _ -> False
 filterMappedWorker _ _ _ = False
+
+-- twGo p xs acc = case xs of Nil -> reverse acc | x::r -> if p x then twGo p r (x::acc) else reverse acc
+takeWhileWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
+takeWhileWorker safety [p, xs, acc] body = case listCase safety body of
+  Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut ->
+    case applicationSpine (stripSafe safety nilExpr) of
+      (rev, [va]) | baseName (globalName rev) == "reverse", isLocalOf acc va ->
+        case boolCase safety consExpr of
+          Just (test, thenExpr, elseExpr) ->
+            case applicationSpine (stripSafe safety test) of
+              (pu, [vx]) | isLocalOf p pu, isLocalOf x vx ->
+                case (applicationSpine (stripSafe safety thenExpr), applicationSpine (stripSafe safety elseExpr)) of
+                  ((_, [vp, vr, tail']), (rev2, [va2]))
+                    | isLocalOf p vp, isLocalOf r vr, baseName (globalName rev2) == "reverse", isLocalOf acc va2 ->
+                      case consArgs safety tail' of
+                        Just (hd, tl) -> isLocalOf x hd && isLocalOf acc tl
+                        Nothing -> False
+                  _ -> False
+              _ -> False
+          Nothing -> False
+      _ -> False
+  _ -> False
+takeWhileWorker _ _ _ = False
+
+-- foldTakeWhile f p z xs = case xs of Nil -> z | x::r -> if p x then foldTakeWhile f p (f z x) r else z
+foldTakeWhileWorker :: Safety.Safety -> String -> [Binder] -> Expr -> Bool
+foldTakeWhileWorker safety name [f, p, z, xs] body = case listCase safety body of
+  Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut, isLocalOf z nilExpr ->
+    case boolCase safety consExpr of
+      Just (test, thenExpr, elseExpr) | isLocalOf z elseExpr ->
+        case applicationSpine (stripSafe safety test) of
+          (pu, [vx]) | isLocalOf p pu, isLocalOf x vx ->
+            case applicationSpine (stripSafe safety thenExpr) of
+              (self, [vf, vp, update, vr]) | globalName self == name, isLocalOf f vf, isLocalOf p vp, isLocalOf r vr ->
+                case applicationSpine (stripSafe safety update) of
+                  (fu, [uz, ux]) | isLocalOf f fu, isLocalOf z uz, isLocalOf x ux -> True
+                  _ -> False
+              _ -> False
+          _ -> False
+      _ -> False
+  _ -> False
+foldTakeWhileWorker _ _ _ _ = False
+
+-- lengthTakeWhileGo p xs n = case xs of Nil -> n | x::r -> if p x then lengthTakeWhileGo p r (n + 1) else n
+lengthTakeWhileWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
+lengthTakeWhileWorker safety [p, xs, n] body = case listCase safety body of
+  Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut, isLocalOf n nilExpr ->
+    case boolCase safety consExpr of
+      Just (test, thenExpr, elseExpr) | isLocalOf n elseExpr ->
+        case applicationSpine (stripSafe safety test) of
+          (pu, [vx]) | isLocalOf p pu, isLocalOf x vx ->
+            case applicationSpine (stripSafe safety thenExpr) of
+              (_, [vp, vr, inc]) | isLocalOf p vp, isLocalOf r vr ->
+                case applicationSpine (stripSafe safety inc) of
+                  (add, [vn, one]) | globalName add == "+", isLocalOf n vn, isIntLiteral one -> True
+                  _ -> False
+              _ -> False
+          _ -> False
+      _ -> False
+  _ -> False
+lengthTakeWhileWorker _ _ _ = False
+
+-- mapTakeWhileGo f p xs acc = case xs of Nil -> reverse acc | x::r -> if p x then mapTakeWhileGo f p r (f x::acc) else reverse acc
+mapTakeWhileWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
+mapTakeWhileWorker safety [f, p, xs, acc] body = case listCase safety body of
+  Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut ->
+    case applicationSpine (stripSafe safety nilExpr) of
+      (rev, [va]) | baseName (globalName rev) == "reverse", isLocalOf acc va ->
+        case boolCase safety consExpr of
+          Just (test, thenExpr, elseExpr) ->
+            case applicationSpine (stripSafe safety test) of
+              (pu, [vx]) | isLocalOf p pu, isLocalOf x vx ->
+                case (applicationSpine (stripSafe safety thenExpr), applicationSpine (stripSafe safety elseExpr)) of
+                  ((_, [vf, vp, vr, tail']), (rev2, [va2]))
+                    | isLocalOf f vf, isLocalOf p vp, isLocalOf r vr, baseName (globalName rev2) == "reverse", isLocalOf acc va2 ->
+                      case consArgs safety tail' of
+                        Just (hd, tl) -> case applicationSpine (stripSafe safety hd) of
+                          (fu, [vx']) | isLocalOf f fu, isLocalOf x vx' -> isLocalOf acc tl
+                          _ -> False
+                        Nothing -> False
+                  _ -> False
+              _ -> False
+          Nothing -> False
+      _ -> False
+  _ -> False
+mapTakeWhileWorker _ _ _ = False
+
+-- takeWhileMappedGo p f xs acc = case xs of Nil -> reverse acc | x::r -> y = f x; if p y then takeWhileMappedGo p f r (y::acc) else reverse acc
+takeWhileMappedWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
+takeWhileMappedWorker safety [p, f, xs, acc] body = case listCase safety body of
+  Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut ->
+    case applicationSpine (stripSafe safety nilExpr) of
+      (rev, [va]) | baseName (globalName rev) == "reverse", isLocalOf acc va ->
+        case exprNode (stripSafe safety consExpr) of
+          Let y rhs rest ->
+            case applicationSpine (stripSafe safety rhs) of
+              (fu, [vx]) | isLocalOf f fu, isLocalOf x vx ->
+                case boolCase safety rest of
+                  Just (test, thenExpr, elseExpr) ->
+                    case applicationSpine (stripSafe safety test) of
+                      (pu, [vy]) | isLocalOf p pu, isLocalOf y vy ->
+                        case (applicationSpine (stripSafe safety thenExpr), applicationSpine (stripSafe safety elseExpr)) of
+                          ((_, [vp, vf, vr, tail']), (rev2, [va2]))
+                            | isLocalOf p vp, isLocalOf f vf, isLocalOf r vr, baseName (globalName rev2) == "reverse", isLocalOf acc va2 ->
+                              case consArgs safety tail' of
+                                Just (hd, tl) -> isLocalOf y hd && isLocalOf acc tl
+                                Nothing -> False
+                          _ -> False
+                      _ -> False
+                  Nothing -> False
+              _ -> False
+          _ -> False
+      _ -> False
+  _ -> False
+takeWhileMappedWorker _ _ _ = False
+
+-- zipGo f xs ys acc = case xs of Nil -> reverse acc | x::xr -> case ys of Nil -> reverse acc | y::yr -> zipGo f xr yr (f x y::acc)
+zipWithWorker :: Safety.Safety -> String -> [Binder] -> Expr -> Bool
+zipWithWorker safety name [f, xs, ys, acc] body = case listCase safety body of
+  Just (scrutX, nilX, x, xr, consX) | isLocalOf xs scrutX ->
+    case applicationSpine (stripSafe safety nilX) of
+      (rev1, [va1]) | baseName (globalName rev1) == "reverse", isLocalOf acc va1 ->
+        case listCase safety consX of
+          Just (scrutY, nilY, y, yr, consY) | isLocalOf ys scrutY ->
+            case applicationSpine (stripSafe safety nilY) of
+              (rev2, [va2]) | baseName (globalName rev2) == "reverse", isLocalOf acc va2 ->
+                case applicationSpine (stripSafe safety consY) of
+                  (self, [vf, vxr, vyr, tail']) | globalName self == name, isLocalOf f vf, isLocalOf xr vxr, isLocalOf yr vyr ->
+                    case consArgs safety tail' of
+                      Just (hd, tl) -> case applicationSpine (stripSafe safety hd) of
+                        (fu, [vx, vy]) | isLocalOf f fu, isLocalOf x vx, isLocalOf y vy -> isLocalOf acc tl
+                        _ -> False
+                      Nothing -> False
+                  _ -> False
+              _ -> False
+          _ -> False
+      _ -> False
+  _ -> False
+zipWithWorker _ _ _ _ = False
+
+-- foldZipWith f z xs ys = case xs of Nil -> z | x::xr -> case ys of Nil -> z | y::yr -> foldZipWith f (f z x y) xr yr
+foldZipWithWorker :: Safety.Safety -> String -> [Binder] -> Expr -> Bool
+foldZipWithWorker safety name [f, z, xs, ys] body = case listCase safety body of
+  Just (scrutX, nilX, x, xr, consX) | isLocalOf xs scrutX, isLocalOf z nilX ->
+    case listCase safety consX of
+      Just (scrutY, nilY, y, yr, consY) | isLocalOf ys scrutY, isLocalOf z nilY ->
+        case applicationSpine (stripSafe safety consY) of
+          (self, [vf, update, vxr, vyr]) | globalName self == name, isLocalOf f vf, isLocalOf xr vxr, isLocalOf yr vyr ->
+            case applicationSpine (stripSafe safety update) of
+              (fu, [uz, ux, uy]) | isLocalOf f fu, isLocalOf z uz, isLocalOf x ux, isLocalOf y uy -> True
+              _ -> False
+          _ -> False
+      _ -> False
+  _ -> False
+foldZipWithWorker _ _ _ _ = False
+
+-- lengthZipWithGo xs ys n = case xs of Nil -> n | _::xr -> case ys of Nil -> n | _::yr -> lengthZipWithGo xr yr (n + 1)
+lengthZipWithWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
+lengthZipWithWorker safety [xs, ys, n] body = case listTailCase safety body of
+  Just (scrutX, nilX, xr, consX) | isLocalOf xs scrutX, isLocalOf n nilX ->
+    case listTailCase safety consX of
+      Just (scrutY, nilY, yr, consY) | isLocalOf ys scrutY, isLocalOf n nilY ->
+        case applicationSpine (stripSafe safety consY) of
+          (_, [vxr, vyr, inc]) | isLocalOf xr vxr, isLocalOf yr vyr ->
+            case applicationSpine (stripSafe safety inc) of
+              (add, [vn, one]) | globalName add == "+", isLocalOf n vn, isIntLiteral one -> True
+              _ -> False
+          _ -> False
+      _ -> False
+  _ -> False
+lengthZipWithWorker _ _ _ = False
 
 consArgs :: Safety.Safety -> Expr -> Maybe (Expr, Expr)
 consArgs safety e = case applicationSpine (stripSafe safety e) of

@@ -248,7 +248,7 @@ planRawInts floats summary h
     untestedSet = S.filter (untestedIn defOp rawSet) rawSet
     guardedOutside = [v | v <- S.toList rawSet, not (inR v)]
     cheapSet = computeCheapSet defOp rawSet
-    gain = hasRegionGain hBlock regionBlocks inRegion defOp paramBlock argsOf rawSet cheapSet
+    gain = hasRegionGain floats hBlock regionBlocks inRegion defOp paramBlock argsOf rawSet cheapSet
     checks = M.fromList
       [ (bId b, [k | (k, Instr (Just (v, _)) op) <- zip [0 ..] (bInstrs b), S.member v rawSet, S.notMember v untestedSet, case op of OTag {} -> False; _ -> True])
       | b <- regionBlocks ]
@@ -384,6 +384,7 @@ computeCheapSet defOp rawSet = grow (S.filter (\v -> S.member v rawSet && seed v
 -- memory (read a field, add, store) runs as fast on tagged words, and its copy
 -- would only cost code. An accumulator also qualifies (`accumulates` below).
 hasRegionGain ::
+  Bool ->
   Block ->
   [Block] ->
   (BId -> Bool) ->
@@ -393,7 +394,8 @@ hasRegionGain ::
   S.Set VId ->
   S.Set VId ->
   Bool
-hasRegionGain hBlock regionBlocks inRegion _defOp paramBlock argsOf rawSet cheapSet = pairGain || accumulates
+hasRegionGain floats hBlock regionBlocks inRegion _defOp paramBlock argsOf rawSet cheapSet =
+  pairGain || accumulates || chainedOrReused
   where
     cheap v = S.member v cheapSet
     raw v = S.member v rawSet
@@ -419,6 +421,25 @@ hasRegionGain hBlock regionBlocks inRegion _defOp paramBlock argsOf rawSet cheap
       [ cheap a || cheap c
       | b' <- regionBlocks, Instr (Just (v, _)) (OArithVal o a c) <- bInstrs b'
       , o `elem` [Add, Sub, Mul], raw v, raw a, raw c, S.member v carried ]
+    -- Intent: unbox HostedBase container payloads ([Int] map/filter loops,
+    -- Map Int v lookup/insert/delete loops) when a loaded Int is reused in
+    -- >= 2 exact ops or when exact ops chain raw intermediates without retagging.
+    exactOperands = concat
+      [ case op of
+          OArithVal _ x y -> [x, y]
+          OBitVal _ x y -> [x, y]
+          OCmpVal _ x y -> [x, y]
+          OEqVal _ x y -> [x, y]
+          _ | Just a <- ofIntCall floats op -> [a]
+          _ -> []
+      | b' <- regionBlocks, Instr _ op <- bInstrs b' ]
+    useCounts = foldl' (\m v -> M.insertWith (+) v (1 :: Int) m) M.empty exactOperands
+    reusedPayload = any (\(v, n) -> n >= 2 && raw v && not (cheap v)) (M.toList useCounts)
+    chainedPayload = or
+      [ raw v && not (cheap v) && M.findWithDefault 0 v useCounts >= 1
+      | b' <- regionBlocks, Instr (Just (v, _)) op <- bInstrs b'
+      , case op of OArithVal {} -> True; OBitVal {} -> True; _ -> False ]
+    chainedOrReused = reusedPayload || chainedPayload
     -- what reaches a raw header parameter around the loop, through the raw
     -- parameters of the region's join blocks on the way
     carried = grow S.empty [p | (p, _) <- bParams hBlock, raw p]

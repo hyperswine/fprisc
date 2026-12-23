@@ -1,0 +1,31 @@
+profile base.
+# Regression: RawInts container payload unboxing ([Int] and Map Int Int)
+# verifying exact arithmetic for both small tagged Ints and heap T_BIGINT values.
+List = use "../std/list".
+Map = use "../std/map".
+Option = use "../std/option".
+
+sumList : unsafe List Int -> Int -> Int .
+sumList xs acc = case xs of
+    Nil -> acc
+  | x :: rest -> sumList rest (acc + x * 3 + 1).
+
+buildMap : unsafe Int -> Int -> Map.Map Int Int -> Map.Map Int Int .
+buildMap i n m = if i >= n then m else buildMap (i + 1) n (Map.insert i (i * 2 + 1) m).
+
+sumLookups : unsafe Int -> Int -> Map.Map Int Int -> Int -> Int .
+sumLookups i n m acc =
+  if i >= n then acc
+  else case Map.get i m of
+      Option.Some v -> sumLookups (i + 1) n m (acc + v * 2 - 1)
+    | Option.None -> sumLookups (i + 1) n m acc.
+
+main =
+  xs = List.range 1 100;
+  _ = print "{sumList xs 0}";
+  big = 1000000000000000000000;
+  _ = print "{sumList [big, big + 1] 0}";
+  m = buildMap 0 50 Map.ints;
+  _ = print "{sumLookups 0 50 m 0}";
+  mBig = Map.insert 1 big Map.ints;
+  print "{sumLookups 0 3 mBig 0}".

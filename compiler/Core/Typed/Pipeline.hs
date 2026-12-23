@@ -595,8 +595,20 @@ ownedMapsPrograms inputs=case map snd (M.elems inputs) of
           sitable=or (map snd (M.elems summaries))
           entries=[(name,e) | sitable,(name,f)<-M.toList current,e<-OwnedMaps.entriesOf f]
           arity=length . OwnedMaps.entryParameters
-          mapWalkers=[(name,OwnedMaps.entryCallee e,OwnedMaps.Twin slot (codeId code) (arity e) (OwnedMaps.walkerContract hashes e),code)
-            | (name,e)<-entries,Just (Right (slot,code))<-[OwnedMaps.walkerTwin namespace types hashes definitions e]]
+          -- tree walkers (std/sortedmap), in two rounds: round 0 builds
+          -- sub-walkers (popMin, joinRight, joinLeft, insGo) that do not
+          -- call glue/join; round 1 builds remGo, altGo, splitGo with
+          -- round 0's twins in scope so inlined glue/join call them.
+          subHelperCalls name e=any (\c->case c of
+            FieldWorkers.DefinitionCallee n->case break (=='@') n of
+              (b,'@':h)->(b=="glue" || b=="join") && S.member h hashes
+              _->False
+            _->False) (S.toList (fst (summaryOf name e)))
+          mapWalkerRound known pred'=[(name,OwnedMaps.entryCallee e,OwnedMaps.Twin slot (codeId code) (arity e) (OwnedMaps.walkerContract hashes e),code)
+            | (name,e)<-entries,pred' name e,M.notMember (OwnedMaps.entryCallee e) known,
+              Just (Right (slot,code))<-[OwnedMaps.walkerTwin namespace types hashes definitions known e]]
+          mapWalkers0=mapWalkerRound M.empty (\n e->not (subHelperCalls n e))
+          mapWalkers1=mapWalkerRound (twinsOf mapWalkers0) (\_ _->True)
           -- trie walkers (std/map), in two tiers: a copy specialized to
           -- its first step calls the general walker
           copying name e=S.member (FieldWorkers.DefinitionCallee "nodeWith") (fst (summaryOf name e))
@@ -605,13 +617,16 @@ ownedMapsPrograms inputs=case map snd (M.elems inputs) of
               Just (slot,contract,code)<-[OwnedMaps.trieWalkerTwin namespace hashes known e]]
           tries0=trie M.empty
           tries1=if null tries0 then [] else trie (twinsOf tries0)
-          walkerTwins=mapWalkers++tries0++tries1
+          walkerTwins=mapWalkers0++mapWalkers1++tries0++tries1
           twinsOf made=M.fromList [(callee,twin) | (_,callee,twin,_)<-made]
           walkers=twinsOf walkerTwins
           tier t callable=[(name,OwnedMaps.entryCallee e,OwnedMaps.Twin slot (codeId code) (arity e) False,code)
             | not (M.null walkers),let wanted=M.keysSet walkers `S.union` M.keysSet callable,(name,e)<-entries,
+              M.notMember (OwnedMaps.entryCallee e) callable,
               not (S.null (fst (summaryOf name e) `S.intersection` wanted)),Just (slot,code)<-[OwnedMaps.ownerTwin namespace hashes t walkers callable e]]
-          ops=tier OwnedMaps.OpTier M.empty
+          ops0=tier OwnedMaps.OpTier M.empty
+          ops1=if null ops0 then [] else tier OwnedMaps.OpTier (twinsOf ops0)
+          ops=ops0++ops1
           loops=tier OwnedMaps.LoopTier (twinsOf ops)
           handers=tier OwnedMaps.EntryTier (twinsOf ops `M.union` twinsOf loops)
           plans=twinsOf loops `M.union` twinsOf handers
@@ -627,7 +642,7 @@ ownedMapsPrograms inputs=case map snd (M.elems inputs) of
         pure (root,M.map fst codes,n+sum (map snd (M.elems codes)))) (if M.null plans then M.empty else current)
       let entered=sum [n | (_,_,n)<-M.elems sited]
       if entered==0 then pure nothing else do
-        let stages=[walkerTwins,ops,loops,handers]
+        let stages=[mapWalkers0,mapWalkers1,tries0,tries1,ops0,ops1,loops,handers]
             byKey=M.fromList [(OwnedMaps.twinKey twin,code) | made<-stages,(_,_,twin,code)<-made]
             used=reachableTwins byKey (concat [root:M.elems codes | (root,codes,n)<-M.elems sited,n>0])
             -- a stage's twins, added to their definitions

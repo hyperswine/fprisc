@@ -777,6 +777,29 @@ V fpr_msg_int_pair(V a, V b, fpr_slab_t **hold) {
   FPR_FLD(t, 0) = a; FPR_FLD(t, 1) = b;
   return (V)t;
 }
+uw fpr_msg_con_size(uw n) { return dc_cellsz(8 + n * sizeof(V)); }
+V fpr_msg_con(uint32_t tid, uint32_t var, uw n, const V *fs, fpr_slab_t **hold) {
+  uw raw = 8 + n * sizeof(V);
+  hdr_t *t = (hdr_t *)msg_build_cell(raw, dc_cellsz(raw), hold);
+  t->tid = tid; t->var = var;
+  for (uw i = 0; i < n; i++) FPR_FLD(t, i) = fs[i];
+  return (V)t;
+}
+int fpr_msg_con_flat(uint32_t tid, uint32_t var, uw n, const V *fs, uw pid) {
+  uintptr_t rawm = fpr_layout_any_raw ? fpr_layout_raw_mask(tid, var, 0, 0) : 0;
+  for (uw i = 0; i < n; i++) {
+    if (rawm && i < sizeof(uintptr_t) * 8 && (rawm & ((uintptr_t)1 << i))) continue;
+    V x = fs[i];
+    if (!ISPTR(x)) continue;
+    if (fpr_in_heap(x)) {
+      if (TID(x) == T_ACTOR) continue;
+      return 0;
+    }
+    uw owner = image_owner_pid((const void *)x);
+    if (owner && owner != pid) return 0;
+  }
+  return 1;
+}
 V fpr_msg_concat(V left, V right, uw size, fpr_slab_t **hold) {
   str_t *x = (str_t *)left, *y = (str_t *)right;
   uw n = x->len + y->len;

@@ -671,7 +671,7 @@ buildUnitReachEdges units' owned allUnitDefs =
     -- by base name and the combinator's module hash (foldRange@h,
     -- mapRange@h, ...), which no source mentions. Keeping one combinator of
     -- a module keeps that module's whole worker family.
-    fusionFamily = S.fromList ["map", "filter", "fold", "sum", "product", "length", "range", "mapFilter", "filterMapped", "mapRange", "mapRangeForward", "buildRange", "foldRange", "lengthRange"]
+    fusionFamily = S.fromList ["map", "filter", "fold", "sum", "product", "length", "range", "mapFilter", "filterMapped", "mapRange", "mapRangeForward", "buildRange", "foldRange", "lengthRange", "takeWhile", "foldTakeWhile", "lengthTakeWhile", "mapTakeWhile", "takeWhileMapped", "concatMap", "zipWith", "zip", "foldZipWith", "lengthZipWith"]
     baseOf n = takeWhile (/= '@') n
     hashOf n = drop 1 (dropWhile (/= '@') n)
     familyOf = M.fromListWith S.union [(hashOf n, S.singleton n) | n <- S.toList allUnitDefs, S.member (baseOf n) fusionFamily, '@' `elem` n]

@@ -1,0 +1,49 @@
+profile base.
+# Regression test for 2-key/3-key/4-key blocked map leaves (Tip2..Tip4) in std/map:
+# covers Tip->Tip2->Tip3->Tip4->Node promotion, in-place updates at each arity,
+# shrink transitions Tip4->Tip3->Tip2->Tip->Leaf, hash collisions inside blocked
+# leaves, and insertion-order-independent canonical `entries` order.
+Map = use "std/map".
+List = use "std/list".
+Option = use "std/option".
+Order = use "std/order".
+
+bump old = Option.Some (10 + Option.withDefault 0 old).
+
+main =
+  # 1..5 distinct keys: Tip -> Tip2 -> Tip3 -> Tip4 -> split5 Node
+  m1 = Map.insert "a" 1 Map.strings;
+  m2 = Map.insert "b" 2 m1;
+  m3 = Map.insert "c" 3 m2;
+  m4 = Map.insert "d" 4 m3;
+  m5 = Map.insert "e" 5 m4;
+  _ = print "sizes {Map.size m1} {Map.size m2} {Map.size m3} {Map.size m4} {Map.size m5}";
+  # In-place updates at Tip2, Tip3, Tip4
+  u2 = Map.insert "b" 20 m2;
+  u3 = Map.update "c" bump m3;
+  u4 = Map.update "d" bump m4;
+  _ = print "updates {Map.get "b" u2} {Map.get "c" u3} {Map.get "d" u4} orig {Map.get "d" m4}";
+  # Deletions Tip4 -> Tip3 -> Tip2 -> Tip -> Leaf
+  d3 = Map.remove "b" m4;
+  d2 = Map.remove "d" d3;
+  d1 = Map.remove "a" d2;
+  d0 = Map.remove "c" d1;
+  _ = print "shrink {Map.size d3} {Map.size d2} {Map.size d1} {Map.size d0} {Map.get "c" d1} {Map.entries d0}";
+  # Determinism: 4-key blocked leaf entries must be identical regardless of insertion order
+  p1 = Map.fromList strHash Order.string [("a", 1), ("b", 2), ("c", 3), ("d", 4)];
+  p2 = Map.fromList strHash Order.string [("d", 4), ("c", 3), ("b", 2), ("a", 1)];
+  p3 = Map.fromList strHash Order.string [("b", 2), ("d", 4), ("a", 1), ("c", 3)];
+  _ = print "det4 {Map.entries p1 == Map.entries p2} {Map.entries p1 == Map.entries p3}";
+  # Same after splitting to 5 keys (Tip4 -> Node) vs reverse order
+  q1 = Map.insert "e" 5 p1;
+  q2 = Map.fromList strHash Order.string [("e", 5), ("c", 3), ("a", 1), ("d", 4), ("b", 2)];
+  _ = print "det5 {Map.entries q1 == Map.entries q2}";
+  # Hash collisions inside Tip2, Tip3, Tip4 (hash = k % 4 forces collisions on 5th key)
+  h4 = Map.empty (fn k -> k % 4) Order.int;
+  c4 = Map.insert 0 10 h4 |> Map.insert 1 11 |> Map.insert 2 12 |> Map.insert 3 13;
+  # Collide with each slot of Tip4 (h=0, 1, 2, 3)
+  c5 = Map.insert 4 14 c4 |> Map.insert 5 15 |> Map.insert 6 16 |> Map.insert 7 17;
+  _ = print "collide4 size={Map.size c5} vals={[Map.get 0 c5, Map.get 4 c5, Map.get 3 c5, Map.get 7 c5]}";
+  # Map over Tip4 preserves entries
+  mapped = Map.map (fn v -> v * 2) m4;
+  print "map4 {Map.get "a" mapped} {Map.get "d" mapped} size={Map.size mapped}".

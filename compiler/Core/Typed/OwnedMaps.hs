@@ -36,7 +36,12 @@ import qualified Data.Set as S
 type Helpers=M.Map String Function
 
 helperNames :: String -> [String]
-helperNames h=[b++"@"++h | b<-["balance","node","rotRight","rotLeft"]]
+helperNames h=[b++"@"++h | b<-["balance","node","rotRight","rotLeft","glue","join"]]
+
+isMapCon :: S.Set String -> String -> Bool
+isMapCon hashes n=case break (=='@') n of
+  (b,'@':h)->(b=="Map" || b=="SortedMap") && S.member h hashes
+  _->False
 
 -- An entry of a closed function: the function itself, or a code entry with
 -- the captures it keeps.
@@ -139,20 +144,22 @@ selfCallsOnly self arity e
       JoinCall k _ xs->CodeCallee k/=self && all (selfCallsOnly self arity) xs
       _->all (selfCallsOnly self arity) (kids e)
 
--- The trees the walker's own calls answer: the first field of a call's
--- result, bound by a tuple pattern.
-resultTrees :: (Expr -> Bool) -> Expr -> S.Set BinderId
-resultTrees isSelf body=S.fromList (concatMap trees (nodes body))
+-- The trees a walker's own calls (or known sub-walker twins) answer: either
+-- a direct Tree result (joinRight/joinLeft) or any Tree-typed field of a
+-- returned tuple (insGo/remGo/altGo/popMin/splitGo).
+resultTrees :: Type -> (Expr -> Bool) -> Expr -> S.Set BinderId
+resultTrees treeTy isSelf body=S.fromList (concatMap trees (nodes body))
   where
     results=S.fromList [binderId r | x<-nodes body,Let r a _<-[exprNode x],isSelf (unNote a)]
     held x=isSelf (unNote x) || maybe False (`S.member` results) (local x)
-    first q=case patNode q of
-      TuplePattern (q0:_) | Bind b<-patNode q0->[binderId b]
+    tupleTrees q=case patNode q of
+      TuplePattern qs->[binderId b | qi<-qs,Bind b<-[patNode qi],binderType b==treeTy]
       _->[]
     trees x=case exprNode x of
-      LetPattern q a _ | held a->first q
-      Match _ [a] alts | held a->concat [first q | Alternative [q] _ _<-alts]
-      MatchTail _ [a] alts _ | held a->concat [first q | Alternative [q] _ _<-alts]
+      Let r a _ | isSelf (unNote a),binderType r==treeTy->[binderId r]
+      LetPattern q a _ | held a->tupleTrees q
+      Match _ [a] alts | held a->concat [tupleTrees q | Alternative [q] _ _<-alts]
+      MatchTail _ [a] alts _ | held a->concat [tupleTrees q | Alternative [q] _ _<-alts]
       _->[]
 
 -- Rewrite the values an expression may end in.
@@ -170,10 +177,11 @@ mapLeavesM f e=case exprNode e of
 
 type Build=StateT Int (Either String)
 
--- The twin of a walker, when some Node of it is written in place. `first`:
--- a type variable above those of the entry.
-walkerTwin :: Namespace -> TypeContext -> S.Set String -> Helpers -> Entry -> Maybe (Either String (Int,CodeFunction))
-walkerTwin (Namespace ns) types@(TypeContext linears _) hashes helpers entry@(Entry self cs ps body)=do
+-- The twin of a walker, when some Node of it is written in place. `known`:
+-- sub-walker twins built in an earlier round (e.g. popMin, joinRight,
+-- joinLeft) so inlined glue/join redirect into their twins.
+walkerTwin :: Namespace -> TypeContext -> S.Set String -> Helpers -> Twins -> Entry -> Maybe (Either String (Int,CodeFunction))
+walkerTwin (Namespace ns) types@(TypeContext linears _) hashes helpers known entry@(Entry self cs ps body)=do
   sh0<-shape hashes ps body
   let arity=length ps
       names0=shapeNames sh0
@@ -206,11 +214,18 @@ walkerTwin (Namespace ns) types@(TypeContext linears _) hashes helpers entry@(En
   sh<-shape hashes ps' copied
   let names=shapeNames sh
       t=shapeTree sh
+      treeTy=binderType (ps'!!shapeSlot sh)
       h=shapeHash sh
+      knownKeys=S.fromList (map twinKey (M.elems known))
       isTwinCall x=case exprNode x of
-        CodeCall k _ _->k==key
+        CodeCall k _ _->k==key || S.member k knownKeys
         _->False
-      seeds=resultTrees isTwinCall copied
+      redirectKnown e=case callOf e of
+        Just (c,ids,args) | Just w<-M.lookup c known,length args==twinArity w->
+          e {exprOrigin=Generated,exprNode=CodeCall (twinKey w) ids args}
+        _->e
+      redirectKnownAll e=redirectKnown (evalState (mapChildrenM (pure . redirectKnownAll) e) ())
+      seeds=resultTrees treeTy isTwinCall copied
       al0=M.fromList ([(n,t) | n<-S.toList names]++[(r,r) | r<-S.toList seeds])
       (tvs,rvs)=functionVariables (Function "walker" (cs++ps) body)
       firstVar=1+maximum (0:S.toList tvs++S.toList rvs)
@@ -227,8 +242,8 @@ walkerTwin (Namespace ns) types@(TypeContext linears _) hashes helpers entry@(En
       helper x=case calleeOf x of
         Just (DefinitionCallee n,args) | Just g<-M.lookup n helpers,n `elem` helperNames h,length args==length (functionParameters g)->Just (g,args)
         _->Nothing
-      -- the helpers of a rebalanced result, inlined: balance, then the
-      -- rotations and the nodes they build
+      -- the helpers of a rebalanced result, inlined: glue/join, balance,
+      -- rotations, and the nodes they build
       expand :: Int -> Expr -> Build Expr
       expand depth e=do
         e'<-mapChildrenM (expand depth) e
@@ -239,15 +254,30 @@ walkerTwin (Namespace ns) types@(TypeContext linears _) hashes helpers entry@(En
       expandBody depth k e
         | k>0,Let b a r<-exprNode e=(\r'->e {exprNode=Let b a r'}) <$> expandBody depth (k-1) r
         | otherwise=expand depth e
+      rebalanceName n=n `elem` ["balance@"++h,"glue@"++h,"join@"++h]
+      anyKnownTwin x=or [S.member k knownKeys | y<-nodes x,CodeCall k _ _<-[exprNode y]]
+      rewriteTree afterExprs f0=case direct f0 of
+        Just f0'->pure (True,f0')
+        Nothing | Just (g,_)<-helper (unNote f0),rebalanceName (functionName g)->do
+          -- four deep: glue/join -> balance -> rotations -> node
+          expanded0<-expand 4 (unNote f0)
+          let expanded=redirectKnownAll expanded0
+              al=M.union al0 (M.fromList [(r,r) | r<-S.toList (resultTrees treeTy isTwinCall expanded)])
+              assigned=assignCells nodeName t al afterExprs expanded
+          pure (if overTree assigned || anyKnownTwin assigned then (True,assigned) else (False,f0))
+        _->pure (False,f0)
       result e=case exprNode (unNote e) of
-        TupleValue [f0,f1] | not (mentions names f1)->case direct f0 of
-          Just f0'->pure (True,(unNote e) {exprNode=TupleValue [f0',f1]})
-          Nothing | Just (g,_)<-helper (unNote f0),functionName g=="balance@"++h->do
-            -- three deep: balance, the rotations it calls, the nodes they build
-            expanded<-expand 3 (unNote f0)
-            let assigned=assignCells nodeName t al0 [f1] expanded
-            pure (if overTree assigned then (True,(unNote e) {exprNode=TupleValue [assigned,f1]}) else (False,e))
-          _->pure (False,e)
+        TupleValue [f0,f1] | not (mentions names f1)->do
+          (hit,f0')<-rewriteTree [f1] f0
+          pure (hit,if hit then (unNote e) {exprNode=TupleValue [f0',f1]} else e)
+        TupleValue [f0,f1,f2] | not (mentions names f1)->do
+          (h0,f0')<-if not (mentions names f2) then rewriteTree [f1,f2] f0 else pure (False,f0)
+          if h0 then pure (True,(unNote e) {exprNode=TupleValue [f0',f1,f2]})
+          else if not (mentions names f0) then do
+            (h2,f2')<-rewriteTree [f0,f1] f2
+            pure (h2,if h2 then (unNote e) {exprNode=TupleValue [f0,f1,f2']} else e)
+          else pure (False,e)
+        _ | exprType (unNote e)==treeTy->rewriteTree [] (unNote e)
         _->pure (False,e)
       overTree x=or [root `S.member` names | y<-nodes x,ReuseCell root _<-[exprNode y]]
   Just (do
@@ -586,7 +616,7 @@ ownerTwin (Namespace ns) hashes tier walkers owners (Entry self cs ps body)
       Just (c,_,_)->M.member c walkers || M.member c owners
       _->False) everything
     mapPattern q=case patNode q of
-      ConstructorPattern ('M':'a':'p':'@':h) [_,_,q2] | S.member h hashes->Just q2
+      ConstructorPattern n [_,_,q2] | isMapCon hashes n->Just q2
       _->Nothing
     plan i x=do
       let key=ownerTwinKey tier i self
@@ -600,9 +630,11 @@ ownerTwin (Namespace ns) hashes tier walkers owners (Entry self cs ps body)
           names=grow (S.singleton x)
           isX e=maybe False (`S.member` names) (local e)
           -- its trees: the third field of the wrapper
-          trees=S.fromList ([binderId b | e<-everything,(scrutinees,alts)<-matches e,Alternative qs _ _<-alts,
-                     (v,q)<-zip scrutinees qs,isX v,Just q2<-[mapPattern q],Bind b<-[patNode q2]]
-                  ++[binderId b | e<-everything,LetPattern q a _<-[exprNode e],isX a,Just q2<-[mapPattern q],Bind b<-[patNode q2]])
+          treeBinders=[b | e<-everything,(scrutinees,alts)<-matches e,Alternative qs _ _<-alts,
+                         (v,q)<-zip scrutinees qs,isX v,Just q2<-[mapPattern q],Bind b<-[patNode q2]]
+                    ++[b | e<-everything,LetPattern q a _<-[exprNode e],isX a,Just q2<-[mapPattern q],Bind b<-[patNode q2]]
+          trees=S.fromList (map binderId treeBinders)
+          treeTys=S.fromList (map binderType treeBinders)
           both=S.union names trees
           clean ids=not (any (`S.member` both) ids)
           quiet e=not (mentions both e)
@@ -617,6 +649,7 @@ ownerTwin (Namespace ns) hashes tier walkers owners (Entry self cs ps body)
             ++[pr | e<-everything,LetPattern q a _<-[exprNode e],held a,pr<-pair q]
           pair q=case patNode q of
             TuplePattern [q0,q1]->[(bound q0,bound q1)]
+            TuplePattern qs->[(Just (binderId b),Nothing) | qi<-qs,Bind b<-[patNode qi],S.member (binderType b) treeTys]
             _->[]
           bound q=case patNode q of
             Bind b->Just (binderId b)
@@ -649,19 +682,26 @@ ownerTwin (Namespace ns) hashes tier walkers owners (Entry self cs ps body)
                 args'<-sequence [if k==j then pure a else guard (quiet a) >> go Inside a | (k,a)<-zip [0..] args]
                 modify (\(_,o,_)->(Consumed (twinContract w),o,True))
                 pure e {exprOrigin=Generated,exprNode=CodeCall (twinKey w) caps args'}
-            | Just (c,caps,args)<-callOf e,Just w<-M.lookup c owners,length args==twinArity w,isX (args!!twinSlot w)=do
-                st<-state
-                guard (st==Live && clean caps)
+            | Just (c,caps,args)<-callOf e,Just w<-M.lookup c owners,length args==twinArity w=do
+                (st,o,_)<-get
                 let j=twinSlot w
-                args'<-sequence [if k==j then pure a else guard (quiet a) >> go Inside a | (k,a)<-zip [0..] args]
-                modify (\(_,o,_)->(Rebuilt,o,True))
-                pure e {exprOrigin=Generated,exprNode=CodeCall (twinKey w) caps args'}
+                    arg=args!!j
+                    fromX=isX arg && st==Live && clean caps
+                    fromO=case local arg of
+                      Just u | st==Rebuilt && S.member u o && occurrences u==1 && clean caps->Just u
+                      _->Nothing
+                if fromX || isJust fromO then do
+                  args'<-sequence [if k==j then pure a else guard (quiet a) >> go Inside a | (k,a)<-zip [0..] args]
+                  modify (\(_,o',_)->(Rebuilt,maybe o' (`S.delete` o') fromO,True))
+                  pure e {exprOrigin=Generated,exprNode=CodeCall (twinKey w) caps args'}
+                else ordinary mode e
             | Just (caps,args)<-selfCall self arity e=do
-                guard (tier==LoopTier && mode/=Owned && clean caps)
+                guard (tier==LoopTier && clean caps)
                 args'<-sequence [if k==i then go Owned a else guard (quiet a) >> go Inside a | (k,a)<-zip [0..] args]
-                setState Rebuilt
+                modify (\(_,o,_)->(Rebuilt,o,True))
                 pure e {exprOrigin=Generated,exprNode=CodeCall key caps args'}
-            | otherwise=case exprNode e of
+            | otherwise=ordinary mode e
+          ordinary mode e=case exprNode e of
                 Note a->(\a'->e {exprNode=Note a'}) <$> go mode a
                 Var (Local u)
                   | S.member u names->do
@@ -672,6 +712,7 @@ ownerTwin (Namespace ns) hashes tier walkers owners (Entry self cs ps body)
                   | mode==Owned->do
                       (_,o,_)<-get
                       guard (S.member u o && occurrences u==1)
+                      modify (\(st,o',c)->(st,S.delete u o',c))
                       pure e
                   | otherwise->pure e
                 Let b a rest | isX a->do
@@ -679,9 +720,10 @@ ownerTwin (Namespace ns) hashes tier walkers owners (Entry self cs ps body)
                   guard (st==Live)
                   (\r->e {exprNode=Let b a r}) <$> go mode rest
                 Let b a rest->do
-                  s0@(st0,_,_)<-get
+                  s0@(st0,o0,_)<-get
                   a'<-case runStateT (go Owned a) s0 of
-                    Just (owned,(st1,o1,c1)) | st1/=st0,st1/=Live->put (st1,S.insert (binderId b) o1,c1) >> pure owned
+                    Just (owned,(st1,o1,c1)) | st1==Rebuilt && (st0==Live || S.size o1<S.size o0)->
+                      put (st1,S.insert (binderId b) o1,c1) >> pure owned
                     _->go Inside a
                   (\r->e {exprNode=Let b a' r}) <$> go mode rest
                 LetPattern q a rest | isX a->do
@@ -706,7 +748,7 @@ ownerTwin (Namespace ns) hashes tier walkers owners (Entry self cs ps body)
                   xs'<-mapM scrutinee xs
                   outs<-branch (map (fmap Left . arm mode xs) alts++[Right <$> go mode k])
                   pure e {exprNode=MatchTail style xs' [a | Left a<-outs] (last (k:[k' | Right k'<-outs]))}
-                Construct n fs | ('M':'a':'p':'@':h)<-n,S.member h hashes,length fs==3->do
+                Construct n fs | isMapCon hashes n,length fs==3->do
                   fs'<-mapM (go Inside) fs
                   st<-state
                   case st of
@@ -829,7 +871,7 @@ ownedSites (Namespace ns) types hashes definitions plans owner binders body
           Let b a r->go (if leaf leaves a then M.insert (binderId b) () leaves else leaves) r
           Sequence _ r->go leaves r
           Note r->go leaves r
-          Construct ('M':'a':'p':'@':h) [_,_,t]->S.member h hashes && leaf leaves t
+          Construct n [_,_,t] | isMapCon hashes n->leaf leaves t
           _->False
         leaf leaves t=case exprNode (unNote t) of
           Var (Local u)->M.member u leaves

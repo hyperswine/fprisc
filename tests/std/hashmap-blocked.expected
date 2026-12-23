@@ -1,0 +1,7 @@
+sizes 1 2 3 4 5
+updates Some 20 Some 13 Some 14 orig Some 4
+shrink 3 2 1 0 Some 3 []
+det4 True True
+det5 True
+collide4 size=8 vals=[Some 10, Some 14, Some 13, Some 17]
+map4 Some 2 Some 8 size=4

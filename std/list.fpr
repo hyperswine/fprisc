@@ -307,6 +307,33 @@ twGo p xs acc = case xs of
     Nil -> reverse acc
   | x :: r -> if p x then twGo p r (x :: acc) else reverse acc.
 
+# Fusion targets for takeWhile:
+foldTakeWhile : (b -> a -> b) -> (a -> Bool) -> b -> (xs : List a | measure xs) -> b .
+foldTakeWhile f p z xs = case xs of
+    Nil -> z
+  | x :: r -> if p x then foldTakeWhile f p (f z x) r else z.
+
+lengthTakeWhile : (a -> Bool) -> List a -> Int .
+lengthTakeWhile p xs = lengthTakeWhileGo p xs 0.
+lengthTakeWhileGo : (a -> Bool) -> (xs : List a | measure xs) -> Int -> Int .
+lengthTakeWhileGo p xs n = case xs of
+    Nil -> n
+  | x :: r -> if p x then lengthTakeWhileGo p r (n + 1) else n.
+
+mapTakeWhile : (a -> b) -> (a -> Bool) -> (xs : List a) -> List b | size mapTakeWhile <= len xs .
+mapTakeWhile f p xs = mapTakeWhileGo f p xs Nil.
+mapTakeWhileGo : (a -> b) -> (a -> Bool) -> (xs : List a | measure xs) -> List b -> List b .
+mapTakeWhileGo f p xs acc = case xs of
+    Nil -> reverse acc
+  | x :: r -> if p x then mapTakeWhileGo f p r (f x :: acc) else reverse acc.
+
+takeWhileMapped : (b -> Bool) -> (a -> b) -> (xs : List a) -> List b | size takeWhileMapped <= len xs .
+takeWhileMapped p f xs = takeWhileMappedGo p f xs Nil.
+takeWhileMappedGo : (b -> Bool) -> (a -> b) -> (xs : List a | measure xs) -> List b -> List b .
+takeWhileMappedGo p f xs acc = case xs of
+    Nil -> reverse acc
+  | x :: r -> y = f x; if p y then takeWhileMappedGo p f r (y :: acc) else reverse acc.
+
 dropWhile : (a -> Bool) -> (xs : List a) -> List a | size dropWhile <= len xs .
 dropWhile p xs = dwGo p xs.
 dwGo : (a -> Bool) -> (xs : List a | measure xs) -> List a .
@@ -327,6 +354,19 @@ zipGo : (a -> b -> c) -> (xs : List a | measure xs) -> List b -> List c -> List 
 zipGo f xs ys acc = case xs of
     Nil -> reverse acc
   | x :: xr -> (case ys of Nil -> reverse acc | y :: yr -> zipGo f xr yr (f x y :: acc)).
+
+# Fusion targets for zipWith:
+foldZipWith : (d -> a -> b -> d) -> d -> (xs : List a | measure xs) -> List b -> d .
+foldZipWith f z xs ys = case xs of
+    Nil -> z
+  | x :: xr -> (case ys of Nil -> z | y :: yr -> foldZipWith f (f z x y) xr yr).
+
+lengthZipWith : List a -> List b -> Int .
+lengthZipWith xs ys = lengthZipWithGo xs ys 0.
+lengthZipWithGo : (xs : List a | measure xs) -> List b -> Int -> Int .
+lengthZipWithGo xs ys n = case xs of
+    Nil -> n
+  | _ :: xr -> (case ys of Nil -> n | _ :: yr -> lengthZipWithGo xr yr (n + 1)).
 
 unzip : List (a, b) -> (List a, List b) .
 unzip ps = (map (fn p -> case p of (a, _) -> a) ps, map (fn p -> case p of (_, b) -> b) ps).

@@ -1,0 +1,51 @@
+profile base.
+# Regression: fusedSend / fusedLetSend for arbitrary single-use 1..4-field ADTs
+# (both direct send and single-use let-bound send, flat immediates and heap children).
+T = use "../std/typedactor".
+L = use "../std/list".
+
+Msg = Type (
+    M1 Int
+  | M2 Int Int
+  | M3 Int Int Int
+  | M4 Int Int Int Int
+  | MBox Int (List Int)
+  | MDone (Actor Int)
+).
+
+worker : unsafe Self Msg -> Int -> r .
+worker me acc =
+  m = receive me;
+  case m of
+    M1 a -> worker me (acc + a)
+  | M2 a b -> worker me (acc + a + b)
+  | M3 a b c -> worker me (acc + a + b + c)
+  | M4 a b c d -> worker me (acc + a + b + c + d)
+  | MBox n xs -> worker me (acc + n + L.length xs)
+  | MDone reply -> send reply acc >> worker me acc.
+
+startWorker : unsafe Self Msg -> r .
+startWorker me = worker me 0.
+
+main = T.withMailbox (fn self ->
+  me = T.address self;
+  w = spawn startWorker;
+  # Direct fusedSend 1..4 fields + heap child
+  _ = send w (M1 1);
+  _ = send w (M2 2 3);
+  _ = send w (M3 4 5 6);
+  _ = send w (M4 7 8 9 10);
+  _ = send w (MBox 100 [1, 2, 3]);
+  # Single-use let-bound fusedLetSend 1..4 fields
+  m1 = M1 11;
+  _ = send w m1;
+  m2 = M2 12 13;
+  _ = send w m2;
+  m3 = M3 14 15 16;
+  _ = send w m3;
+  m4 = M4 17 18 19 20;
+  _ = send w m4;
+  _ = send w (MDone me);
+  ans = receive self;
+  _ = kill w;
+  print "{ans}").

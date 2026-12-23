@@ -37,13 +37,20 @@ Ord = use "order".
 M = use "sortedmap".
 L = use "list".
 
-# Leaf: nothing.  Tip: one entry, with its key's whole hash.  More: the
-# entries of keys with one hash (two or more, ascending by the comparator).
-# Node: sixteen subtrees, chosen by four bits of the hash; which four is the
-# node's depth, which the walkers carry (the shift s: the child for hash h
-# is number `band (BITSHIFTR h s) 15`).  A Node is read and
-# rebuilt by field number (nodeGet, nodeWith), never matched field by field.
-Tree k v = Type (Leaf | Tip Int k v | More Int (List (k, v))
+# Leaf: nothing.  Tip..Tip4: one to four entries with distinct hashes, kept in
+# canonical hash-nibble order (`hashLt s`) so iteration (`fold`, `entries`,
+# `keys`, `values`, `equal`) stays deterministic regardless of insertion order.
+# More: the entries of keys with one hash (two or more, ascending by the
+# comparator).  Node: sixteen subtrees, chosen by four bits of the hash; which
+# four is the node's depth, which the walkers carry (the shift s: the child
+# for hash h is number `band (BITSHIFTR h s) 15`).  A Node is read and rebuilt
+# by field number (nodeGet, nodeWith), never matched field by field.
+Tree k v = Type (Leaf
+  | Tip Int k v
+  | Tip2 Int k v Int k v
+  | Tip3 Int k v Int k v Int k v
+  | Tip4 Int k v Int k v Int k v Int k v
+  | More Int (List (k, v))
   | Node (Tree k v) (Tree k v) (Tree k v) (Tree k v) (Tree k v) (Tree k v) (Tree k v) (Tree k v)
          (Tree k v) (Tree k v) (Tree k v) (Tree k v) (Tree k v) (Tree k v) (Tree k v) (Tree k v)).
 Ops k = Type (Ops (k -> Int) (k -> k -> Ord.Ordering)).
@@ -79,7 +86,22 @@ get k (Map (Ops hash cmp) _ t) = getGo cmp (hash k) k 0 t.
 getGo : (k -> k -> Ord.Ordering) -> Int -> k -> (s : Int | measure (64 - s)) -> Tree k v -> O.Option v .
 getGo cmp h k s t = case t of
     Leaf -> O.None
-  | Tip h2 k2 v2 -> (if h == h2 then (case cmp k k2 of Ord.Equal -> O.Some v2 | _ -> O.None) else O.None)
+  | Tip h1 k1 v1 -> (if h == h1 then (case cmp k k1 of Ord.Equal -> O.Some v1 | _ -> O.None) else O.None)
+  | Tip2 h1 k1 v1 h2 k2 v2 ->
+      if h == h1 then (case cmp k k1 of Ord.Equal -> O.Some v1 | _ -> O.None)
+      else if h == h2 then (case cmp k k2 of Ord.Equal -> O.Some v2 | _ -> O.None)
+      else O.None
+  | Tip3 h1 k1 v1 h2 k2 v2 h3 k3 v3 ->
+      if h == h1 then (case cmp k k1 of Ord.Equal -> O.Some v1 | _ -> O.None)
+      else if h == h2 then (case cmp k k2 of Ord.Equal -> O.Some v2 | _ -> O.None)
+      else if h == h3 then (case cmp k k3 of Ord.Equal -> O.Some v3 | _ -> O.None)
+      else O.None
+  | Tip4 h1 k1 v1 h2 k2 v2 h3 k3 v3 h4 k4 v4 ->
+      if h == h1 then (case cmp k k1 of Ord.Equal -> O.Some v1 | _ -> O.None)
+      else if h == h2 then (case cmp k k2 of Ord.Equal -> O.Some v2 | _ -> O.None)
+      else if h == h3 then (case cmp k k3 of Ord.Equal -> O.Some v3 | _ -> O.None)
+      else if h == h4 then (case cmp k k4 of Ord.Equal -> O.Some v4 | _ -> O.None)
+      else O.None
   | More h2 kvs -> (if h == h2 then bucketGet cmp k kvs else O.None)
   | _ -> (if s >= 64 then O.None else getGo cmp h k (s + 4) (nodeGet (band (BITSHIFTR h s) 15) t)).
 
@@ -119,6 +141,15 @@ bucketTree h kvs = case kvs of
 # ---- the trie ------------------------------------------------------------------
 emptyNode = Node Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf.
 
+# Canonical hash order from depth s: compare 4-bit nibbles ascending so
+# blocked leaves (Tip2..Tip4) iterate identically to a fully split Node trie.
+hashLt : (s : Int | measure (64 - s)) -> Int -> Int -> Bool .
+hashLt s h1 h2 | s >= 64 = False.
+hashLt s h1 h2 =
+  i1 = band (BITSHIFTR h1 s) 15;
+  i2 = band (BITSHIFTR h2 s) 15;
+  if i1 == i2 then hashLt (s + 4) h1 h2 else i1 < i2.
+
 # two subtrees whose hashes differ, under the first node that tells them
 # apart (they differ in some four bits, so this ends)
 pair : (s : Int | measure (64 - s)) -> Int -> Tree k v -> Int -> Tree k v -> Tree k v .
@@ -129,6 +160,28 @@ pair s h1 t1 h2 t2 =
   if i1 == i2 then nodeWith 16 i1 emptyNode (pair (s + 4) h1 t1 h2 t2)
   else nodeSet i2 (nodeWith 16 i1 emptyNode t1) t2.
 
+# Insert a single-hash subtree (Tip or More) into a freshly allocated Node
+# created by `pair`. Safe to mutate with `nodeSet` because `t` is unshared.
+putFresh : (s : Int | measure (64 - s)) -> Int -> Tree k v -> Tree k v -> Tree k v .
+putFresh s h sub t | s >= 64 = t.
+putFresh s h sub t =
+  i = band (BITSHIFTR h s) 15;
+  c = nodeGet i t;
+  case c of
+      Leaf -> nodeSet i t sub
+    | Tip h2 _ _ -> nodeSet i t (pair (s + 4) h sub h2 c)
+    | More h2 _ -> nodeSet i t (pair (s + 4) h sub h2 c)
+    | _ -> nodeSet i t (putFresh (s + 4) h sub c).
+
+split3 : Int -> Int -> Tree k v -> Int -> Tree k v -> Int -> Tree k v -> Tree k v .
+split3 s h1 t1 h2 t2 h3 t3 = putFresh s h3 t3 (pair s h1 t1 h2 t2).
+
+split4 : Int -> Int -> Tree k v -> Int -> Tree k v -> Int -> Tree k v -> Int -> Tree k v -> Tree k v .
+split4 s h1 t1 h2 t2 h3 t3 h4 t4 = putFresh s h4 t4 (putFresh s h3 t3 (pair s h1 t1 h2 t2)).
+
+split5 : Int -> Int -> Tree k v -> Int -> Tree k v -> Int -> Tree k v -> Int -> Tree k v -> Int -> Tree k v -> Tree k v .
+split5 s h1 t1 h2 t2 h3 t3 h4 t4 h5 t5 = putFresh s h5 t5 (putFresh s h4 t4 (putFresh s h3 t3 (pair s h1 t1 h2 t2))).
+
 # ---- writing ---------------------------------------------------------------------
 insert : k -> v -> Map k v -> Map k v .
 insert k v (Map ops n t) = case ops of
@@ -137,11 +190,59 @@ insert k v (Map ops n t) = case ops of
 insGo : (k -> k -> Ord.Ordering) -> Int -> k -> v -> (s : Int | measure (64 - s)) -> Tree k v -> (Tree k v, Int) .
 insGo cmp h k v s t = case t of
     Leaf -> (Tip h k v, 1)
-  | Tip h2 k2 v2 -> (if h == h2 then (case cmp k k2 of
-          Ord.Equal -> (Tip h k2 v, 0)
-        | Ord.Less -> (More h ((k, v) :: (k2, v2) :: Nil), 1)
-        | Ord.Greater -> (More h ((k2, v2) :: (k, v) :: Nil), 1))
-      else (pair s h (Tip h k v) h2 (Tip h2 k2 v2), 1))
+  | Tip h1 k1 v1 -> (if h == h1 then (case cmp k k1 of
+          Ord.Equal -> (Tip h k1 v, 0)
+        | Ord.Less -> (More h ((k, v) :: (k1, v1) :: Nil), 1)
+        | Ord.Greater -> (More h ((k1, v1) :: (k, v) :: Nil), 1))
+      else if hashLt s h h1 then (Tip2 h k v h1 k1 v1, 1)
+      else (Tip2 h1 k1 v1 h k v, 1))
+  | Tip2 h1 k1 v1 h2 k2 v2 ->
+      if h == h1 then (case cmp k k1 of
+          Ord.Equal -> (Tip2 h1 k1 v h2 k2 v2, 0)
+        | Ord.Less -> (pair s h1 (More h1 ((k, v) :: (k1, v1) :: Nil)) h2 (Tip h2 k2 v2), 1)
+        | Ord.Greater -> (pair s h1 (More h1 ((k1, v1) :: (k, v) :: Nil)) h2 (Tip h2 k2 v2), 1))
+      else if h == h2 then (case cmp k k2 of
+          Ord.Equal -> (Tip2 h1 k1 v1 h2 k2 v, 0)
+        | Ord.Less -> (pair s h1 (Tip h1 k1 v1) h2 (More h2 ((k, v) :: (k2, v2) :: Nil)), 1)
+        | Ord.Greater -> (pair s h1 (Tip h1 k1 v1) h2 (More h2 ((k2, v2) :: (k, v) :: Nil)), 1))
+      else if hashLt s h h1 then (Tip3 h k v h1 k1 v1 h2 k2 v2, 1)
+      else if hashLt s h h2 then (Tip3 h1 k1 v1 h k v h2 k2 v2, 1)
+      else (Tip3 h1 k1 v1 h2 k2 v2 h k v, 1)
+  | Tip3 h1 k1 v1 h2 k2 v2 h3 k3 v3 ->
+      if h == h1 then (case cmp k k1 of
+          Ord.Equal -> (Tip3 h1 k1 v h2 k2 v2 h3 k3 v3, 0)
+        | Ord.Less -> (split3 s h1 (More h1 ((k, v) :: (k1, v1) :: Nil)) h2 (Tip h2 k2 v2) h3 (Tip h3 k3 v3), 1)
+        | Ord.Greater -> (split3 s h1 (More h1 ((k1, v1) :: (k, v) :: Nil)) h2 (Tip h2 k2 v2) h3 (Tip h3 k3 v3), 1))
+      else if h == h2 then (case cmp k k2 of
+          Ord.Equal -> (Tip3 h1 k1 v1 h2 k2 v h3 k3 v3, 0)
+        | Ord.Less -> (split3 s h1 (Tip h1 k1 v1) h2 (More h2 ((k, v) :: (k2, v2) :: Nil)) h3 (Tip h3 k3 v3), 1)
+        | Ord.Greater -> (split3 s h1 (Tip h1 k1 v1) h2 (More h2 ((k2, v2) :: (k, v) :: Nil)) h3 (Tip h3 k3 v3), 1))
+      else if h == h3 then (case cmp k k3 of
+          Ord.Equal -> (Tip3 h1 k1 v1 h2 k2 v2 h3 k3 v, 0)
+        | Ord.Less -> (split3 s h1 (Tip h1 k1 v1) h2 (Tip h2 k2 v2) h3 (More h3 ((k, v) :: (k3, v3) :: Nil)), 1)
+        | Ord.Greater -> (split3 s h1 (Tip h1 k1 v1) h2 (Tip h2 k2 v2) h3 (More h3 ((k3, v3) :: (k, v) :: Nil)), 1))
+      else if hashLt s h h1 then (Tip4 h k v h1 k1 v1 h2 k2 v2 h3 k3 v3, 1)
+      else if hashLt s h h2 then (Tip4 h1 k1 v1 h k v h2 k2 v2 h3 k3 v3, 1)
+      else if hashLt s h h3 then (Tip4 h1 k1 v1 h2 k2 v2 h k v h3 k3 v3, 1)
+      else (Tip4 h1 k1 v1 h2 k2 v2 h3 k3 v3 h k v, 1)
+  | Tip4 h1 k1 v1 h2 k2 v2 h3 k3 v3 h4 k4 v4 ->
+      if h == h1 then (case cmp k k1 of
+          Ord.Equal -> (Tip4 h1 k1 v h2 k2 v2 h3 k3 v3 h4 k4 v4, 0)
+        | Ord.Less -> (split4 s h1 (More h1 ((k, v) :: (k1, v1) :: Nil)) h2 (Tip h2 k2 v2) h3 (Tip h3 k3 v3) h4 (Tip h4 k4 v4), 1)
+        | Ord.Greater -> (split4 s h1 (More h1 ((k1, v1) :: (k, v) :: Nil)) h2 (Tip h2 k2 v2) h3 (Tip h3 k3 v3) h4 (Tip h4 k4 v4), 1))
+      else if h == h2 then (case cmp k k2 of
+          Ord.Equal -> (Tip4 h1 k1 v1 h2 k2 v h3 k3 v3 h4 k4 v4, 0)
+        | Ord.Less -> (split4 s h1 (Tip h1 k1 v1) h2 (More h2 ((k, v) :: (k2, v2) :: Nil)) h3 (Tip h3 k3 v3) h4 (Tip h4 k4 v4), 1)
+        | Ord.Greater -> (split4 s h1 (Tip h1 k1 v1) h2 (More h2 ((k2, v2) :: (k, v) :: Nil)) h3 (Tip h3 k3 v3) h4 (Tip h4 k4 v4), 1))
+      else if h == h3 then (case cmp k k3 of
+          Ord.Equal -> (Tip4 h1 k1 v1 h2 k2 v2 h3 k3 v h4 k4 v4, 0)
+        | Ord.Less -> (split4 s h1 (Tip h1 k1 v1) h2 (Tip h2 k2 v2) h3 (More h3 ((k, v) :: (k3, v3) :: Nil)) h4 (Tip h4 k4 v4), 1)
+        | Ord.Greater -> (split4 s h1 (Tip h1 k1 v1) h2 (Tip h2 k2 v2) h3 (More h3 ((k3, v3) :: (k, v) :: Nil)) h4 (Tip h4 k4 v4), 1))
+      else if h == h4 then (case cmp k k4 of
+          Ord.Equal -> (Tip4 h1 k1 v1 h2 k2 v2 h3 k3 v3 h4 k4 v, 0)
+        | Ord.Less -> (split4 s h1 (Tip h1 k1 v1) h2 (Tip h2 k2 v2) h3 (Tip h3 k3 v3) h4 (More h4 ((k, v) :: (k4, v4) :: Nil)), 1)
+        | Ord.Greater -> (split4 s h1 (Tip h1 k1 v1) h2 (Tip h2 k2 v2) h3 (Tip h3 k3 v3) h4 (More h4 ((k4, v4) :: (k, v) :: Nil)), 1))
+      else (split5 s h1 (Tip h1 k1 v1) h2 (Tip h2 k2 v2) h3 (Tip h3 k3 v3) h4 (Tip h4 k4 v4) h (Tip h k v), 1)
   | More h2 kvs -> (if h == h2 then (case bucketPut cmp k v kvs of (kvs2, a) -> (More h kvs2, a))
       else (pair s h (Tip h k v) h2 (More h2 kvs), 1))
   | _ -> (if s >= 64 then (t, 0) else
@@ -169,19 +270,128 @@ altGo cmp h k f s t = case t of
     Leaf -> (case f O.None of
         O.Some v -> (Tip h k v, 1)
       | O.None -> (Leaf, 2))
-  | Tip h2 k2 v2 -> (if h == h2 then (case cmp k k2 of
-          Ord.Equal -> (case f (O.Some v2) of
-              O.Some v -> (Tip h k2 v, 0)
+  | Tip h1 k1 v1 -> (if h == h1 then (case cmp k k1 of
+          Ord.Equal -> (case f (O.Some v1) of
+              O.Some v -> (Tip h k1 v, 0)
             | O.None -> (Leaf, 0 - 1))
         | Ord.Less -> (case f O.None of
-              O.Some v -> (More h ((k, v) :: (k2, v2) :: Nil), 1)
+              O.Some v -> (More h ((k, v) :: (k1, v1) :: Nil), 1)
             | O.None -> (t, 2))
         | Ord.Greater -> (case f O.None of
-              O.Some v -> (More h ((k2, v2) :: (k, v) :: Nil), 1)
+              O.Some v -> (More h ((k1, v1) :: (k, v) :: Nil), 1)
             | O.None -> (t, 2)))
       else (case f O.None of
-          O.Some v -> (pair s h (Tip h k v) h2 (Tip h2 k2 v2), 1)
+          O.Some v -> (if hashLt s h h1 then (Tip2 h k v h1 k1 v1, 1) else (Tip2 h1 k1 v1 h k v, 1))
         | O.None -> (t, 2)))
+  | Tip2 h1 k1 v1 h2 k2 v2 ->
+      if h == h1 then (case cmp k k1 of
+          Ord.Equal -> (case f (O.Some v1) of
+              O.Some v -> (Tip2 h1 k1 v h2 k2 v2, 0)
+            | O.None -> (Tip h2 k2 v2, 0 - 1))
+        | Ord.Less -> (case f O.None of
+              O.Some v -> (pair s h1 (More h1 ((k, v) :: (k1, v1) :: Nil)) h2 (Tip h2 k2 v2), 1)
+            | O.None -> (t, 2))
+        | Ord.Greater -> (case f O.None of
+              O.Some v -> (pair s h1 (More h1 ((k1, v1) :: (k, v) :: Nil)) h2 (Tip h2 k2 v2), 1)
+            | O.None -> (t, 2)))
+      else if h == h2 then (case cmp k k2 of
+          Ord.Equal -> (case f (O.Some v2) of
+              O.Some v -> (Tip2 h1 k1 v1 h2 k2 v, 0)
+            | O.None -> (Tip h1 k1 v1, 0 - 1))
+        | Ord.Less -> (case f O.None of
+              O.Some v -> (pair s h1 (Tip h1 k1 v1) h2 (More h2 ((k, v) :: (k2, v2) :: Nil)), 1)
+            | O.None -> (t, 2))
+        | Ord.Greater -> (case f O.None of
+              O.Some v -> (pair s h1 (Tip h1 k1 v1) h2 (More h2 ((k2, v2) :: (k, v) :: Nil)), 1)
+            | O.None -> (t, 2)))
+      else (case f O.None of
+          O.Some v ->
+            if hashLt s h h1 then (Tip3 h k v h1 k1 v1 h2 k2 v2, 1)
+            else if hashLt s h h2 then (Tip3 h1 k1 v1 h k v h2 k2 v2, 1)
+            else (Tip3 h1 k1 v1 h2 k2 v2 h k v, 1)
+        | O.None -> (t, 2))
+  | Tip3 h1 k1 v1 h2 k2 v2 h3 k3 v3 ->
+      if h == h1 then (case cmp k k1 of
+          Ord.Equal -> (case f (O.Some v1) of
+              O.Some v -> (Tip3 h1 k1 v h2 k2 v2 h3 k3 v3, 0)
+            | O.None -> (Tip2 h2 k2 v2 h3 k3 v3, 0 - 1))
+        | Ord.Less -> (case f O.None of
+              O.Some v -> (split3 s h1 (More h1 ((k, v) :: (k1, v1) :: Nil)) h2 (Tip h2 k2 v2) h3 (Tip h3 k3 v3), 1)
+            | O.None -> (t, 2))
+        | Ord.Greater -> (case f O.None of
+              O.Some v -> (split3 s h1 (More h1 ((k1, v1) :: (k, v) :: Nil)) h2 (Tip h2 k2 v2) h3 (Tip h3 k3 v3), 1)
+            | O.None -> (t, 2)))
+      else if h == h2 then (case cmp k k2 of
+          Ord.Equal -> (case f (O.Some v2) of
+              O.Some v -> (Tip3 h1 k1 v1 h2 k2 v h3 k3 v3, 0)
+            | O.None -> (Tip2 h1 k1 v1 h3 k3 v3, 0 - 1))
+        | Ord.Less -> (case f O.None of
+              O.Some v -> (split3 s h1 (Tip h1 k1 v1) h2 (More h2 ((k, v) :: (k2, v2) :: Nil)) h3 (Tip h3 k3 v3), 1)
+            | O.None -> (t, 2))
+        | Ord.Greater -> (case f O.None of
+              O.Some v -> (split3 s h1 (Tip h1 k1 v1) h2 (More h2 ((k2, v2) :: (k, v) :: Nil)) h3 (Tip h3 k3 v3), 1)
+            | O.None -> (t, 2)))
+      else if h == h3 then (case cmp k k3 of
+          Ord.Equal -> (case f (O.Some v3) of
+              O.Some v -> (Tip3 h1 k1 v1 h2 k2 v2 h3 k3 v, 0)
+            | O.None -> (Tip2 h1 k1 v1 h2 k2 v2, 0 - 1))
+        | Ord.Less -> (case f O.None of
+              O.Some v -> (split3 s h1 (Tip h1 k1 v1) h2 (Tip h2 k2 v2) h3 (More h3 ((k, v) :: (k3, v3) :: Nil)), 1)
+            | O.None -> (t, 2))
+        | Ord.Greater -> (case f O.None of
+              O.Some v -> (split3 s h1 (Tip h1 k1 v1) h2 (Tip h2 k2 v2) h3 (More h3 ((k3, v3) :: (k, v) :: Nil)), 1)
+            | O.None -> (t, 2)))
+      else (case f O.None of
+          O.Some v ->
+            if hashLt s h h1 then (Tip4 h k v h1 k1 v1 h2 k2 v2 h3 k3 v3, 1)
+            else if hashLt s h h2 then (Tip4 h1 k1 v1 h k v h2 k2 v2 h3 k3 v3, 1)
+            else if hashLt s h h3 then (Tip4 h1 k1 v1 h2 k2 v2 h k v h3 k3 v3, 1)
+            else (Tip4 h1 k1 v1 h2 k2 v2 h3 k3 v3 h k v, 1)
+        | O.None -> (t, 2))
+  | Tip4 h1 k1 v1 h2 k2 v2 h3 k3 v3 h4 k4 v4 ->
+      if h == h1 then (case cmp k k1 of
+          Ord.Equal -> (case f (O.Some v1) of
+              O.Some v -> (Tip4 h1 k1 v h2 k2 v2 h3 k3 v3 h4 k4 v4, 0)
+            | O.None -> (Tip3 h2 k2 v2 h3 k3 v3 h4 k4 v4, 0 - 1))
+        | Ord.Less -> (case f O.None of
+              O.Some v -> (split4 s h1 (More h1 ((k, v) :: (k1, v1) :: Nil)) h2 (Tip h2 k2 v2) h3 (Tip h3 k3 v3) h4 (Tip h4 k4 v4), 1)
+            | O.None -> (t, 2))
+        | Ord.Greater -> (case f O.None of
+              O.Some v -> (split4 s h1 (More h1 ((k1, v1) :: (k, v) :: Nil)) h2 (Tip h2 k2 v2) h3 (Tip h3 k3 v3) h4 (Tip h4 k4 v4), 1)
+            | O.None -> (t, 2)))
+      else if h == h2 then (case cmp k k2 of
+          Ord.Equal -> (case f (O.Some v2) of
+              O.Some v -> (Tip4 h1 k1 v1 h2 k2 v h3 k3 v3 h4 k4 v4, 0)
+            | O.None -> (Tip3 h1 k1 v1 h3 k3 v3 h4 k4 v4, 0 - 1))
+        | Ord.Less -> (case f O.None of
+              O.Some v -> (split4 s h1 (Tip h1 k1 v1) h2 (More h2 ((k, v) :: (k2, v2) :: Nil)) h3 (Tip h3 k3 v3) h4 (Tip h4 k4 v4), 1)
+            | O.None -> (t, 2))
+        | Ord.Greater -> (case f O.None of
+              O.Some v -> (split4 s h1 (Tip h1 k1 v1) h2 (More h2 ((k2, v2) :: (k, v) :: Nil)) h3 (Tip h3 k3 v3) h4 (Tip h4 k4 v4), 1)
+            | O.None -> (t, 2)))
+      else if h == h3 then (case cmp k k3 of
+          Ord.Equal -> (case f (O.Some v3) of
+              O.Some v -> (Tip4 h1 k1 v1 h2 k2 v2 h3 k3 v h4 k4 v4, 0)
+            | O.None -> (Tip3 h1 k1 v1 h2 k2 v2 h4 k4 v4, 0 - 1))
+        | Ord.Less -> (case f O.None of
+              O.Some v -> (split4 s h1 (Tip h1 k1 v1) h2 (Tip h2 k2 v2) h3 (More h3 ((k, v) :: (k3, v3) :: Nil)) h4 (Tip h4 k4 v4), 1)
+            | O.None -> (t, 2))
+        | Ord.Greater -> (case f O.None of
+              O.Some v -> (split4 s h1 (Tip h1 k1 v1) h2 (Tip h2 k2 v2) h3 (More h3 ((k3, v3) :: (k, v) :: Nil)) h4 (Tip h4 k4 v4), 1)
+            | O.None -> (t, 2)))
+      else if h == h4 then (case cmp k k4 of
+          Ord.Equal -> (case f (O.Some v4) of
+              O.Some v -> (Tip4 h1 k1 v1 h2 k2 v2 h3 k3 v3 h4 k4 v, 0)
+            | O.None -> (Tip3 h1 k1 v1 h2 k2 v2 h3 k3 v3, 0 - 1))
+        | Ord.Less -> (case f O.None of
+              O.Some v -> (split4 s h1 (Tip h1 k1 v1) h2 (Tip h2 k2 v2) h3 (Tip h3 k3 v3) h4 (More h4 ((k, v) :: (k4, v4) :: Nil)), 1)
+            | O.None -> (t, 2))
+        | Ord.Greater -> (case f O.None of
+              O.Some v -> (split4 s h1 (Tip h1 k1 v1) h2 (Tip h2 k2 v2) h3 (Tip h3 k3 v3) h4 (More h4 ((k4, v4) :: (k, v) :: Nil)), 1)
+            | O.None -> (t, 2)))
+      else (case f O.None of
+          O.Some v -> (split5 s h1 (Tip h1 k1 v1) h2 (Tip h2 k2 v2) h3 (Tip h3 k3 v3) h4 (Tip h4 k4 v4) h (Tip h k v), 1)
+        | O.None -> (t, 2))
   | More h2 kvs -> (if h == h2 then (case bucketGet cmp k kvs of
           O.Some old -> (case f (O.Some old) of
               O.Some v -> (case bucketPut cmp k v kvs of (kvs2, a) -> (More h kvs2, 0))
@@ -216,6 +426,9 @@ foldGo : (b -> k -> v -> b) -> b -> (t : Tree k v | measure t) -> b .
 foldGo f z t = case t of
     Leaf -> z
   | Tip _ k v -> f z k v
+  | Tip2 _ k1 v1 _ k2 v2 -> f (f z k1 v1) k2 v2
+  | Tip3 _ k1 v1 _ k2 v2 _ k3 v3 -> f (f (f z k1 v1) k2 v2) k3 v3
+  | Tip4 _ k1 v1 _ k2 v2 _ k3 v3 _ k4 v4 -> f (f (f (f z k1 v1) k2 v2) k3 v3) k4 v4
   | More _ kvs -> foldBucket f z kvs
   | Node c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 ->
       foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f z c0) c1) c2) c3) c4) c5) c6) c7) c8) c9) c10) c11) c12) c13) c14) c15.
@@ -240,6 +453,9 @@ mapGo : (v -> w) -> (t : Tree k v | measure t) -> Tree k w .
 mapGo f t = case t of
     Leaf -> Leaf
   | Tip h k v -> Tip h k (f v)
+  | Tip2 h1 k1 v1 h2 k2 v2 -> Tip2 h1 k1 (f v1) h2 k2 (f v2)
+  | Tip3 h1 k1 v1 h2 k2 v2 h3 k3 v3 -> Tip3 h1 k1 (f v1) h2 k2 (f v2) h3 k3 (f v3)
+  | Tip4 h1 k1 v1 h2 k2 v2 h3 k3 v3 h4 k4 v4 -> Tip4 h1 k1 (f v1) h2 k2 (f v2) h3 k3 (f v3) h4 k4 (f v4)
   | More h kvs -> More h (mapBucket f kvs)
   | Node c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 ->
       Node (mapGo f c0) (mapGo f c1) (mapGo f c2) (mapGo f c3) (mapGo f c4) (mapGo f c5) (mapGo f c6) (mapGo f c7) (mapGo f c8) (mapGo f c9) (mapGo f c10) (mapGo f c11) (mapGo f c12) (mapGo f c13) (mapGo f c14) (mapGo f c15).
@@ -253,6 +469,10 @@ filter p m = case m of Map (Ops hash cmp) _ _ ->
 # every key of either; where both have it, `a`'s value
 union : Map k v -> Map k v -> Map k v .
 union a b = fold (fn acc k v -> insert k v acc) b a.
+
+# every key of either; where both have it, `f aVal bVal`
+unionWith : (v -> v -> v) -> Map k v -> Map k v -> Map k v .
+unionWith f a b = fold (fn acc k v -> insertWith (fn old new -> f new old) k v acc) b a.
 
 # the same keys with equal values (entries are in a canonical order)
 equal : Map k v -> Map k v -> Bool .

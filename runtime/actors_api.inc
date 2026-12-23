@@ -767,6 +767,58 @@ static V a_send_int_pair(V av, V left, V right) {
 FPR_FN(fpr_g_Sys_x2esendIntPair, a_send_int_pair, 3);
 FPR_FN(fpr_g_Sys_x2esendConcat, a_send_concat, 3);
 
+/* Intent: Fused single-use constructor send (1..4 fields). Flat payloads are
+ * built directly into the outgoing message slab without sender-pool allocation
+ * or deep copy; payloads with heap children or cross-plane targets fall back to
+ * ordinary pool allocation + a_send. */
+static V send_built_con(acb_t *target, acb_t *sender, uint32_t tid, uint32_t var, uw n, const V *fs) {
+  if (__atomic_load_n(&target->var, __ATOMIC_ACQUIRE) == ST_DEAD)
+    return send_err("dead actor");
+  uw size = fpr_msg_con_size(n);
+  uw charge = 0;
+  if (target->inbox_max_messages) {
+    const char *why = inbox_reserve_bytes(target, fpr_msg_slab_charge(size), &charge);
+    if (why) return send_err(why);
+  }
+  V root = fpr_msg_con(tid, var, n, fs, &sender->send_hold);
+  if (target->inbox_max_messages) INBOX_TEST(2, target);
+  fpr_arc_incref(root);
+  if (target->inbox_max_messages) sender->send_root = root;
+  fpr_slab_t *hold = sender->send_hold;
+  sender->send_hold = 0;
+  fpr_slab_unhold(hold, 0);
+  if (target->inbox_max_messages) {
+    INBOX_TEST(3, target);
+    return bounded_publish(target, root, charge);
+  }
+  return a_send_linear((V)target, root);
+}
+static V a_send_con_n(V av, V hdrv, uw n, const V *fs) {
+  if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("sendCon: target is not an actor");
+  uint64_t hv = (uint64_t)UNTAG(hdrv);
+  uint32_t tid = (uint32_t)(hv & 0xffffffffu);
+  uint32_t var = (uint32_t)(hv >> 32);
+  if (!fpr_plane_actors && !fpr_plane_memory) {
+    acb_t *target = actor_lookup(av);
+    acb_t *sender = fpr_hart()->current;
+    if (sender && target->pid == fpr_current_pid() &&
+        fpr_msg_con_flat(tid, var, n, fs, target->pid))
+      return send_built_con(target, sender, tid, var, n, fs);
+  }
+  hdr_t *t = (hdr_t *)fpr_alloc(8 + n * sizeof(V));
+  t->tid = tid; t->var = var;
+  for (uw i = 0; i < n; i++) FPR_FLD(t, i) = fs[i];
+  return a_send(av, (V)t);
+}
+static V a_send_con1(V av, V hdr, V f0) { V fs[1] = {f0}; return a_send_con_n(av, hdr, 1, fs); }
+static V a_send_con2(V av, V hdr, V f0, V f1) { V fs[2] = {f0, f1}; return a_send_con_n(av, hdr, 2, fs); }
+static V a_send_con3(V av, V hdr, V f0, V f1, V f2) { V fs[3] = {f0, f1, f2}; return a_send_con_n(av, hdr, 3, fs); }
+static V a_send_con4(V av, V hdr, V f0, V f1, V f2, V f3) { V fs[4] = {f0, f1, f2, f3}; return a_send_con_n(av, hdr, 4, fs); }
+FPR_FN(fpr_g_Sys_x2esendCon1, a_send_con1, 3);
+FPR_FN(fpr_g_Sys_x2esendCon2, a_send_con2, 4);
+FPR_FN(fpr_g_Sys_x2esendCon3, a_send_con3, 5);
+FPR_FN(fpr_g_Sys_x2esendCon4, a_send_con4, 6);
+
 /* ---- the SYSCALL MAILBOX (process.c's trampoline) -------------------
  * A dormant acb that is never scheduled: var is pinned ST_READY so a
  * sender's wake CAS(BLOCKED->READY) always fails -- replies are
