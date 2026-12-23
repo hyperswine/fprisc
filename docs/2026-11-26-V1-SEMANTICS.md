@@ -282,6 +282,9 @@ Precedence, loosest first:
 - **[is] Limits.** Printing a structure that holds a float is refused at
   compile time (format the float with `F64.str`). Hosted rendering grows to fit the full value, including nested fields,
   subject to available memory (15 December 2026 runtime bounds update).
+- **[is] The empty text is in every text, at its start** (23 December 2026):
+  `S.contains "" s` is `True` and `S.indexOf "" s` is `Some 0`. Sol did not
+  find it before. Case `string-empty-search`.
 
 ### Equality
 
@@ -606,8 +609,13 @@ Precedence, loosest first:
 - **[is] A `Vector 1 a` takes every value of `a`**, whichever came first
   (23 December 2026). Sol stopped at another constructor than the first
   element's. Case `vector-lin-any-constructor`.
-- **[defect] Not natively for a large Int after a small one:**
-  `Vector.Lin.fromList [1, 2 ^ 70]` stops the program. Sol prints it.
+- **[is] An Int in a linear vector has no largest value** either (23 December
+  2026): `Vector.Lin.fromList [1, 2 ^ 70]`. Natively it stopped the program, or a
+  compiled `map` gave other numbers. See
+  [large Ints in linear vectors](2026-12-23-LARGE-INTS-IN-LINEAR-VECTORS.md).
+  Case `vector-lin-large-int`.
+- **[defect] A `Map 1` with Int keys takes no large key natively:** the program
+  stops. Sol takes it.
 - **[is] `sendLinear`** moves a value to another actor without copying when
   it can, and consumes it in every case, including a refused send.
 - **[is] Rendering, `drop` and `send` refuse a linear value:** `"{v}"`,
