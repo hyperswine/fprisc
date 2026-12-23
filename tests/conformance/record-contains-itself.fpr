@@ -1,0 +1,9 @@
+# clause: v1.0 semantics §2 (decided 23 Dec 2026). A record's name stands for its
+# fields, so a record that contains itself has no end and is refused where it is
+# declared. The compiler used up all memory on it. What to write: record-recursive.
+Dir = Record { name : String, subs : List Dir }.
+
+label : Dir -> String .
+label d = d.name.
+
+main = print (label { name = "a", subs = [] }).

@@ -1,9 +1,9 @@
 -- Intent: The checks of the front end that need its data and not only its text: the
 -- code, owner and source point that each producer gives a diagnostic (parser, safety,
--- linearity, inference), what the measure check takes for a parameter, and the shapes
--- and constraints of the linearity check, down to the table of what each built-in does
--- with a linear value (`primitiveChecks`). What a whole program is told is in
--- tests/conformance.
+-- linearity, inference), what the measure check takes for a parameter, which records
+-- contain themselves (`recordChecks`), and the shapes and constraints of the linearity
+-- check, down to the table of what each built-in does with a linear value
+-- (`primitiveChecks`). What a whole program is told is in tests/conformance.
 module Main where
 import qualified Diagnostic.Syntax as D
 import qualified Diagnostic.Render as R
@@ -19,6 +19,7 @@ import qualified Safety
 import Frontend.Linearity
 import Frontend.LinearTypes (owners)
 import Frontend.Paths (shapeTyTable)
+import Frontend.RecordNames (Endless(..),endlessRecords)
 import Frontend.Traverse (scopedChildren,sourceGroups,tellApart)
 import Frontend.Syntax
 import Ownership.Primitives (rowLengths,valuesTaken)
@@ -57,6 +58,37 @@ primitiveChecks = do
     tops path source=either (error . errorBundlePretty) id (parse program path source)
     -- the signatures that no definition goes with
     bodiless ts=M.toList (liSigs (buildLinInfo ts) `M.withoutKeys` S.fromList [n | TBind n _ _ _ <- ts])
+
+-- A record's name is written out as its fields, so a record that contains itself has no
+-- end. Each case lists the records that are reported, with the field that leads back and
+-- the other records on the way. The program after them is told only that, natively and in
+-- Sol, at the line of the declaration, although its `label` is wrong as well.
+recordChecks :: IO ()
+recordChecks = do
+  forM_ [("in a field","P = Record { n : Int, own : P }.",[("P","own",[])]),
+         ("in a list","Dir = Record { name : String, subs : List Dir }.",[("Dir","subs",[])]),
+         ("in a tuple","P = Record { both : (Int, P) }.",[("P","both",[])]),
+         ("in what a function gives","P = Record { next : Int -> P }.",[("P","next",[])]),
+         ("in what a function takes","P = Record { on : P -> Int }.",[("P","on",[])]),
+         ("in a record that is written out","P = Record { in : { p : List P } }.",[("P","in",[])]),
+         ("in the argument of a generic type","P = Record { by : Table Int P }.\nTable k v = Type (Table (List (k, v))).",[("P","by",[])]),
+         ("through another, which then has an end","A = Record { b : B }.\nB = Record { as : List A }.",[("A","b",["B"])]),
+         ("in the order of the declarations","B = Record { as : List A }.\nA = Record { b : B }.",[("B","as",["A"])]),
+         ("the shortest way","A = Record { far : B, near : C }.\nB = Record { c : C }.\nC = Record { a : A }.",[("A","near",["C"])]),
+         ("two circles through one record","A = Record { b : B, own : A }.\nB = Record { a : A, own : List B }.",[("A","own",[]),("B","own",[])]),
+         ("a type of its own on the way","Item = Record { menu : Menu }.\nMenu = Type (Closed | Open (List Item)).",[]),
+         ("a constructor around it","Dir = Type (Dir { subs : List Dir }).",[]),
+         ("one record used many times","P = Record { x : Int }.\nL = Record { a : P, b : P }.\nM = Record { a : L, b : List L, p : P }.",[])] $ \(what,src,want) -> do
+    let found=[(endlessName e,endlessField e,endlessThrough e) | e<-endlessRecords (tops src)]
+    check ("a record that contains itself: "++what++" "++show found) (found==want)
+  let src=unlines ["size = 1.","Dir = Record { name : String, subs : List Dir }.","label : Dir -> String .","label d = d.name + size."]
+      tree=tops src
+  forM_ [inferTopsResult Nothing aotProf (sigTable tree) (structTable tree) tree,Sol.inferResult (sigTable tree) (structTable tree) tree] $ \result ->
+    case map (R.renderSourceDiagnostic (M.singleton "records.fpr" src) (bindAnchors "records.fpr" src tree)) (inferenceDiagnostics result) of
+      [told] -> check ("a record that contains itself is told at its declaration: "++told)
+        ("records.fpr:2: the record Dir contains itself, in field subs: " `isInfixOf` told && "`Dir = Type (Dir { ... }).`" `isInfixOf` told)
+      told -> error ("a record that contains itself is told alone: "++show told)
+  where tops src=either (error . errorBundlePretty) id (parse program "records.fpr" src)
 
 parserChecks :: IO ()
 parserChecks = do
@@ -100,6 +132,7 @@ main :: IO ()
 main=do
   parserChecks
   primitiveChecks
+  recordChecks
   let remark=Remark.Remark "owner" Remark.RecursiveGroup (Remark.TypeSpecializationFallback "quote\"\n\\🙂")
       projected=Remark.toDiagnostic remark
       encoded=Remark.renderJSON M.empty M.empty remark

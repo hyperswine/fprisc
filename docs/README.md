@@ -742,8 +742,9 @@ they began.
 
 - [FPRLive client initialization and the first visible frame](2026-12-21-LIVE-CLIENT-INITIALIZATION-PROPOSAL.md) covers Inventory's login flash, an opt-in initialization handshake and render gate, typed client restoration, compatibility and browser-level acceptance checks.
 
-## 23 December: linear parameters
+## 23 December: linear values and recursive records
 
 - [Linear parameters of lambdas and local functions](2026-12-23-LINEAR-PARAMETERS.md): they are used exactly once, like a definition's, and so is what a lambda, a local function or a function from a field gives back. What a function value asks of its arguments, the types inference records for the linearity check, a cheaper fixpoint, and the prelude code that relied on the gap.
 - [Linear values: comparison, statement results and constants](2026-12-23-LINEAR-COMPARISON-AND-RESULTS.md): `==` and `!=` refuse a linear value, and so does the named result of a Sol statement, which gave a wrong answer when used twice. Why a linear value in a top-level constant is accepted (decided: it stays); two gaps found on the way.
 - [Linear values in fields and in collections](2026-12-23-LINEAR-FIELDS-AND-ELEMENTS.md): a type is as linear as what its fields hold, with or without the `1`, and a built-in that would copy or lose an element takes no linear one. What to write for a loop whose state may hold an owner and for a vector of vectors, which operations take linear elements, and the table that a new built-in needs a row in.
+- [Records that contain themselves, and Sol's vectors of sum types](2026-12-23-RECURSIVE-RECORDS-AND-SOL-VECTORS.md): such a record is refused where it is declared, where the compiler used up all memory, and what to write instead. A linear vector in Sol takes every constructor of its element type. The five Sol tests of the standard library that no check ran are in `std-sol`. Three differences between native and Sol that are left.

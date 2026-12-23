@@ -1,4 +1,5 @@
-# the SAME std modules, from a Sol script (docs/2026-09-20-STD.md)
+# Intent: The pure std modules run unchanged from a Sol script (docs/2026-09-20-STD.md):
+# order, list, string, sortedmap, option and json, by relative path.
 L = use "../../std/list".
 S = use "../../std/string".
 M = use "../../std/sortedmap".

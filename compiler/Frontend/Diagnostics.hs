@@ -1,6 +1,11 @@
 {-# OPTIONS_GHC -O2 #-}
 {-# LANGUAGE LambdaCase, TupleSections #-}
 
+-- Intent: Where a program's definitions are in its text (`bindAnchors`, `evalAnchors`),
+-- so that a message about one can name its line, and the parser's own errors
+-- (`parseDiagnostics`). A name has an anchor if it starts a line; a message about any
+-- other keeps its words and goes without a line.
+--
 -- Source definition anchors and compatibility API for diagnostic rendering.
 -- See `Diagnostic.Render` for the full compiler diagnostics map (structured
 -- diagnostics, `Compiler.Remarks`, and `Sol.Diagnostic`).
@@ -28,7 +33,7 @@ import Text.Megaparsec (parse, ParseErrorBundle(..), ParseError(..), ErrorItem(.
                         ErrorFancy(ErrorFail), errorBundlePretty, errorOffset, parseErrorTextPretty)
 import Core.Syntax ( Name )
 import Data.List ( isPrefixOf, nub )
-import Frontend.Syntax ( STop(TSig, TBind) )
+import Frontend.Syntax ( STop(TSig, TBind, TShape) )
 import qualified Data.Map.Strict as M
     ( fromList, Map )
 
@@ -38,7 +43,7 @@ bindAnchors :: FilePath -> String -> [STop] -> Anchors
 bindAnchors file src tops =
   M.fromList [(n, (file, ln)) | n <- names, Just ln <- [findLn (baseName n)]]
   where
-    names = nub ([n | TBind n _ _ _ <- tops] ++ [n | TSig n _ _ <- tops])
+    names = nub ([n | TBind n _ _ _ <- tops] ++ [n | TSig n _ _ <- tops] ++ [n | TShape n _ <- tops])
     baseName = takeWhile (/= '@')
     srcLines = zip [1 :: Int ..] (lines src)
     findLn tok =

@@ -103,7 +103,7 @@ Definitions may appear in any order.
 | Value or function | `name pat* = block .` or, with guards, `name pat* \| guard, guard = block .` |
 | Signature | `name : part -> part -> result .`, optionally `unsafe` after the colon and resource bounds after a `\|` |
 | Type | `T a b = Type (A \| B x y).`; `T = Type Int.` is a new type whose constructor is `T`; `T 1 … = Type …` makes it linear |
-| Record shape | `P = { x : Int, y : Int }.` |
+| Record shape | `P = Record { x : Int, y : Int }.` |
 | Import | `A = use "path".` or `A = use "path#hash".` |
 | Name alias | `T = M.T.` |
 | Interfaces | `N = Sig { f : T -> U }.` and `N = Struct Sig1 { f = e }.` |
@@ -138,6 +138,13 @@ Definitions may appear in any order.
   `(a -> b | effect e)`, `(f : a -> b | coeffect c)`, `(a -> b | pure)`.
 - **[is] Types:** application, tuples `(a, b)`, functions `a -> b`, records
   `{f : T}` and open rows `{f : T | r}`, `_` for a hole.
+- **[is] A record's name stands for its fields.** Two records with the same
+  fields are one type, and a literal with those fields is of it. A record that
+  contains itself, also by way of other records, has no end and is refused where
+  it is declared (23 December 2026). A recursive type needs a constructor:
+  `Dir = Type (Dir { name : String, subs : List Dir }).` See
+  [records that contain themselves](2026-12-23-RECURSIVE-RECORDS-AND-SOL-VECTORS.md).
+  Cases `record-*`.
 - **[is] `main`** is an ordinary nullary definition and the entry. If it
   answers an `Int`, the process exits with that value modulo 256; any other
   answer exits 0. Returning from `main` ends the program even if other actors
@@ -596,6 +603,11 @@ Precedence, loosest first:
 - **[is] A `Vector 1 a` is linear whatever its elements** (23 December 2026).
   Natively, one of floats, or one built by a function for any element type, was
   plain data before: freeing it twice ended the program. Cases `lin-vector-*`.
+- **[is] A `Vector 1 a` takes every value of `a`**, whichever came first
+  (23 December 2026). Sol stopped at another constructor than the first
+  element's. Case `vector-lin-any-constructor`.
+- **[defect] Not natively for a large Int after a small one:**
+  `Vector.Lin.fromList [1, 2 ^ 70]` stops the program. Sol prints it.
 - **[is] `sendLinear`** moves a value to another actor without copying when
   it can, and consumes it in every case, including a refused send.
 - **[is] Rendering, `drop` and `send` refuse a linear value:** `"{v}"`,

@@ -72,6 +72,7 @@ effects-scripts	600	tests/sol-checks/effects-scripts.sol	push
 region-close	420	tests/sol-checks/region-close.sol	push
 heap-evidence	120	tests/sol-checks/heap-evidence.sol	push
 pvector	300	tests/sol-checks/pvector.sol	push
+std-sol	300	tests/sol-checks/std-sol.sol	push
 arc-removal	300	tests/sol-checks/arc-removal.sol	push
 decision-trace	300	tests/sol-checks/decision-trace.sol	push
 typed-handles	900	tests/sol-checks/typed-handles.sol	push

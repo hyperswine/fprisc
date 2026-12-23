@@ -1,3 +1,7 @@
+# Intent: std/list's and std/vector's parallel collections on the Sol VM: `parMap` and
+# `parMapReduce` have to agree with the serial versions, in order, when nested and when
+# empty. With `fail` a worker's callback stops the program, and with `recover` only the
+# actor that called it.
 L = use "std/list".
 V = use "std/vector".
 T = use "std/typedactor".
