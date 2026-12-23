@@ -1,0 +1,9 @@
+# clause: v1.0 semantics §5 (23 Dec 2026). The empty text is in every text, at its start.
+# Sol did not find it; native did.
+S = use "std/string".
+O = use "std/option".
+at o = O.withDefault (0 - 1) o.
+main =
+  _ = print "{S.contains "" "abc"} {S.contains "" ""} {S.contains "a" ""}";
+  _ = print "{at (S.indexOf "" "abc")} {at (S.indexOf "" "")} {at (S.indexOf "c" "abc")} {at (S.indexOf "d" "abc")}";
+  print "{S.startsWith "" "abc"} {S.endsWith "" "abc"}".

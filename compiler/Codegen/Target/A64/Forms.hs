@@ -42,7 +42,7 @@ checkForms rf owner items=do
             A.SignExtend63->one [word,immediate];A.SignExtend31->one [word,immediate]
             A.Add->binary;A.Subtract->binary;A.Multiply->binary;A.Divide->binary;A.And->binary;A.Xor->binary;A.Or->binary
             A.ShiftLeft->binary;A.ShiftRight->binary;A.SubtractShifted1->binary
-            A.Compare->none [word,word];A.CompareImmediate->none [word,immediate]
+            A.Compare->none [word,word];A.CompareNegative->none [word,word];A.CompareImmediate->none [word,immediate]
             A.Set _->one [];A.Select _->binary;A.Branch _->none [label]
             A.BranchZero->none [word,label];A.BranchNonzero->none [word,label];A.Jump->none [label]
             A.Call->(length ds <= 8 && matches (map fixed (take (length ds) (Calling.productRegisters Calling.AArch64))) ds) && case us of OCode _:vs->arguments args vs;_->False
@@ -91,6 +91,6 @@ checkForms rf owner items=do
       O.A64 x->case x of
         A.Set _->FlagsUse;A.Select _->FlagsUse;A.Branch _->FlagsUse
         A.FloatCompare _ _ _->FlagsDef;A.TreeCompare _ _->FlagsDef
-        _ | x `elem` [A.Compare,A.CompareImmediate,A.Call]->FlagsDef
+        _ | x `elem` [A.Compare,A.CompareImmediate,A.CompareNegative,A.Call]->FlagsDef
         _->FlagsNone
       _->FlagsNone

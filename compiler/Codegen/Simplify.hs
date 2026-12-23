@@ -493,6 +493,7 @@ dropPhantomLoopRegions summaries =
         OFunValue {} -> False
         OKernelArith {} -> False
         OArith {} -> False
+        OSmallWord {} -> False
         OArithFits {} -> False
         OArithU {} -> False
         OBit {} -> False

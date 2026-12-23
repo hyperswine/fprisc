@@ -1,7 +1,13 @@
 {-# LANGUAGE TupleSections #-}
--- Guarded scalar reads are typed CFG fragments. Operands are already evaluated
--- before entry, and every miss calls the original C entry with those values.
-module Codegen.VectorRead (Builder(..),ScalarRead(..),View(..),Index(..),canRead,canStore,storeNames,planRead,lowerRead,lowerElement,lowerStore,expandViews) where
+-- Intent: the reads and stores of a flat vector that compiled code does itself.
+-- `lowerRead` is one guarded read; `lowerElement` and `lowerStore` go through a
+-- view (length and base, tested once), which stays one operation until
+-- `expandViews` writes out its tests. Codegen.Expression chooses among them,
+-- Codegen.Kernel has the loops over whole columns, and runtime/vec.c owns the
+-- layout and every other case. Guarded scalar reads are typed CFG fragments.
+-- Operands are already evaluated before entry, and every miss calls the
+-- original C entry with those values.
+module Codegen.VectorRead (Builder(..),ScalarRead(..),View(..),Index(..),canRead,canStore,storeNames,planRead,lowerRead,lowerElement,lowerStore,expandViews,wideningEntry) where
 import Codegen.Summary (Summary, summaryFn, nextValue, nextBlock)
 import Codegen.IR
 import Codegen.Policy
@@ -10,6 +16,7 @@ import qualified Core.VectorRead as Read
 import Compiler.VectorABI
 import Control.Monad.State.Strict
 import Data.List (nub)
+import qualified Data.Set as S
 
 data Builder m=Builder
   { value :: Ty -> Op -> m VId,
@@ -113,6 +120,11 @@ lowerRead builder plan=do
 -- column, so the view is a function of the handle value (IR.OVectorView): it
 -- holds wherever that value is in scope, repeated views are shared, and a
 -- loop that carries the same handle forms its view once, before the loop.
+-- A store can turn an Int column wide under a view (runtime/vec_layout.h):
+-- length and base stay, small Ints stay raw words, and a large Int is a word
+-- no small one has. So every read of an Int tests the word it loaded
+-- (`OSmallWord`), and a view made later has length 0 there. `expandViews`, the
+-- last pass, drops those tests from a function without such a store.
 -- What an access tests and reads through: the mixed view (either column
 -- kind, told apart at each access), or the one kind the element's type names
 -- (the length is 0 for the other kind, so no test of which it is).
@@ -121,6 +133,10 @@ data View=Mixed { viewLength :: VId, viewBase :: VId, viewInteger :: VId }
   | Floats { viewLength :: VId, viewBase :: VId }
 -- an index already known to be an Int, or a value still to be tested
 data Index=Raw VId | Tagged VId
+
+-- the runtime's store of a large Int into a column a compiled loop runs over
+wideningEntry :: String
+wideningEntry="fpr_vec_put_large"
 
 storeNames :: [String]
 storeNames=Read.storeNames
@@ -191,9 +207,22 @@ expandViews summary
           -- a part asked for twice in one run is the first: its readers,
           -- wherever they are, read the first (same block, so it dominates them)
           rename x=maybe x id (lookup x copies)
-      in fn {fnBlocks=[b {bInstrs=[Instr d (mapOpUses rename op) | Instr d op<-bInstrs b],bTerm=mapTermUses rename (bTerm b)}
+      in fn {fnBlocks=[b {bInstrs=[Instr d (mapOpUses rename op) | Instr d op<-bInstrs b],bTerm=settled (mapTermUses rename (bTerm b))}
                       | b<-concat blocks]}
   where
+    -- without a store that can widen, a word read through a view is small: the
+    -- view saw a raw Int column, and only this function holds the vector
+    settled term=case term of
+      TCondBr p t as _ _ | not widens,p `S.member` wordTests->TBr t as
+      _->term
+    wordTests=S.fromList [p | b<-fnBlocks fn,Instr (Just (p,_)) (OSmallWord _)<-bInstrs b]
+    widens=or [mayWiden callee args | b<-fnBlocks fn,Instr _ (OCall callee args)<-bInstrs b]
+    mayWiden callee args
+      | calleeName callee == wideningEntry=True
+      | Just (_,element)<-Read.storeElement (calleeName callee),element /= Read.FloatElement=
+          case args of [_,word,_]->word `S.notMember` tags;_->True
+      | otherwise=False
+    tags=S.fromList [v | b<-fnBlocks fn,Instr (Just (v,_)) (OTag _)<-bInstrs b]
     viewOp op=case op of OVectorView {}->True;_->False
     fn=summaryFn summary
     nextV=nextValue summary
@@ -265,19 +294,28 @@ boxedIndex builder index=case index of
   Raw raw->value builder TVal (OTag raw)
   Tagged boxed->pure boxed
 
--- the element as the view's kind reads it: a raw Int (TInt) from an Int
--- column, the word itself (TVal) from a float column
-lowerElement :: Monad m => Builder m -> Callee -> View -> Index -> VId -> m (VId,Ty)
+-- the element as a value. The type Int does not make it a small Int: a boxed or
+-- wide column holds large ones, which the C entry answers. A loop that computes
+-- with small elements gets them raw from Codegen.RawInts.
+lowerElement :: Monad m => Builder m -> Callee -> View -> Index -> VId -> m VId
 lowerElement builder callee view index vec=do
   let v=value builder
-      ty=case view of Ints {}->TInt;_->TVal
-  (join,result)<-newJoin builder ty
+  (join,result)<-newJoin builder TVal
   slow<-newLabel builder
   rare builder slow
   cursor<-cellOf builder view index slow
+  let answered word=end builder (TBr join [word])
+      smallCell=do
+        raw<-v TInt (OLoad TInt cursor 0)
+        fits<-v TPred (OSmallWord raw)
+        small<-newLabel builder
+        end builder (TCondBr fits small [] slow [])
+        begin builder small []
+        v TVal (OTag raw) >>= answered
+      floatCell=v TVal (OLoad TVal cursor 0) >>= answered
   case view of
-    Ints {}->v TInt (OLoad TInt cursor 0) >>= \raw->end builder (TBr join [raw])
-    Floats {}->v TVal (OLoad TVal cursor 0) >>= \bits->end builder (TBr join [bits])
+    Ints {}->smallCell
+    Floats {}->floatCell
     Mixed {}->do
       zero<-v TInt (OConstInt 0)
       isInteger<-v TPred (OCmp Ne (viewInteger view) zero)
@@ -285,20 +323,14 @@ lowerElement builder callee view index vec=do
       floating<-newLabel builder
       end builder (TCondBr isInteger integer [] floating [])
       begin builder integer []
-      raw<-v TInt (OLoad TInt cursor 0)
-      boxed<-v TVal (OTag raw)
-      end builder (TBr join [boxed])
+      smallCell
       begin builder floating []
-      bits<-v TVal (OLoad TVal cursor 0)
-      end builder (TBr join [bits])
+      floatCell
   begin builder slow []
   i<-boxedIndex builder index
-  answer<-v TVal (OCall callee [i,vec])
-  -- the C entry answers a tagged Int for an Int element: by its type, an Int
-  out<-case view of Ints {}->v TInt (OUntag answer);_->pure answer
-  end builder (TBr join [out])
-  begin builder join [(result,ty)]
-  pure (result,ty)
+  v TVal (OCall callee [i,vec]) >>= answered
+  begin builder join [(result,TVal)]
+  pure result
 
 -- An in-place store. Its answer is the handle it was given: the C entry
 -- (vec.c h_set), which keeps every other case and its traps, returns its

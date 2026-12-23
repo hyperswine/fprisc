@@ -57,6 +57,7 @@ dumpFn fn =
       OArith o a b -> "arith " ++ arithSymbol o ++ " " ++ value a ++ ", " ++ value b
       OArithVal o a b -> "arithval " ++ arithSymbol o ++ " " ++ value a ++ ", " ++ value b
       OArithU o a b -> "arith! " ++ arithSymbol o ++ " " ++ value a ++ ", " ++ value b
+      OSmallWord v -> "small " ++ value v
       OArithFits o a b -> "fits " ++ arithSymbol o ++ " " ++ value a ++ ", " ++ value b
       OBit o a b -> "bit " ++ bitName o ++ " " ++ value a ++ ", " ++ value b
       OSarImm a k -> "sar " ++ value a ++ ", " ++ show k

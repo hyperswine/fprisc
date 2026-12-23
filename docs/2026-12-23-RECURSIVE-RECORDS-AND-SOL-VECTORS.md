@@ -79,6 +79,9 @@ forgotten. All five passed as they were.
 
 ## Found on the way, not changed
 
+The first two were changed the same day:
+[large Ints in linear vectors](2026-12-23-LARGE-INTS-IN-LINEAR-VECTORS.md).
+
 - **Native linear vectors and large Ints.** `Vector.Lin.fromList [1, 2 ^ 70]` stops a
   native program with "Int vector got a non-Int", and so does a large Int in a field of
   a record or tuple whose first value there was small. A column of raw numbers holds 63

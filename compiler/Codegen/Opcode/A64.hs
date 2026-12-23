@@ -8,7 +8,7 @@ data Opcode
   | ShiftLeftImmediate | ShiftRightArithmeticImmediate | OrImmediate | AndImmediate | XorImmediate
   | AddImmediate | SubtractImmediate
   | SignExtend63 | SignExtend31 | Add | Subtract | Multiply | Divide | And | Xor | Or
-  | ShiftLeft | ShiftRight | Compare | CompareImmediate | SubtractShifted1
+  | ShiftLeft | ShiftRight | Compare | CompareImmediate | CompareNegative | SubtractShifted1
   | Set Condition | Select Condition | Branch Condition | BranchZero | BranchNonzero | Jump
   | Call | Push | ApplyN | Panic | Ret | Enter | Save
   | LoadByte | LoadField | StoreField | StoreHeader
@@ -21,7 +21,7 @@ name op=case op of
   Move->"mov";FloatMove->"fmov";Literal->"li";Address->"la";FrameLoad->"ldr";FrameStore->"str";LoadSigned32->"ldrsw"
   ShiftLeftImmediate->"lsl";ShiftRightArithmeticImmediate->"asr";OrImmediate->"orri";AndImmediate->"andi";XorImmediate->"eori";AddImmediate->"addi";SubtractImmediate->"subi"
   SignExtend63->"sbfx63";SignExtend31->"sbfx31";Add->"add";Subtract->"sub";Multiply->"mul";Divide->"sdiv";And->"and";Xor->"eor";Or->"orr"
-  ShiftLeft->"lslr";ShiftRight->"lsrr";Compare->"cmp";CompareImmediate->"cmpi";SubtractShifted1->"sub.asr1"
+  ShiftLeft->"lslr";ShiftRight->"lsrr";Compare->"cmp";CompareImmediate->"cmpi";CompareNegative->"cmn";SubtractShifted1->"sub.asr1"
   Set c->"cset."++conditionName c;Select c->"csel."++conditionName c;Branch c->"b."++conditionName c
   BranchZero->"cbz";BranchNonzero->"cbnz";Jump->"b"
   Call->"bl";Push->"push";ApplyN->"applyn";Panic->"panic";Ret->"ret";Enter->"enter";Save->"save"

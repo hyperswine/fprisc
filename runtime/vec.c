@@ -14,7 +14,8 @@
  * allocator had no realloc.)
  *
  * Layout is fixed by the FIRST push (the Sol PoC rule, verbatim):
- *   Int                    -> 1 unboxed column           (rep VR_INT)
+ *   Int                    -> 1 unboxed column           (rep VR_INT;
+ *                             VR_WIDE once a large Int is stored in it)
  *   tuple/record, any width -> one column per field, each unboxed
  *                             if that field was an Int   (rep VR_SOA)
  *   anything else          -> 1 boxed column             (rep VR_BOX)
@@ -273,20 +274,31 @@ static void fix_layout(vec_t *x, V v) {
   for (uw k = 0; k < x->ncols; k++) x->cols[k] = col_new();
 }
 
+/* The kind was a guess from the first value, and an Int has no largest value:
+ * the first T_BIGINT makes the column WIDE (vec_layout.h). It never goes back;
+ * a map or a fromList builds a new column and guesses again. */
 static void put_cell(vec_t *x, uw k, uw i, V f) {
-  int raw = VK_RAW(x->kinds[k]) != 0, flt = VK_FLOAT(x->kinds[k]) != 0;
+  uint8_t kind = x->kinds[k];
   /* Float columns store the V verbatim: IEEE bits on RV64, a pointer to
    * a numeric leaf on RV32. Width comes from the declaration. */
-  if (raw && !flt && !ISINT(f))
-    fpr_cpanic("Vector: Int column got a non-Int (layout is fixed by the first push or by Vector.Lin.newAs)");
-  *vl_slot(x->cols[k], i) = (raw && !flt) ? (uw)UNTAG(f) : (uw)f;
+  if (kind != VK_INT && kind != VK_WIDE) { *vl_slot(x->cols[k], i) = (uw)f; return; }
+  if (!ISINT(f)) {
+    if (!ISPTR(f) || TID(f) != T_BIGINT)
+      fpr_cpanic("Vector: Int column got a non-Int (layout is fixed by the first push or by Vector.Lin.newAs)");
+    x->kinds[k] = VK_WIDE;
+    if (VREP(x) == VR_INT) x->var = VR_WIDE;
+  }
+  *vl_slot(x->cols[k], i) = vcell_word(VK_WIDE, f);
 }
 
 static V get_cell(vec_t *x, uw k, uw i) {
-  uw raw = *vl_slot(x->cols[k], i);
-  int unb = VK_RAW(x->kinds[k]) != 0, flt = VK_FLOAT(x->kinds[k]) != 0;
-  return (unb && !flt) ? TAG((sw)raw) : (V)raw;
+  uw w = *vl_slot(x->cols[k], i);
+  return x->kinds[k] == VK_INT ? TAG((sw)w) : vcell_value(x->kinds[k], w);
 }
+
+/* A compiled column loop's result that is not a small Int (Codegen.Kernel): the
+ * column goes WIDE under the loop, which carries on with the rows it has left. */
+V fpr_vec_put_large(uw k, uw i, V f, V vec) { put_cell((vec_t *)vec, k, i, f); return vec; }
 
 /* Vector.newAs spec -- DECLARE the column layout instead of inferring it.
  * One char per column: 'i' Int (raw, tagged on read), 'd' F64, 's' F32
@@ -406,7 +418,7 @@ static V h_push(V v, V vec) {
   switch (VREP(x)) {
     case VR_TREE: { uw cursor=0; tree_put(x,&cursor,x->len,v); break; }
     case VR_INT:
-      if (!ISINT(v)) fpr_cpanic("Vector.Lin.push: Int vector got a non-Int");
+    case VR_WIDE:
       put_cell(x, 0, x->len, v);
       break;
     case VR_FLT: /* declared width; the value carries no evidence */
@@ -436,6 +448,7 @@ static V row_at(vec_t *x, uw i) {
   switch (VREP(x)) {
     case VR_TREE: { uw cursor=0; return tree_get(x,&cursor,i); }
     case VR_INT:
+    case VR_WIDE:
     case VR_FLT:
     case VR_BOX:
       return get_cell(x, 0, i);
@@ -481,6 +494,7 @@ static V h_set(V iv, V v, V vec) {
   switch (VREP(x)) {
     case VR_TREE: { uw cursor=0; tree_put(x,&cursor,(uw)i,v); break; }
     case VR_INT:
+    case VR_WIDE:
     case VR_FLT:
     case VR_BOX:
       put_cell(x, 0, (uw)i, v);
@@ -685,19 +699,31 @@ FPR_FN(fpr_g__x24vec_x2eput_x2efloat, h_put, 3);
  * String, and the handle back.  This is what makes a Vector Int a byte
  * buffer: written in place by Vector.set, packed once, where a String built a
  * character at a time allocates a cell per character.  Every element packed
- * must be a byte; nothing is truncated. */
+ * must be a byte; nothing is truncated. A vector that has held a large Int is
+ * not one raw column any more and is read a cell at a time. */
 static V h_pack(V fromv, V nv, V vec) {
   vec_t *x = vchk(vec, "Vector.Lin.pack: not a Vector");
   if (!ISINT(fromv) || !ISINT(nv)) fpr_cpanic("Vector.Lin.pack: the range is not two Ints");
   sw from = UNTAG(fromv), n = UNTAG(nv);
   if (from < 0 || n < 0 || (uw)from > x->len || (uw)n > x->len - (uw)from)
     fpr_trap_range("Vector.Lin.pack: range outside the vector", from < 0 || n < 0 ? (from < 0 ? from : n) : from + n, x->len);
-  if (n && VREP(x) != VR_INT) fpr_cpanic("Vector.Lin.pack: not a Vector of Int");
+  int raw = VREP(x) == VR_INT;
+  if (n && !raw && VREP(x) != VR_WIDE && VREP(x) != VR_BOX) fpr_cpanic("Vector.Lin.pack: not a Vector of Int");
   str_t *s = (str_t *)fpr_alloc(sizeof(str_t) + (uw)n);
   s->tid = T_STR;
   s->var = 0;
   s->len = (uw)n;
-  if (n) {
+  if (!raw) {
+    for (uw i = 0; i < (uw)n; i++) {
+      V b = get_cell(x, 0, (uw)from + i);
+      if (!ISINT(b)) {
+        if (!ISPTR(b) || TID(b) != T_BIGINT) fpr_cpanic("Vector.Lin.pack: not a Vector of Int");
+        fpr_cpanic("Vector.Lin.pack: an Int outside the small range is not a byte (0..255)");
+      }
+      if ((uw)UNTAG(b) > 255) fpr_trap_num("Vector.Lin.pack: ", UNTAG(b), " is not a byte (0..255)");
+      s->bytes[i] = (uint8_t)UNTAG(b);
+    }
+  } else if (n) {
     const uw *src = vl_slot(x->cols[0], (uw)from);
     uw seen = 0;
     for (uw i = 0; i < (uw)n; i++) { seen |= src[i]; s->bytes[i] = (uint8_t)src[i]; }
@@ -870,7 +896,7 @@ static vec_t *vnum(V v, const char *who) {
    * lanes are the compiler's specialized column loops (Codegen.hs) and
    * Vector.map over F64 -- not these fixed-function ops (v1). */
   if (x->len && VREP(x) != VR_INT)
-    fpr_cpanic("SIMD tier: not an Int vector (float vectors: use Vector.Lin.map / the specialized loops)");
+    fpr_cpanic("SIMD tier: not a vector of small Ints (others: use Vector.Lin.map / the specialized loops)");
   return x;
 }
 
