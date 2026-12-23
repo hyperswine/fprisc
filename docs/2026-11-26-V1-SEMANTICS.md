@@ -614,8 +614,10 @@ Precedence, loosest first:
   compiled `map` gave other numbers. See
   [large Ints in linear vectors](2026-12-23-LARGE-INTS-IN-LINEAR-VECTORS.md).
   Case `vector-lin-large-int`.
-- **[defect] A `Map 1` with Int keys takes no large key natively:** the program
-  stops. Sol takes it.
+- **[is] An Int key of a map has no largest value** (23 December 2026), in `Map`,
+  `Map 1` and `FixedMap`. Natively a large one stopped the program, also in a
+  fold over a `SortedMap`. See [large Ints as map keys](2026-12-23-LARGE-INT-MAP-KEYS.md).
+  Cases `map-large-int-*`.
 - **[is] `sendLinear`** moves a value to another actor without copying when
   it can, and consumes it in every case, including a refused send.
 - **[is] Rendering, `drop` and `send` refuse a linear value:** `"{v}"`,

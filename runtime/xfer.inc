@@ -319,7 +319,7 @@ static uw dc_size_in(V v, dc_sz_t *z, int *immutable) {
           uw m = 0;
           for (uw k = 0; k < x->ncols; k++)
             if (x->cols[k] && !VK_RAW(x->kinds[k]))
-              for (uw i = 0; i < x->len; i++) m += dc_size_in((V)x->cols[k]->base[i], z, immutable);
+              for (uw i = 0; i < x->len; i++) m += dc_size_in(vcell_value(x->kinds[k], x->cols[k]->base[i]), z, immutable);
           return m;
         } }
       uw n = dc_cellsz(sizeof(vec_t));
@@ -522,11 +522,11 @@ static V dc_dup(V v, dctx_t *c) {
         for (uw k = 0; k < x->ncols; k++)
           if (x->cols[k] && !VK_RAW(x->kinds[k]))
             for (uw i = 0; i < x->len; i++) {
-              V e = (V)x->cols[k]->base[i];
+              V e = vcell_value(x->kinds[k], x->cols[k]->base[i]);
               if (!CANDIDATE(e)) continue;
               V n = dc_dup(e, c);
               if (c->overflow) return 0;
-              x->cols[k]->base[i] = (uw)n;
+              x->cols[k]->base[i] = vcell_word(x->kinds[k], n);
               if (!eph && mm_ephemeral(n, base)) eph = 1;
             }
         if (!eph) x->var &= ~MM_EPH; /* all the base pool's now: the next boundaries move it by handle */
@@ -1102,8 +1102,8 @@ static V kp_copy_cell(kp_plan_t *plan, V v) {
           for (uw k = 0; k < x->ncols; k++)
             if (x->cols[k] && !VK_RAW(x->kinds[k]))
               for (uw i = 0; i < x->len; i++) {
-                V n = kp_copy(plan, (V)x->cols[k]->base[i]);
-                x->cols[k]->base[i] = (uw)n;
+                V n = kp_copy(plan, vcell_value(x->kinds[k], x->cols[k]->base[i]));
+                x->cols[k]->base[i] = vcell_word(x->kinds[k], n);
                 if (!eph && mm_ephemeral(n, base)) eph = 1;
               }
           if (!eph) x->var &= ~MM_EPH;
@@ -1198,7 +1198,7 @@ static int kp_reaches(kp_plan_t *plan, V v, uw *left) {
         if (!(x->var & MM_EPH)) return 0;
         for (uw k = 0; k < x->ncols; k++)
           if (x->cols[k] && !VK_RAW(x->kinds[k]))
-            for (uw i = 0; i < x->len; i++) if (kp_reaches(plan, (V)x->cols[k]->base[i], left)) return 1;
+            for (uw i = 0; i < x->len; i++) if (kp_reaches(plan, vcell_value(x->kinds[k], x->cols[k]->base[i]), left)) return 1;
         return 0;
       }
       uw n = dc_cellsz(sizeof(vec_t));
