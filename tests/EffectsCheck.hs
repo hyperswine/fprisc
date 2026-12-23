@@ -1,3 +1,8 @@
+-- Intent: Unit tests of Effects, in numbered groups of small programs. `checkEffects`
+-- has to find what each function does (its effects, coeffects and purity) and refuse
+-- the program where a signature, a handler or a `with` says otherwise; `expectMsgs`
+-- looks for the words a user would be given. The groups follow the order in which the
+-- rules were added, and a review's bugs have a group of their own (40).
 module Main (main) where
 
 import Compiler.Compile.Support (impureViewPrimitives)
@@ -1347,6 +1352,14 @@ runChecks tmpDir = do
   expectMsgs "two stages in one statement are refused" (effectDiagnostics r40d) ["one statement holds 2 stages"]
   r40e <- checked [ "Tok 1 = Type (Tok Int).", "Key = Coeffect Tok.", "main = print \"x\"." ]
   expectMsgs "a linear coeffect is refused" (effectDiagnostics r40e) ["has the linear type 'Tok'"]
+  -- so is one that only holds a linear value, or a request that is still to be
+  -- answered; a function or a handle is not one because of what it takes or gives
+  forM_ [("List Tok", "List Tok"), ("(Int, Tok)", "(Int, Tok)"), ("Kept", "Kept"), ("List (Reply Int)", "List (Reply Int)")] $ \(ty, named) -> do
+    held <- checked [ "Tok 1 = Type (Tok Int).", "Kept = Type (Kept Int Tok).", "Key = Coeffect (" ++ ty ++ ").", "main = print \"x\"." ]
+    expectMsgs ("a coeffect that holds a linear value is refused: " ++ ty) (effectDiagnostics held) ["has the linear type '" ++ named ++ "'"]
+  forM_ ["Int -> Tok", "Tok -> Int", "Actor Tok", "List Int"] $ \ty -> do
+    plain <- checked [ "Tok 1 = Type (Tok Int).", "Key = Coeffect (" ++ ty ++ ").", "main = print \"x\"." ]
+    expect ("a coeffect that holds none is accepted: " ++ ty ++ show (map diagnosticBody (effectDiagnostics plain))) (null (effectDiagnostics plain))
   r40f <- checked [ "Key = Type (Key | Other).", "get k = case k of Key -> 1 | Other -> 2.", "main = print \"{get Key}\"." ]
   expect ("a user function named get is called when its argument is not a coeffect: " ++ show (map diagnosticBody (effectDiagnostics r40f))) (null (effectDiagnostics r40f))
 

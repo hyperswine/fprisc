@@ -1,0 +1,29 @@
+# clause: v1.0 semantics §10 (linear values; decided 26 Nov 2026). A type with a
+# linear field is as linear as the field, declared `T 1` or not. Used exactly once it
+# moves what it holds, in a record, a generic type and a recursive one. A function in
+# a field holds nothing of what it takes or gives back, so a type with one is plain.
+unsafe program.
+Box 1 = Type (Box Int).
+free b = case b of Box n -> n.
+Buf = Type (Buf (Vector 1 Int) Int).
+add x buf = case buf of Buf v n -> Buf (Vector.Lin.push x v) (n + 1).
+done buf = case buf of Buf v n -> (Vector.Lin.toList v, n).
+Tagged a = Type (Tagged a Buf).
+Named = Record { box : Box, tag : Int }.
+Tree = Type (Leaf | Node Tree Box Tree).
+total t = case t of Leaf -> 0 | Node l b r -> total l + free b + total r.
+Maker = Type (Maker (Int -> Box)).
+make m n = case m of Maker f -> free (f n).
+State = Type (Live Box | Over).
+main =
+  _ = print (done (add 2 (add 1 (Buf (Vector.Lin.new Unit) 0))));
+  _ = print (case Tagged "a" (Buf (Vector.Lin.new Unit) 0) of Tagged s buf -> (s, done (add 3 buf)));
+  r = { box = Box 4, tag = 5 };
+  _ = print (case r of { box, tag } -> free box + tag);
+  _ = print (total (Node (Node Leaf (Box 1) Leaf) (Box 2) Leaf));
+  m = Maker Box;
+  _ = print (make m 6 + make m 7);
+  last = Sys.loop (Live (Box 1)) (fn s -> case s of
+      Over -> (False, Over)
+    | Live b -> (n = free b; (n < 5, Live (Box (n + 1)))));
+  print (case last of Over -> 0 | Live b -> free b).

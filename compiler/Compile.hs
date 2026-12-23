@@ -38,11 +38,11 @@ import qualified Diagnostic.Remark as Remark
 import Infer.Result
 import Frontend.Desugar.Typed (prepareChecked, specializeCheckedSource, specializedTops, specializedArities, checkedTransportCatalog, selectUnit, selectSpecialized)
 import Infer (inferTopsChecked, aotProf, builtinLinShapes, canonicalTypeWith)
-import Infer.Builtins (builtinEnv, receiveLinShapes)
+import Infer.Builtins (builtinEnv)
 import Infer.Handles (oldHandleNote)
 import Infer.State (IProf (..))
 import Frontend.Traverse (sFree, patVars)
-import Ownership.Shape (LShape, Uses)
+import Ownership.Shape (LShape, Owners (..), Uses)
 import Safety (Measure, measureCheck, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
 import Effects (EffectEnv (..), checkEffectsIn, effectDiagnostics, fileHasEffects, lowerCoeffects, usesEffectSurface)
 import qualified Resource.NativeBudget as Budget
@@ -1004,14 +1004,16 @@ checkLinearityPhase report anchoredDiagnostics linsigs uses tops = do
           { liSigs =
               liSigs li0
                 `M.union` M.fromList linsigs
-                `M.union` receiveLinShapes (liAnswers li0) (liLinTys li0)
-                `M.union` builtinLinShapes (liLinTys li0),
+                `M.union` builtinLinShapes (liOwners li0),
             liUses = uses
           }
       linearity = checkLinearity li tops
       lerrs = linearityDiagnostics linearity
-  unless (null (liLinTys li)) $
-    putStrLn ("linear types: " ++ unwords (liLinTys li))
+  -- those that are linear whatever they are used at: declared `T 1`, or with an
+  -- owner in a field
+  let linearTypes = S.toList (declaredOwners (liOwners li) `S.union` M.keysSet (heldOwners (liOwners li)))
+  unless (null linearTypes) $
+    putStrLn ("linear types: " ++ unwords linearTypes)
   unless (null lerrs) $ do
     putStrLn "=== LINEARITY: ERRORS ==="
     mapM_ (putStrLn . ("  * " ++)) (anchoredDiagnostics lerrs)

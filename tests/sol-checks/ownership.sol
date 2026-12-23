@@ -1,4 +1,4 @@
-# Linear ownership audit (port of the retired tools/audit_linear_ownership.py;
+# Intent: Linear ownership audit (port of the retired tools/audit_linear_ownership.py;
 # docs/2026-11-09-CALLABLE-OWNERSHIP.md). Every invalid ownership probe, built on a
 # harmless nominal Token, must be refused by both the native frontend
 # (fprc --check-only) and Sol. keep_escape is the one explicit escape and is
@@ -124,7 +124,40 @@ probes = [
   # a vector built with a layout of its own: of floats, or of any type
   ("float_vector_lost", "main = v = Vector.Lin.fromList [1.5]; print 1."),
   ("float_vector_generic", "size : List a -> Int .\nsize xs = v = Vector.Lin.fromList xs; 1.\nmain = print (size [1.5])."),
-  ("float_vector_mapped", "main = v = Vector.Lin.fromList [1, 2]; w = Vector.Lin.map F64.ofInt v; _ = Vector.Lin.free w; _ = Vector.Lin.free w; print 1.")].
+  ("float_vector_mapped", "main = v = Vector.Lin.fromList [1, 2]; w = Vector.Lin.map F64.ofInt v; _ = Vector.Lin.free w; _ = Vector.Lin.free w; print 1."),
+  # a type that is not declared linear and holds an owner in a field
+  ("field_twice", "Kept = Type (Kept Token Int).\nspend k = case k of Kept t n -> consume t + n.\nmain = k = Kept (Token 3) 1; print (spend k + spend k)."),
+  ("field_lost", "Kept = Type (Kept Token Int).\nspend k = case k of Kept t n -> consume t + n.\nmain = k = Kept (Token 3) 1; print 1."),
+  ("field_wildcard", "Kept = Type (Kept Token Int).\nspend k = case k of Kept t n -> consume t + n.\ntag k = case k of Kept _ n -> n.\nmain = print (tag (Kept (Token 3) 1))."),
+  ("field_one_form", "Slot = Type (Full Token | Free).\ntaken s = case s of Free -> 0 | _ -> 1.\nmain = print (taken (Full (Token 3)))."),
+  ("field_vector", "Buf = Type (Buf (Vector 1 Int)).\nsize b = case b of Buf v -> (n, w) = Vector.Lin.len v; _ = Vector.Lin.free w; n.\nmain = b = Buf (Vector.Lin.fromList [1]); print (size b + size b)."),
+  ("field_named_record", "Row = Record \{ owner : Token, tag : Int \}.\nHeld = Type (Held Row).\nmain = h = Held \{ owner = Token 3, tag = 1 \}; print 1."),
+  ("field_generic", "Both a = Type (Both a Token).\nfirst p = case p of Both a t -> a.\nmain = print (first (Both 1 (Token 3)))."),
+  ("field_nested", "Kept = Type (Kept Token Int).\nspend k = case k of Kept t n -> consume t + n.\nOuter = Type (Outer Kept).\nunpack o = case o of Outer k -> spend k.\nmain = o = Outer (Kept (Token 3) 1); print (unpack o + unpack o)."),
+  ("field_recursive", "Tree = Type (Leaf | Node Tree Token Tree).\nmain = t = Node Leaf (Token 3) Leaf; print 1."),
+  ("field_alias", "Kept = Type (Kept Token Int).\nspend k = case k of Kept t n -> consume t + n.\nSame = Kept.\nlost : Same -> Int.\nlost k = 1.\nmain = print (lost (Kept (Token 3) 1))."),
+  ("field_in_list", "Kept = Type (Kept Token Int).\nspend k = case k of Kept t n -> consume t + n.\nmain = ks = [Kept (Token 3) 1]; print 1."),
+  ("field_copied", "Kept = Type (Kept Token Int).\nspend k = case k of Kept t n -> consume t + n.\ndup x = (x, x).\nmain = (a, b) = dup (Kept (Token 3) 1); print (spend a + spend b)."),
+  ("field_captured", "Kept = Type (Kept Token Int).\nspend k = case k of Kept t n -> consume t + n.\nmain = k = Kept (Token 3) 1; f = fn n -> spend k + n; print (f 1 + f 2)."),
+  ("field_compared", "Kept = Type (Kept Token Int).\nspend k = case k of Kept t n -> consume t + n.\nmain = print (Kept (Token 3) 1 == Kept (Token 3) 1)."),
+  ("field_rendered", "Kept = Type (Kept Token Int).\nspend k = case k of Kept t n -> consume t + n.\nmain = print (Kept (Token 3) 1)."),
+  ("field_sent", "Kept = Type (Kept Token Int).\nspend k = case k of Kept t n -> consume t + n.\nmain = a = spawn (fn self -> k = receive self; _ = spend k; Unit); _ = send a (Kept (Token 3) 1); print 1."),
+  ("field_loop_result", "Turn = Type (Live Token | Over).\nmain = _ = Sys.loop (Live (Token 3)) (fn s -> case s of Over -> (False, Over) | Live t -> _ = consume t; (False, Over)); print 1."),
+  # built-ins that keep, replace or lose the elements of a collection, and a function
+  # that is known by its signature alone
+  ("element_get", "main = (t, v) = Vector.Lin.get 0 (Vector.Lin.fromList [Token 3]); print (consume t + List.len (List.map consume (Vector.Lin.toList v)))."),
+  ("element_set", "main = v = Vector.Lin.set 0 (Token 4) (Vector.Lin.fromList [Token 3]); print (List.map consume (Vector.Lin.toList v))."),
+  ("element_free", "main = _ = Vector.Lin.free (Vector.Lin.fromList [Token 3]); print 1."),
+  ("element_fold", "main = (n, v) = Vector.Lin.fold (fn sum t -> sum + consume t) 0 (Vector.Lin.fromList [Token 3]); print (n, List.map consume (Vector.Lin.toList v))."),
+  ("element_filter", "main = v = Vector.Lin.filter (fn t -> consume t > 1) (Vector.Lin.fromList [Token 3]); print (List.map consume (Vector.Lin.toList v))."),
+  ("element_of_vector", "main = (row, rest) = Vector.Lin.get 0 (Vector.Lin.fromList [Vector.Lin.fromList [1]]); _ = Vector.Lin.free row; print (List.map Vector.Lin.free (Vector.Lin.toList rest))."),
+  ("element_index", "main = print (consume ([Token 3, Token 4] ! 0))."),
+  ("element_persistent_len", "main = print (Vector.len (Vector.fromList [Token 3]))."),
+  ("element_persistent_get", "main = print (consume (Vector.get 0 (Vector.fromList [Token 3, Token 4])))."),
+  ("element_generic", "first v = (x, w) = Vector.Lin.get 0 v; _ = Vector.Lin.free w; x.\nmain = print (consume (first (Vector.Lin.fromList [Token 3])))."),
+  ("element_callback", "main = print (List.map (fn v -> Vector.Lin.free v) [Vector.Lin.fromList [Token 3]])."),
+  ("element_in_map", "M = use \"std/map\".\nmain = m = M.Lin.insert 1 (Token 3) (M.Lin.ints Unit); (es, n) = M.Lin.toList m; _ = M.Lin.free n; print (List.map (fn e -> (k, t) = e; consume t) es)."),
+  ("without_body", "store : a -> Int.\nmain = print (store (Token 3)).")].
 # "ok" = accepted (exit 0), "refused" = rejected with a LINEARITY diagnostic,
 # anything else (crash, parse error, missing tool) = "broken", which also fails.
 verdict argv env = ProcessResult code out err = H.call argv env 120000;

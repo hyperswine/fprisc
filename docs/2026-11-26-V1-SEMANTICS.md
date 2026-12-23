@@ -230,7 +230,7 @@ Precedence, loosest first:
   time, and nothing runs at program start. A definition whose body is an
   integer literal is replaced by the literal at its references
   ([nullary literal fold](2026-11-26-NULLARY-LITERAL-FOLD.md)); that cannot be
-  observed. One that holds a linear value makes a new one each time (§10).
+  observed.
 - **[decided 26 Nov 2026] Nullary definitions split by purity.** A nullary
   definition whose body is pure is a constant: it may be evaluated once,
   folded, or evaluated at each reference, and a program cannot tell which. A
@@ -239,6 +239,9 @@ Precedence, loosest first:
   program start. *Not implemented, and it depends on the effect bit (core
   spec Q3), which is not designed.* Until Q3 exists the rule in force is the
   **[is]** clause above: evaluated at every reference.
+- **[is, decided 23 Dec 2026] A constant that holds a linear value is the
+  exception:** it is evaluated at every reference, also once the others need not
+  be. Each reference makes a new value, which is used once (§10).
 - **[is] Arithmetic** is as core spec §1: `Int` is exact; `/` and `%` are
   floored (`-7 / 2 = -4`, `-7 % 2 = 1`, `7 % -2 = -1`); a zero divisor traps.
 
@@ -568,7 +571,9 @@ Precedence, loosest first:
   once on every path. Zero uses, two uses, discarding with `_`, and branches
   that disagree are compile errors. A function that captures one is itself
   used once. Operations hand the value back
-  (`Vec.len : Vector a -> (Int, Vector a)`).
+  (`Vec.len : Vector a -> (Int, Vector a)`). The right side of `and`, `or` or
+  `|>?` may be skipped, so it uses up no linear value from outside it (case
+  `linear-conditional`).
 - **[is] The parameters of lambdas and local functions count too**
   (23 December 2026). `put w = free w + free w;` inside a function and
   `fn w -> free w + free w` are errors, as at top level. A function that takes
@@ -606,21 +611,23 @@ Precedence, loosest first:
 - **[is] The named result of a Sol statement holds no linear value**
   (23 December 2026). `x = > e.` runs once, and any later statement can use `x`
   any number of times.
-- **[is] A linear value in a top-level constant is a new one at each
-  reference** (§4). After `g = Box 7.`, `free g + free g` uses two boxes. Case
-  `lin-constant-each-use`.
-- **[decide] Whether that stays.** The 26 November decision (§4) lets a pure
-  constant be evaluated once, and then `g` would be used twice. Either such a
-  constant is an exception to it (recommended), or it is refused; `std/txn` has
-  two.
+- **[is, decided 23 Dec 2026] A linear value in a top-level constant is a new
+  one at each reference** (§4). After `g = Box 7.`, `free g + free g` uses two
+  boxes. Case `lin-constant-each-use`.
 - **[is] The value of `main`, or of a statement with no name, may be linear.** It
   is dropped.
-- **[defect] A type declared without the `1` that has a linear field is plain
-  data:** after `W = Type (W (Vector 1 Int)).` a `W` can be used twice, and
-  natively the second use ends the program. (Found 23 December 2026.)
-- **[defect] Built-ins that hold elements of any type copy or lose linear
-  ones:** `Vector.Lin.get`, `set`, `dup`, `filter` and `free`, `xs ! i`, and the
-  built-in maps. (Found 23 December 2026.)
+- **[is] A type is as linear as what its fields hold** (23 December 2026), with
+  or without the `1`: after `Buf = Type (Buf (Vector 1 Int)).` a `Buf` is used
+  once. What a function in a field takes or gives back does not count, nor what an
+  actor's mailbox takes. See
+  [fields and collections](2026-12-23-LINEAR-FIELDS-AND-ELEMENTS.md). Cases
+  `lin-field-*`.
+- **[is] A built-in takes no linear element that it would copy or lose**
+  (23 December 2026): `Vector.Lin.get`, `set`, `dup`, `filter` and `free`, `xs ! i`,
+  and the maps. A signature without a definition takes none for a type variable,
+  since the type does not say that the value is used once. Cases
+  `lin-elements-moved`, `lin-vector-get`, `lin-vector-set`, `lin-vector-free`,
+  `lin-vector-persistent`, `lin-list-index`, `lin-map-value`, `lin-without-body`.
 
 ### Memory
 
@@ -665,8 +672,7 @@ used once per path; `unsafe` and `measure`; pins.
 ## 12. What to do with this page
 
 1. **Fix the defects** (they need no decision): `==` on structures holding
-   floats; names beginning with `case`/`of`/`Type`; plain types with a linear
-   field, and linear elements of built-in collections (§10).
+   floats; names beginning with `case`/`of`/`Type`.
 2. **Implement the decided work that is not yet in the tree**, including
    the 26 November decisions that still stand (preconditions by layer, §7;
    nullary definitions by purity and source-order evaluation, §4), native

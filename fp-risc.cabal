@@ -147,6 +147,7 @@ library
       Frontend.Desugar
       Frontend.Traverse
       Frontend.Diagnostics
+      Ownership.Primitives
       Ownership.Shape
       Ownership.TypeShape
       Frontend.Linearity

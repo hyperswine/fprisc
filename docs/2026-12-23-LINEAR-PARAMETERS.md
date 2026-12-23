@@ -129,9 +129,10 @@ copied for each structure it is given; the copies had no types on record.
 layout where they need one, under another name (`fromListAs`). The check reads
 that as the builder it was (`written`); before, it knew no type for it.
 
-**Primitives** have no body either. `Frontend.Linearity.primitiveAsks` lists what
-`str`, `print`, `drop`, `send`, `sendFrozen`, `keep` and `Sys.loop` ask, in the
-same form.
+**Primitives** have no body either. What `str`, `print`, `drop`, `send`,
+`sendFrozen`, `keep` and `Sys.loop` ask is listed in the same form. (Since then
+[every primitive is](2026-12-23-LINEAR-FIELDS-AND-ELEMENTS.md), in
+`Ownership/Primitives.hs`.)
 
 **Cost.** Demands are solved to a fixpoint. Each round used to check every
 definition again: 20 rounds over 3,168 definitions for `examples/pos1.fpr`. A
@@ -181,8 +182,8 @@ whole (one). 700 of the programs were checked in Sol too, with the same verdicts
   later the same day they refuse them
   ([comparison, statement results and constants](2026-12-23-LINEAR-COMPARISON-AND-RESULTS.md)).
 - **A linear value in a top-level constant** can be used from any number of
-  places. Each use makes a new one, so this is a decision and not a defect; the
-  same page has it.
+  places. Each use makes a new one, so this is not a defect. It was decided to keep
+  it; the same page has the reasons.
 - **A function type in a constructor's field** still cannot hold a single-use
   closure, for a linear type too.
 - **A path that ends in `error`** owes nothing.

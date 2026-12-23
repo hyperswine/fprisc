@@ -1,5 +1,12 @@
 {-# LANGUAGE LambdaCase #-}
 
+-- Intent: Effects, coeffects and purity. `checkEffects` (and `checkEffectsIn`, with
+-- what a front end knows of its files) finds what every function does and holds it
+-- against what its signature says; `lowerCoeffects` and `lowerEffects` then turn
+-- contexts and handlers into hidden arguments, so the passes after them, inference
+-- included, see ordinary functions. An error about an effect has to be found here,
+-- in the source's own terms: later ones can only name the hidden argument.
+--
 -- Static checking and lowering for restricted coeffects, algebraic effects,
 -- and explicit purity contracts (docs/2026-12-02-EFFECTS-PROPOSAL.md).
 --
@@ -70,7 +77,10 @@ import Control.Monad.State.Strict (State, evalState, get, put)
 import Core.Syntax (Name)
 import Data.Char (toLower)
 import Data.Graph (SCC (..), stronglyConnComp)
+import Frontend.LinearTypes (owners)
+import Frontend.Linearity (shapeOfTyIn)
 import Frontend.Normalize (effectiveFeatures, fileFeatures)
+import Frontend.Paths (shapeTyTable)
 import Data.List (foldl', intercalate, isInfixOf, isPrefixOf, nub, sort, (\\))
 import qualified Data.Map.Strict as M
 import Data.Sequence (Seq (..))
@@ -97,6 +107,7 @@ import Frontend.Syntax
     mapGuardE,
   )
 import Frontend.Traverse (bindingScope, bindsFunction, patVars, sFree, transformEP, unmark)
+import Ownership.Shape (isLin, writtenName)
 
 data EffectContract = EffectContract
   { ecCoeffects :: S.Set Name,
@@ -954,19 +965,15 @@ universe e = e : concatMap universe (kids e)
 -- requiring function need not read it at all; a linear value must be used
 -- exactly once, so a linear coeffect failed with an error naming `$ce.0`
 -- (review bug 9). A resource is owned by whoever uses it (a managed
--- provider, or an argument), not shared as context.
+-- provider, or an argument), not shared as context. What holds a linear value
+-- (a list of them, a type with one in a field) is linear with it.
 linearCoeffectErrors :: [STop] -> [Diagnostic]
 linearCoeffectErrors tops =
   [ aboutDefinition c (diagnostic EffectError Nothing
-      ("coeffect '" ++ displayName c ++ "' has the linear type '" ++ h
+      ("coeffect '" ++ displayName c ++ "' has the linear type '" ++ renderTy t
          ++ "': a coeffect is read-only context that any callee may read, so it cannot hold a value that must be used exactly once"))
-    | TCoeffect c t <- tops, Just h <- [linearHead t]
+    | TCoeffect c t <- tops, isLin (shapeOfTyIn (owners tops) (shapeTyTable tops) t)
   ]
-  where
-    linear = S.fromList (["VectorLin", "Handle", "MapLin", "FixedMap"] ++ [n | TType n True _ _ <- tops])
-    linearHead = \case
-      TCon n _ | S.member n linear -> Just n
-      _ -> Nothing
 
 --------------------------------------------------------------------------------
 -- `exit` cannot leave a function value
@@ -1639,8 +1646,8 @@ formatPlanReport path blocks res tops =
 
 renderTy :: Ty -> String
 renderTy = \case
-  TCon n [] -> displayName n
-  TCon n ts -> displayName n ++ " " ++ unwords (map renderAtom ts)
+  TCon n [] -> writtenName (displayName n)
+  TCon n ts -> writtenName (displayName n) ++ " " ++ unwords (map renderAtom ts)
   TVarT v -> v
   TTup ts -> "(" ++ intercalate ", " (map renderTy ts) ++ ")"
   TArrT a b -> renderAtom a ++ " -> " ++ renderTy b

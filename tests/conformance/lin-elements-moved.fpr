@@ -1,0 +1,16 @@
+# clause: v1.0 semantics §10 (linear values; decided 26 Nov 2026). A collection may
+# hold linear values, and an operation that gives each of them on exactly once moves
+# them: built, grown, measured, mapped, folded and taken apart.
+unsafe program.
+Box 1 = Type (Box Int).
+free b = case b of Box n -> n.
+rows = Vector.Lin.fromList [Vector.Lin.fromList [1, 2], Vector.Lin.fromList [3]].
+sum xs = case xs of [] -> 0 | x :: rest -> x + sum rest.
+main =
+  _ = print (List.map Vector.Lin.toList (Vector.Lin.toList rows));
+  _ = print (List.map Vector.Lin.toList (Vector.Lin.toList (Vector.Lin.push (Vector.Lin.fromList [4]) rows)));
+  _ = print (Vector.Lin.toList (Vector.Lin.map (fn row -> sum (Vector.Lin.toList row)) rows));
+  (n, all) = Vector.Lin.len rows;
+  _ = print (n, List.map Vector.Lin.toList (Vector.Lin.toList all));
+  _ = print (Vector.fold (fn acc b -> acc + free b) 0 (Vector.fromList [Box 1, Box 2, Box 3]));
+  print (List.map free (Vector.toList (Vector.push (Box 5) (Vector.fromList [Box 4])))).

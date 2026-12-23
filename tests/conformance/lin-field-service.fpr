@@ -1,0 +1,23 @@
+# clause: v1.0 semantics §10 (linear values; decided 26 Nov 2026). A service's state
+# may own something, by its declaration or by a field: the loop hands it from turn to
+# turn and has no end where it would be lost.
+T = use "std/typedactor".
+Box 1 = Type (Box Int).
+Q = Type (Get (Reply Int) | Add Int).
+Held = Type (Held Box Int).
+Kept 1 = Type (Kept Box Int).
+held : Held -> Q -> Held .
+held st q = case st of Held b n -> (case q of
+    Get to -> _ = T.reply to n; Held b n
+  | Add k -> Held b (n + k)).
+kept : Kept -> Q -> Kept .
+kept st q = case st of Kept b n -> (case q of
+    Get to -> _ = T.reply to n; Kept b n
+  | Add k -> Kept b (n + k)).
+main =
+  me = T.current Unit;
+  a = T.start (fn self -> T.serveEach self held (Held (Box 1) 10));
+  b = T.start (fn self -> T.serveEach self kept (Kept (Box 1) 20));
+  _ = T.tell a (Add 3);
+  _ = T.tell b (Add 4);
+  print (T.callOrDie me a Get, T.callOrDie me b Get).

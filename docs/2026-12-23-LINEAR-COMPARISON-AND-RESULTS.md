@@ -4,7 +4,7 @@ Implemented 23 December 2026, after
 [linear parameters](2026-12-23-LINEAR-PARAMETERS.md). `==` and `!=` refuse a
 linear value, and so does the named result of a Sol statement. A linear value in
 a top-level constant stays accepted: it was recorded as a defect, and it is not
-one today. Whether to keep it is open, below.
+one. That it stays was decided later the same day, below.
 
 ## Refused now
 
@@ -54,14 +54,15 @@ later statement anyway. A function that makes a linear value
 - **The REPL** numbers its statements after inference, so the check now finds
   their types under the names they had before (`Sol/Main.hs`).
 
-## A linear value in a constant: open
+## A linear value in a constant: it stays
 
 `g = Box 7.` then `free g + free g` is accepted. A nullary definition is evaluated
 at every reference ([semantics §4](2026-11-26-V1-SEMANTICS.md)), so these are two
 boxes, each used once. It gives the right answer natively, with `--release` and in
 Sol, also inside a callback or a loop (case `lin-constant-each-use`).
 
-It conflicts with a decision that is not implemented yet: since 26 November, a pure
+**Decided 23 December 2026: keep it**, as an exception to an earlier decision that is
+not implemented yet and that it conflicts with. Since 26 November, a pure
 nullary definition *may be evaluated once*. With one value for every use, `g`
 would be used twice.
 
@@ -70,9 +71,8 @@ would be used twice.
 | The rule | a constant that holds a linear value is evaluated at every reference | a constant holds no linear value |
 | Costs | an exception to the 26 November decision | `empty` (`std/txn/core`) and `start` (`std/txn/journal`) become functions of `Unit`, and three tests of `std/txn` change |
 
-Recommended: keep it. Nothing goes wrong today, `empty` is the natural name for a
-first state, and the later work on constants only has to leave such ones out. Until
-this is decided the rule in force is the first.
+Nothing goes wrong today, `empty` is the natural name for a first state, and the later
+work on constants only has to leave such ones out.
 
 ## Existing code
 
@@ -88,11 +88,14 @@ REPL in `sol-session-functions.sol`; and the unit suite `Diagnostics`.
 
 ## Not covered
 
-- **A type declared without the `1` that has a linear field** is plain data.
+The first two were closed later the same day
+([fields and collections](2026-12-23-LINEAR-FIELDS-AND-ELEMENTS.md)).
+
+- **[closed] A type declared without the `1` that has a linear field** is plain data.
   After `W = Type (W (Vector 1 Int)).` a `W` can be used twice, and natively the
   second use ends the program ("not a Vector"). A generic type
   (`W a = Type (W a)`) and a record are as linear as what they hold.
-- **Built-ins that hold elements of any type** copy or lose linear ones:
+- **[closed] Built-ins that hold elements of any type** copy or lose linear ones:
   `Vector.Lin.get` answers an element and keeps it, `Vector.Lin.dup` copies them,
   and `Vector.Lin.set`, `filter` and `free` lose them. `xs ! i`, the fixed maps
   and the linear hash maps do the same.

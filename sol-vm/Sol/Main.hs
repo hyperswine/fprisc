@@ -1,5 +1,15 @@
 {-# LANGUAGE LambdaCase, PatternSynonyms, ScopedTypeVariables #-}
 
+-- Intent: The `sol` command, from its arguments to a script's run. `runFileWith` loads
+-- a script and its libraries, has it compiled (`compilePrepared`, behind the compile
+-- cache) and runs its statements. `compileScriptSession` is the whole pipeline, for
+-- scripts and for the REPL. The checks are those of the native compiler, given Sol's
+-- own tables (`solBuiltins`, `halArities`); each group (names, structures, effects,
+-- preconditions, types, safety, statements, linearity) stops the compile by itself, in
+-- that order, so that a message is never about a program that an earlier check would
+-- have refused. A compile against a part of the prelude is a trial: where it fails,
+-- the program is compiled again with all of it, for the message.
+--
 -- Main.hs — `sol script.sol`
 --
 -- Pipeline (front half reused verbatim from the FPRISC compiler):
@@ -41,8 +51,7 @@ import qualified Diagnostic.Render as SourceDiagnostic
 import Frontend.Desugar.Typed (checkedDeclines, prepareChecked, specializeCheckedSourceFor, specializedTops)
 import Frontend.Parser (immediateMarker)
 import GHC.IO.Encoding (setLocaleEncoding)
-import Infer (builtinLinShapes, builtinLinShapesFor)
-import Infer.Builtins (receiveLinShapes)
+import Infer (builtinLinShapesFor)
 import Infer.Handles (oldHandleNote)
 import Infer.Result
 import Infer.Session (CheckedDefinitions)
@@ -966,11 +975,12 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       li0 = buildLinInfo typed
       li = li0 {liSigs = liSigs li0 `M.union` inferred
                           `M.union` M.mapKeys (renamed M.!) (inferred `M.intersection` renamed)
-                          `M.union` receiveLinShapes (liAnswers li0) (liLinTys li0)
-                          `M.union` builtinLinShapes (liLinTys li0)
-                          `M.union` builtinLinShapesFor solBuiltins (liLinTys li0),
+                          `M.union` builtinLinShapesFor solBuiltins (liOwners li0),
                 liUses = maybe uses (const (underNames renamed uses)) session}
-      linearity = checkLinearity li typed
+      -- Sol's prelude writes `print` in terms of `write`. Here it is the built-in that
+      -- it is natively, whose message says what is wrong with rendering an owner. A
+      -- script cannot define a `print` of its own (`print` is a name of the prelude).
+      linearity = checkLinearity li [t | t <- typed, case t of TBind "print" _ _ _ -> False; _ -> True]
       lerrs = linearityDiagnostics linearity
   unless (null lerrs) $ do
     Editor.diagnostics report "linearity" lerrs
