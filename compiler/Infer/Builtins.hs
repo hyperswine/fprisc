@@ -1,5 +1,12 @@
 {-# LANGUAGE LambdaCase #-}
 
+-- Intent: The types of the built-ins, `builtinEnv` for the native profiles, and what
+-- the linearity check derives from them, `builtinLinShapes`. A built-in is added here
+-- with its type (an actor one in Infer.Handles), in the C runtime, and, where its
+-- parameters have a type variable, in Ownership.Primitives, which says what becomes
+-- of a linear value there. Sol has a table of its own, Sol.Infer.solBuiltins, that
+-- `builtinLinShapesFor` reads the same way.
+--
 -- Infer.Builtins — built-in primitive/constructor type schemes and linearity shapes.
 module Infer.Builtins
   ( mono,
@@ -10,13 +17,12 @@ module Infer.Builtins
     aotProf,
     builtinLinShapes,
     builtinLinShapesFor,
-    receiveLinShapes,
   )
 where
 
+import qualified Data.Map.Lazy as Lazy
 import qualified Data.Map.Strict as M
 import Core.Syntax (Name)
-import Data.List (isPrefixOf)
 import Infer.Handles (typedHandles)
 import Ownership.Shape
 import Ownership.TypeShape
@@ -524,46 +530,14 @@ aotProf = IProf builtinEnv False False True True
 -- the BUILTIN prims' linearity shapes, derived from builtinEnv itself
 -- so this table can never drift from the types: Vector.push consumes and
 -- returns a Vector because its type says so, and any prim added later
--- participates automatically.  Full-spine peel: prims are first-order
--- at the top level.
-builtinLinShapes :: [Name] -> M.Map Name ([LShape], LShape)
+-- participates automatically.  A type variable stays one, so that an owner
+-- given to a built-in is found in its result (`Vector.Lin.push box v` is a
+-- vector of boxes); what the built-in may not be given for the variable, its
+-- type cannot say, and Ownership.Primitives does.
+builtinLinShapes :: Owners -> M.Map Name ([LShape], LShape)
 builtinLinShapes = builtinLinShapesFor builtinEnv
 
--- What a typed mailbox answers is owned when its messages are: the receive
--- verbs keep their type variable (Infer.Handles), so a Vector taken from a
--- `Self (Vector 1 Int)` is used once.
-receiveLinShapes :: [Name] -> [Name] -> M.Map Name ([LShape], LShape)
-receiveLinShapes answers linNs = M.fromList
-  [ (n, (map (sourceShapeT answers linNs) ps, sourceShapeT answers linNs r))
-    | (n, Forall _ _ t) <- M.toList typedHandles, "receive" `isPrefixOf` n, let (ps, r) = peel t ]
-  where
-    peel (TFn a b) = let (as, r) = peel b in (a : as, r)
-    peel t = ([], t)
-
--- the same derivation over another frontend's primitive table (Sol's
--- list schemes `map` / `filter` / `foldl` are not native primitives)
-builtinLinShapesFor :: TEnv -> [Name] -> M.Map Name ([LShape], LShape)
-builtinLinShapesFor env linNs =
-  -- sendLinear MOVES its payload: the polymorphic type would derive LU
-  -- under the current coarse treatment of quantified vars, but move semantics is the
-  -- verb's whole meaning, so the consume is declared here explicitly --
-  -- passing a linear value consumes it exactly like Vector.free does.
-  -- A primitive has no body to derive constraints from, so its type
-  -- variables stay unrestricted (eraseVars), and `keep` keeps its
-  -- deliberate-escape meaning. What a primitive asks of an owner is in
-  -- Frontend.Linearity.primitiveAsks.
-  M.insert "sendLinear" ([LU, LL], LU) $
-  M.fromList
-    [ (n, (zipWith (param n) [0 :: Int ..] ps, eraseVars (linShapeT linNs r)))
-      | (n, Forall _ _ t) <- M.toList env,
-        let (ps, r) = peelFn t
-    ]
-  where
-    -- a primitive that runs its callback repeatedly keeps what the callback
-    -- holds symbolic; the checker seeds "must be unrestricted" for it
-    param n i p = case p of
-      TFn _ _ | n `elem` repeatedCallbackPrims -> LFn Unknown [LVar (callableAt i)] [] LU
-      _ -> eraseVars (linShapeT linNs p)
-    peelFn (TFn a b) = let (as, r) = peelFn b in (a : as, r)
-    peelFn t = ([], t)
-
+-- the same derivation over another frontend's primitive table (Sol's). A program
+-- uses few of them, so each shape is made when it is asked for.
+builtinLinShapesFor :: TEnv -> Owners -> M.Map Name ([LShape], LShape)
+builtinLinShapesFor env owners = Lazy.map (\(Forall _ _ t) -> signature (sourceShapeT owners t)) env

@@ -1,6 +1,8 @@
-# Main qualifies the surviving Sol/native workflows (sol-native), the regression
-# checks ported from the retired Python suite to Sol (sol-checks, tests/run.sol),
-# and a staged release-archive smoke (archive-smoke).
+# Intent: what a pull request and every push to main have to pass. `sol-native` builds
+# the compiler and runs its unit suites, the Sol smoke tests and the host examples;
+# `sol-checks` runs tests/run.sol, the regression checks ported from the retired Python
+# suite, and those at full size every night; `archive-smoke` stages a release archive;
+# `srs-spot` runs the SRS counterexamples through the real Spot on macOS.
 name: ci
 on:
   push:
@@ -128,7 +130,10 @@ jobs:
   sol-checks:
     runs-on: ubuntu-latest
     container: debian:trixie
-    timeout-minutes: ${{ github.event_name == 'schedule' && 120 || 40 }}
+    # A run took 28 to 39 minutes in December 2026, depending on the machine, and one was
+    # cancelled at the 40 that this used to be. A cancelled job looks like a failed check
+    # and says nothing about the change.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 120 || 60 }}
     defaults:
       run:
         shell: sh

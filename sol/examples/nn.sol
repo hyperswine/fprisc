@@ -1,4 +1,4 @@
-# nn.sol — a feed-forward neural net with BACKPROPAGATION, on the
+# Intent: nn.sol — a feed-forward neural net with BACKPROPAGATION, on the
 # Matrix-on-Vec structure (lib/matrix.sol): 2 -> H -> 1, ReLU hidden,
 # full-batch gradient descent, learning y = x1 * x2 — a target a
 # LINEAR model cannot fit at all (best linear MSE = var(y)), so the
@@ -19,10 +19,11 @@
 #     plumbing anywhere
 #
 # Nested Vec (a Vec pushed INTO a Vec) is probed at the end: it works
-# operationally — the inner vector rides a boxed column — but the
-# generic get/push signatures mean the checker cannot see the inner
-# handle's linearity, so the FLAT row-major Matrix stays the
-# recommended 2D encoding (and is why this file uses it).
+# — the inner vector rides a boxed column, and the checker counts it
+# there too — but only operations that move whole rows are left: `get`
+# would copy the inner handle, and `set` and `free` would lose one. So
+# the FLAT row-major Matrix stays the recommended 2D encoding (and is
+# why this file uses it).
 
 rnd = use "../lib/rand".
 Rand = rnd.Rand.
@@ -179,15 +180,17 @@ chk name got want tol = case fabs (got - want) < tol of
   True -> print "ok {name} ({got} ~ {want})"
 | False -> error "FAIL {name}: {got} vs {want}".
 
-# ---- nested Vec: works, boxed, and the checker cannot see inside -----------
+# ---- nested Vec: works, boxed, and each vector has one owner at a time -----
 nestedProbe u =
   inner = Vector.Lin.fromList [1, 2, 3];
   outer = Vector.Lin.push inner (Vector.Lin.new Unit);   # inner CONSUMED into a boxed cell
-  (back, outer2) = Vector.Lin.get 0 outer;        # ...and retrieved: same store
-  (s, back2) = Vector.Lin.fold (fn a x -> a + x) 0 back;
-  u1 = Vector.Lin.free back2;
-  u2 = Vector.Lin.free outer2;
-  s.
+  # ...and moved out again, the same store. `Vector.Lin.get 0 outer` is refused: it
+  # would leave the vector in its cell too, with two owners.
+  sums = map (fn back ->
+    (s, back2) = Vector.Lin.fold (fn a x -> a + x) 0 back;
+    _ = Vector.Lin.free back2;
+    s) (Vector.Lin.toList outer);
+  List.sum sums.
 
 > n = 128;
   h = 6;

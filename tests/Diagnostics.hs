@@ -1,3 +1,9 @@
+-- Intent: The checks of the front end that need its data and not only its text: the
+-- code, owner and source point that each producer gives a diagnostic (parser, safety,
+-- linearity, inference), what the measure check takes for a parameter, and the shapes
+-- and constraints of the linearity check, down to the table of what each built-in does
+-- with a linear value (`primitiveChecks`). What a whole program is told is in
+-- tests/conformance.
 module Main where
 import qualified Diagnostic.Syntax as D
 import qualified Diagnostic.Render as R
@@ -7,11 +13,15 @@ import Frontend.Parser (program)
 import Frontend.Diagnostics (bindAnchors,anchorMsg,parseDiagnostics)
 import Infer
 import qualified Sol.Infer as Sol
+import qualified Sol.Preamble as SolPreamble
 import Struct (sigTable,structTable)
 import qualified Safety
 import Frontend.Linearity
+import Frontend.LinearTypes (owners)
+import Frontend.Paths (shapeTyTable)
 import Frontend.Traverse (scopedChildren,sourceGroups,tellApart)
 import Frontend.Syntax
+import Ownership.Primitives (rowLengths,valuesTaken)
 import Ownership.Shape
 import qualified Cost
 import qualified Core.Syntax as Core
@@ -25,6 +35,29 @@ import Data.List (isInfixOf)
 
 check :: String -> Bool -> IO ()
 check message ok=unless ok (error message)
+
+-- The type of a function without a body does not say what becomes of a value of a
+-- type that it does not know, so Ownership.Primitives has to say it, for each type
+-- variable. One that is not listed there is safe but useless: no linear value may be
+-- given to it, and the program's author is told that the compiler does not know why.
+primitiveChecks :: IO ()
+primitiveChecks = do
+  native <- concat <$> mapM (\path -> tops path <$> readFile path) ["core/builtin.fpr","core/prelude.fpr"]
+  let sol=tops "the Sol preamble" SolPreamble.prelude
+      inTables=[M.toList (builtinLinShapesFor builtinEnv (owners native)),M.toList (builtinLinShapesFor Sol.solBuiltins (owners sol))]
+      taken=M.fromListWith max [(name,length (valuesTaken ps r))
+              | (name,(ps,r)) <- concat (inTables++[bodiless native,bodiless sol]),name `notElem` ["Ok","Err","Some","None","Cons","Nil","error"]]
+      missing=[name++": "++show n | (name,n) <- M.toList taken,n>0,M.lookup name rowLengths/=Just n]
+      -- programs that use this one write its signature themselves (tests/base/inbox.fpr)
+      declaredByPrograms=["Sys.spawnInbox"]
+      stale=[name | name <- M.keys (rowLengths `M.difference` taken),name `notElem` declaredByPrograms]
+  check ("Ownership.Primitives has no row for these, or one for another number of type variables: "++show missing) (null missing)
+  check ("Ownership.Primitives has rows for what is not a function without a body: "++show stale) (null stale)
+  where
+    tops path source=either (error . errorBundlePretty) id (parse program path source)
+    -- the signatures that no definition goes with
+    bodiless ts=M.toList (liSigs (buildLinInfo ts) `M.withoutKeys` S.fromList [n | TBind n _ _ _ <- ts])
+
 parserChecks :: IO ()
 parserChecks = do
   let path = "imported/λ.fpr"
@@ -66,6 +99,7 @@ parserChecks = do
 main :: IO ()
 main=do
   parserChecks
+  primitiveChecks
   let remark=Remark.Remark "owner" Remark.RecursiveGroup (Remark.TypeSpecializationFallback "quote\"\n\\🙂")
       projected=Remark.toDiagnostic remark
       encoded=Remark.renderJSON M.empty M.empty remark
@@ -233,6 +267,28 @@ main=do
      && joinLShape LU LU==LU)
   check "a part of an owner whose shape is not known is owned"
     (M.lookup "x" (bindingsL [LTupS [LVar "x",LU]] [LL])==Just LL && M.lookup "x" (bindingsL [LTupS [LVar "x",LU]] [LU])==Just LU)
+  -- A type is as linear as what its fields hold, however far down and whatever it is
+  -- declared as. What a function takes or gives back is not held, nor is what the
+  -- actor behind a handle takes; a request is, since it has to be answered once.
+  let heldTops=either (error . errorBundlePretty) id (parse program "held.fpr" (unlines
+        ["Box 1 = Type (Box Int).","W = Type (W Int Box).","Around = Type (Around (List W)).","Both a = Type (Both a W).",
+         "Tree = Type (Leaf | Node Tree Box Tree).","Even = Type (Zero | Even Odd).","Odd = Type (Odd Even W).",
+         "Named = Record { w : W, n : Int }.","Alias = W.","Asked = Type (Asked (Reply Int)).",
+         "Maker = Type (Maker (Int -> W)).","User = Type (User (W -> Int)).","Post = Type (Post (Actor W)).",
+         "Plain a = Type (Plain a (List Int)).","Loop = Type (End | Loop Loop Int).","Own 1 = Type (Own W)."]))
+      shapeAs name=case parse program "type.fpr" ("f : ("++name++") -> Int.\n") of
+        Right [TSig _ ([t],_) _] -> shapeOfTyIn (owners heldTops) (shapeTyTable heldTops) t
+        _ -> error ("not a type: "++name)
+  forM_ ["Box","W","Around","Both Int","Tree","Even","Odd","Named","Alias","Asked","Own","List W","(Int, W)","Result W String","Both (Both Int)"] $ \name ->
+    check ("a type that holds an owner is linear: "++name++" "++show (shapeAs name)) (hardLin (shapeAs name))
+  forM_ ["Maker","User","Post","Plain Int","Plain (List Int)","Loop","List Int","Actor W","W -> Int","List (Int -> W)"] $ \name ->
+    check ("a type that holds none is plain: "++name++" "++show (shapeAs name)) (not (isLin (shapeAs name)))
+  check "a generic type is as linear as what it is used at, besides what it holds"
+    (hardLin (shapeAs "Plain Box") && isLin (shapeAs "Plain a") && not (hardLin (shapeAs "Plain a")) && hardLin (shapeAs "Both a"))
+  -- the reason stands with the error, since nothing in such a type's own name says it
+  check "an error about such a value names the field's owner"
+    (map (\f -> case f of Violation _ why -> why; _ -> "") (demandOwnership (shapeAs "Around") "used twice")
+      ==["used twice; `Around` is linear because a field of it holds a `Box`"])
   -- A statement that uses a name more than once has a type for each use, found by
   -- the order they are in. A second copy of the definition gives each use a name of
   -- its own, as long as `same`, to compare with.

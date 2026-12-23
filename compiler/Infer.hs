@@ -4,6 +4,15 @@
 {-# OPTIONS_GHC -Wno-missing-export-lists #-}
 {-# LANGUAGE FlexibleContexts #-}
 
+-- Intent: Type inference for both front ends, and what the passes after it need to
+-- know of its answer. One run (`sessionRun`, behind `inferTopsChecked`,
+-- `inferTopsInterfaces` and the REPL's `inferTopsSession`) infers the definitions in
+-- order of dependency, resolves each operator once its types are solved, and answers
+-- the program rewritten, with its errors, its schemes, the evidence that typed Core is
+-- made from, and the ownership shapes of definitions and of single uses
+-- (`sessionRecordLinSigs`, `sessionUses`). It judges types alone: whether a linear
+-- value is used once is for Frontend.Linearity to say, from those shapes.
+--
 -- Infer.hs — Hindley–Milner inference with row-polymorphic records for Sol.
 --
 -- Submodules:
@@ -42,7 +51,7 @@ import Exhaust (checkArms, checkClauses, refutableBinding, siblingsOf)
 import Core.Syntax (Name)
 import Compiler.VectorLayout
 import Compiler.Trap
-import Frontend.LinearTypes (answerTypes, declaredLinear)
+import Frontend.LinearTypes (declaredLinear, owners)
 import Frontend.Syntax
 import Frontend.Traverse
 import Ownership.Shape
@@ -825,8 +834,8 @@ sessionRun se0 = do
       aliases = seAliases se
       clauseMap = seClauseMap se
   cons <- (\u -> M.union u builtinCons') <$> consEnv aliases tops
-  let answers = answerTypes tops
-  modify (\st -> st {iTypeConstructors = constructorsByType cons, iAnswers = answers})
+  let owning = owners tops
+  modify (\st -> st {iTypeConstructors = constructorsByType cons, iOwners = owning})
   declared <- sigAnnEnv aliases tops
   let env0 = seSeeds se `M.union` declared `M.union` ipBuiltins prof
       -- group multi-clause binds under one name, preserving first-seen order
@@ -874,8 +883,7 @@ sessionRun se0 = do
   hs0 <- gets iHoles
   hs <- mapM (\(n, t) -> (,) n <$> prettyT t) hs0
   modify (\st -> st {iHolesP = hs})
-  let linNs = declaredLinear tops
-  sessionRecordLinSigs bindNames answers linNs env
+  sessionRecordLinSigs bindNames owning env
   when (ipVectorLayouts prof) (prepareVectorEvidence rwBinds)
   -- resolve operator sites against the final substitution, then
   -- rebuild the top list with markers rewritten, in original order
@@ -886,13 +894,16 @@ sessionRun se0 = do
   layoutPlans <- gets iVecPlans
   let hiddenCount n = length (M.findWithDefault [] n layoutPlans)
   modify (\st -> st {iLinSigs = [(n, (replicate (hiddenCount n) LU ++ ps, r)) | (n, (ps, r)) <- iLinSigs st]})
-  uses <- sessionUses hiddenCount linNs
+  uses <- sessionUses hiddenCount
   let tops' = sessionRebuildTops se hzt availableGlobals tgts layoutPlans rwBinds rwEvals
   errors <- gets iErrs
   namedHoles <- gets (any (not . null . fst) . iHoles)
   let ok = null errors && not namedHoles
+  -- Typed Core has the declared linear types alone: its lint compares shapes by those
+  -- names (Frontend.Desugar.Typed.prepareChecked). That a type is linear because of a
+  -- field matters to the check of the source only, which reads `iOwners`.
   proof <- if ok
-    then finishEvidence zonk snapshotScheme (linShapeT linNs)
+    then finishEvidence zonk snapshotScheme (linShapeT (declaredLinear tops))
     else pure (Left "program did not pass source typechecking")
   sites <- sessionCollectSites (seCapture se) tgts
   (schemes, layouts) <- sessionFinalizeLayouts se ok env cons
@@ -902,10 +913,10 @@ sessionRun se0 = do
 -- it only where a value may be owned, so each is solved when it is asked for,
 -- from the final substitution alone. `hidden` counts the layout arguments that
 -- elaboration puts in front of a function's own.
-sessionUses :: (Name -> Int) -> [Name] -> I Uses
-sessionUses hidden linNs = gets $ \st ->
+sessionUses :: (Name -> Int) -> I Uses
+sessionUses hidden = gets $ \st ->
   let solved = (initialIEnv Nothing) {iSub = iSub st, iRSub = iRSub st}
-      shape t = sourceShapeT (iAnswers st) linNs (evalState (zonk t) solved)
+      shape t = sourceShapeT (iOwners st) (evalState (zonk t) solved)
       use n t = case (replicate (hidden n) LU, shape t) of
         (_ : _, LFn body held ps r) -> LFn body held (replicate (hidden n) LU ++ ps) r
         (layouts@(_ : _), s) -> LFn Unknown [] layouts s
@@ -1150,15 +1161,15 @@ sessionCheckStructConformance se env =
 -- and the same types as LINEARITY SHAPES (Ownership.Shape.signature),
 -- so the checker can enforce exactly-once on Vec/Handle params even
 -- when the user wrote no signature (the audited unannotated-main hole)
-sessionRecordLinSigs :: [Name] -> [Name] -> [Name] -> TEnv -> I ()
-sessionRecordLinSigs bindNames answers linNs env =
+sessionRecordLinSigs :: [Name] -> Owners -> TEnv -> I ()
+sessionRecordLinSigs bindNames owning env =
   forM_ bindNames $ \n ->
     forM_ (M.lookup n env) $ \sc -> do
       t <- instantiate sc
       p <- prettyT t
       tz <- zonk t
       modify (\s -> s {iNotes = iNotes s ++ [(n, p)], iInterfaces = iInterfaces s ++ [(n, tz)],
-                       iLinSigs = iLinSigs s ++ [(n, signature (sourceShapeT answers linNs tz))]})
+                       iLinSigs = iLinSigs s ++ [(n, signature (sourceShapeT owning tz))]})
 
 -- Operator/member resolution can add constraints after an early written
 -- signature check. Revalidate successful programs against the final

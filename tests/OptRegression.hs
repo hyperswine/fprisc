@@ -1,4 +1,4 @@
--- Regression tests for the 11 zero-overhead optimisation commits
+-- Intent: Regression tests for the 11 zero-overhead optimisation commits
 -- (8325512d..23a7a232) and the defensive hardening around CaseKnown,
 -- dropPhantomLoopRegions, and buildStrings chainFromRhs.
 -- Run: UNIT=OptRegression make unit-tests
@@ -69,7 +69,7 @@ inferErrs ns source =
       checked = inferTopsChecked (Namespace ns) aotProf (sigTable raw) (structTable raw) tops
       tops' = inferenceTops checked
       li0 = buildLinInfo tops'
-      li = li0 { liSigs = liSigs li0 `M.union` builtinLinShapes (liLinTys li0) }
+      li = li0 { liSigs = liSigs li0 `M.union` builtinLinShapes (liOwners li0) }
   in expansionErrors ++ inferenceErrors checked ++ lcheck li tops'
 
 compile :: String -> String -> S.Set String -> Native.NativeCore

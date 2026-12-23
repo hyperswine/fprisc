@@ -1,0 +1,8 @@
+# clause: v1.0 semantics §10 (linear values; decided 26 Nov 2026). `Vector.Lin.get`
+# gives back an element that stays in the vector too, so an element with one owner is
+# not to be read with it: here the inner vector would be freed twice.
+main =
+  rows = Vector.Lin.fromList [Vector.Lin.fromList [1]];
+  (row, rest) = Vector.Lin.get 0 rows;
+  _ = Vector.Lin.free row;
+  List.map Vector.Lin.free (Vector.Lin.toList rest).

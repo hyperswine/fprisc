@@ -1,6 +1,20 @@
 {-# OPTIONS_GHC -O2 #-}
 {-# LANGUAGE LambdaCase, TupleSections #-}
 
+-- Intent: The source-level linearity check: a value that owns a resource is used
+-- exactly once on every path. `checkLinearity` checks each definition by itself,
+-- counting the uses of what may own something, and finds what a definition asks of
+-- its callers: a type variable that its body copies or loses has to stand for plain
+-- data, a function argument that it calls twice may not be a closure over an owner.
+-- Those constraints go from callee to caller until nothing new is asked.
+--
+-- What a value may own is a shape (Ownership.Shape), from the types that inference
+-- found; which types own something is Frontend.LinearTypes; and what a function
+-- without a body does, a built-in or a foreign one, is Ownership.Primitives. The
+-- check runs on the program as inference typed it, natively and in Sol, before any
+-- pass rewrites it, and decides only whether the program is accepted: nothing it
+-- finds changes the code that is made.
+--
 -- Linearity checking over surface syntax and ownership-shape evidence.
 module Frontend.Linearity
   (LinInfo(..), LinearityResult, checkLinearity, linearityDiagnostics, linearityConstraints,
@@ -13,7 +27,7 @@ import qualified Diagnostic.Syntax as Diagnostic
 import Source.Span (SourceOffset(..))
 import Data.List ( foldl', intercalate, isPrefixOf, nub, sort, stripPrefix )
 import Data.Maybe ( fromMaybe, isJust, isNothing, mapMaybe )
-import Frontend.LinearTypes ( answerTypes, declaredLinear )
+import Frontend.LinearTypes ( owners )
 import Frontend.Paths ( shapeTyTable )
 import Frontend.Syntax
     ( Ty(..),
@@ -24,6 +38,7 @@ import Frontend.Syntax
       Seg(SegExpr),
       SExpr(..) )
 import Frontend.Traverse ( bindsFunction, functionKey, isFallthrough, mentioned, sFree, sourceGroups, tellApart, transformE, unmark )
+import Ownership.Primitives ( callsOnce, givenTo, isListed, renderLinear )
 import Ownership.Shape
 import qualified Data.Map.Lazy as Lazy
 import qualified Data.Map.Strict as M
@@ -38,13 +53,16 @@ import qualified Data.Set as S
 -- duplicates or discards, so a call may not instantiate them with an owner.
 -- Derived from the bodies by lcheck itself (a fixpoint, callees first).
 data LinInfo = LinInfo
-  { liLinTys :: [Name],
+  { -- the types that own something (Frontend.LinearTypes)
+    liOwners :: Owners,
     liSigs :: M.Map Name ([LShape], LShape),
     liConSh :: M.Map Name (LShape, [LShape]),
     liUnres :: M.Map Name [Name],
-    -- the types that owe an answer, what inference recorded about the program,
-    -- and the definition and source mark being checked, which key that record
-    liAnswers :: [Name],
+    -- The names with a definition here. What such a function does is read off its
+    -- body; of any other in liSigs only the type is known (Ownership.Primitives).
+    liDefined :: S.Set Name,
+    -- what inference recorded about the program, and the definition and source mark
+    -- being checked, which key that record
     liUses :: Uses,
     liAt :: At,
     -- where uses under one mark are told apart: which one this is, and what
@@ -62,27 +80,19 @@ data LinInfo = LinInfo
     liGlobals :: M.Map Name LShape
   }
 
--- a declared type's constructor applied to these arguments' shapes
-named :: [Name] -> [Name] -> Name -> [LShape] -> LShape
-named answers lin n as
-  | n == "Reply" = if null as then LU else LAns n [] -- its parameter is what the answer is, not a value held
-  | n `elem` answers = LAns n as
-  | n `elem` lin = lown n as
-  | otherwise = lcon n as
-
 -- A NAMED record type (`Cols = Record { xs : Vector Int, ... }`, a TShape) is the
 -- record it names: its owned fields are owned through a declared signature
 -- exactly as they are through an inferred one or a record type spelled out
 -- in the signature.  Without this a declared `Cols -> Cols` was a hole: the
 -- name resolved to an unrestricted constructor and the vectors inside were
 -- invisible to the checker (docs/2026-10-19-STD-SUITE-REPAIRS.md).
-shapeOfTyIn :: [Name] -> [Name] -> M.Map Name [(Name, Ty)] -> Ty -> LShape
-shapeOfTyIn answers lin shapes = go S.empty
+shapeOfTyIn :: Owners -> M.Map Name [(Name, Ty)] -> Ty -> LShape
+shapeOfTyIn types shapes = go S.empty
   where
     go seen = \case
       TTup ts -> LTupS (map (go seen) ts)
       TCon n [] | Just fs <- M.lookup n shapes, n `S.notMember` seen -> LRecS [(f, go (S.insert n seen) t) | (f, t) <- fs] False
-      TCon n as -> named answers lin n (map (go seen) as)
+      TCon n as -> ofType types n (map (go seen) as)
       TVarT v -> LVar v
       TArrT a b -> let (ps, r) = arrows b in LFn Unknown [] (map (go seen) (a : ps)) (go seen r)
       TVApp _ _ -> LU
@@ -93,23 +103,21 @@ shapeOfTyIn answers lin shapes = go S.empty
       t -> ([], t)
 
 buildLinInfo :: [STop] -> LinInfo
-buildLinInfo tops = LinInfo lin sigs conSh M.empty answers noUses (Nothing, Nothing) 0 Nothing M.empty S.empty M.empty M.empty
+buildLinInfo tops = LinInfo types sigs conSh M.empty S.empty noUses (Nothing, Nothing) 0 Nothing M.empty S.empty M.empty M.empty
   where
+    types = owners tops
     -- TAlias resolves here too (the sol profile's module aliasing):
     -- an alias of a linear type is linear, and its constructors carry
     -- the target's shapes/arities
     aliases = [(t, tgt) | TAlias t tgt <- tops]
-    lin0 = declaredLinear tops
-    answers = answerTypes tops
-    lin = lin0 ++ [t | (t, tgt) <- aliases, tgt `elem` lin0]
     sigs = M.fromList [(n, signature (function Unknown [] (map sh ps) (sh r))) | TSig n (ps, r) _ <- tops]
     -- a constructor of a generic type makes `T a b` with its parameters
     -- symbolic; the fields are the declared field types, parameters symbolic
     conSh0 = M.union
-      (M.fromList [(c, (named answers lin t (map LVar params), map sh tys)) | TType t _ params cs <- tops, (c, tys) <- cs])
+      (M.fromList [(c, (ofType types t (map LVar params), map sh tys)) | TType t _ params cs <- tops, (c, tys) <- cs])
       builtinConSh
     conSh = foldl' (\m (t, tgt) -> maybe m (\e -> M.insert t e m) (M.lookup tgt m)) conSh0 aliases
-    sh = shapeOfTyIn answers lin (shapeTyTable tops)
+    sh = shapeOfTyIn types (shapeTyTable tops)
 
 -- the prelude's own generic containers: Result and List
 builtinConSh :: M.Map Name (LShape, [LShape])
@@ -148,15 +156,10 @@ checkLinearity :: LinInfo -> [STop] -> LinearityResult
 checkLinearity li tops = LinearityResult (clashes ++ concatMap fst results) constraints
   where
     (results, constraints) = go start (map (uncurry (checkDefinition start)) definitions)
-    start = withGlobals li {liUnres = seeds}
-    seeds = M.map (sort . nub) (M.unionWith (++) (liUnres li) primCallbacks)
+    start = withGlobals li {liDefined = liDefined li `S.union` defined}
     -- the handle types' parameter is not a value held (Ownership.Shape.handleTypes)
     clashes = [Diagnostic.diagnostic Diagnostic.LinearityError Nothing ("type " ++ t ++ " has the name of the built-in actor handle type: choose another name")
               | TType t _ (_ : _) _ <- tops, t `elem` handleTypes]
-    -- a source definition of the same name (a module's own `map`) is read
-    -- from its body instead
-    primCallbacks = M.fromList [(n, vs) | n <- repeatedCallbackPrims, n `S.notMember` defined, Just (ps, _) <- [M.lookup n (liSigs li)],
-                                         let vs = filter callable (concatMap varsIn ps), not (null vs)]
     -- Each round unions obligations into the old table. The functions and
     -- shape variables are finite, so strict growth terminates. A fixed round
     -- cap could return incomplete ownership evidence for a long wrapper chain.
@@ -278,7 +281,7 @@ checkDefinition li n clauses
 -- HANDLE) is caught too.
 wildLinErrs :: LinInfo -> SPat -> LShape -> [Finding]
 wildLinErrs li p s = case p of
-  PWild -> demandOwnership s "a linear value is DISCARDED by `_` -- bind it and consume it (or drop it explicitly)"
+  PWild -> demandOwnership s ("a linear value is DISCARDED by `_`" ++ consumeIt)
   PTup ps -> case s of
     LTupS ss | length ss == length ps -> concat (zipWith (wildLinErrs li) ps ss)
     _ -> concatMap (\q -> wildLinErrs li q (partOf s)) ps
@@ -313,9 +316,10 @@ bindPat li p s = case p of
     Just argShapes | length argShapes == length ps -> concat (zipWith (bindPat li) ps argShapes)
     _ -> concatMap (\q -> bindPat li q (partOf s)) ps
 
--- the message for rendering an owner (interpolation, str, print)
-renderLinear :: String
-renderLinear = "rendering counts as the linear value's one use and releases nothing; give its type a show that hands it back, (String, T)"
+-- what to do with an owner that a pattern or a statement would lose. Not `drop`, which
+-- refuses one as well (Ownership.Primitives).
+consumeIt :: String
+consumeIt = " -- bind it and give it to its type's own consumer (Vector.Lin.free, close, ...)"
 
 -- the message for comparing an owner with (==) or (!=)
 compareLinear :: Name -> String
@@ -370,6 +374,7 @@ linSExpr li env = \case
   e@SApp {} -> applyTo li env e []
   SBin "|>" a f -> linSExpr li env (SApp f a)
   SBin "::" a b -> linSExpr li env (SApp (SApp (SVar "Cons") a) b)
+  SBin "!" a b -> linSExpr li env (SApp (SApp (SVar "!") a) b)
   SBin op a b | op `elem` ["and", "or"] ->
     shortCircuit env op (linSExpr li env a) (linSExpr li env b) LU
   SBin "|>?" a f ->
@@ -386,7 +391,7 @@ linSExpr li env = \case
      in shortCircuit env "|>?" source applied skipped
   SBin ">>" a b ->
     let (e1, c1, s1) = linSExpr li env a; (e2, c2, s2) = linSExpr li env b
-        e1d = demandOwnership s1 "(>>) discards a linear value -- bind it and consume it (or drop it explicitly)"
+        e1d = demandOwnership s1 ("(>>) discards a linear value" ++ consumeIt)
      in (e1 ++ e1d ++ e2, plusCnt c1 c2, s2)
   SBin op a b ->
     let (e1, c1, s1) = linSExpr li env a; (e2, c2, s2) = linSExpr li env b
@@ -489,7 +494,7 @@ linFunction li env name ps body = (outer, count, LFn (Known asks) (nub (concatMa
             | otherwise -> (out, own)
           _ -> (f : out, own)
     who = maybe "a lambda" (\n -> "'" ++ localName n ++ "'") name
-    asks = [Demand v (if callable (demanded v) then mayCall who v else duplicates who shapes (demanded v) "") | v <- distinct asked]
+    asks = [Demand v (if callable (demanded v) then mayCall who v else duplicates who shapes value (demanded v) "") | v <- distinct asked]
 
 -- What a lambda or a local function takes, by the type inference gave it, and
 -- what it gives back, if there is such a type. Elaboration's layouts come first.
@@ -513,11 +518,11 @@ functionType li ps body = case recorded of
 inSignature :: LinInfo -> LShape -> LShape
 inSignature li = substBy (\v -> M.findWithDefault (LVar v) v (liOwn li))
 
--- a native build spells a local function `$localVector.NAME.SITE`, and a
--- module's definition is `NAME@HASH`
+-- a native build spells a local function `$localVector.NAME.SITE`; a module's
+-- definition is `NAME@HASH`, and a member of its structure `NAME@HASH.MEMBER`
 localName, sourceName :: Name -> String
 localName g = maybe g (reverse . drop 1 . dropWhile (/= '.') . reverse) (stripPrefix "$localVector." g)
-sourceName = takeWhile (/= '@')
+sourceName g = let (name, hash) = break (== '@') g in name ++ dropWhile (/= '.') hash
 
 -- the new owners among these that were not used exactly once; one that a later
 -- variable of the same name hides was not used at all
@@ -753,46 +758,69 @@ mayCall who v
     argument = (if fnVarNested v then "a function inside its argument" else "its function argument") ++ maybe "" (\i -> " #" ++ show (1 + i)) (fnVarPosition (demanded v))
     often = " more than once (or never), so it cannot take "
 
--- what is wrong with an owner for this variable of a function (or a constant)
--- with these parameters: where none of them has it, a function in the result does
-duplicates :: String -> [LShape] -> Name -> String -> String
-duplicates who ps v ofType = user ++ " duplicates or discards its argument" ++ ofType ++ ", so it cannot take an owned value there"
+-- What is wrong with an owner for this variable of a function (or a constant) with
+-- these parameters and this result. It can be an argument, or part of one; a value
+-- that comes out of one, such as an element of a list, which is what the message then
+-- speaks of; one that the function gets itself, as the answer to a request that it
+-- sends; and where it is none of these, a function in the result takes it.
+duplicates :: String -> [LShape] -> LShape -> Name -> String -> String
+duplicates who ps r v ofType
+  | null ps = "a function in " ++ who ++ given
+  | any (v `isPartOf`) ps = who ++ given
+  | v `elem` concatMap varsIn ps = ofItsOwn ++ " that it gets from its argument, so that cannot be an owned value"
+  | v `elem` lvars r = ofItsOwn ++ ", so that cannot be an owned value"
+  | otherwise = "a function that " ++ who ++ " gives back" ++ given
   where
-    user | null ps = "a function in " ++ who
-         | v `notElem` concatMap varsIn ps = "a function that " ++ who ++ " gives back"
-         | otherwise = who
+    given = " duplicates or discards its argument" ++ ofType ++ ", so it cannot take an owned value there"
+    ofItsOwn = who ++ " duplicates or discards a value" ++ ofType
+    w `isPartOf` p = case p of
+      LVar u -> u == w
+      LTupS parts -> any (w `isPartOf`) parts
+      LRecS fs _ -> any ((w `isPartOf`) . snd) fs
+      _ -> False
 
 withGlobals :: LinInfo -> LinInfo
 withGlobals li = li {liGlobals = Lazy.fromSet (globalShape li) (M.keysSet (liConSh li) `S.union` M.keysSet (liSigs li))}
 
 -- The shape of a global name: a definition's by its signature and what its body
--- asks, a constructor's by its fields. A constant is one of no parameters, which
--- `apply` turns into its value. The variables are spelled apart from those of the
--- definition that uses it.
+-- asks, a constructor's by its fields, and that of a function without a body by its
+-- signature and what Ownership.Primitives says of it. A constant is one of no
+-- parameters, which `apply` turns into its value. The variables are spelled apart
+-- from those of the definition that uses it.
 globalShape :: LinInfo -> Name -> LShape
 globalShape li g
   | Just (value, fields) <- M.lookup g (liConSh li) =
       let ps = callables "" fields
        in shape [Demand v (stored v) | v <- parameterVars ps] ps value
   | Just (ps, r) <- M.lookup g (liSigs li) =
-      shape ([Demand v (message ps v) | v <- required, v /= heldItself, '@' `notElem` v, maybe True isMade (heldOfVar v)] ++ [Demand (weaker (argument i)) m | (i, weaker, m) <- primitive])
-            [if i `elem` [j | (j, _, _) <- primitive] then LVar (argument i) else p | (i, p) <- zip [0 ..] ps] r
+      if hasBody
+        then shape [Demand v (message ps r v) | v <- required, v /= heldItself, '@' `notElem` v, maybe True isMade (heldOfVar v)] ps r
+        else let (taken, asks) = givenTo g who ps r in shape (asks ++ [Demand v (mayCall who v) | not (callsOnce g), v <- called ps]) taken r
   | otherwise = LU
   where
+    hasBody = g `S.member` liDefined li
     required = M.findWithDefault [] g (liUnres li)
-    primitive = primitiveAsks g
-    argument i = '#' : show i
     own v = v ++ '@' : g
+    -- What a function without a body may call, any number of times: a function that
+    -- it is given, and what that one gives back, where this is a function too. That is
+    -- so where its type says it, and for a foreign function also where the argument
+    -- takes several values, since it may be given the first of them alone. Where it is
+    -- a type variable, as in `map : (a -> b) -> ...`, nothing can call it, and what the
+    -- variable is asked covers a single-use closure.
+    called ps =
+      nub [ w | LFn _ held qs t <- concatMap functionsIn ps, LVar v <- held, callable v
+              , let answersFunction = not (null (functionsIn t)) || not (isListed g || null (drop 1 qs))
+              , w <- v : [madeOf v | answersFunction] ]
     shape asks ps r = LFn (Known [Demand (onVariable own v) m | Demand v m <- asks])
                           [LL | heldItself `elem` required]
                           (map (substBy (LVar . own)) ps)
                           (eachFunction (result ps) (substBy (\v -> if v == heldVar then keeps else LVar (own v)) r))
     -- a function in the result: what the body's own asks there, and what the
-    -- functions it gives back can hold
+    -- functions it gives back can hold. Without a body nothing is known of it.
     result ps path f = case f of
-      LFn _ held qs t ->
+      LFn _ held qs t | hasBody ->
         let taken = concatMap varsIn qs ++ parameterVars qs
-            asks = [Demand v' (if callable (demanded v) then mayCall (inside ps) v else message ps v) | v <- required, let v' = onVariable own v, demanded v' `elem` taken]
+            asks = [Demand v' (if callable (demanded v) then mayCall (inside ps) v else message ps LU v) | v <- required, let v' = onVariable own v, demanded v' `elem` taken]
             known = LFn (Known (asks ++ [Demand heldVar "" | (heldVar ++ '@' : resultAt path) `elem` required])) held qs
          in known (atFunctions (\_ _ -> resultHolds (known t) qs) t)
       _ -> f
@@ -801,12 +829,12 @@ globalShape li g
     keeps = holder ([LL | heldVar `elem` required] ++ [LVar (own v) | Just v <- map heldOfVar required])
     who = "'" ++ sourceName g ++ "'"
     inside ps = if null ps then "a function in " ++ who else "a function that " ++ who ++ " gives back"
-    message ps v
+    message ps r v
       | callable (demanded v) = mayCall who v
       | Just _ <- owesVar v = copies
       | Just w <- copiedVar v = who ++ " copies its argument" ++ ofType w ++ " into a message, so it cannot take an owned value there; move it with sendLinear"
       | otherwise = copies
-      where copies = duplicates who ps (demanded v) (ofType (demanded v))
+      where copies = duplicates who ps r (demanded v) (ofType (demanded v))
     -- an inferred signature's variable has a number, which says nothing
     ofType v = if take 1 v == "?" then "" else " of type `" ++ v ++ "`"
     -- the field's type cannot say that what it holds is used once: refused, or
@@ -814,32 +842,6 @@ globalShape li g
     stored v
       | isMade v = "constructor " ++ who ++ " cannot store a function that gives back a single-use closure (one over a linear value that it made) in a function-typed field: the field's type cannot say so"
       | otherwise = "constructor " ++ who ++ " cannot store a single-use closure (a lambda or partial application that captured a linear value) in a function-typed field: the field's type cannot say it is single-use; pass the owner as its own field instead"
-
--- What a primitive asks of its arguments, since it has no body to say so: which
--- argument, the constraint on it, and what is wrong with an owner there. v1.0
--- semantics section 10 (decided 26 Nov 2026): rendering, drop and send each
--- counted as a linear value's one use and released nothing.
-primitiveAsks :: Name -> [(Int, Name -> Name, String)]
-primitiveAsks = \case
-  "str" -> [(0, id, renderLinear)]
-  "print" -> [(0, id, renderLinear)]
-  "drop" -> [(0, id, "drop discards a linear value without releasing it; use the type's own consumer (Vector.Lin.free, close, BStr.free, ...)")]
-  "send" -> [(1, copiedOf, "send copies its message, so a linear value would have two owners; move it with sendLinear")]
-  -- std/typedactor's own step from a message that owes an answer
-  -- to plain data: the one use, after which it may be copied
-  "Handle.message" -> [(0, copiedOf, "Handle.message takes plain data: this value owns a resource")]
-  "keep" -> [(0, owesOf, "keep copies a Reply, which then nobody counts; keep one for a later turn with std/typedactor's `later`")]
-  -- ARC amendment A2: the message must be deeply immutable, so
-  -- neither a Vector nor anything holding one (or any other
-  -- linear value) is shared
-  "sendFrozen" -> [(1, id, "sendFrozen shares its message without copying it and the receiver reads it while the sender keeps running, so it must be deeply immutable: a linear value (a Vector, or anything holding one) is refused; move it with sendLinear, or send a copy")]
-  -- the state is copied out of each turn
-  "Sys.loop" -> [(0, owesOf, loopMessage)]
-  "Sys.loopWith" -> [(1, owesOf, loopMessage)]
-  _ -> []
-
-loopMessage :: String
-loopMessage = "a loop's state is copied from turn to turn, so it cannot hold a request; answer the request in its own turn, or keep its Reply for later with std/typedactor's `later`"
 
 -- a closure or partial application that holds an owner is itself
 -- single-use; say so, since nothing in its type is linear
@@ -954,7 +956,7 @@ linBlock li env (SBindPat p rhs : rest) final =
    in (e1w ++ e2 ++ errs, plusCnt c1 c2', shf)
 linBlock li env (SUnit rhs : rest) final =
   let (e1, c1, sh) = linSExpr li env rhs
-      e1d = demandOwnership sh "statement discards a linear value -- bind it and consume it (or drop it explicitly)"
+      e1d = demandOwnership sh ("statement discards a linear value" ++ consumeIt)
       (e2, c2, shf) = linBlock li env rest final
    in (e1 ++ e1d ++ e2, plusCnt c1 c2, shf)
 

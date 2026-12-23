@@ -1,3 +1,11 @@
+-- Intent: What every Sol script has without asking for it. `prelude` is source text
+-- that is parsed in front of the script: its types, functions written in Sol, and the
+-- signatures of what the VM does itself (those of the `api` tables included), which
+-- have no definition here. `halArities` is how many arguments each of the latter
+-- takes. A signature without a definition that has a type variable also needs a row in
+-- Ownership.Primitives, which says what becomes of a linear value there. Where
+-- core/prelude.fpr has the same function, the two are kept alike by hand.
+--
 -- Preamble.hs — the auto-provided std surface (prelude source) and the
 -- HAL symbol/arity table. Extracted from Main so tooling (property tests,
 -- future REPL) can drive the exact same pipeline in-process.
@@ -445,7 +453,7 @@ prelude =
       "listLen xs = List.len xs.",
       "serve : unsafe Self q -> (st -> q -> st) -> st -> a.",
       "serve self h st =",
-      "  _ = Sys.loop st (serveTurn self h);",
+      "  last = Sys.loop st (serveTurn self h);", -- not `_`, which would discard a linear state
       "  error \"serve: the loop ended\".",
       "serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st).",
       "serveTurn self h st = (True, h st (receive self)).",

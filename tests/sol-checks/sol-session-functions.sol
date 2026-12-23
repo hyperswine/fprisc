@@ -1,4 +1,5 @@
-# A local function that calls itself runs the same in a session as in a script
+# Intent: a session is held to what a script is held to, in what runs and in what is
+# refused. A local function that calls itself runs the same in a session as in a script
 # (v1.0 semantics §6). A script is lowered from its checked program; the REPL
 # and `# sol:notypes` lower the source as it stands (Frontend.Desugar.liftProg).
 H = use "helpers".
@@ -30,7 +31,9 @@ want = String.join "\n" ["named 4 200","lambda 4","nested 5","rebound 14","callb
   "chosen 7 4","earlier 401 4","value 12","statement 7","deep 200000"].
 # A session also refuses what a script does (§10): a linear value used twice, by
 # way of a definition from an earlier line and inside a statement, one that is
-# compared, and one kept as a statement's result. It goes on.
+# compared, one kept as a statement's result, one that a type of the session holds in
+# a field, and the elements of a vector that is freed. It goes on, and knows an
+# earlier line's definition from a function that has none.
 linear = String.join "\n" ["Box 1 = Type (Box Int).",
   "unbox w = case w of Box n -> n.",
   "pairs xs = List.map (fn x -> (x, x)) xs.",
@@ -45,10 +48,16 @@ linear = String.join "\n" ["Box 1 = Type (Box Int).",
   "f = > held 7.",
   "mk = > held.",
   "fresh = Box 5.",
+  "Kept = Type (Kept Box Int).",
+  "spend k = case k of Kept w n -> unbox w + n.",
+  "> print ((fn k -> spend k + spend k) (Kept (Box 1) 2)).",
+  "rows = Vector.Lin.fromList [Vector.Lin.fromList [1, 2]].",
+  "> print (Vector.Lin.free rows).",
+  "> print \"kept \{spend (Kept (Box 1) 2)\} \{List.map Vector.Lin.toList (Vector.Lin.toList rows)\}\".",
   "> print \"each \{unbox fresh + unbox fresh\} \{mk 1 2 + mk 3 4\}\".",
   "> print \"once \{(fn w -> unbox w) (Box 3)\} \{List.map (fn w -> unbox w) [Box 4]\}\".", ""].
 refuses n (ProcessResult code out err) = refused = String.words (out + err) |> List.filter (fn w -> w == "LINEARITY:") |> List.len;
-  if refused == n and String.contains "each 10 10\nonce 3 [4]" out then print "PASS refusals" else error "sol-session-functions: {refused} lines refused of {n}, exit {code}\n{out}{err}".
+  if refused == n and String.contains "kept 3 [[1, 2]]\neach 10 10\nonce 3 [4]" out then print "PASS refusals" else error "sol-session-functions: {refused} lines refused of {n}, exit {code}\n{out}{err}".
 sol root work name argv input = unwrap (Proc.runNow (ProcessSpec (List.append ["{root}/fpr","sol"] argv) work
   [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache"),("SOL_STATE_DIR","{work}/state-{name}")] input 120000)).
 same name result = ProcessResult code out err = result;
@@ -59,5 +68,5 @@ same name result = ProcessResult code out err = result;
   _ = same "script" (sol root work "script" ["script.sol"] "");
   _ = same "untyped" (sol root work "untyped" ["untyped.sol"] "");
   _ = same "session" (sol root work "session" ["--repl"] program);
-  _ = refuses 7 (sol root work "linear" ["--repl"] linear);
+  _ = refuses 9 (sol root work "linear" ["--repl"] linear);
   print "sol session functions: PASS".

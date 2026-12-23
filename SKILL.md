@@ -78,7 +78,10 @@ main =
 - **Linear values** (`Vector`, handles, `T 1 = Type ...`) are used exactly once on
   every path, in a lambda or a local function too. Thread the new value each
   operation returns. A function that repeats or drops what it is given
-  (`fn x -> (x, x)`) takes no linear value, and neither do `==` and `!=`.
+  (`fn x -> (x, x)`) takes no linear value, and neither do `==` and `!=`. A type
+  with a linear field, or a list of linear values, is linear too, without a `1`.
+  `Vector.Lin.get`, `set` and `free` refuse a vector of linear elements: take them
+  out with `Vector.Lin.toList`.
 - **Preconditions** go in signatures:
 
 ```

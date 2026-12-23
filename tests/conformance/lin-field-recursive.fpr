@@ -1,0 +1,6 @@
+# clause: v1.0 semantics §10 (linear values; decided 26 Nov 2026). Every value of a
+# recursive type with an owner in it is used once: here a subtree is lost.
+Box 1 = Type (Box Int).
+Tree = Type (Leaf | Node Tree Box Tree).
+top t = case t of Leaf -> 0 | Node l b r -> (case b of Box n -> n).
+main = print (top Leaf).

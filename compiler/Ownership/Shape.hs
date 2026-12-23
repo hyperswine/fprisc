@@ -1,12 +1,26 @@
 {-# OPTIONS_GHC -O2 #-}
 {-# LANGUAGE DeriveGeneric, LambdaCase, TupleSections #-}
 
--- Ownership vocabulary/substitution independent of either AST or inference.
+-- Intent: The vocabulary of the linearity check: what a value may own (`LShape`),
+-- which types make it so (`Owners`), and what a use asks of it (`Demand`,
+-- `Finding`). It knows neither the surface syntax nor the inference solver, so
+-- the shape of a written type (Frontend.Linearity), of an inferred one
+-- (Ownership.TypeShape) and of a built-in (Ownership.Primitives) are the same
+-- thing, and Core's lint can compare against them.
+--
+-- Two rules hold throughout: a shape never says less than what a value may own
+-- (`joinLShape` keeps the owners of both sides, an owner without known parts is
+-- taken to own each of them), and a type variable is a possible owner until a call
+-- says what it stands for.
 module Ownership.Shape
   ( LShape (..),
     Body (..),
     Demand (..),
     Finding (..),
+    Owners (..),
+    noOwners,
+    ofType,
+    writtenName,
     isLin,
     hardLin,
     eraseVars,
@@ -14,6 +28,7 @@ module Ownership.Shape
     varsIn,
     partOf,
     handleTypes,
+    nonOwningCon,
     lcon,
     lown,
     Uses (..),
@@ -72,7 +87,6 @@ module Ownership.Shape
     heldOfVar,
     heldVarsAt,
     heldAt,
-    repeatedCallbackPrims,
     atFinding,
   )
 where
@@ -83,6 +97,7 @@ import Control.DeepSeq ( NFData )
 import Data.List ( intercalate, isPrefixOf, nub, stripPrefix, union )
 import Data.Maybe ( fromMaybe )
 import GHC.Generics ( Generic )
+import qualified Data.Set as S ( Set, empty, member )
 import qualified Data.Map.Strict as M
     ( empty,
       filterWithKey,
@@ -117,11 +132,11 @@ import qualified Data.Map.Strict as M
 --             (`Connection 1 s`): owned whatever its arguments are, but its
 --             arguments still instantiate, so a pattern on it binds a field
 --             of type `s` to what `s` was given.  A linear-named type with
---             no arguments stays LL.
---   LAns n    a `Reply`, or a type that holds one (Frontend.LinearTypes): used
---             exactly once like any owned value, since a request is answered
---             once, but plain data, which `send` may copy. `resource` tells
---             the two apart.
+--             no arguments stays LL. A type with owners in its fields has
+--             them as further arguments (`ofType`).
+--   LAns      a `Reply`: used exactly once like any owned value, since a
+--             request is answered once, but plain data, which `send` may
+--             copy. `resource` tells the two apart.
 --   LFn body held ps r
 --             a function value. `ps` and `r` are what it takes and gives back,
 --             so the result of a call is known however the function was reached
@@ -137,7 +152,7 @@ data LShape
   | LRecS [(String, LShape)] Bool
   | LVar String
   | LCon String Bool [LShape]
-  | LAns String [LShape]
+  | LAns
   | LFn Body [LShape] [LShape] LShape
   deriving (Show, Eq, Generic)
 
@@ -164,7 +179,7 @@ isLin (LTupS ss) = any isLin ss
 isLin (LRecS fs _) = any (isLin . snd) fs
 isLin (LVar _) = True
 isLin (LCon n own as) = own || (not (nonOwningCon n) && any isLin as)
-isLin (LAns _ _) = True
+isLin LAns = True
 isLin (LFn _ held _ _) = any isLin held
 isLin LU = False
 
@@ -200,7 +215,6 @@ lvars = nub . go
       LRecS fs _ -> concatMap (go . snd) fs
       LCon n False _ | nonOwningCon n -> []
       LCon _ _ as -> concatMap go as
-      LAns _ as -> concatMap go as
       LFn _ held _ _ -> concatMap go held
       _ -> []
 
@@ -213,7 +227,6 @@ varsIn = nub . go
       LTupS ss -> concatMap go ss
       LRecS fs _ -> concatMap (go . snd) fs
       LCon _ _ as -> concatMap go as
-      LAns _ as -> concatMap go as
       LFn _ held ps r -> concatMap go (held ++ ps ++ [r])
       _ -> []
 
@@ -237,6 +250,38 @@ lown :: String -> [LShape] -> LShape
 lown _ [] = LL
 lown n as = LCon n True as
 
+-- Which types of a program make a value linear, for the source-level checker;
+-- Frontend.LinearTypes.owners reads it off the declarations.
+data Owners = Owners
+  { -- declared so: `T 1 = Type (...)`
+    declaredOwners :: S.Set String,
+    -- What a value of a type holds in its fields, besides the values of its type
+    -- parameters: a shape for each kind of owner there, in one order for each type.
+    heldOwners :: M.Map String [LShape]
+  }
+
+noOwners :: Owners
+noOwners = Owners S.empty M.empty
+
+-- The shape of a value of a type at these arguments.
+--
+-- A type holds the owners in its fields as it holds an argument: a value of
+-- `W = Type (W (Vector 1 Int))` is as linear as a `Box (Vector 1 Int)`, so it has
+-- the same kind of shape, a type applied to an owner, and every rule for the
+-- second (counting, what a pattern binds, a join, what `send` may copy) is the
+-- rule for the first. Treating W as plain data let a program use its vector twice.
+ofType :: Owners -> String -> [LShape] -> LShape
+ofType owners n as
+  | n == "Reply", not (null as) = LAns -- its parameter is what the answer is, not a value held
+  | n `S.member` declaredOwners owners = lown name (as ++ held)
+  | otherwise = lcon name (as ++ held)
+  where
+    held = M.findWithDefault [] n (heldOwners owners)
+    -- A program may name a type of its own as a handle, if it has no parameter. What
+    -- that one holds is held, so its shape must not have the handle's name; this one
+    -- looks the same in a message (`heldNote`).
+    name = if null as && nonOwningCon n then n ++ "@" else n
+
 -- instantiate: every type variable to its binding, or to `dflt`. What the
 -- parameters of a known function hold, and a variable it asks something of, are
 -- the function's own, and stay.
@@ -251,7 +296,6 @@ substBy at = go
       LTupS ss -> LTupS (map go ss)
       LRecS fs open -> LRecS [(f, go t) | (f, t) <- fs] open
       LCon n True as -> LCon n True (map go as)
-      LAns n as -> LAns n (map go as)
       LFn body held ps r -> let under = inside body ps in LFn body (nub (concatMap (ownersIn . go) held)) (map under ps) (under r)
       LCon n False as -> lcon n (map go as)
       s -> s
@@ -268,7 +312,6 @@ renameVars at = go
       LTupS ss -> LTupS (map go ss)
       LRecS fs open -> LRecS [(f, go t) | (f, t) <- fs] open
       LCon n own as -> LCon n own (map go as)
-      LAns n as -> LAns n (map go as)
       LFn body held ps r -> LFn (asking body) (map go held) (map go ps) (go r)
       _ -> s
     asking body = case body of
@@ -291,7 +334,6 @@ matchWays = go Gives
       (LTupS as) (LTupS bs) | length as == length bs -> concat (zipWith (go way) as bs)
       (LRecS fs _) (LRecS gs _) -> concat [go way t u | (f, t) <- fs, Just u <- [lookup f gs]]
       (LCon n _ as) (LCon m _ bs) | n == m, length as == length bs -> concat (zipWith (go way) as bs)
-      (LAns n as) (LAns m bs) | n == m, length as == length bs -> concat (zipWith (go way) as bs)
       (LFn _ held ps r) s -> concat [(v, way, holder [s]) : [(madeOf v, way, holder (makes s)) | callable v] | LVar v <- held] ++ through way ps r s
       decl s | s == LU || unknownOwner s -> [(v, way, s) | v <- varsIn decl]
              | otherwise -> []
@@ -329,17 +371,41 @@ bindingsL decl actual = M.fromListWith joinLShape (concat (zipWith matchL decl a
 -- variable (an obligation the clause checker collects, never an error)
 demandOwnership :: LShape -> String -> [Finding]
 demandOwnership s msg
-  | hardLin s = [Violation Nothing (msg ++ if hasAnswer s then answerHint else "")]
+  | hardLin s = [Violation Nothing (msg ++ if hasAnswer s then answerHint else heldNote s)]
   | isLin s = [RequireUnrestricted v | v <- lvars s]
   | otherwise = []
 
 answerHint :: String
 answerHint = ". A request is answered exactly once: reply to it, pass it on, or give it up with std/typedactor's `unanswered`"
 
+-- A type that is linear through a field does not say so where it is declared, so
+-- an error about its value names the type and what it holds. `ofType` writes an
+-- owner in a field without arguments, which `lown` never does.
+heldNote :: LShape -> String
+heldNote shape = case notes shape of
+  note : _ -> note
+  [] -> ""
+  where
+    notes s = case s of
+      LTupS ss -> concatMap notes ss
+      LRecS fs _ -> concatMap (notes . snd) fs
+      LCon n own as -> ["; " ++ spelled n ++ " is linear because a field of it holds a " ++ spelled m | not own, LCon m True [] <- as] ++ concatMap notes as
+      LFn _ held _ _ -> concatMap notes held
+      _ -> []
+    spelled n = "`" ++ writtenName (takeWhile (/= '@') n) ++ "`" -- a module's is `T@HASH`
+
+-- `Vector 1` and `Map 1` are aliases of types of the prelude, and an alias is replaced
+-- before any check. A message names the type as programs write it.
+writtenName :: String -> String
+writtenName n = case n of
+  "VectorLin" -> "Vector 1"
+  "MapLin" -> "Map 1"
+  _ -> n
+
 -- Does a value of this shape hold a `Reply` for sure?
 hasAnswer :: LShape -> Bool
 hasAnswer s = case s of
-  LAns _ _ -> True
+  LAns -> True
   LTupS ss -> any hasAnswer ss
   LRecS fs _ -> any (hasAnswer . snd) fs
   LCon n own as -> (own || not (nonOwningCon n)) && any hasAnswer as
@@ -362,7 +428,6 @@ demandCopyable s msg
       LRecS fs _ -> any (resource . snd) fs
       LFn _ held _ _ -> any isLin held
       LCon n own as -> own || (not (nonOwningCon n) && any resource as)
-      LAns _ as -> any resource as
       _ -> False
 
 -- the constraint "v is copied into a message", beside "v must be unrestricted"
@@ -503,7 +568,6 @@ joinLShape a b | handle a = b | handle b = a
   where handle s = case s of LCon n False _ -> n `elem` handleTypes; _ -> False
 joinLShape (LVar a) (LVar b) | a == b = LVar a
 joinLShape (LCon n o as) (LCon m p bs) | n == m, n /= eitherOf, length as == length bs = (if o || p then LCon n True else lcon n) (zipWith joinLShape as bs)
-joinLShape (LAns n as) (LAns m bs) | n == m, length as == length bs = LAns n (zipWith joinLShape as bs)
 joinLShape (LTupS as) (LTupS bs) | length as == length bs = LTupS (zipWith joinLShape as bs)
 joinLShape (LRecS as ar) (LRecS bs br) = LRecS (M.toList (M.unionWith joinLShape (M.fromList as) (M.fromList bs))) (ar || br)
 -- Two functions: the join may be either, holds what either holds, and stays
@@ -711,20 +775,6 @@ functionsAt = go []
       LCon n _ ds -> each path ds $ case body of LCon m _ bs | n == m, length bs == length ds -> bs; _ -> repeat (partOf body)
       _ -> []
     each path ds bs = concat (zipWith3 (\i -> go (path ++ [i])) [0 ..] ds bs)
-
--- Primitives have no body for the checker to read, so the ones that call
--- their callback once per element or per iteration say so here: a
--- single-use closure is refused there exactly as at a source function that
--- calls its parameter twice.  (A primitive that calls its callback once,
--- like `Sys.arena` or `spawn`, is not listed.)
-repeatedCallbackPrims :: [String]
-repeatedCallbackPrims =
-  ["Vector.Lin.map", "Vector.Lin.mapSame", "Vector.Lin.filter", "Vector.Lin.fold", "Sys.loop", "Sys.loopWith",
-   -- std/map's Map 1 fold engine: once per entry
-   "mapLinFold", "fixedmapFold",
-   -- HostedBytecode's list schemes (Sol.Infer.solBuiltins), which the
-   -- Sol prelude's List.map / List.filter / List.foldl reach
-   "map", "filter", "foldl"]
 
 -- The owners a value holds: those of a function, or an owned value itself. A
 -- closure over several values holds them all, distinct type variables included,

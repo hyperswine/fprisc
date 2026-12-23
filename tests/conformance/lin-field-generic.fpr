@@ -1,0 +1,6 @@
+# clause: v1.0 semantics §10 (linear values; decided 26 Nov 2026). A generic type
+# holds the owner in its own field whatever its parameter is: here the box is lost.
+Box 1 = Type (Box Int).
+Tagged a = Type (Tagged a Box).
+tag t = case t of Tagged a b -> a.
+main = print (tag (Tagged 1 (Box 2))).

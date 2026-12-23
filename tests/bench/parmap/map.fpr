@@ -1,3 +1,4 @@
+# Intent: what `L.parMap` and `V.parMap` gain over the sequential maps.
 # Run the same executable with FPR_HARTS=1, 2 and 4. Timers enclose only
 # mapping. Compare each result with the sequential reference outside the timer.
 unsafe base.
@@ -17,7 +18,9 @@ trial n rounds =
   t3 = Sys.timeUs Unit;
   pvec = V.parMap (mix rounds) b;
   t4 = Sys.timeUs Unit;
-  ok = lst == plst and Vector.Lin.toList vec == lst and Vector.Lin.toList pvec == lst;
+  vs = Vector.Lin.toList vec; # before `and`, which may skip its right side
+  pvs = Vector.Lin.toList pvec;
+  ok = lst == plst and vs == lst and pvs == lst;
   if ok then print "{n} {rounds} {t1 - t0} {t2 - t1} {t3 - t2} {t4 - t3}" else error "map mismatch".
 main =
   _ = trial 512 1;

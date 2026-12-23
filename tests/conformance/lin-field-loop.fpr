@@ -1,0 +1,10 @@
+# clause: v1.0 semantics §10 (linear values; decided 26 Nov 2026). What a loop gives
+# back is of its state's type, and a value of this one may hold a box. This loop ends
+# with `Over` each time, which its type does not say, so its result is not dropped.
+Box 1 = Type (Box Int).
+State = Type (Live Box | Over).
+main =
+  _ = Sys.loop (Live (Box 1)) (fn s -> case s of
+      Over -> (False, Over)
+    | Live b -> (case b of Box n -> (False, Over)));
+  Unit.
