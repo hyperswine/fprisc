@@ -18,7 +18,7 @@ job root work (name, arg, _, _, _) = label = String.trim "{name} {arg}";
   (label, List.append ["{root}/fpr","sol","{root}/tests/std/{name}.sol"] (if arg == "" then [] else [arg]), work,
    [("FPR_HOME",root),("FPR_PATH",root),("SOL_STATE_DIR","{work}/state-{name}{arg}")], 120000).
 verdict ((_, _, wantCode, wantOut, says), (label, code, out, err)) =
-  if code == wantCode and out == wantOut and (says == "" or String.contains says err) then _ = print "PASS {label}"; []
+  if code == wantCode and out == wantOut and String.contains says err then _ = print "PASS {label}"; []
   else _ = print "FAIL {label}: exit {code}, expected {wantCode}\n--- expected\n{wantOut}--- printed\n{out}--- standard error\n{err}"; [label].
 main : unsafe Unit -> Unit .
 main u = root = H.root Unit; work = tempDir "fpr-std-sol"; files = ls "{root}/tests/std";
