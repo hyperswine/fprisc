@@ -1,5 +1,6 @@
-# std/map's Map 1 from a Sol script: the sketch tier's engine (Sol.MapLin) runs the
-# same module, with the native 64-bit hashes and slot order
+# Intent: std/map's Map 1 and std/fixedmap from a Sol script: the sketch tier's engine
+# (Sol.MapLin) runs the same modules as native code, with its 64-bit hashes and slot
+# order, and agrees with std/sortedmap after thousands of mixed operations.
 Map = use "../../std/map".
 Ord = use "../../std/order".
 M = use "../../std/sortedmap".
@@ -31,6 +32,8 @@ fstep lim p i = case p of (bad, fm, ref) -> (case FM.insert (key i) i fm of (r, 
     ok = M.member (key i) ref or M.size ref < lim;
     want = if ok then O.Some Unit else O.None;
     (if r == want then bad else bad + 1, (if i - (i / 5) * 5 == 0 then FM.remove (key (i / 2)) fm2 else fm2), (if ok then (if i - (i / 5) * 5 == 0 then M.remove (key (i / 2)) (M.insert (key i) i ref) else M.insert (key i) i ref) else (if i - (i / 5) * 5 == 0 then M.remove (key (i / 2)) ref else ref)))).
-fagree n = case L.fold (fstep 40) (0, FM.ints 40, M.ints) (L.range 0 n) of (bad, fm, ref) -> bad == 0 and M.entries (FM.freeze Ord.int fm) == M.entries ref.
+fagree n = case L.fold (fstep 40) (0, FM.ints 40, M.ints) (L.range 0 n) of (bad, fm, ref) ->
+  left = M.entries (FM.freeze Ord.int fm); # before `and`, which may skip its right side
+  bad == 0 and left == M.entries ref.
 > print (fixedRun Unit).
 > print (fagree 3000).
