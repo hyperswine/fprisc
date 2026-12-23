@@ -38,7 +38,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import qualified Diagnostic.Syntax as Diagnostic
 import Frontend.Syntax
-import Frontend.Traverse (patVars, unmark)
+import Frontend.Traverse (bindingScope, patVars, unmark)
 
 data ProductivityResult = ProductivityResult
   { prodVerified :: S.Set Name,
@@ -401,7 +401,7 @@ checkSccProducer resolveName sccMembers arityMap conMaps clausesOf = do
 
     checkStmts _ _ bound [] = Right bound
     checkStmts fn ci bound (SBind x ps rhs : rest) =
-      let rhsBound = bound <> S.fromList (x : ps)
+      let rhsBound = bindingScope bound x ps rhs
        in if hasFreeRef sccSet rhsBound rhs
             then Left (fn ++ " (clause " ++ show ci ++ "): unguarded recursive reference in strict binding `" ++ x ++ "`")
             else checkStmts fn ci (S.insert x bound) rest
@@ -451,7 +451,7 @@ hasFreeRef targets = go
 
     goStmts bs [] fin = go bs fin
     goStmts bs (SBind x ps rhs : rest) fin =
-      go (bs <> S.fromList (x : ps)) rhs || goStmts (S.insert x bs) rest fin
+      go (bindingScope bs x ps rhs) rhs || goStmts (S.insert x bs) rest fin
     goStmts bs (SBindPat p rhs : rest) fin =
       go bs rhs || goStmts (bs <> S.fromList (patVars p)) rest fin
     goStmts bs (SUnit rhs : rest) fin =

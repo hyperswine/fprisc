@@ -24,9 +24,13 @@
 
 module Exhaust (Siblings, checkArms, checkClauses, refutableBinding, siblingsOf) where
 
+import qualified Data.ByteString.Char8 as BC
 import Data.List (nub)
 import qualified Data.Map.Strict as M
 import Data.Maybe (isNothing, listToMaybe)
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
+import Numeric (showHex)
 import Core.Syntax (Name)
 import Frontend.Syntax (SPat(..))
 
@@ -173,12 +177,24 @@ describe = \case
   PCon "Cons" [h, t] -> describeArg h ++ " :: " ++ describeArg t
   PCon c ps -> c ++ " " ++ unwords (map describeArg ps)
   PInt n -> show n
-  PStr s -> show s
+  PStr s -> sourceText s
   PTup ps -> "(" ++ concatMap (\p -> describe p ++ ", ") (init ps) ++ describe (last ps) ++ ")"
   PVar v -> v
   PWild -> "_"
   PRec _ -> "a record"
   PSig v _ -> v
+
+-- A string pattern's bytes as source text, since a message can suggest the
+-- pattern as the arm to write. Bytes that are not UTF-8 stay escaped.
+sourceText :: String -> String
+sourceText s = "\"" ++ either (const (concatMap byte s)) (concatMap char . T.unpack) (TE.decodeUtf8' (BC.pack s)) ++ "\""
+  where
+    char c = if c < ' ' || c == '"' || c == '\\' || c == '\DEL' then byte c else [c]
+    byte c = case lookup c [('\n', "n"), ('\t', "t"), ('\r', "r"), ('\0', "0"), ('"', "\""), ('\\', "\\")] of
+      Just e -> '\\' : e
+      Nothing
+        | c >= ' ' && c < '\DEL' -> [c]
+        | otherwise -> "\\x" ++ (if c < '\x10' then "0" else "") ++ showHex (fromEnum c) ""
 
 -- as an ARGUMENT: only a constructor that carries fields needs parentheses
 describeArg :: SPat -> String

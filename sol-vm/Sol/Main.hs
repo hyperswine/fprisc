@@ -46,7 +46,7 @@ import Infer.Builtins (receiveLinShapes)
 import Infer.Handles (oldHandleNote)
 import Infer.Result
 import Infer.Session (CheckedDefinitions)
-import Ownership.Shape (noUses)
+import Ownership.Shape (noUses, underNames)
 import Sol.Specialize (specializeFunctions)
 import Numeric (showHex)
 import Compiler.Compile.Support (impureViewPrimitives)
@@ -859,7 +859,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
           hPutStrLn stderr ("[sol repl-check] reused " ++ show reused ++ "/" ++ show total ++ " definitions; evals rechecked")
         (terrs, notes, holes, rewritten) <- phase "typecheck" $ pure (terrs0, notes0, holes0, map plainFloatOps rewritten0)
         let preludeNames = trusted <> S.fromList [n | TBind n _ _ _ <- ptopsExp]
-            safety = checkSafety preludeNames (map evalForSafety (ptopsExp ++ topsExp)) notes
+            safety = checkSafety (M.keysSet solBuiltins) preludeNames (map evalForSafety (ptopsExp ++ topsExp)) notes
             serrs = safetyDiagnostics safety
             ssug = safetySuggestions safety
             userNames = S.fromList [n | TBind n _ _ _ <- topsExp]
@@ -957,14 +957,20 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
     exitFailure
 
   -- Use the shared checker's explicit, inferred and primitive ownership
-  -- signatures in the same priority order as the native frontend.
-  let li0 = buildLinInfo tops
-      li = li0 {liSigs = liSigs li0 `M.union` M.fromList linsigs
+  -- signatures in the same priority order as the native frontend, on the same
+  -- program: the one inference typed, before structures are specialized. The
+  -- REPL's statements are typed under the names they had before they were numbered.
+  let typed = maybe combined (const (fst (numberEvals combined))) session
+      renamed = maybe M.empty (const (statementNames combined)) session
+      inferred = M.fromList linsigs
+      li0 = buildLinInfo typed
+      li = li0 {liSigs = liSigs li0 `M.union` inferred
+                          `M.union` M.mapKeys (renamed M.!) (inferred `M.intersection` renamed)
                           `M.union` receiveLinShapes (liAnswers li0) (liLinTys li0)
                           `M.union` builtinLinShapes (liLinTys li0)
                           `M.union` builtinLinShapesFor solBuiltins (liLinTys li0),
-                liUses = uses}
-      linearity = checkLinearity li tops
+                liUses = maybe uses (const (underNames renamed uses)) session}
+      linearity = checkLinearity li typed
       lerrs = linearityDiagnostics linearity
   unless (null lerrs) $ do
     Editor.diagnostics report "linearity" lerrs
@@ -986,7 +992,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
         diagnostic ("  * " ++ why)
         exitFailure
     Nothing ->
-      pure (decodeProgStrings (fst (runState (compileTop tops >>= liftFix) (DEnv 0 cons shapes [] [] M.empty))), M.empty)
+      pure (decodeProgStrings (fst (runState (compileTop tops >>= liftFixWith (M.keysSet solBuiltins)) (DEnv 0 cons shapes [] [] M.empty))), M.empty)
   let specialized = case specSource of
         Just _ -> prog
         Nothing -> if noSpec then prog else specializeFunctions "sol" halArities prog

@@ -1,0 +1,1 @@
+'same' duplicates or discards its argument of type `a`, so it cannot take an owned value there

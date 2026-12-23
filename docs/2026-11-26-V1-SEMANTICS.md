@@ -85,9 +85,12 @@ programs at that tip) and is not yet mapped to clauses.
   an `f` suffix `F32`. `1.` is the integer 1 and the terminator.
 - **[is] String literals** are byte strings; a source character is its UTF-8
   bytes. Escapes: `\n \t \r \0 \{ \} \" \\ \xHH`. `{expr}` interpolates (§5).
-- **[decide] String patterns take no escapes.** The pattern `"a\nb"` matches a
-  backslash and an `n`. Either give patterns the literal's escapes or refuse a
-  backslash in a pattern.
+- **[is] A string pattern** takes the same escapes and holds the same bytes, so
+  it matches the string it is written like; an unknown escape is a parse error
+  in both. A pattern does not interpolate: a brace is itself, with or without a
+  backslash. (Until 22 December 2026 `"a\nb"` matched a backslash and an `n`,
+  and a pattern with a non-ASCII character never matched in native code.)
+  Cases `pattern-string-escapes`, `pattern-string-bad-escape`.
 - **[is] Other literals:** `?name` and `??` are typed holes (a hole that is
   reached traps); `@path` is a path literal.
 
@@ -176,9 +179,12 @@ Precedence, loosest first:
   withdrawn as stale. `fn` still refuses patterns (`fn (a, b) ->` is a
   parse error), unless a later slice lands before the freeze.
 - **[is] A block** is `stmt; stmt; expr`. A statement binds: `name = e;`,
-  `name params = e;` (a local function), or `pattern = e;`. A bare `e;` is a
-  parse error; write `_ = e;`. Blocks appear in clause bodies, case arms, `if`
-  branches and lambda bodies, not inside parentheses.
+  `name params = e;` (a local function, §6), or `pattern = e;`. A bare `e;` is
+  a statement when `e` is `Unit` (since 2 December 2026); discard any other
+  value with `_ = e;`. Blocks appear in clause bodies, case arms, `if`
+  branches, lambda bodies and parentheses. In a case arm, an `else` branch or a
+  lambda body, a bare `e;` ends the arm, the branch or the lambda: there, put
+  the block in parentheses or write `_ = e;`.
 - **[is] Records:** `{a = 1, b = 2}`; update `{r | b = 2, p.q = 9}`; access
   `r.b.c`. **Lists:** `[a, b]`, `h :: t`. **Tuples:** `(a, b, …)` of any width.
 - **[is] `spawn`, `send`, `receive`, `print` are functions**, not syntax.
@@ -224,7 +230,7 @@ Precedence, loosest first:
   time, and nothing runs at program start. A definition whose body is an
   integer literal is replaced by the literal at its references
   ([nullary literal fold](2026-11-26-NULLARY-LITERAL-FOLD.md)); that cannot be
-  observed.
+  observed. One that holds a linear value makes a new one each time (§10).
 - **[decided 26 Nov 2026] Nullary definitions split by purity.** A nullary
   definition whose body is pure is a constant: it may be evaluated once,
   folded, or evaluated at each reference, and a program cannot tell which. A
@@ -321,6 +327,32 @@ Precedence, loosest first:
   one in the [patterns design](2026-12-02-PATTERNS-AND-ENUMS-DESIGN.md):
   only an irrefutable pattern is accepted there. *Not yet implemented.*
 - **[is] Local definitions** capture the names in scope when they are made.
+- **[decided 5 Dec 2026] A local function binds its own name; a local value
+  does not.** `go n = ...;` and `go = fn n -> ...;` are functions: `go` inside
+  is a recursive call, whatever else is called `go`. Any other right side is a
+  value, and its own name there is the previous meaning of that name: an
+  earlier local, a parameter, a top-level definition or a primitive
+  (`e = e + 1`). With no previous meaning, the right side may select a function
+  that calls itself (`if up then (fn n -> go (n - 1)) else ...`), and any other
+  use of the name is refused. *Implemented* ([step
+  1](2026-12-05-PIPELINE-STEP-1.md); the lambda form again since 22 December).
+  Cases `local-own-name`, `local-value-rebind`, `local-selected-recursion`,
+  `local-value-self`.
+- **[is] Every check and every host uses that rule** (since 22 December 2026).
+  In a module, `base = base + u` reads the module's own top-level `base`, as in
+  a root file. `print = print "x"` is a call of the primitive to the purity
+  checks (§8), and `half = half 0` a call of the function to the precondition
+  check (§7). A local function that calls itself runs the same in the Sol REPL
+  and under `# sol:notypes` as in a script. Cases `local-value-in-module`,
+  `purity-own-name`, `precond-own-name`; Sol checks `sol-session-functions`,
+  `game-view`.
+- **[is] A local function may have guarded clauses** ([27
+  November](2026-11-27-LOCAL-GUARDS.md)): consecutive clauses of one local name
+  are one function, up to the first clause without a guard. Each clause has its
+  own parameter names, as at top level: another clause may give them to other
+  parameters, or use them for something outside the function (since 23 December
+  2026; the names were mixed up before). Cases `local-guards`,
+  `local-clause-names`, `local-clause-repeated-name`.
 - **[decide] Shadowing is silent,** for a local, a parameter and a top-level
   name alike (Sol warns on shadowed prelude names since `1b1072b2`).
 - **[is] Recursion must be accounted for.** Every function in a recursive
@@ -330,9 +362,24 @@ Precedence, loosest first:
   callee is in the prelude or an approved library. A measure is verified
   structurally (a strict subterm) or linearly (a decrease of at least 1 with
   a floor of 0); a measure that cannot be verified is an error.
-- **[defect] Local recursion escapes the rule.** A recursive function defined
-  inside a block compiles with no marker, and `fpr stdcheck` accepts it. The
-  safety graph covers top-level names only.
+- **[is] A measure is over parameters, not over spellings** (since 22 December
+  2026). A name of the measure means the parameter at that position of the
+  signature. Where an arm, a lambda, a guard pattern or a local binds the name
+  again it means the new value, and a recursive call that uses it there is
+  refused. A clause may name its parameters differently, but may not give the
+  measure's name to another parameter. Calls in guards are checked too, and an
+  earlier clause says something about the next one only when its guard is a
+  single comparison. Cases `measure-*`.
+- **[is] Recursion inside a block counts.** A local function can carry neither
+  a measure nor a signature, so the top-level function around a recursive one
+  needs the marker, `main` included. That holds for `go n = ...`, for a lambda
+  bound to a name, and for a lambda that a branch or a block selects. A value
+  that uses the name of the function around it, or of an unsafe function, is a
+  call of that function (`loop = loop (n + 1);` inside `loop`). (The first form
+  since 26 November 2026, the others since 22 December.) `fpr stdcheck` does
+  not certify such a function: it is outside the checkable fragment, an error
+  for a signed `Int` function and a note for any other. Cases `safety-local-*`,
+  `codata-hidden-own-name`.
 - **[decided 8 Dec 2026] Recursion budgets are 1.x additive.** 1.0 keeps
   the `[is]` rule above (a verified `measure` or `unsafe`). The 26 November
   outline that unproved recursion would be budget-checked by default in
@@ -522,11 +569,58 @@ Precedence, loosest first:
   that disagree are compile errors. A function that captures one is itself
   used once. Operations hand the value back
   (`Vec.len : Vector a -> (Int, Vector a)`).
+- **[is] The parameters of lambdas and local functions count too**
+  (23 December 2026). `put w = free w + free w;` inside a function and
+  `fn w -> free w + free w` are errors, as at top level. A function that takes
+  any type and duplicates or drops it (`dup x = (x, x)`) takes no linear value
+  there, whether it is called or passed on (`List.map dup boxes`). It asks the
+  same wherever it is kept, given back or handed on: a record, a list, a
+  structure, another function (`app twice hold`). See
+  [linear parameters](2026-12-23-LINEAR-PARAMETERS.md). Cases `lin-local-*`,
+  `lin-lambda-*`, `lin-kept-*`, `lin-given-*`, `lin-passed-*`,
+  `lin-structure-*`, `lin-function-results`, `lin-result-closure`.
+- **[is] A closure over a linear value that the function around it made is used
+  once** (23 December 2026). `mk k = w = Box k; fn n -> free w + n` can be called
+  any number of times, and each closure it gives back once, also where `mk` is
+  handed to another function. Case `lin-made-closure`.
+- **[is] A function known only by its type takes no closure that holds a linear
+  value** (23 December 2026). The type of a parameter, or of a constructor's
+  field, does not say how often a function calls what it is given, so
+  `outer g = w = Box 3; g (fn n -> free w + n)` is an error. `g (Box 3)` is not:
+  the type says what `g` takes. Case `lin-parameter-closure`.
+- **[is] A `Vector 1 a` is linear whatever its elements** (23 December 2026).
+  Natively, one of floats, or one built by a function for any element type, was
+  plain data before: freeing it twice ended the program. Cases `lin-vector-*`.
 - **[is] `sendLinear`** moves a value to another actor without copying when
   it can, and consumes it in every case, including a refused send.
-- **[defect] Four ways to lose a linear value legally:** `print "{v}"` or
-  `str v`, `drop v`, and `send a v` each count as the one use and free
-  nothing; a path ending in `error` owes nothing.
+- **[is] Rendering, `drop` and `send` refuse a linear value:** `"{v}"`,
+  `str v`, `print v`, `drop v` and `send a v` would each count as its one use
+  and release nothing. The same holds where one of them is passed as a function
+  (`List.map print boxes`). A path ending in `error` owes nothing (§7). Cases
+  `lin-render`, `lin-str`, `lin-drop`, `lin-send`, `lin-primitive-*`.
+- **[is] `==` and `!=` refuse a linear value** (23 December 2026):
+  `Box 1 == Box 1` would be the one use of both and release neither. A function
+  that compares values of any type (`same a b = a == b`) takes none there. See
+  [comparison, statement results and constants](2026-12-23-LINEAR-COMPARISON-AND-RESULTS.md).
+  Cases `lin-equal*`.
+- **[is] The named result of a Sol statement holds no linear value**
+  (23 December 2026). `x = > e.` runs once, and any later statement can use `x`
+  any number of times.
+- **[is] A linear value in a top-level constant is a new one at each
+  reference** (§4). After `g = Box 7.`, `free g + free g` uses two boxes. Case
+  `lin-constant-each-use`.
+- **[decide] Whether that stays.** The 26 November decision (§4) lets a pure
+  constant be evaluated once, and then `g` would be used twice. Either such a
+  constant is an exception to it (recommended), or it is refused; `std/txn` has
+  two.
+- **[is] The value of `main`, or of a statement with no name, may be linear.** It
+  is dropped.
+- **[defect] A type declared without the `1` that has a linear field is plain
+  data:** after `W = Type (W (Vector 1 Int)).` a `W` can be used twice, and
+  natively the second use ends the program. (Found 23 December 2026.)
+- **[defect] Built-ins that hold elements of any type copy or lose linear
+  ones:** `Vector.Lin.get`, `set`, `dup`, `filter` and `free`, `xs ! i`, and the
+  built-in maps. (Found 23 December 2026.)
 
 ### Memory
 
@@ -571,8 +665,8 @@ used once per path; `unsafe` and `measure`; pins.
 ## 12. What to do with this page
 
 1. **Fix the defects** (they need no decision): `==` on structures holding
-   floats; names beginning with `case`/`of`/`Type`; local recursion escaping
-   the safety rule; the four linear leaks.
+   floats; names beginning with `case`/`of`/`Type`; plain types with a linear
+   field, and linear elements of built-in collections (§10).
 2. **Implement the decided work that is not yet in the tree**, including
    the 26 November decisions that still stand (preconditions by layer, §7;
    nullary definitions by purity and source-order evaluation, §4), native

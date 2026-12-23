@@ -19,7 +19,7 @@ import Frontend.Syntax (SPat)
 import Core.Syntax (Name)
 import Core.Identity (BinderId, ExprId, Namespace)
 import Type.Syntax (Type, Row, Scheme)
-import Ownership.Shape (LShape, At)
+import Ownership.Shape (LShape)
 import Struct (Sigs)
 import Diagnostic.Syntax (Diagnostic)
 import Source.Span (SourceOffset)
@@ -66,10 +66,15 @@ data IEnv = IEnv
     iStrNeeds :: [(Name, Type)],
     iTransfers :: [(Maybe Name, Maybe SourceOffset, Type, [Capture])],
     iEqInstances :: M.Map Name [(Maybe Name, Type, Maybe SourceOffset)],
-    -- every lambda's and local function's parameters, when the program has a
-    -- type that owes an answer (iAnswers): the linearity checker reads them
-    iAnswers :: [Name],
-    iParams :: [((At, [Name]), [Type])],
+    -- the same for constructors and generic local functions, and the type of
+    -- every lambda and local function: the linearity checker reads them
+    -- (sessionUses)
+    iUses :: M.Map Name [(Maybe Name, Type, Maybe SourceOffset)],
+    iFunctions :: M.Map (Maybe Name, (Maybe SourceOffset, Int, [Name])) [Type],
+    -- the type of each clause of a definition with a signature, where iDefTypes
+    -- does not have the definition's
+    iClauseTypes :: M.Map Name [Type],
+    iAnswers :: [Name], -- the types that owe an answer (Frontend.LinearTypes)
     iCarriers :: IM.IntMap Carrier, -- carrier var -> (param, sig)
     iOperatorScopes :: IM.IntMap OperatorScope,
     iCarrierChoices :: IM.IntMap Carrier,
@@ -135,7 +140,7 @@ initialIEnv capture = IEnv
   { iFresh=0, iSub=IM.empty, iRSub=IM.empty, iErrs=[], iWarns=[], iNotes=[],
     iHoles=[], iHolesP=[], iHoledCons=S.empty, iNextSite=0,
     iSites=IM.empty, iPendingNumeric=IS.empty, iDefaultWork=0, iSiteExpressions=IM.empty, iSiteMarks=IM.empty, iCarriers=IM.empty,
-    iHere=Nothing, iCurrentOwner=Nothing, iSiteOwners=IM.empty, iEqNeeds=[], iStrNeeds=[], iTransfers=[], iEqInstances=M.empty, iAnswers=[], iParams=[], iPairs=IM.empty, iVecPlans=M.empty,
+    iHere=Nothing, iCurrentOwner=Nothing, iSiteOwners=IM.empty, iEqNeeds=[], iStrNeeds=[], iTransfers=[], iEqInstances=M.empty, iUses=M.empty, iFunctions=M.empty, iClauseTypes=M.empty, iAnswers=[], iPairs=IM.empty, iVecPlans=M.empty,
     iVecRefs=IM.empty, iVecOwners=IM.empty, iDefTypes=M.empty,
     iLocalLayoutSchemes=M.empty, iLocalLayoutBindings=M.empty, iLayoutContracts=M.empty,
     iOperatorScopes=IM.empty, iCarrierChoices=IM.empty,

@@ -1,0 +1,38 @@
+# clause: v1.0 semantics §6 (local definitions; decided 5 Dec 2026). A function
+# binds its own name, whether it is written `go n = ...` or `go = fn n -> ...`.
+# A value does not: its right side uses the previous meaning of the name, which
+# may be an earlier local, a top-level definition or a primitive.
+go n = 100.
+base = 10.
+width n = n * n.
+lambda : unsafe Int -> Int .
+lambda k =
+  go = fn n -> if n > 3 then n else go (n + 1);
+  go k.
+overLocal : unsafe Int -> Int .
+overLocal k =
+  go = fn _ -> 200;
+  go = (fn n -> if n > 3 then n else go (n + 1));
+  go k.
+parameters : unsafe Int -> Int .
+parameters k =
+  go n = if n > 3 then n else go (n + 1);
+  go k.
+selected k =
+  go = if k == 0 then (fn n -> go n + 1) else (fn n -> n);
+  go k.
+twice k =
+  g = fn n -> n + 1;
+  g = if k > 0 then (fn n -> g (g n)) else g;
+  g k.
+bump u =
+  base = base + u;
+  base.
+area c =
+  width = width c;
+  width.
+main =
+  print = if base == 10 then (fn s -> print "> {s}") else (fn _ -> Unit);
+  _ = print "{lambda 0} {overLocal 0} {parameters 0}";
+  _ = print "{selected 0} {twice 5} {bump 5} {area 6}";
+  Unit.

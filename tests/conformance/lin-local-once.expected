@@ -1,0 +1,8 @@
+put 4 6
+pick 1 -6 101
+swap 10
+map [10, 20, 30]
+fold 18 3
+go 5
+hold 4 6
+called 7 5 6

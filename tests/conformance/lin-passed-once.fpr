@@ -1,0 +1,22 @@
+# clause: v1.0 semantics §10 (linear values). Functions that hold a linear value,
+# and vectors of floats, handed from one function to another and used once.
+unsafe program.
+Box 1 = Type (Box Int).
+unbox w = case w of Box n -> n.
+app g x = g x.
+same x = x.
+once f = f 10.
+build xs = Vector.Lin.fromList xs.
+size v = (n, rest) = Vector.Lin.len v; _ = Vector.Lin.free rest; n.
+main =
+  w = Box 3;
+  hold = fn n -> unbox w + n;
+  _ = print "app {app once hold}";
+  u = Box 4;
+  again = same (fn n -> unbox u + n);
+  _ = print "same {again 1}";
+  t = Box 5;
+  _ = print "each {List.map once [fn n -> unbox t + n]}";
+  _ = print "floats {size (build [1.5, 2.5])} {size (Vector.Lin.map F64.ofInt (build [1, 2, 3]))}";
+  v = Vector.Lin.push 0.5 (build [1.5]);
+  print "pushed {List.map F64.str (Vector.Lin.toList v)}".

@@ -454,9 +454,8 @@ viewPurityErrors gameApps impureNames tops
       SInt _ -> []
     stmtsRefs bs [] = ([], bs)
     stmtsRefs bs (SBind n ps e : rest) =
-      let bs1 = S.insert n bs
-          rs1 = exprRefs (bs1 `S.union` S.fromList ps) e
-          (rs2, bs2) = stmtsRefs bs1 rest
+      let rs1 = exprRefs (bindingScope bs n ps e) e
+          (rs2, bs2) = stmtsRefs (S.insert n bs) rest
        in (rs1 ++ rs2, bs2)
     stmtsRefs bs (SBindPat p e : rest) =
       let rs1 = exprRefs bs e

@@ -14,11 +14,12 @@ where
 import Control.Monad ( unless, void, when )
 import Control.Monad.State.Strict ( runState )
 import qualified Data.List.NonEmpty as NE
+import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Void ( Void )
 import Data.Bits ( shiftR, xor )
 import Data.Char ( isAlphaNum, isLower )
-import Data.List ( foldl', sort )
+import Data.List ( (\\), foldl', intercalate, nub, sort, transpose )
 import Frontend.Lexer
     ( P,
       Gate(..),
@@ -57,6 +58,7 @@ import Frontend.Syntax
       SHandlerArm(..),
       SExpr(..) )
 import Frontend.LinearForms ( linearName )
+import Frontend.Traverse ( fallthrough, mentioned, patVars, renameFree )
 import Data.Maybe ( isJust )
 import GHC.Float ( castDoubleToWord64, castFloatToWord32, double2Float )
 import Text.Megaparsec
@@ -125,7 +127,7 @@ expr = lamE <|> opExpr
       keyword "fn" -- word-boundary: `fnv1a ...` is an application, not a lambda
       ps <- some lamParamPat
       _ <- symbol "->"
-      buildLam ps <$> bindBlock -- open right edge: binding stmts only; wrap in (...) for bare Unit stmts
+      buildLam ps bindBlock -- open right edge: binding stmts only; wrap in (...) for bare Unit stmts
 
 -- a lambda parameter: a name, `_`, or an irrefutable pattern `(a, b)`, `{x, y}`.
 -- Simple names and `_` keep the exact existing AST; compound irrefutable
@@ -160,11 +162,15 @@ lamParamPat =
         pure (v, stmts)
     ]
 
-buildLam :: [(String, [SStmt])] -> SExpr -> SExpr
-buildLam ps body =
+-- The body wears its position: the linearity checker finds the type that
+-- inference gave the lambda by it (Frontend.Traverse.functionKey).
+buildLam :: [(String, [SStmt])] -> P SExpr -> P SExpr
+buildLam ps parseBody = do
+  o <- getOffset
+  body <- parseBody
   let names = map fst ps
       unpacks = concatMap snd ps
-   in SLam names (if null unpacks then body else SBlock unpacks body)
+  pure (SLam names (SMark o (if null unpacks then body else SBlock unpacks body)))
 
 opExpr :: P SExpr
 opExpr = dollarChain
@@ -179,7 +185,7 @@ opExpr = dollarChain
           keyword "fn"
           ps <- some lamParamPat
           _ <- symbol "->"
-          buildLam ps <$> expr
+          buildLam ps expr
       )
         <|> orLayer
     pipeOp =
@@ -591,7 +597,7 @@ stringLit = lexeme $ do
     seg =
       choice
         [ SegExpr <$> (char '{' *> sc *> interpolation),
-          SegStr . pure <$> (char '\\' *> escaped),
+          SegStr . pure <$> stringEscape,
           -- A LITERAL source character is TEXT: encode it to UTF-8
           -- bytes here, at the one place that knows it came from the
           -- file rather than from a \xHH escape. FP-RISC strings are
@@ -605,37 +611,6 @@ stringLit = lexeme $ do
           -- that was a segment per byte, merged by repeated append)
           SegStr . utf8Bytes <$> takeWhile1P Nothing (\c -> c /= '"' && c /= '{' && c /= '\\')
         ]
-    escaped =
-      choice
-        [ '\n' <$ char 'n',
-          '\t' <$ char 't',
-          '\r' <$ char 'r',
-          '\0' <$ char '0',
-          '{' <$ char '{',
-          '}' <$ char '}',
-          '"' <$ char '"',
-          '\\' <$ char '\\',
-          -- \xHH: raw byte escapes, because a HAL wants "\x01\x02" SPI
-          -- payloads without a bytes-literal syntax detour
-          char 'x' *> (toEnum . fromIntegral <$> hexByte)
-        ]
-    hexByte = do
-      a <- hexDigitChar
-      b <- hexDigitChar
-      pure (16 * hval a + hval b :: Integer)
-    hval c
-      | c >= '0' && c <= '9' = fromIntegral (fromEnum c - fromEnum '0')
-      | c >= 'a' && c <= 'f' = fromIntegral (fromEnum c - fromEnum 'a' + 10)
-      | otherwise = fromIntegral (fromEnum c - fromEnum 'A' + 10)
-    utf8Bytes :: String -> String
-    utf8Bytes = concatMap enc
-      where
-        enc c
-          | v < 0x80 = [c]
-          | v < 0x800 = map toEnum [0xC0 + div v 64, 0x80 + mod v 64]
-          | v < 0x10000 = map toEnum [0xE0 + div v 4096, 0x80 + mod (div v 64) 64, 0x80 + mod v 64]
-          | otherwise = map toEnum [0xF0 + div v 262144, 0x80 + mod (div v 4096) 64, 0x80 + mod (div v 64) 64, 0x80 + mod v 64]
-          where v = fromEnum c
     -- adjacent text segments become one, concatenated ONCE per run:
     -- merging two at a time copied the growing head at every step
     -- (quadratic: a 100 KB literal took 116 s to lex)
@@ -644,6 +619,44 @@ stringLit = lexeme $ do
     mergeSegs [] = []
     textRun (SegStr b : t) = let (bs, t') = textRun t in (b : bs, t')
     textRun t = ([], t)
+
+-- an escape in a string literal or a string pattern: one byte
+stringEscape :: P Char
+stringEscape =
+  char '\\'
+    *> choice
+      [ '\n' <$ char 'n',
+        '\t' <$ char 't',
+        '\r' <$ char 'r',
+        '\0' <$ char '0',
+        '{' <$ char '{',
+        '}' <$ char '}',
+        '"' <$ char '"',
+        '\\' <$ char '\\',
+        -- \xHH: raw byte escapes, because a HAL wants "\x01\x02" SPI
+        -- payloads without a bytes-literal syntax detour
+        char 'x' *> (toEnum . fromIntegral <$> hexByte)
+      ]
+  where
+    hexByte = do
+      a <- hexDigitChar
+      b <- hexDigitChar
+      pure (16 * hval a + hval b :: Integer)
+    hval c
+      | c >= '0' && c <= '9' = fromIntegral (fromEnum c - fromEnum '0')
+      | c >= 'a' && c <= 'f' = fromIntegral (fromEnum c - fromEnum 'a' + 10)
+      | otherwise = fromIntegral (fromEnum c - fromEnum 'A' + 10)
+
+-- source text as the bytes a string holds
+utf8Bytes :: String -> String
+utf8Bytes = concatMap enc
+  where
+    enc c
+      | v < 0x80 = [c]
+      | v < 0x800 = map toEnum [0xC0 + div v 64, 0x80 + mod v 64]
+      | v < 0x10000 = map toEnum [0xE0 + div v 4096, 0x80 + mod (div v 64) 64, 0x80 + mod v 64]
+      | otherwise = map toEnum [0xF0 + div v 262144, 0x80 + mod (div v 4096) 64, 0x80 + mod (div v 64) 64, 0x80 + mod v 64]
+      where v = fromEnum c
 
 --------------------------------------------------------------------------------
 -- Patterns
@@ -725,10 +738,12 @@ patAtomP stopAtAs =
     listPatP = do
       ps <- between (symbol "[") (symbol "]") (patOrP `sepBy` symbol ",")
       pure (foldr (\p acc -> PConP "Cons" [p, acc]) (PBase (PCon "Nil" [])) ps)
+    -- the bytes the literal of the same text holds, so a pattern matches the
+    -- string it is written like. A pattern does not interpolate: a brace is
+    -- itself there, with or without a backslash.
     strPat = lexeme $ do
       _ <- char '"'
-      s <- manyTill (satisfy (/= '"')) (char '"')
-      pure (PStr s)
+      PStr . concat <$> manyTill (pure <$> stringEscape <|> utf8Bytes <$> takeWhile1P Nothing (`notElem` "\"\\")) (char '"')
     patInParensP = try (PBase <$> sigParam) <|> tupleOrOneP
     sigParam = do
       n <- lowerName
@@ -1580,11 +1595,15 @@ patStmt = do
 -- Local functions with guards (v1.0 decision 2, 27 Nov 2026): consecutive
 -- clauses of one local name form one function, as top-level clauses do.
 -- Parameters are names, so a clause can only fail by its guards, and the
--- group becomes one clause: the first clause's parameters, each clause's
--- guards as a chain of choices falling through to the next clause, and a
--- trap when none holds.  A clause naming its parameters differently binds
--- its names to the first clause's.  The rest of a clause with several guard
--- items is bound once, as a local function, so the result grows linearly.
+-- group becomes one clause: each clause's guards as a chain of choices
+-- falling through to the next clause, and a trap when none holds.  The rest
+-- of a clause with several guard items is bound once, as a local function,
+-- so the result grows linearly.
+-- A clause's parameter names are its own, as at top level: another clause may
+-- give them to other parameters, or use them for something outside.  So where
+-- the clauses do not agree on a parameter's name, the merged function calls it
+-- by all of them (`a|x`: no source name has a bar) and each clause's name for
+-- it is replaced by that one.
 localClauses :: [Either (String, [String], [SGuard], SExpr) SStmt] -> Either String [SStmt]
 localClauses = go
   where
@@ -1603,19 +1622,31 @@ localClauses = go
     group n clauses@((_, ps0, _, _) : _)
       | any (\(_, ps, _, _) -> length ps /= length ps0) clauses =
           Left ("the clauses of local function " ++ n ++ " take different numbers of parameters")
-      | otherwise = Right (SBind n ps0 (chain (zip [0 :: Int ..] clauses)))
+      | (p : _) <- concat [ps \\ nub ps | (_, ps, _, _) <- clauses] =
+          Left ("a clause of local function " ++ n ++ " has two parameters named " ++ p)
+      | otherwise = Right (SBind n params (position (chain (zip [0 :: Int ..] clauses))))
       where
+        -- the merged body has one of its own too (Frontend.Traverse.functionKey)
+        position = case clauses of
+          (_, _, _, SMark o _) : _ -> SMark o
+          _ -> id
+        params = map merged (transpose [ps | (_, ps, _, _) <- clauses])
+        merged names = case nub names of
+          [p] -> p
+          ps -> until (`Set.notMember` used) (++ "|") (intercalate "|" ps)
+        -- a clause may hold a local function whose parameters were merged too
+        used = foldMap mentioned (concat [e : map guardExpr gs | (_, _, gs, e) <- clauses])
+        guardExpr = \case GBool c -> c; GPat _ x -> x
         chain [] = SApp (SVar "error") (SStrI [SegStr ("no clause of local function " ++ n ++ " holds")])
         chain ((i, (_, ps, gs, e)) : rest) =
-          let fallName = n ++ "#fall" ++ show i
+          let fallName = fallthrough n i
               shared = length gs > 1 && not (null rest)
               fall = if shared then SApp (SVar fallName) (SVar "Unit") else chain rest
-              renames = [SBind y [] (SVar x) | (y, x) <- zip ps ps0, y /= x]
-              body = guards gs e fall
-              inner = if null renames then body else SBlock renames body
+              inner = guards (Map.fromList [(y, p) | (y, p) <- zip ps params, y /= p]) gs e fall
            in if shared then SBlock [SBind fallName ["unit#"] (chain rest)] inner else inner
-        guards [] e _ = e
-        guards (GBool c : more) e fall = SCase c [(PCon "True" [], guards more e fall), (PCon "False" [], fall)]
-        guards (GPat p x : more) e fall = SCase x [(p, guards more e fall), (PWild, fall)]
+        guards own [] e _ = renameFree own e
+        guards own (GBool c : more) e fall = SCase (renameFree own c) [(PCon "True" [], guards own more e fall), (PCon "False" [], fall)]
+        guards own (GPat p x : more) e fall =
+          SCase (renameFree own x) [(p, guards (foldr Map.delete own (patVars p)) more e fall), (PWild, fall)]
     group n [] = Left ("empty clause group for " ++ n)
 

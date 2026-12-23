@@ -4,85 +4,30 @@
 -- Linearity checking over surface syntax and ownership-shape evidence.
 module Frontend.Linearity
   (LinInfo(..), LinearityResult, checkLinearity, linearityDiagnostics, linearityConstraints,
-   shapeOfTyIn, buildLinInfo, builtinConSh, builtinConAr,
+   shapeOfTyIn, buildLinInfo, builtinConSh,
    conFields, Cnt, LRes, lcheck, wildLinErrs, bindPat, linExpr) where
 
+import Compiler.VectorLayout ( VectorBuilder(..), builderName, builderRuntimeName, isLayoutParameter )
 import Core.Syntax ( Name )
 import qualified Diagnostic.Syntax as Diagnostic
-import Ownership.Shape (Finding(..),atFinding)
 import Source.Span (SourceOffset(..))
 import Data.List ( foldl', intercalate, isPrefixOf, nub, sort, stripPrefix )
-import Data.Maybe ( fromMaybe, isJust, isNothing )
+import Data.Maybe ( fromMaybe, isJust, isNothing, mapMaybe )
 import Frontend.LinearTypes ( answerTypes, declaredLinear )
 import Frontend.Paths ( shapeTyTable )
 import Frontend.Syntax
     ( Ty(..),
-      STop(TBind, TAlias, TSig, TType),
+      STop(TAlias, TSig, TType),
       SGuard(GPat, GBool),
       SPat(..),
       SStmt(SBindPat, SBind, SUnit),
       Seg(SegExpr),
       SExpr(..) )
-import Frontend.Traverse ( sFree, transformE, unmark )
+import Frontend.Traverse ( bindsFunction, functionKey, isFallthrough, mentioned, sFree, sourceGroups, tellApart, transformE, unmark )
 import Ownership.Shape
-    ( LShape(..),
-      isLin,
-      hardLin,
-      eraseVars,
-      lvars,
-      handleTypes,
-      lcon,
-      lown,
-      Uses (..),
-      At,
-      noUses,
-      hasAnswer,
-      demandCopyable,
-      demandNoAnswer,
-      copiedVar,
-      owesVar,
-      owesOf,
-      substL,
-      bindingsL,
-      matchL,
-      demandOwnership,
-      joinLShape,
-      projectOwnership,
-      updateOwnership,
-      fnParamShape,
-      fnResultShape,
-      fnResultArity,
-      fnVarInfo,
-      fnPathName,
-      fnVarNested,
-      heldVar,
-      fieldVar,
-      heldAt,
-      heldOf,
-      heldOfVar,
-      heldVarsAt,
-      callableArity,
-      repeatedCallbackPrims,
-      closureShape )
+import qualified Data.Map.Lazy as Lazy
 import qualified Data.Map.Strict as M
-    ( delete,
-      empty,
-      filter,
-      keys,
-      lookup,
-      null,
-      toList,
-      union,
-      findWithDefault,
-      fromList,
-      fromListWith,
-      insert,
-      intersectionWith,
-      map,
-      singleton,
-      unionWith,
-      Map )
-import qualified Data.Set as S ( Set, notMember, empty, insert )
+import qualified Data.Set as S
 
 
 --------------------------------------------------------------------------------
@@ -96,17 +41,25 @@ data LinInfo = LinInfo
   { liLinTys :: [Name],
     liSigs :: M.Map Name ([LShape], LShape),
     liConSh :: M.Map Name (LShape, [LShape]),
-    liConAr :: M.Map Name Int,
     liUnres :: M.Map Name [Name],
-    -- per constructor, per field: the field's shape with every function
-    -- type in it as `fieldVar`, for the construction check (none when the
-    -- constructor has no function-typed field)
-    liConFnFields :: M.Map Name [LShape],
-    -- the types that owe an answer, what inference recorded about them, and the
-    -- definition and source mark being checked, which key that record
+    -- the types that owe an answer, what inference recorded about the program,
+    -- and the definition and source mark being checked, which key that record
     liAnswers :: [Name],
     liUses :: Uses,
-    liAt :: At
+    liAt :: At,
+    -- where uses under one mark are told apart: which one this is, and what
+    -- there is under each (Frontend.Traverse.tellApart)
+    liNth :: Int,
+    liApart :: Maybe (M.Map (Maybe SourceOffset, Name) [Bool]),
+    -- the definition's type variables, from inference's names for them to those
+    -- of its signature; every variable of the functions around this point (any
+    -- other is a called function's own); and the clauses that a guard of a local
+    -- function falls through to: what they use, and their value
+    liOwn :: M.Map Name LShape,
+    liScope :: S.Set Name,
+    liFallthrough :: M.Map Name (Maybe Cnt, LShape),
+    -- the shape of every global name, given the constraints in liUnres
+    liGlobals :: M.Map Name LShape
   }
 
 -- a declared type's constructor applied to these arguments' shapes
@@ -131,13 +84,16 @@ shapeOfTyIn answers lin shapes = go S.empty
       TCon n [] | Just fs <- M.lookup n shapes, n `S.notMember` seen -> LRecS [(f, go (S.insert n seen) t) | (f, t) <- fs] False
       TCon n as -> named answers lin n (map (go seen) as)
       TVarT v -> LVar v
-      TArrT _ _ -> LU
+      TArrT a b -> let (ps, r) = arrows b in LFn Unknown [] (map (go seen) (a : ps)) (go seen r)
       TVApp _ _ -> LU
       TRecT fs row -> LRecS [(f, go seen t) | (f, t) <- fs] (isJust row)
       TOther -> LU
+    arrows = \case
+      TArrT a b -> let (ps, r) = arrows b in (a : ps, r)
+      t -> ([], t)
 
 buildLinInfo :: [STop] -> LinInfo
-buildLinInfo tops = LinInfo lin sigs conSh conAr M.empty conFn answers noUses (Nothing, Nothing)
+buildLinInfo tops = LinInfo lin sigs conSh M.empty answers noUses (Nothing, Nothing) 0 Nothing M.empty S.empty M.empty M.empty
   where
     -- TAlias resolves here too (the sol profile's module aliasing):
     -- an alias of a linear type is linear, and its constructors carry
@@ -146,47 +102,13 @@ buildLinInfo tops = LinInfo lin sigs conSh conAr M.empty conFn answers noUses (N
     lin0 = declaredLinear tops
     answers = answerTypes tops
     lin = lin0 ++ [t | (t, tgt) <- aliases, tgt `elem` lin0]
-    -- function-typed parameters are symbolic callables and a
-    -- function-typed result records its arity (docs/2026-11-09-CALLABLE-OWNERSHIP.md)
-    sigs = M.fromList [(n, (zipWith param [0 ..] ps, result r)) | TSig n (ps, r) _ <- tops]
-    param :: Int -> Ty -> LShape
-    param i t = case t of
-      TArrT _ _ -> fnParamShape i (arrows t)
-      _ -> callables (\path k -> LVar (fnPathName (i : path) k)) t
-    field t = case t of
-      TArrT _ _ -> fnResultShape (arrows t)
-      _ -> callables (\_ k -> fnResultShape k) t
-    result t = case arrows t of
-      0 -> callables (\_ _ -> LVar heldVar) t
-      k -> fnResultShape k
-    arrows (TArrT _ b) = 1 + arrows b
-    arrows _ = 0 :: Int
-    -- the shape of a type with each function type nested in it replaced
-    -- by `at path arity`; a type with no function in it is exactly `sh`
-    callables at t0 = if hasArrow t0 then walk [] t0 else sh t0
-      where
-        walk path t = case t of
-          TArrT _ _ -> at path (arrows t)
-          _ | not (hasArrow t) -> sh t
-          TTup ts -> LTupS (zipWith (\j u -> walk (path ++ [j]) u) [0 ..] ts)
-          TRecT fs row -> LRecS [(f, walk (path ++ [j]) u) | (j, (f, u)) <- zip [0 ..] fs] (isJust row)
-          TCon n as | not (null as) -> named answers lin n (zipWith (\j u -> walk (path ++ [j]) u) [0 ..] as)
-          _ -> sh t
-    hasArrow t = case t of
-      TArrT _ _ -> True
-      TTup ts -> any hasArrow ts
-      TRecT fs _ -> any (hasArrow . snd) fs
-      TCon _ as -> any hasArrow as
-      _ -> False
-    conFn = M.fromList [(c, map (callables (\_ _ -> LVar fieldVar)) tys) | TType _ _ _ cs <- tops, (c, tys) <- cs, any hasArrow tys]
+    sigs = M.fromList [(n, signature (function Unknown [] (map sh ps) (sh r))) | TSig n (ps, r) _ <- tops]
     -- a constructor of a generic type makes `T a b` with its parameters
     -- symbolic; the fields are the declared field types, parameters symbolic
     conSh0 = M.union
-      (M.fromList [(c, (named answers lin t (map LVar params), map field tys)) | TType t _ params cs <- tops, (c, tys) <- cs])
+      (M.fromList [(c, (named answers lin t (map LVar params), map sh tys)) | TType t _ params cs <- tops, (c, tys) <- cs])
       builtinConSh
     conSh = foldl' (\m (t, tgt) -> maybe m (\e -> M.insert t e m) (M.lookup tgt m)) conSh0 aliases
-    conAr0 = M.union (M.fromList [(c, length tys) | TType _ _ _ cs2 <- tops, (c, tys) <- cs2]) builtinConAr
-    conAr = foldl' (\m (t, tgt) -> maybe m (\e -> M.insert t e m) (M.lookup tgt m)) conAr0 aliases
     sh = shapeOfTyIn answers lin (shapeTyTable tops)
 
 -- the prelude's own generic containers: Result and List
@@ -201,70 +123,81 @@ builtinConSh =
       ("Nil", (LCon "List" False [LVar "a"], []))
     ]
 
-builtinConAr :: M.Map Name Int
-builtinConAr = M.fromList [("Ok", 1), ("Err", 1), ("None", 0), ("Some", 1), ("Cons", 2), ("Nil", 0)]
-
 -- the fields a constructor pattern binds, instantiated from the scrutinee's
 -- shape.  A scrutinee whose structure is unknown but owned (a plain LL,
--- reached by a join) is taken to own every generic field.
+-- reached by a join) is taken to own every generic field (matchL).
 conFields :: LinInfo -> Name -> LShape -> Maybe [LShape]
 conFields li c s = do
   (retSh, args) <- M.lookup c (liConSh li)
-  let b = bindingsL [retSh] [s]
-      dflt = if hardLin s && M.null b then LL else LU
-  pure (map (substL b dflt) args)
+  pure (map (substL (bindingsL [retSh] [s]) (partOf s)) args)
 
 type Cnt = M.Map Name Int
 
 type LRes = ([Finding], Maybe Cnt, LShape)
 
 -- The unrestricted-variable constraints come from the bodies and from the
--- calls those bodies make, so they are computed to a fixpoint: a round
--- derives each function's constraints from the current table, and the
--- errors of the round in which the table stops changing are the answer.
+-- calls those bodies make, so they are computed to a fixpoint: each definition
+-- is checked against the constraints known so far, and again when one that it
+-- uses gains some. The errors of its last check are the answer.
 data LinearityResult = LinearityResult [Diagnostic.Diagnostic] (M.Map Name [Name])
 linearityDiagnostics :: LinearityResult -> [Diagnostic.Diagnostic]
 linearityDiagnostics (LinearityResult ds _)=ds
 linearityConstraints :: LinearityResult -> M.Map Name [Name]
 linearityConstraints (LinearityResult _ constraints)=constraints
 checkLinearity :: LinInfo -> [STop] -> LinearityResult
-checkLinearity li tops = LinearityResult (clashes ++ linearityDiagnostics result) (linearityConstraints result)
+checkLinearity li tops = LinearityResult (clashes ++ concatMap fst results) constraints
   where
-    result = go (M.map (sort . nub) (M.unionWith (++) (liUnres li) primCallbacks))
+    (results, constraints) = go start (map (uncurry (checkDefinition start)) definitions)
+    start = withGlobals li {liUnres = seeds}
+    seeds = M.map (sort . nub) (M.unionWith (++) (liUnres li) primCallbacks)
     -- the handle types' parameter is not a value held (Ownership.Shape.handleTypes)
     clashes = [Diagnostic.diagnostic Diagnostic.LinearityError Nothing ("type " ++ t ++ " has the name of the built-in actor handle type: choose another name")
               | TType t _ (_ : _) _ <- tops, t `elem` handleTypes]
     -- a source definition of the same name (a module's own `map`) is read
     -- from its body instead
-    defined = [n | TBind n _ _ _ <- tops]
-    primCallbacks = M.fromList [(n, vs) | n <- repeatedCallbackPrims, n `notElem` defined, Just (ps, _) <- [M.lookup n (liSigs li)],
-                                         let vs = [v | LVar v <- ps, isJust (fnVarInfo v)], not (null vs)]
+    primCallbacks = M.fromList [(n, vs) | n <- repeatedCallbackPrims, n `S.notMember` defined, Just (ps, _) <- [M.lookup n (liSigs li)],
+                                         let vs = filter callable (concatMap varsIn ps), not (null vs)]
     -- Each round unions obligations into the old table. The functions and
     -- shape variables are finite, so strict growth terminates. A fixed round
     -- cap could return incomplete ownership evidence for a long wrapper chain.
-    go unres =
-      let result=checkLinearityRound li {liUnres=unres} tops
-          next=linearityConstraints result
-      in if next==unres then result else go next
+    go known checked
+      | M.null grown = (checked, table)
+      | otherwise = go next (zipWith3 again [0 ..] definitions checked)
+      where
+        table = M.unionWith merge (liUnres known) (M.fromListWith merge [(n, vs) | ((n, _), (_, vs@(_ : _))) <- zip definitions checked])
+        grown = M.differenceWith (\now before -> if now == before then Nothing else Just now) table (liUnres known)
+        next = known {liUnres = table, liGlobals = Lazy.union (Lazy.mapWithKey (\g _ -> globalShape next g) grown) (liGlobals known)}
+        users = S.fromList (concat (M.elems (M.intersectionWith const usedBy grown)))
+        again i (n, clauses) before = if i `S.member` users then checkDefinition next n clauses else before
+    merge a b = sort (nub (a ++ b))
+    usedBy = M.fromListWith (++) [ (g, [i]) | (i, (_, clauses)) <- zip [0 :: Int ..] definitions
+                                            , g <- S.toList (S.intersection defined (foldMap (\(_, gs, b) -> foldMap mentioned (b : map guarded gs)) clauses))]
+    guarded = \case GBool e -> e; GPat _ e -> e
+    defined = S.fromList (map fst definitions)
+    definitions = sourceGroups tops
 
 -- Compatibility projections. Compiler consumers keep diagnostics/constraints
 -- coupled in the named result and never inspect encoded string markers.
 lcheck :: LinInfo -> [STop] -> [String]
 lcheck li=map Diagnostic.renderLegacyDiagnostic . linearityDiagnostics . checkLinearity li
-checkLinearityRound :: LinInfo -> [STop] -> LinearityResult
-checkLinearityRound li tops = LinearityResult (concat [es | (_, es, _) <- results])
-  (M.unionWith merge (liUnres li) (M.fromList [(n, cs) | (n, _, cs) <- results, not (null cs)]))
-  where
-    merge a b = sort (nub (a ++ b))
-    results = [(n, [Diagnostic.inDefinition n (Diagnostic.diagnostic Diagnostic.LinearityError offset message)
-                   | Violation offset message<-raw],sort (nub [v | RequireUnrestricted v<-raw]))
-              | (n,clauses)<-groups,let raw=concatMap (checkClause n) clauses]
-    groups = groupTB [b | b@TBind {} <- tops]
-    groupTB [] = []
-    groupTB (TBind n ps g b : rest) = let (same, others) = span (\(TBind n' _ _ _) -> n' == n) rest in (n, (ps, g, b) : [(p', g', b') | TBind _ p' g' b' <- same]) : groupTB others
-    groupTB (_ : rest) = groupTB rest
 
-    checkClause n (pats0, g, body0) =
+-- A definition's errors and the constraints its clauses put on its variables.
+checkDefinition :: LinInfo -> Name -> [([SPat], [SGuard], SExpr)] -> ([Diagnostic.Diagnostic], [Name])
+checkDefinition li n clauses
+  | Unsettled `elem` found, isNothing (liApart li) =
+      let (apart, places) = tellApart clauses
+       in checkDefinition li {liApart = Just (M.mapKeys (fmap written) places)} n apart
+  | otherwise =
+  ( [Diagnostic.inDefinition n (Diagnostic.diagnostic Diagnostic.LinearityError offset message) | Violation offset message <- found],
+    sort (nub [v | RequireUnrestricted v <- found]) )
+  where
+    found = concatMap checkClause clauses
+    -- inference's names for a definition's type variables, to those of its
+    -- signature
+    own = foldr (M.union . toSignature) M.empty (M.findWithDefault [] n (bodiesOf (liUses li)))
+      where toSignature t = bindingsL [t] [uncurry (function Unknown []) (M.findWithDefault ([], LU) n (liSigs li))]
+
+    checkClause (pats0, g, body0) =
       -- A clause may bind fewer parameters than its signature declares
       -- (`at t = fn n -> ...` for `Token -> Int -> Int`): the parameters
       -- it does bind still carry their shapes.  A guardless clause whose
@@ -272,23 +205,13 @@ checkLinearityRound li tops = LinearityResult (concat [es | (_, es, _) <- result
       -- (`twice = fn f -> (f 0, f 1)` is `twice f = (f 0, f 1)`), so a
       -- callable parameter of a lambda-bodied definition is checked too.
       let (pats, body) = if null g then absorb pats0 body0 else (pats0, body0)
-          absorb ps b = case b of
-            SMark _ inner | SLam {} <- unmark inner -> absorb ps inner
+          absorb ps b = case unmark b of
             SLam xs inner -> absorb (ps ++ map PVar xs) inner
             _ -> (ps, b)
-          unmark (SMark _ e) = unmark e
-          unmark e = e
-          -- the declared result this clause's body produces: the
-          -- signature's, or a function (of the parameters it leaves)
-          declResult = case M.lookup n (liSigs li) of
-            Just (ps, r)
-              | length ps == length pats -> r
-              | length ps > length pats -> fnResultShape (length ps - length pats)
-            _ -> LU
-          paramShapes = case M.lookup n (liSigs li) of
-            Just (ps, _) | length ps >= length pats -> take (length pats) ps
-            Just (ps, r) | fnResultArity r > 0 -> ps ++ replicate (length pats - length ps) LU
-            _ -> replicate (length pats) LU
+          (params, result) = M.findWithDefault ([], LU) n (liSigs li)
+          (paramShapes, left) = splitAt (length pats) (params ++ replicate (length pats - length params) LU)
+          here = li {liAt = (Just n, Nothing), liOwn = own, liScope = variables (result : params)}
+          lin' = linSExpr here
           binds = concat (zipWith (bindPat li) pats paramShapes)
           wildErrs = concat (zipWith (wildLinErrs li) pats paramShapes)
           env = M.fromList binds
@@ -313,20 +236,33 @@ checkLinearityRound li tops = LinearityResult (concat [es | (_, es, _) <- result
               (env, [], M.empty)
               (zip [0 ..] g)
           (be, bc, bodyShape) = lin' genv body
+          -- where the clause leaves parameters, its body is the function
+          -- that takes them, and asks of them what that one does
+          (leftErr, value) = apply here ("'" ++ sourceName n ++ "'") bodyShape left
           -- a body that returns a single-use closure where the signature
           -- has a function type (an owner it created or holds itself,
           -- not one a caller handed it) makes every result single-use
-          heldErr = [RequireUnrestricted heldVar | heldAt declResult bodyShape]
-            ++ [RequireUnrestricted (heldOf v) | v <- heldVarsAt declResult bodyShape]
+          heldErr = [RequireUnrestricted heldVar | heldAt result value]
+            ++ [RequireUnrestricted (heldOf v) | v <- heldVarsAt result value]
+            ++ [RequireUnrestricted (if null pats then heldItself else heldVar) | not (null left), hardLin bodyShape]
+            ++ [RequireUnrestricted (heldOf v) | not (null left), v <- lvars bodyShape, isMade v]
+          -- what each function in the result asks of what it will be given, and
+          -- whether it makes an owner of its own
+          resultErr = concat
+            [ [f | f@(RequireUnrestricted _) <- fst (apply here "a result" function' qs)]
+                ++ [RequireUnrestricted (if hardLin o then heldVar ++ '@' : resultAt path else v) | o <- makes function', v <- if hardLin o then [heldVar] else lvars o]
+              | (path, qs, function') <- functionsAt result value ]
+          -- the variables a call of this definition binds, and what its result
+          -- holds; any other belongs to a function inside
+          known v = v `elem` [heldVar, heldItself] || isPrefixOf (heldVar ++ "@") v || fromMaybe (demanded v) (heldOfVar v) `S.member` liScope here
           linear = [v | (v, s) <- M.toList genv, isLin s]
           guardUsed = M.keys (M.filter (> 0) gc)
           guardErr = concat [demandOwnership (M.findWithDefault LU v genv) ("guard uses linear variable(s) " ++ show guardUsed ++ " (guards may re-evaluate on fallthrough)") | v <- guardUsed]
           useErrs = case bc of
             Nothing -> []
             Just c -> concat [demandOwnership (M.findWithDefault LU v genv) ("linear variable '" ++ v ++ "' used " ++ show (M.findWithDefault 0 v c) ++ " time(s), expected exactly 1") | v <- linear, M.findWithDefault 0 v c /= 1]
-       in nub (wildErrs ++ ge ++ be ++ guardErr ++ useErrs ++ heldErr)
+       in distinct [f | f <- wildErrs ++ ge ++ be ++ guardErr ++ useErrs ++ leftErr ++ heldErr ++ resultErr, case f of RequireUnrestricted v -> known v; _ -> True]
       where
-        lin' = linExpr li {liAt = (Just n, Nothing)}
         irrefutable (PVar _) = True
         irrefutable (PSig _ _) = True
         irrefutable (PTup ps) = all irrefutable ps
@@ -345,7 +281,7 @@ wildLinErrs li p s = case p of
   PWild -> demandOwnership s "a linear value is DISCARDED by `_` -- bind it and consume it (or drop it explicitly)"
   PTup ps -> case s of
     LTupS ss | length ss == length ps -> concat (zipWith (wildLinErrs li) ps ss)
-    _ -> []
+    _ -> concatMap (\q -> wildLinErrs li q (partOf s)) ps
   PRec names -> case s of
     LRecS fs open ->
       concat [demandOwnership sh ("record pattern discards linear field '" ++ f ++ "'; bind every owned field") | (f, sh) <- fs, f `notElem` names]
@@ -369,20 +305,31 @@ bindPat li p s = case p of
   PStr _ -> []
   PRec fs -> case s of
     LRecS fields _ -> [(f, fromMaybe LU (lookup f fields)) | f <- fs]
-    _ -> [(f, LU) | f <- fs]
+    _ -> [(f, partOf s) | f <- fs]
   PTup ps -> case s of
     LTupS ss | length ss == length ps -> concat (zipWith (bindPat li) ps ss)
-    _ -> concatMap (\q -> bindPat li q LU) ps
+    _ -> concatMap (\q -> bindPat li q (partOf s)) ps
   PCon c ps -> case conFields li c s of
     Just argShapes | length argShapes == length ps -> concat (zipWith (bindPat li) ps argShapes)
-    _ -> concatMap (\q -> bindPat li q LU) ps
+    _ -> concatMap (\q -> bindPat li q (partOf s)) ps
 
 -- the message for rendering an owner (interpolation, str, print)
 renderLinear :: String
 renderLinear = "rendering counts as the linear value's one use and releases nothing; give its type a show that hands it back, (String, T)"
 
+-- the message for comparing an owner with (==) or (!=)
+compareLinear :: Name -> String
+compareLinear op = "(" ++ op ++ ") counts as a linear value's one use and releases nothing; give its type a comparison that hands both back, (Bool, T, T)"
+
+-- The message for an owner in what a Sol statement answers to a name
+-- (`x = > e.`). The statement runs once, and its answer is one value for every
+-- later statement; a constant is evaluated at each use, and makes a new one.
+keptLinear :: String
+keptLinear = "a statement's result is kept, and later statements can use it any number of times, so it cannot hold a linear value; use the value in the statement that makes it, and answer plain data"
+
+-- one expression, outside any definition
 linExpr :: LinInfo -> M.Map Name LShape -> SExpr -> LRes
-linExpr = linSExpr
+linExpr = linSExpr . withGlobals
 
 -- Helpers
 
@@ -392,27 +339,34 @@ plusCnt _ _ = Nothing
 
 linSExpr :: LinInfo -> M.Map Name LShape -> SExpr -> LRes
 linSExpr li env = \case
-  SMark offset e -> let (findings, count, shape) = linSExpr li {liAt = (fst (liAt li), Just (SourceOffset offset))} env e
-                    in (map (atFinding (SourceOffset offset)) findings, count, shape)
-  SVar v -> case M.lookup v env of
-    Just s | isLin s -> ([], Just (M.singleton v 1), s)
-    Just s -> ([], Just M.empty, s)
-    Nothing -> (useFindings li v, Just M.empty, globalShape li v)
+  SMark offset e | offset < 0 -> linSExpr li {liNth = negate offset} env e
+                 | otherwise -> marked li offset (\at -> linSExpr at env e)
+  SVar v -> applyName li env v []
   SInt _ -> ([], Just M.empty, LU)
   SStrI segs ->
     let rs = [linSExpr li env e | SegExpr e <- segs]
         rendered = concat [demandOwnership sh renderLinear | (_, _, sh) <- rs]
      in (concat [e | (e, _, _) <- rs] ++ rendered, foldl' plusCnt (Just M.empty) [c | (_, c, _) <- rs], LU)
-  e@SApp {} -> appSpine li env e
+  e@SApp {} -> applyTo li env e []
   SBin "|>" a f -> linSExpr li env (SApp f a)
   SBin "::" a b -> linSExpr li env (SApp (SApp (SVar "Cons") a) b)
+  SBin "|>?" a f ->
+    let (e1, c1, s1) = linSExpr li env a
+        (payload, failure) = result s1
+        (e2, c2, s2) = applyTo li env f [payload]
+        (value, failure') = result s2
+        result = \case
+          LCon "Result" _ [x, e] -> (x, e)
+          s -> (s, if hardLin s then s else LU)
+     in (e1 ++ e2, plusCnt c1 c2, lcon "Result" [value, joinLShape failure failure'])
   SBin ">>" a b ->
     let (e1, c1, s1) = linSExpr li env a; (e2, c2, s2) = linSExpr li env b
         e1d = demandOwnership s1 "(>>) discards a linear value -- bind it and consume it (or drop it explicitly)"
      in (e1 ++ e1d ++ e2, plusCnt c1 c2, s2)
-  SBin _ a b ->
-    let (e1, c1, _) = linSExpr li env a; (e2, c2, _) = linSExpr li env b
-     in (e1 ++ e2, plusCnt c1 c2, LU)
+  SBin op a b ->
+    let (e1, c1, s1) = linSExpr li env a; (e2, c2, s2) = linSExpr li env b
+        compared = concat [demandOwnership s (compareLinear op ++ closureNote s) | op `elem` ["==", "!="], s <- [s1, s2]]
+     in (e1 ++ e2 ++ compared, plusCnt c1 c2, LU)
   SUnary _ a ->
     let (e1, c1, _) = linSExpr li env a
      in (e1, c1, LU)
@@ -442,27 +396,7 @@ linSExpr li env = \case
   STup es ->
     let rs = map (linSExpr li env) es
      in (concat [e | (e, _, _) <- rs], foldl' plusCnt (Just M.empty) [c | (_, c, _) <- rs], LTupS [s | (_, _, s) <- rs])
-  SLam ps body ->
-    -- a lambda may CAPTURE linear values: defining it consumes them
-    -- (they live in the closure now), the body must use each
-    -- exactly once, and the closure itself becomes LINEAR -- one
-    -- application, enforced by the same counting as any LL value.
-    -- (Runtime: the PAP carries the handle; the saturating apply
-    -- hands it on.  A never-applied linear closure strands its
-    -- handle -- consumed, not unsafe.)
-    let shapes = paramShapesAt li ps
-        (pe, bc) = linFunction li env (zip ps shapes ++ [(p, LU) | p <- drop (length shapes) ps]) body
-        caps = [(v, s) | v <- sFree body, v `notElem` ps, Just s <- [M.lookup v env], isLin s]
-        capErrs = case bc of
-          Nothing -> []
-          Just cc ->
-            concat [ demandOwnership s ("lambda body uses linear capture '" ++ v ++ "' " ++ show k ++ " time(s), expected exactly 1")
-              | (v, s) <- caps, let k = M.findWithDefault 0 v cc, k /= 1 ]
-        -- the closure owns what it captured: applying it twice is
-        -- refused outright for a sure owner, and constrains the type
-        -- variable for a possible one
-        sh = closureShape (map snd caps)
-     in (pe ++ capErrs, bc, sh)
+  SLam ps body -> linFunction li env Nothing ps body
   SCase scrut arms ->
     let (se, sc, sshape) = linSExpr li env scrut
         armRes = map (checkArm li env sshape) arms
@@ -494,84 +428,410 @@ linSExpr li env = \case
           _ -> LU
      in (es, c, res)
 
--- The recorded shapes of these parameters, with the definition's own type
--- variables in the names its signature gives them.
-paramShapesAt :: LinInfo -> [Name] -> [LShape]
-paramShapesAt li ps = map (inSignature li)
-  (fromMaybe [] (M.lookup (liAt li, ps) (paramsOf (liUses li))))
+-- check what stands inside a source mark
+marked :: LinInfo -> Int -> (LinInfo -> LRes) -> LRes
+marked li offset check =
+  let (findings, count, shape) = check li {liAt = (fst (liAt li), Just (SourceOffset offset))}
+   in (map (atFinding (SourceOffset offset)) findings, count, shape)
 
-inSignature :: LinInfo -> LShape -> LShape
-inSignature li = substL (M.fromList [(v, LVar (owesOf w)) | (v, w) <- ownVars li]) LU
-
--- (variable in the recorded shapes, variable in the signature)
-ownVars :: LinInfo -> [(Name, Name)]
-ownVars li = fromMaybe [] $ do
-  owner <- fst (liAt li)
-  body <- M.lookup owner (bodiesOf (liUses li))
-  (declared, _) <- M.lookup owner (liSigs li)
-  pure [(v, w) | (v, LVar w) <- M.toList (bindingsL body declared)]
-
--- a native build spells a local function `$localVector.NAME.SITE`
-localName :: Name -> String
-localName g = maybe g (reverse . drop 1 . dropWhile (/= '.') . reverse) (stripPrefix "$localVector." g)
-
-genericLocal :: LShape
-genericLocal = LCon "generic" False [LU]
-
--- The body of a lambda or local function under its parameters' shapes. Only a
--- parameter that owes an answer is counted: the others' shapes are not recorded.
-linFunction :: LinInfo -> M.Map Name LShape -> [(Name, LShape)] -> SExpr -> ([Finding], Maybe Cnt)
-linFunction li env params body =
-  let (be, bc, _) = linSExpr li (M.union (M.fromList params) env) body
-      owed = [(p, s) | (p, s) <- params, isLin s]
-      shown p = if take 1 p == "_" then "a parameter written `_`" else "linear variable '" ++ p ++ "'"
-      missing = case bc of
-        Nothing -> []
-        Just cc -> concat [demandOwnership s (shown p ++ " used " ++ show k ++ " time(s), expected exactly 1") | (p, s) <- owed, let k = M.findWithDefault 0 p cc, k /= 1]
-   in (be ++ missing, fmap (\cc -> foldr (M.delete . fst) cc owed) bc)
-
--- A use of a generic function at a type that owes an answer, checked by its
--- type: the arguments' shapes miss what a callback or an empty list stands for.
-useFindings :: LinInfo -> Name -> [Finding]
-useFindings li g = case M.lookup (liAt li, g) (usesOf (liUses li)) of
-  Nothing -> []
-  Just (actual, _)
-    | Just i <- loopState g -> concatMap (`demandNoAnswer` loopMessage) (take 1 (drop i actual))
-    | Just (ps, _) <- M.lookup g (liSigs li) -> violations li g (bindingsL ps actual)
-    | otherwise -> []
-
--- `Sys.loop` and `Sys.loopWith` copy the state out of each turn: which argument
-loopState :: Name -> Maybe Int
-loopState g = lookup g [("Sys.loop", 0), ("Sys.loopWith", 1)]
-loopMessage :: String
-loopMessage = "a loop's state is copied from turn to turn, so it cannot hold a request; answer the request in its own turn, or keep its Reply for later with std/typedactor's `later`"
-
--- what the callee's body demands of its type variables, against what the call
--- puts in them
-violations :: LinInfo -> Name -> M.Map String LShape -> [Finding]
-violations li g b = concatMap check (M.findWithDefault [] g (liUnres li))
+-- A lambda or a local function.
+--
+-- It may CAPTURE linear values: defining it consumes them (they live in the
+-- closure now), the body must use each exactly once, and the closure itself
+-- becomes LINEAR -- one application, enforced by the same counting as any LL
+-- value. (Runtime: the PAP carries the handle; the saturating apply hands it
+-- on.  A never-applied linear closure strands its handle -- consumed, not
+-- unsafe.)
+--
+-- Its parameters are used once like a definition's. What the body asks of a
+-- variable that is the function's own (a type variable of a generic local
+-- function, what a parameter holds) stays with the function, for the calls to
+-- meet; what it asks of one from around is asked there.
+linFunction :: LinInfo -> M.Map Name LShape -> Maybe Name -> [Name] -> SExpr -> LRes
+linFunction li env name ps body = (outer, count, LFn (Known asks) (nub (concatMap (ownersIn . snd) captured)) shapes value)
   where
-    check v
-      | v == heldVar || isJust (heldOfVar v) || isJust (owesVar =<< copiedVar v) = []
-      | Just w <- owesVar v, Just s <- M.lookup w b =
-          demandNoAnswer s (unresMessage w)
-      | Just w <- copiedVar v, Just s <- M.lookup w b = demandCopyable s ("'" ++ shown ++ "' copies its argument" ++ ofType w ++ " into a message, so it cannot take an owned value there; move it with sendLinear")
-      | Just s <- M.lookup v b = demandOwnership s (unresMessage v)
-      | otherwise = []
+    (shapes, given) = functionType li ps body
+    params = zip ps shapes
+    inside = li {liScope = liScope li <> variables (fromMaybe LU given : shapes)}
+    (found, used, returned) = linSExpr inside (M.union (M.fromList params) env) body
+    value = maybe returned (`withFunctions` returned) given
+    captured = [(v, s) | v <- sFree body, v `notElem` ps, Just s <- [M.lookup v env], isLin s]
+    -- a body that always fails owes nothing, but the closure is made
+    count = Just (maybe (M.fromList [(v, 1) | (v, _) <- captured]) (`M.withoutKeys` S.fromList ps) used)
+    miscounted = case used of
+      Nothing -> []
+      Just cc ->
+        concat [demandOwnership s ("lambda body uses linear capture '" ++ v ++ "' " ++ show k ++ " time(s), expected exactly 1")
+          | (v, s) <- captured, let k = M.findWithDefault 0 v cc, k /= 1]
+          ++ usedOnce (\p k -> shownParameter p ++ " used " ++ show k ++ " time(s), expected exactly 1") params cc
+    shownParameter p = if take 1 p == "_" then "a parameter written `_`" else "linear variable '" ++ p ++ "'"
+    (outer, asked) = foldr place ([], []) (found ++ miscounted)
+      where
+        place f (out, own) = case f of
+          RequireUnrestricted v
+            | demanded v `S.member` liScope li -> (f : out, own)
+            | demanded v `S.member` liScope inside -> (out, v : own)
+            | otherwise -> (out, own)
+          _ -> (f : out, own)
+    who = maybe "a lambda" (\n -> "'" ++ localName n ++ "'") name
+    asks = [Demand v (if callable (demanded v) then mayCall who v else duplicates who shapes (demanded v) "") | v <- distinct asked]
+
+-- What a lambda or a local function takes, by the type inference gave it, and
+-- what it gives back, if there is such a type. Elaboration's layouts come first.
+functionType :: LinInfo -> [Name] -> SExpr -> ([LShape], Maybe LShape)
+functionType li ps body = case recorded of
+  Just (LFn _ _ qs r) | length qs >= length visible ->
+    let (taken, left) = splitAt (length visible) qs
+        own l = callables l taken
+        -- a name that no function around has: a body without a mark of its own
+        -- shares the one around it
+        free l = all (`S.notMember` liScope li) (filter callable (concatMap varsIn (own l)))
+     in (layouts ++ own (until free (++ "'") (maybe "" (show . offsetCharacters) mark)), Just (function Unknown [] left r))
+  _ -> (map (const LU) ps, Nothing)
+  where
+    key@(mark, _, visible) = functionKey (snd (liAt li)) ps body
+    layouts = [LU | p <- ps, isLayoutParameter p]
+    recorded = foldr1 joinLShape . map (inSignature li) <$> M.lookup (fst (liAt li), key) (functionsOf (liUses li))
+
+-- a recorded type, with the definition's own type variables in the names that
+-- its signature gives them
+inSignature :: LinInfo -> LShape -> LShape
+inSignature li = substBy (\v -> M.findWithDefault (LVar v) v (liOwn li))
+
+-- a native build spells a local function `$localVector.NAME.SITE`, and a
+-- module's definition is `NAME@HASH`
+localName, sourceName :: Name -> String
+localName g = maybe g (reverse . drop 1 . dropWhile (/= '.') . reverse) (stripPrefix "$localVector." g)
+sourceName = takeWhile (/= '@')
+
+-- the new owners among these that were not used exactly once; one that a later
+-- variable of the same name hides was not used at all
+usedOnce :: (Name -> Int -> String) -> [(Name, LShape)] -> Cnt -> [Finding]
+usedOnce message vs cc = concat
+  [ demandOwnership s (message v k)
+  | (i, (v, s)) <- zip [1 ..] vs, isLin s,
+    let k = if v `elem` map fst (drop i vs) then 0 else M.findWithDefault 0 v cc, k /= 1 ]
+
+-- the variables of these shapes, and what the functions in them make
+variables :: [LShape] -> S.Set Name
+variables shapes = S.fromList (concatMap varsIn shapes ++ parameterVars shapes)
+
+-- keep the first of each
+distinct :: Ord a => [a] -> [a]
+distinct = go S.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | x `S.member` seen = go seen xs
+      | otherwise = x : go (S.insert x seen) xs
+
+--------------------------------------------------------------------------------
+-- Application
+--------------------------------------------------------------------------------
+
+-- What a function gives for these arguments. The head can be a name, an
+-- application, or any other expression with a function for its value.
+applyTo :: LinInfo -> M.Map Name LShape -> SExpr -> [LShape] -> LRes
+applyTo li env h args = case h of
+  SMark offset e | offset < 0 -> applyTo li {liNth = negate offset} env e args
+                 | otherwise -> marked li offset (\at -> applyTo at env e args)
+  -- inference gave a vector builder its layout: the rest is as it was written
+  SApp f _ | SVar v <- unmark f, written v /= v -> applyTo li env f args
+  SApp f x ->
+    let (e1, c1, s1) = linSExpr li env x
+        (e2, c2, s2) = applyTo li env f (s1 : args)
+     in (e1 ++ e2, plusCnt c1 c2, s2)
+  SVar v -> applyName li env (written v) args
+  _ ->
+    let (e1, c1, f) = linSExpr li env h
+        (e2, s2) = apply li "this function" f args
+     in (e1 ++ e2, c1, s2)
+
+-- a name as it was before inference gave a vector builder its layout
+written :: Name -> Name
+written v = fromMaybe v (lookup v [(builderRuntimeName b, builderName b) | b <- [BuildFromList, BuildMap]])
+
+-- The same for a name, which with no arguments is used as a value. A local
+-- name hides a global one, as it does in inference and at run time.
+applyName :: LinInfo -> M.Map Name LShape -> Name -> [LShape] -> LRes
+applyName li env v args
+  | Just (count, value) <- M.lookup v (liFallthrough li) = ([], count, value)
+  | Just s <- M.lookup v env =
+      let (found, value) = applyUse li (localName v) v s args
+       in (found, Just (if isLin s then M.singleton v 1 else M.empty), value)
+  | v == "error", not (null args) = ([], Nothing, LU)
+  -- what a Sol statement answered (`x = > e.`), as its thunk gives it
+  | v == "Stmt.result", [_, thunk] <- args =
+      let (found, value) = apply li "a statement" thunk [LU]
+       in (found ++ demandOwnership (eraseVars value) (keptLinear ++ closureNote value), Just M.empty, value)
+  | otherwise =
+      let (found, value) = applyUse li (sourceName v) v global args
+       in (found ++ answers ++ [x | hasAnswer typed || not (null answers), x <- unsettled li uses], Just M.empty, if hasAnswer value then value else joinLShape typed value)
+  where
+    -- a type that owes an answer says so even where the arguments' shapes miss
+    -- it: what a callback or an empty list stands for
+    uses = usesHere li v
+    global = M.findWithDefault LU v (liGlobals li)
+    answers = case global of
+      LFn (Known asks@(_ : _)) _ _ _ -> [x | use <- uses, let b = M.filter hasAnswer (atUse global use), ask <- asks, x <- met b ask]
+      _ -> []
+    typed = foldl' joinLShape LU [t | use <- uses, let t = resultOf use, hasAnswer t]
+    resultOf use = case use of
+      LFn _ _ ps r | length ps == length args -> r
+      _ | null args -> use
+      _ -> LU
+
+-- the type of this use of a name, or those of all its uses under the mark being
+-- checked where this one is not told apart from the others
+usesHere :: LinInfo -> Name -> [LShape]
+usesHere li v = case M.lookup (liAt li) =<< M.lookup v (usesOf (liUses li)) of
+  Nothing -> []
+  Just types -> map (inSignature li) $ case M.lookup (snd (liAt li), v) =<< liApart li of
+    Just places@(local : _) | length places == length types, all (== local) places -> [types !! liNth li]
+    _ -> nub types
+
+-- something depends on the type of this use, which can be any of these
+unsettled :: LinInfo -> [LShape] -> [Finding]
+unsettled li uses = [Unsettled | _ : _ : _ <- [uses], isNothing (liApart li)]
+
+-- Apply a value that has this name. Where it is given all it takes, the
+-- arguments say what its type variables are: their shapes know more than their
+-- types (an empty list, a value from `keep`). Its type at this use says the rest.
+-- That is all of them for a function that is passed on, or given only some of its
+-- arguments: it will meet the others elsewhere. Of a type that only the result
+-- has there is no value yet, but a function in the result may be given one.
+applyUse :: LinInfo -> String -> Name -> LShape -> [LShape] -> ([Finding], LShape)
+applyUse li shown v f args = case f of
+  LFn (Known asks) held ps r
+    | any open (if waits then varsIn f else [demanded w | Demand w _ <- asks] ++ concatMap varsIn (functionsIn r)),
+      uses@(_ : _) <- usesHere li v ->
+        let settled use = (concatMap (met b) asks, LFn (Known (concatMap left asks)) held (map known ps) (inResult r))
+              where
+                b = M.filterWithKey (\w _ -> open w) (atUse f use)
+                known = if waits then at named else at b
+                left = if waits then asksOf named else asksOf b
+                -- a type does not say what a function holds: what meets it will,
+                -- as it will for a function in the result
+                named = M.mapWithKey (`calledAs` 0) b
+                inResult = eachFunction (const later) . if waits then known else id
+                later s = case s of
+                  LFn (Known theirs) holds qs t -> LFn (Known (concatMap (asksOf named) theirs)) (nub (concatMap (ownersIn . at named) holds)) (map (at named) qs) (at named t)
+                  _ -> known s
+                at types = substBy (\w -> M.findWithDefault (LVar w) w types)
+                asksOf types ask@(Demand w message) = case M.lookup (demanded w) types of
+                  Just s -> [Demand (onVariable (const h) w) message | h <- lvars s, callable h]
+                  Nothing -> [ask]
+            results = [(found ++ more, value) | use <- uses, let (found, f') = settled use, let (more, value) = apply li who f' args]
+         in (unsettled li uses ++ concatMap fst results, foldr1 joinLShape (map snd results))
+    where
+      waits = length args < length ps
+      byArgs = bindingsL ps args
+      open w = not (callable w) && w `S.notMember` liScope li && w `M.notMember` byArgs
+  _ -> apply li who f args
+  where who = "'" ++ shown ++ "'"
+
+-- what the variables of a definition are where it has this type
+atUse :: LShape -> LShape -> M.Map Name LShape
+atUse f use = bindingsL [case f of LFn (Known _) _ [] r -> r; _ -> f] [use]
+
+apply :: LinInfo -> String -> LShape -> [LShape] -> ([Finding], LShape)
+apply li who f args = case f of
+  LFn (Known asks) held [] r -> apply li who (snd (applyKnown li who asks held [] r [])) args
+  _ | null args -> ([], f)
+  LFn _ _ [] _ -> (calledFreely who args, LFn Unknown (resultHolds f args) [] LU)
+  LFn body held ps r
+    | (now@(_ : _), later@(_ : _)) <- splitAt (length ps) args ->
+        let (e1, s1) = apply li who f now
+            (e2, s2) = apply li who s1 later
+         in (e1 ++ e2, s2)
+    | otherwise -> case body of
+        Unknown -> applyUnknown who held ps r args
+        Known asks -> applyKnown li who asks held ps r args
+  -- nothing is known of what it takes: the result may hold what it was given
+  _ -> (calledFreely who args, if any isLin args then holder args else LU)
+
+-- A parameter, or a field, of function type. A function in its result may hold
+-- any owner it had.
+applyUnknown :: String -> [LShape] -> [LShape] -> LShape -> [LShape] -> ([Finding], LShape)
+applyUnknown who held ps r args = (calledFreely who args, if null left then atFunctions (\_ _ -> owners) r else LFn Unknown owners left r)
+  where
+    left = drop (length args) ps
+    owners = resultHolds (LFn Unknown held ps r) args
+
+-- a function whose body is not known may call one that it is given, or one
+-- inside what it is given, any number of times, and so a closure that it gets from it
+calledFreely :: String -> [LShape] -> [Finding]
+calledFreely who args = concat
+  [ demandOwnership (holder [f]) (mayCall who (callableAt i)) ++ demandOwnership (LFn Unknown (makes f) [] LU) (mayCall who (madeOf (callableAt i)))
+    | (i, a) <- zip [0 ..] args, f <- functionsIn a ]
+
+-- A definition, a constructor, a lambda or a local function: the arguments bind
+-- its own variables, and what it asks of those is met or refused.
+applyKnown :: LinInfo -> String -> [Demand] -> [LShape] -> [LShape] -> LShape -> [LShape] -> ([Finding], LShape)
+applyKnown li who asks held ps r args
+  | null left = (found, substBy (\v -> M.findWithDefault (if own v then LU else LVar v) v now) r)
+  | otherwise = (found, LFn (Known (rest ++ theirRest)) (nub (held ++ concatMap ownersIn args ++ self)) still (waiting (bound pending) r))
+  where
+    left = drop (length args) ps
+    own v = v `S.notMember` liScope li
+    bindings shapes = M.fromListWith (++) [(v, [(way, s)]) | (v, way, s) <- concat (zipWith matchWays ps shapes), own v]
+    joined = M.map (foldr1 joinLShape . map snd) . bindings
+    bound keep = M.map (substBy (\v -> M.findWithDefault (LVar v) v (given keep))) (joined apart)
+    now = bound S.empty
+    found = concatMap (met now) asks ++ [x | (ask, _) <- theirAsks, x <- met (given S.empty) ask]
+    -- A type variable can stand both for what an argument function takes and for
+    -- another argument (`app twice f`): the one is then called with the other. So
+    -- what those functions ask of a parameter, they ask of all that reaches it.
+    theirAsks = [(ask, reaching (demanded v)) | LFn (Known theirs) _ _ _ <- callees, ask@(Demand v _) <- theirs]
+    callees = concatMap functionsIn spelled
+    spelled = functions freely apart
+    functions f = zipWith (\i -> eachFunction (\path -> f (concatMap (('.' :) . show) (i : path)))) [0 :: Int ..]
+    -- one function can be there twice, and is then called with different things
+    apart | S.null shared = args
+          | otherwise = functions (\place -> renameVars (\v -> if v `S.member` shared then v ++ '%' : place else v)) args
+    shared = case concatMap functionsIn args of
+      fs@(_ : _ : _) -> S.fromList [w | (v, _ : _ : _) <- M.toList (M.fromListWith (++) [(v, [()]) | f <- fs, v <- varsIn f, v /= heldVar, own v]), w <- [v, madeOf v]]
+      _ -> S.empty
+    -- the variables of those functions' parameters, and what reaches each: owners
+    -- in the arguments, and (where `keep` has it) one that is still to be given
+    params = S.fromList [v | LFn _ _ qs _ <- callees, v <- parameterVars qs, own v]
+    param o = case o of LVar v -> v `S.member` params; _ -> False
+    given keep = M.fromSet (\v -> let from = S.toList (reaching v) in holder (filter (not . param) (concatMap arrives from) ++ [LVar w | w <- from, w `S.member` keep])) params
+    arrives v = M.findWithDefault [] v direct
+    direct = M.fromListWith (++)
+      [(v, ownersIn t) | not (S.null params), ss <- M.elems (bindings spelled), (Takes, taker) <- ss, (Gives, s) <- ss, (v, t) <- flows taker s, param (LVar v)]
+    reaching = go S.empty . (: [])
+      where
+        go seen [] = seen
+        go seen (v : vs)
+          | v `S.member` seen = go seen vs
+          | otherwise = go (S.insert v seen) ([w | o@(LVar w) <- arrives v, param o] ++ vs)
+    -- one whose body is not known may call what it is given any number of times
+    freely place f = case f of
+      LFn Unknown holds qs t ->
+        let qs' = callables ("given" ++ place) qs
+         in LFn (Known ([Demand v (mayCall ("a function given to " ++ who) v) | v <- parameterVars qs'] ++ [Demand (heldOf w) "" | LVar w <- makes f])) holds qs' (resultOf (LFn Unknown holds qs' t))
+      _ -> f
+    -- Too few arguments: what is left of the function holds the owners among
+    -- them, and one of its own if the body makes one before it takes the rest.
+    -- Its variables get a name of their own, apart from any in those owners.
+    -- What it asks of the parameters that are left, and what the functions it was
+    -- given ask of them, is asked when it is given those.
+    self = concat [[LL | v == heldVar] ++ concat [ownersIn (M.findWithDefault LU w (bound pending)) | Just w <- [heldOfVar v]] | Demand v _ <- asks]
+    later v = if own v then v ++ "'" else v
+    waiting known = substBy (\v -> M.findWithDefault (LVar (later v)) v known)
+    still = map (waiting (joined spelled)) left
+    pending = S.fromList (parameterVars still) `S.intersection` params
+    rest = concat [ case M.lookup (fromMaybe (demanded v) (heldOfVar v)) (bound pending) of
+                      Just s -> [Demand (onVariable (const w) v) message | w <- lvars s, w `S.member` pending]
+                      Nothing -> [Demand (onVariable later v) message]
+                    | Demand v message <- asks ]
+    theirRest = [Demand (onVariable (const w) v) message | (Demand v message, from) <- theirAsks, w <- S.toList (S.intersection from pending)]
+
+-- "cannot take a single-use closure there": the parameter that a variable of
+-- a callable's is in
+mayCall :: String -> Name -> String
+mayCall who v
+  | isMade v = who ++ " may call what " ++ argument ++ " gives back" ++ often ++ "a function that gives back a single-use closure there (one over a linear value that it made)"
+  | otherwise = who ++ " may call " ++ argument ++ often ++ "a single-use closure there (a lambda or partial application that captured a linear value)"
+  where
+    argument = (if fnVarNested v then "a function inside its argument" else "its function argument") ++ maybe "" (\i -> " #" ++ show (1 + i)) (fnVarPosition (demanded v))
+    often = " more than once (or never), so it cannot take "
+
+-- what is wrong with an owner for this variable of a function (or a constant)
+-- with these parameters: where none of them has it, a function in the result does
+duplicates :: String -> [LShape] -> Name -> String -> String
+duplicates who ps v ofType = user ++ " duplicates or discards its argument" ++ ofType ++ ", so it cannot take an owned value there"
+  where
+    user | null ps = "a function in " ++ who
+         | v `notElem` concatMap varsIn ps = "a function that " ++ who ++ " gives back"
+         | otherwise = who
+
+withGlobals :: LinInfo -> LinInfo
+withGlobals li = li {liGlobals = Lazy.fromSet (globalShape li) (M.keysSet (liConSh li) `S.union` M.keysSet (liSigs li))}
+
+-- The shape of a global name: a definition's by its signature and what its body
+-- asks, a constructor's by its fields. A constant is one of no parameters, which
+-- `apply` turns into its value. The variables are spelled apart from those of the
+-- definition that uses it.
+globalShape :: LinInfo -> Name -> LShape
+globalShape li g
+  | Just (value, fields) <- M.lookup g (liConSh li) =
+      let ps = callables "" fields
+       in shape [Demand v (stored v) | v <- parameterVars ps] ps value
+  | Just (ps, r) <- M.lookup g (liSigs li) =
+      shape ([Demand v (message ps v) | v <- required, v /= heldItself, '@' `notElem` v, maybe True isMade (heldOfVar v)] ++ [Demand (weaker (argument i)) m | (i, weaker, m) <- primitive])
+            [if i `elem` [j | (j, _, _) <- primitive] then LVar (argument i) else p | (i, p) <- zip [0 ..] ps] r
+  | otherwise = LU
+  where
+    required = M.findWithDefault [] g (liUnres li)
+    primitive = primitiveAsks g
+    argument i = '#' : show i
+    own v = v ++ '@' : g
+    shape asks ps r = LFn (Known [Demand (onVariable own v) m | Demand v m <- asks])
+                          [LL | heldItself `elem` required]
+                          (map (substBy (LVar . own)) ps)
+                          (eachFunction (result ps) (substBy (\v -> if v == heldVar then keeps else LVar (own v)) r))
+    -- a function in the result: what the body's own asks there, and what the
+    -- functions it gives back can hold
+    result ps path f = case f of
+      LFn _ held qs t ->
+        let taken = concatMap varsIn qs ++ parameterVars qs
+            asks = [Demand v' (if callable (demanded v) then mayCall (inside ps) v else message ps v) | v <- required, let v' = onVariable own v, demanded v' `elem` taken]
+            known = LFn (Known (asks ++ [Demand heldVar "" | (heldVar ++ '@' : resultAt path) `elem` required])) held qs
+         in known (atFunctions (\_ _ -> resultHolds (known t) qs) t)
+      _ -> f
+    -- what the functions in its result hold: an owner that the body made, or
+    -- what a call gives for these variables
+    keeps = holder ([LL | heldVar `elem` required] ++ [LVar (own v) | Just v <- map heldOfVar required])
+    who = "'" ++ sourceName g ++ "'"
+    inside ps = if null ps then "a function in " ++ who else "a function that " ++ who ++ " gives back"
+    message ps v
+      | callable (demanded v) = mayCall who v
+      | Just _ <- owesVar v = copies
+      | Just w <- copiedVar v = who ++ " copies its argument" ++ ofType w ++ " into a message, so it cannot take an owned value there; move it with sendLinear"
+      | otherwise = copies
+      where copies = duplicates who ps (demanded v) (ofType (demanded v))
     -- an inferred signature's variable has a number, which says nothing
     ofType v = if take 1 v == "?" then "" else " of type `" ++ v ++ "`"
-    -- a module's definition is spelled `name@hash` here
-    shown = takeWhile (/= '@') g
-    unresMessage v
-      | Just (i, _) <- fnVarInfo v = "'" ++ shown ++ "' may call " ++ (if fnVarNested v then "a function inside its argument #" else "its function argument #") ++ show (1 + i)
-          ++ " more than once (or never), so it cannot take a single-use closure there (a lambda or partial application that captured a linear value)"
-      | otherwise = "'" ++ shown ++ "' duplicates or discards its argument" ++ ofType v ++ ", so it cannot take an owned value there"
+    -- the field's type cannot say that what it holds is used once: refused, or
+    -- asked of a parameter of the enclosing definition
+    stored v
+      | isMade v = "constructor " ++ who ++ " cannot store a function that gives back a single-use closure (one over a linear value that it made) in a function-typed field: the field's type cannot say so"
+      | otherwise = "constructor " ++ who ++ " cannot store a single-use closure (a lambda or partial application that captured a linear value) in a function-typed field: the field's type cannot say it is single-use; pass the owner as its own field instead"
+
+-- What a primitive asks of its arguments, since it has no body to say so: which
+-- argument, the constraint on it, and what is wrong with an owner there. v1.0
+-- semantics section 10 (decided 26 Nov 2026): rendering, drop and send each
+-- counted as a linear value's one use and released nothing.
+primitiveAsks :: Name -> [(Int, Name -> Name, String)]
+primitiveAsks = \case
+  "str" -> [(0, id, renderLinear)]
+  "print" -> [(0, id, renderLinear)]
+  "drop" -> [(0, id, "drop discards a linear value without releasing it; use the type's own consumer (Vector.Lin.free, close, BStr.free, ...)")]
+  "send" -> [(1, copiedOf, "send copies its message, so a linear value would have two owners; move it with sendLinear")]
+  -- std/typedactor's own step from a message that owes an answer
+  -- to plain data: the one use, after which it may be copied
+  "Handle.message" -> [(0, copiedOf, "Handle.message takes plain data: this value owns a resource")]
+  "keep" -> [(0, owesOf, "keep copies a Reply, which then nobody counts; keep one for a later turn with std/typedactor's `later`")]
+  -- ARC amendment A2: the message must be deeply immutable, so
+  -- neither a Vector nor anything holding one (or any other
+  -- linear value) is shared
+  "sendFrozen" -> [(1, id, "sendFrozen shares its message without copying it and the receiver reads it while the sender keeps running, so it must be deeply immutable: a linear value (a Vector, or anything holding one) is refused; move it with sendLinear, or send a copy")]
+  -- the state is copied out of each turn
+  "Sys.loop" -> [(0, owesOf, loopMessage)]
+  "Sys.loopWith" -> [(1, owesOf, loopMessage)]
+  _ -> []
+
+loopMessage :: String
+loopMessage = "a loop's state is copied from turn to turn, so it cannot hold a request; answer the request in its own turn, or keep its Reply for later with std/typedactor's `later`"
 
 -- a closure or partial application that holds an owner is itself
 -- single-use; say so, since nothing in its type is linear
 closureNote :: LShape -> String
-closureNote (LCon "fn" False _) = "; it is a closure or partial application holding a linear value, so it is single-use"
-closureNote _ = ""
+closureNote s = case s of
+  LFn {} | isLin s -> "; it is a closure or partial application holding a linear value, so it is single-use"
+  _ -> ""
 
 -- `{s | n = s.n + 1}` on an owned `s`: the update consumes `s` once,
 -- and reading `s`'s own fields in the new values is part of that one
@@ -628,7 +888,7 @@ splitDots str = case break (== '.') str of
 pathShape :: [Name] -> LShape -> LShape
 pathShape [] sh = sh
 pathShape (f : ps) (LRecS fs _) = maybe LU (pathShape ps) (lookup f fs)
-pathShape _ _ = LU
+pathShape _ sh = partOf sh
 
 setPath :: [Name] -> LShape -> LShape -> LShape
 setPath [] new _ = new
@@ -649,45 +909,32 @@ checkArm li env sshape (p, body) =
   let binds = bindPat li p sshape
       env' = M.union (M.fromList binds) env
       (es, c, s) = linSExpr li env' body
-      linear = [v | (v, sh) <- binds, isLin sh]
-      errs = case c of
-        Nothing -> []
-        Just cc -> concat [demandOwnership (fromMaybe LU (lookup v binds)) ("linear variable '" ++ v ++ "' bound in pattern used " ++ show (M.findWithDefault 0 v cc) ++ " time(s), expected 1") | v <- linear, M.findWithDefault 0 v cc /= 1]
+      errs = maybe [] (usedOnce (\v k -> "linear variable '" ++ v ++ "' bound in pattern used " ++ show k ++ " time(s), expected 1") binds) c
       c' = fmap (\cc -> foldr M.delete cc (map fst binds)) c
    in (wildLinErrs li p sshape ++ es ++ errs, c', s)
 
 linBlock :: LinInfo -> M.Map Name LShape -> [SStmt] -> SExpr -> LRes
 linBlock li env [] final = linSExpr li env final
-linBlock li env (SBind n [] rhs : rest) final =
-  let (e1, c1, sh) = linSExpr li env rhs
-      env' = M.insert n sh env
-      (e2, c2, shf) = linBlock li env' rest final
-      errs = case c2 of
-        Nothing -> []
-        Just cc | isLin sh, M.findWithDefault 0 n cc /= 1 -> demandOwnership sh ("linear variable '" ++ n ++ "' used " ++ show (M.findWithDefault 0 n cc) ++ " time(s), expected exactly 1" ++ closureNote sh)
-        _ -> []
-      c2' = fmap (M.delete n) c2
-   in (e1 ++ e2 ++ errs, plusCnt c1 c2', shf)
-linBlock li env (SBind n ps rhs : rest) final =
-  let caps = [(v, s) | v <- sFree rhs, Just s <- [M.lookup v env], isLin s]
-      errs = concat [demandOwnership s ("local function '" ++ n ++ "' captures linear variable(s) " ++ show (map fst caps)) | (_, s) <- caps]
-      (e2, c2, shf) = linBlock li (M.insert n (if generic then genericLocal else LU) env) rest final
-      shapes = paramShapesAt li ps
-      -- generic over a parameter of its own: no signature says what it does
-      -- with one, so it may not be given a value that owes an answer
-      generic = or [v `notElem` map fst (ownVars li) | ps' <- maybe [] pure (M.lookup (liAt li, ps) (paramsOf (liUses li))), v <- concatMap lvars ps']
-      inside = fst (linFunction li env (zip ps shapes) rhs)
-   in (errs ++ inside ++ e2, c2, shf)
+linBlock li env (SBind n ps rhs : rest) final
+  -- the clauses after a guard: checked once, and used where a path calls them
+  | isFallthrough n =
+      let (e1, c1, s1) = linSExpr li (M.union (M.fromList [(p, LU) | p <- ps]) env) rhs
+          (e2, c2, s2) = linBlock li {liFallthrough = M.insert n (c1, s1) (liFallthrough li)} env rest final
+       in (e1 ++ e2, c2, s2)
+  | otherwise =
+      let (e1, c1, sh)
+            | bindsFunction ps rhs = localFunction li env n ps rhs
+            | otherwise = linSExpr li env rhs
+          (e2, c2, s2) = linBlock li (M.insert n sh env) rest final
+          errs = maybe [] (usedOnce (\v k -> "linear variable '" ++ v ++ "' used " ++ show k ++ " time(s), expected exactly 1" ++ closureNote sh) [(n, sh)]) c2
+       in (e1 ++ e2 ++ errs, plusCnt c1 (fmap (M.delete n) c2), s2)
 linBlock li env (SBindPat p rhs : rest) final =
   let (e1, c1, sh) = linSExpr li env rhs
       e1w = e1 ++ wildLinErrs li p sh
       binds = bindPat li p sh
       env' = M.union (M.fromList binds) env
       (e2, c2, shf) = linBlock li env' rest final
-      linear = [v | (v, s) <- binds, isLin s]
-      errs = case c2 of
-        Nothing -> []
-        Just cc -> concat [demandOwnership (fromMaybe LU (lookup v binds)) ("linear variable '" ++ v ++ "' used " ++ show (M.findWithDefault 0 v cc) ++ " time(s), expected exactly 1") | v <- linear, M.findWithDefault 0 v cc /= 1]
+      errs = maybe [] (usedOnce (\v k -> "linear variable '" ++ v ++ "' used " ++ show k ++ " time(s), expected exactly 1") binds) c2
       c2' = fmap (\cc -> foldr M.delete cc (map fst binds)) c2
    in (e1w ++ e2 ++ errs, plusCnt c1 c2', shf)
 linBlock li env (SUnit rhs : rest) final =
@@ -696,129 +943,41 @@ linBlock li env (SUnit rhs : rest) final =
       (e2, c2, shf) = linBlock li env rest final
    in (e1 ++ e1d ++ e2, plusCnt c1 c2, shf)
 
-appSpine :: LinInfo -> M.Map Name LShape -> SExpr -> LRes
-appSpine li env e =
-  let (h, args) = flattenApp e []
-      argRes = map (linSExpr li env) args
-      argErrs = concat [er | (er, _, _) <- argRes]
-      argCnt = foldl' plusCnt (Just M.empty) [c | (_, c, _) <- argRes]
-      anyLinArg = any (\(_, _, s) -> isLin s) argRes
-      heldShape = closureShape [s | (_, _, s) <- argRes]
-      -- the callee's own owner, when its body returns a single-use
-      -- closure (heldVar among its obligations)
-      selfHeld g = isNothing (M.lookup g env) && heldVar `elem` M.findWithDefault [] g (liUnres li)
-   in case h of
-        SVar "error" | Nothing <- M.lookup "error" env -> (argErrs, Nothing, LU)
-        SVar g ->
-          -- a PARTIAL application over linear argument(s) is a
-          -- linear PAP: the args are consumed into it (argCnt
-          -- already counts them once) and the PAP itself must be
-          -- applied exactly once.  A saturated call instantiates the
-          -- callee's type variables from the arguments: the result
-          -- carries the ownership that went in, and a variable the
-          -- callee duplicates or discards may not receive an owner.
-          -- Local callbacks shadow globals, just as they do during
-          -- inference and execution. A global with the same spelling
-          -- cannot supply this callback's result shape or constraints.
-          -- A local callable whose arity is known (a function-typed
-          -- parameter, a function name or field bound locally) that
-          -- receives fewer arguments is a partial application: over
-          -- an owner it holds that owner and is single-use.
-          let (sh, full, callErrs) = case M.lookup g env of
-                Just local | local == genericLocal -> (LU, True, [f | (_, _, s) <- argRes, hasAnswer s, f <- demandOwnership s ("the local function '" ++ localName g ++ "' takes any type, so nothing says that it answers this request; match the request in it, or make it a top-level function")])
-                Just local -> (LU, maybe True (length args >=) (callableArity local), [])
-                Nothing -> headShape li g [s | (_, _, s) <- argRes]
-              self = selfHeld g
-              sh2 = if (anyLinArg || self) && not full then closureShape ([s | (_, _, s) <- argRes] ++ [LL | self]) else sh
-              (he, hc, _) = linSExpr li env (SVar g)
-              -- v1.0 semantics §10 (decided 26 Nov 2026): rendering,
-              -- drop and send each counted as a linear value's one use
-              -- and released nothing. Refused; a type variable that
-              -- reaches them must be instantiated at an unrestricted type.
-              shapes = [sh' | (_, _, sh') <- argRes]
-              leakErrs = case g of
-                _ | isJust (M.lookup g env) -> []
-                "str" -> concatMap (`demandOwnership` renderLinear) shapes
-                "print" -> concatMap (`demandOwnership` renderLinear) shapes
-                "drop" -> concatMap (`demandOwnership` "drop discards a linear value without releasing it; use the type's own consumer (Vector.Lin.free, close, BStr.free, ...)") shapes
-                "send" -> concatMap (`demandCopyable` "send copies its message, so a linear value would have two owners; move it with sendLinear") (drop 1 shapes)
-                -- std/typedactor's own step from a message that owes an answer
-                -- to plain data: the one use, after which it may be copied
-                "Handle.message" -> concatMap (`demandCopyable` "Handle.message takes plain data: this value owns a resource") shapes
-                "keep" | any hasAnswer shapes -> concatMap (`demandOwnership` "keep copies a Reply, which then nobody counts; keep one for a later turn with std/typedactor's `later`") shapes
-                _ | Just i <- loopState g -> concatMap (`demandNoAnswer` loopMessage) (take 1 (drop i shapes))
-                -- ARC amendment A2: the message must be deeply immutable, so
-                -- neither a Vector nor anything holding one (or any other
-                -- linear value) is shared
-                _ | g == "sendFrozen" -> concatMap (`demandOwnership` (g ++ " shares its message without copying it and the receiver reads it while the sender keeps running, so it must be deeply immutable: a linear value (a Vector, or anything holding one) is refused; move it with sendLinear, or send a copy")) (drop 1 shapes)
-                _ -> []
-           in (argErrs ++ callErrs ++ he ++ leakErrs, plusCnt hc argCnt, sh2)
-        _ ->
-          -- an expression head (a case choosing a function, an
-          -- application returning one, a lambda): when its arity is
-          -- unknown, whatever owners the arguments hand it may be held
-          -- by the result, which is then single-use
-          let (he, hc, hs) = linSExpr li env h
-              arity = case h of
-                SLam ps _ -> Just (length ps)
-                _ -> callableArity hs
-              partial = maybe True (length args <) arity
-           in (argErrs ++ he, plusCnt hc argCnt, if anyLinArg && partial then heldShape else LU)
-
-flattenApp :: SExpr -> [SExpr] -> (SExpr, [SExpr])
-flattenApp (SApp f a) acc = flattenApp f (a : acc)
-flattenApp (SMark _ f) acc@(_ : _) = flattenApp f acc
-flattenApp f acc = (f, acc)
-
-headShape :: LinInfo -> Name -> [LShape] -> (LShape, Bool, [Finding])
-headShape li g argShapes
-  | Just (retSh, fields) <- M.lookup g (liConSh li),
-    Just ar <- M.lookup g (liConAr li) =
-      (if nargs == ar then substL (bindingsL fields argShapes) LU retSh else LU, nargs >= ar, stored)
-  | Just (ps, r) <- M.lookup g (liSigs li) =
-      let b = bindingsL ps argShapes
-          required = M.findWithDefault [] g (liUnres li)
-          violated = violations li g b
-          -- a result whose type owes an answer does so even where the
-          -- arguments' shapes do not show it (see useFindings)
-          byType = case M.lookup (liAt li, g) (usesOf (liUses li)) of
-            Just (_, t) | hasAnswer t -> inSignature li t
-            _ -> LU
-          result known = if hasAnswer known then known else joinLShape byType known
-          total = length ps + fnResultArity r
-          -- what the result's nested function positions hold: what
-          -- the body showed it keeps there (an owner of its own, or
-          -- the arguments for those symbolic owners)
-          owners = [LL | heldVar `elem` required] ++ [s | r0 <- required, Just v <- [heldOfVar r0], Just s <- [M.lookup v b], isLin s]
-          -- one symbolic owner is the value itself (a callable passed
-          -- through): kept as it is, so it joins with the arm that
-          -- returns it directly
-          heldShape' = case owners of
-            [o] | not (hardLin o) -> o
-            _ -> closureShape owners
-          b' = M.insert heldVar heldShape' b
-       in (if nargs == length ps then result (substL b' LU r) else LU, nargs >= total, violated)
-  | otherwise = (LU, True, [])
+-- `n ps = rhs` or `n = fn ... -> ...` in a block. Its own name is in scope in
+-- it, so it can call itself: what it asks of its parameters is then found by
+-- checking it until a round asks for nothing more. Only the second form may
+-- hold an owner, since that makes it a function of one call.
+localFunction :: LinInfo -> M.Map Name LShape -> Name -> [Name] -> SExpr -> LRes
+localFunction li env n ps rhs
+  | recursive = settle (bottom li rhs)
+  | otherwise = once env'
   where
-    nargs = length argShapes
-    -- a single-use closure in a function-typed field is lost to the
-    -- constructed value's type: refused (constrains a callable
-    -- parameter of the enclosing function instead, when symbolic)
-    stored = case M.lookup g (liConFnFields li) of
-      -- each function-typed position on its own: joining two
-      -- unrestricted callables of different arity is not an owner
-      Just templates
-        | held@(_ : _) <- [a | (v, a) <- concat (zipWith matchL templates argShapes), v == fieldVar, isLin a] ->
-            concatMap (`demandOwnership` storedMessage) held
-      _ -> []
-    storedMessage = "constructor '" ++ g' ++ "' cannot store a single-use closure (a lambda or partial application that captured a linear value) in a function-typed field: the field's type cannot say it is single-use; pass the owner as its own field instead"
-      -- (the constructor's spelling without its module hash)
-      where g' = takeWhile (/= '@') g
-
-globalShape :: LinInfo -> Name -> LShape
-globalShape li v
-  | Just (ps, _) <- M.lookup v (liSigs li), null ps, heldVar `elem` M.findWithDefault [] v (liUnres li) = closureShape [LL]
-  | Just (ps, r) <- M.lookup v (liSigs li), null ps = eraseVars r
-  | Just (ps, r) <- M.lookup v (liSigs li) = fnResultShape (length ps + fnResultArity r)
-  | Just (r, as) <- M.lookup v (liConSh li), null as = eraseVars r
-  | otherwise = LU
+    recursive = n `notElem` ps && n `elem` sFree rhs
+    captured = [(v, s) | not (null ps) || recursive, v <- sFree rhs, v /= n, v `notElem` ps, Just s <- [M.lookup v env], isLin s]
+    captures = concat [demandOwnership s ("local function '" ++ localName n ++ "' captures linear variable(s) " ++ show (map fst captured)) | (_, s) <- captured]
+    env' = foldr (\(v, _) -> M.insert v LU) env captured
+    once around = let (found, count, shape) = lambda li around rhs in (captures ++ found, count, shape)
+    lambda at around e = case e of
+      _ | not (null ps) -> linFunction at around (Just n) ps e
+      SMark offset inner -> marked at offset (\here -> lambda here around inner)
+      SLam qs body -> linFunction at around (Just n) qs body
+      _ -> linSExpr at around e
+    settle shape =
+      let result@(_, _, next) = once (M.insert n (inItself shape) env')
+          grown = joinLShape shape next
+       in if grown == shape then result else settle grown
+    bottom at e = case e of
+      _ | not (null ps) -> plain at ps e
+      SMark offset inner -> bottom at {liAt = (fst (liAt at), Just (SourceOffset offset))} inner
+      SLam qs body -> plain at qs body
+      _ -> LU
+    plain at qs body = let (shapes, given) = functionType at qs body in LFn (Known []) [] shapes (fromMaybe LU given)
+    -- Inside itself its type variables are the ones around, but every call gives
+    -- its parameters new functions to hold.
+    inItself shape = case shape of
+      LFn (Known asks) held qs r ->
+        let own = S.fromList (filter callable (concatMap varsIn qs))
+            other v = if v `S.member` own && v `S.notMember` liScope li then v ++ "'" else v
+            rename = substBy (LVar . other)
+         in LFn (Known [Demand (onVariable other v) message | Demand v message <- asks]) held (map rename qs) (rename r)
+      _ -> shape

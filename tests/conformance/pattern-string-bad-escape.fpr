@@ -1,0 +1,7 @@
+# clause: v1.0 semantics §1 (string patterns). An escape the string literal does
+# not have is an error in a pattern too. It used to stand for its own two
+# characters, so the clause could never match what it looked like.
+isBell : String -> Bool .
+isBell "\a" = True.
+isBell _ = False.
+main = print (isBell "a").

@@ -38,6 +38,7 @@ import qualified Data.Set as S
 import Data.List (isSuffixOf, stripPrefix)
 import Data.Maybe (mapMaybe)
 import Frontend.Syntax
+import Frontend.Traverse (bindingScope)
 import Core.Syntax (Name)
 
 mutMapAlias, orderAlias :: Name
@@ -103,7 +104,7 @@ ownedMapFolds tops
             go bd (st : rest) = case st of
               SBind n ps rhs ->
                 let bd' = S.insert n bd
-                    (rhs', u1) = expr (if null ps then bd else bd' `S.union` S.fromList ps) rhs
+                    (rhs', u1) = expr (bindingScope bd n ps rhs) rhs
                     (rest', r', u2) = go bd' rest
                 in (SBind n ps rhs' : rest', r', S.union u1 u2)
               SBindPat p rhs ->

@@ -1,0 +1,1 @@
+in f: function declared '| pure' cannot call impure primitive 'print'

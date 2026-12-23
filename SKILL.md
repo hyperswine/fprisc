@@ -76,7 +76,9 @@ main =
   `loop : unsafe Int -> Int .`. Callers (except `main`) must be marked `unsafe`
   too, or the file starts with `unsafe program.`. Prefer `List.map`/folds.
 - **Linear values** (`Vector`, handles, `T 1 = Type ...`) are used exactly once on
-  every path. Thread the new value each operation returns.
+  every path, in a lambda or a local function too. Thread the new value each
+  operation returns. A function that repeats or drops what it is given
+  (`fn x -> (x, x)`) takes no linear value, and neither do `==` and `!=`.
 - **Preconditions** go in signatures:
 
 ```

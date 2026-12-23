@@ -27,7 +27,7 @@ drain p = List.fold (fn acc i -> (n, q) = acc; (r, q2) = Serial.read 4096 150 q;
   (stale, p1) = drain p0;
   _ = print "opened {port} at {baud}; discarded {stale} stale byte(s)";
   (heard, seen, p2) = List.fold (fn acc i -> (h, s, q) = acc;
-      if h then acc else (got, q2) = try1 q; (holdsHello (List.append s got), List.append s got, q2)) (False, [], p1) (List.range 1 10);
+      if h then (h, s, q) else (got, q2) = try1 q; (holdsHello (List.append s got), List.append s got, q2)) (False, [], p1) (List.range 1 10);
   _ = print (if heard then "board answered HELLO with our nonce ({List.len seen} bytes)" else "no HELLO answer in 10 tries ({List.len seen} bytes: {List.take 40 seen})");
   (w1, p3) = Serial.write bye p2;
   (w2, p4) = Serial.write bye p3;

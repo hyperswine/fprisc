@@ -1,0 +1,1 @@
+a function that 'mkOps' gives back duplicates or discards its argument, so it cannot take an owned value there

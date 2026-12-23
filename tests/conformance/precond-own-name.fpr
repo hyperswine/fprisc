@@ -1,0 +1,7 @@
+# clause: v1.0 semantics §7 (a precondition that is false is refused) with §6
+# (a local value reads the previous meaning of its name): the call is to `half`.
+half : (n : Int | n > 0) -> Int .
+half n = n / 2.
+main =
+  half = half 0;
+  print half.

@@ -42,7 +42,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Maybe (fromMaybe)
 import Frontend.Syntax
-import Frontend.Traverse (identityTops)
+import Frontend.Traverse (identityTops, patVars, sFree)
 import Home (underHome)
 import Blake3 (PinForm (..), pinForm, showModuleHash, storeBlobName)
 import Modules (ModUnit (..), legacyPinMessage, loadModule)
@@ -538,50 +538,21 @@ rewriteUse old new = go
 debugOnlyBuiltins :: [String]
 debugOnlyBuiltins = ["Debug.arcLive"]
 
+-- Which of these builtins a module uses.
 freeBuiltinUses :: [String] -> [STop] -> [String]
-freeBuiltinUses names tops = nub (concatMap top tops)
+freeBuiltinUses names tops = nub [v | v <- concatMap used tops, v `elem` names, v `notElem` defined]
   where
-    defined = S.fromList [n | TBind n _ _ _ <- tops]
-    top = \case
-      TBind _ pats gs body ->
-        let bound0 = foldl patNames defined pats
-            (usedG, bound1) = foldl guardStep ([], bound0) gs
-         in usedG ++ expr bound1 body
-      TStruct _ _ fs -> concatMap (expr defined . snd) fs
+    defined = [n | TBind n _ _ _ <- tops]
+    used = \case
+      TBind _ ps gs body -> clause (concatMap patVars ps) gs body
+      TStruct _ _ fs -> concatMap (sFree . snd) fs
+      TEval e -> sFree e
       _ -> []
-    guardStep (acc, b) = \case
-      GBool e -> (acc ++ expr b e, b)
-      GPat p e -> (acc ++ expr b e, patNames b p)
-    patNames b = \case
-      PVar n -> S.insert n b
-      PCon _ ps -> foldl patNames b ps
-      PTup ps -> foldl patNames b ps
-      PRec fs -> foldr S.insert b fs
-      PSig n _ -> S.insert n b
-      _ -> b
-    expr b = \case
-      SMark _ e -> expr b e
-      SVar n | n `elem` names, S.notMember n b -> [n]
-      SStrI segs -> concat [expr b e | SegExpr e <- segs]
-      SApp f a -> expr b f ++ expr b a
-      SLam ps body -> expr (foldr S.insert b ps) body
-      SBlock ss e -> let (u, b') = stmts b ss in u ++ expr b' e
-      SCase s arms -> expr b s ++ concat [expr (patNames b p) e | (p, e) <- arms]
-      SBin _ l r -> expr b l ++ expr b r
-      SProj e _ -> expr b e
-      SRec fs -> concatMap (expr b . snd) fs
-      SUpd m as -> expr b m ++ concatMap (expr b . snd) as
-      STup es -> concatMap (expr b) es
-      SList es -> concatMap (expr b) es
-      _ -> []
-    stmts b [] = ([], b)
-    stmts b (SBind n ps e : rest) =
-      let inner = foldr S.insert (S.insert n b) ps
-          (u, b') = stmts (S.insert n b) rest
-       in (expr inner e ++ u, b')
-    stmts b (SBindPat p e : rest) =
-      let (u, b') = stmts (patNames b p) rest
-       in (expr b e ++ u, b')
+    clause bound gs body = case gs of
+      [] -> free bound body
+      GBool e : rest -> free bound e ++ clause bound rest body
+      GPat p e : rest -> free bound e ++ clause (patVars p ++ bound) rest body
+    free bound = filter (`notElem` bound) . sFree
 
 -- ---- push / pull: the pkgstore seam, wired -----------------------------
 -- .fpr IS pkgstore one level down (docs/VERSIONING.md), so push is two

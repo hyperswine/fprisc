@@ -70,6 +70,17 @@ main u = root = H.root Unit; work = tempDir "fpr-statements";
   _ = put v "dup.sol" "x = > 1.\nx = > 2.\n> print x.\n";
   ProcessResult uc uo ue = sol root v "dup.sol" [];
   _ = must "results: a result name bound twice is refused" (uc != 0 and uo == "" and String.contains "statement result `x` is bound 2 times" ue) "{uo}{ue}";
+  # a result is one value for every later statement, so it holds nothing linear;
+  # a function that makes a linear value holds none, and may be a result
+  _ = put v "linear.sol" "v = > Vector.Lin.fromList [1, 2, 3].\n> print (Vector.Lin.toList (Vector.Lin.set 0 9 v)).\n> print (Vector.Lin.toList v).\n";
+  ProcessResult lc lo le = sol root v "linear.sol" [];
+  _ = must "results: a linear value is refused before anything runs" (lc != 0 and lo == "" and String.contains "linear.sol:1: in v: a statement's result is kept" le) "{lo}{le}";
+  _ = put v "held.sol" "Box 1 = Type (Box Int).\nunbox w = case w of Box n -> n.\nheld k = w = Box k; fn n -> unbox w + n.\nf = >! \{ go = held 7, tag = 1 \}.\n> print (f.go 1 + f.go 2).\n";
+  ProcessResult nc no ne = sol root v "held.sol" [];
+  _ = must "results: a closure that holds one is refused" (nc != 0 and no == "" and String.contains "held.sol:4: in f: a statement's result is kept" ne) "{no}{ne}";
+  _ = put v "maker.sol" "Box 1 = Type (Box Int).\nunbox w = case w of Box n -> n.\nmk = > fn k -> Box k.\nxs = > Vector.Lin.toList (Vector.Lin.set 0 9 (Vector.Lin.fromList [1, 2, 3])).\n> print (unbox (mk 1) + unbox (mk 2), xs).\n> print xs.\n";
+  ProcessResult gc go ge = sol root v "maker.sol" [];
+  _ = must "results: a function that makes one, and plain data, are carried" (gc == 0 and go == "(3, [9, 2, 3])\n[9, 2, 3]\n") "{go}{ge}";
   # 8. realtime effects the name check cannot see: the IO constructors behind
   # the Now wrappers are refused, and a closure carried in a result panics
   # before it acts

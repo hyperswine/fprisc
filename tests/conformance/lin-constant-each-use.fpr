@@ -1,0 +1,16 @@
+# clause: v1.0 semantics §4 and §10 (nullary definitions; 23 December 2026). A
+# nullary definition is evaluated at every reference, so one that holds a linear
+# value makes a new one each time. No use sees what another did to its own.
+unsafe program.
+Box 1 = Type (Box Int).
+free w = case w of Box n -> n.
+box = Box 7.
+row = Vector.Lin.fromList [1, 2, 3].
+pair = (Vector.Lin.fromList [4, 5], Box 6).
+add = w = Box 10; fn n -> free w + n.
+main =
+  _ = print (free box + free box);
+  _ = print (List.map (fn i -> Vector.Lin.toList (Vector.Lin.set 0 i row)) [7, 8]);
+  _ = print (List.map (fn i -> Vector.Lin.toList row) [7, 8]);
+  _ = print (List.map (fn i -> ((v, w) = pair; (Vector.Lin.toList (Vector.Lin.set 1 i v), free w))) [1, 2]);
+  print (add 1 + add 2).

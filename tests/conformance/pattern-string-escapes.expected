@@ -1,0 +1,6 @@
+[newline, tab, return, nul, backslash, quote, open brace, close brace]
+[x in braces, reset, mixed, e acute, division sign]
+[other, other, other]
+[quote 3, line, neither, neither]
+[True, True, False]
+[backslash, none]

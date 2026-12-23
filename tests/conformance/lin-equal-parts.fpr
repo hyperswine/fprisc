@@ -1,0 +1,22 @@
+# clause: v1.0 semantics §10 (linear values; found 23 December 2026). What a
+# linear value gives can be compared, a comparison can hand both values back, and
+# a function that compares values of any type is as it was for plain data.
+unsafe program.
+Box 1 = Type (Box Int).
+free w = case w of Box n -> n.
+sameBox : Box -> Box -> (Bool, Box, Box) .
+sameBox a b = case a of Box x -> (case b of Box y -> (x == y, Box x, Box y)).
+same : a -> a -> Bool .
+same a b = a == b.
+member x xs = case xs of [] -> False | y :: r -> (y == x or member x r).
+main =
+  _ = print (free (Box 3) == free (Box 3));
+  (equal, a, b) = sameBox (Box 3) (Box 4);
+  _ = print (equal, free a, free b);
+  v = Vector.Lin.fromList [1, 2];
+  (n, w) = Vector.Lin.len v;
+  _ = print (n == 2, Vector.Lin.toList w == [1, 2]);
+  _ = print (same 1 1, same "a" "b", same [(1, "x")] [(1, "x")]);
+  _ = print (member 2 [1, 2], member (Some 3) [None]);
+  me = myself Unit;
+  print (me == me).

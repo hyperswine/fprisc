@@ -76,6 +76,13 @@ pinOf out = case List.filter (fn l -> String.contains "use: Lib resolves to" l) 
   _ = H.writeFile "{w6b}/g.fpr" (text "live : Int -> Int .\nlive n = n + Debug.arcLive 0.\n");
   (c15, o15) = fpr root w6b env ["commit","g.fpr"];
   _ = expect "a debug-only builtin is refused" (c15 != 0 and String.contains "debug-only builtins Debug.arcLive" o15) o15;
+  # wherever the module uses it, and a statement with no name is no obstacle
+  _ = H.writeFile "{w6b}/h.fpr" (text "live : Int -> Int .\nlive n = -(Debug.arcLive n).\n");
+  (c15h, o15h) = fpr root w6b env ["commit","h.fpr"];
+  _ = expect "a debug-only builtin under a minus is refused" (c15h != 0 and String.contains "debug-only builtins Debug.arcLive" o15h) o15h;
+  _ = H.writeFile "{w6b}/i.fpr" (text "loud : Int -> Int .\nloud n =\n  print \"loud\";\n  -n.\n");
+  (c15i, o15i) = fpr root w6b env ["commit","i.fpr"];
+  _ = expect "a module with a bare statement commits" (c15i == 0 and String.contains "first version" o15i) o15i;
   # 7. one committed content reached by two paths is one unit: main's pinned
   #    use resolves from the store (there is no ./a.fpr), lib/b's finds the
   #    same content in lib/a.fpr. Loaded twice, every definition of it had two

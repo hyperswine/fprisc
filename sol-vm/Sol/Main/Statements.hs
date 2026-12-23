@@ -43,6 +43,18 @@ numberEvals tops = (map fst numbered, [n | (_, Just n) <- numbered])
            in (TBind sname [] [] body, Just sname) : (TBind x [] [] slot, Nothing) : go (i + 1) more
     go i (t : rest) = (t, Nothing) : go i rest
 
+-- The REPL numbers its statements after inference, which knew one by its place
+-- among the `>` lines, or by the name that takes its result: from that to the
+-- name it has here.
+statementNames :: [STop] -> M.Map Name Name
+statementNames tops = M.fromList (zip (inferredAs (1 :: Int) tops) (snd (numberEvals tops)))
+  where
+    inferredAs i = \case
+      TEval _ : rest -> ("<eval " ++ show i ++ ">") : inferredAs (i + 1) rest
+      TBind x [] [] r : rest | Just _ <- resultBody r -> x : inferredAs i rest
+      _ : rest -> inferredAs i rest
+      [] -> []
+
 -- the body of a `x = > e.` definition: its thunk parameter and statement
 resultBody :: SExpr -> Maybe (Name, SExpr)
 resultBody r = case unmarkS r of

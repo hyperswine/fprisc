@@ -8,19 +8,29 @@ module Frontend.Traverse
     stripBodyPosTops,
     unmark,
     sFree,
+    mentioned,
+    renameFree,
     patVars,
     transformE,
     transformEP,
     scopedChildren,
+    bindsFunction,
+    bindingScope,
+    functionKey,
+    tellApart,
+    fallthrough,
+    isFallthrough,
     sourceGroups,
   )
 where
 
+import Data.Functor.Const (Const(..))
 import Data.Functor.Identity (Identity(..))
-import Control.Monad.State.Strict ( State, evalState, state )
+import Control.Monad.State.Strict ( State, evalState, runState, state )
+import Compiler.VectorLayout ( isLayoutParameter )
 import Core.Syntax ( Name )
 import Data.Char ( isDigit )
-import Data.List ( nub, foldl', stripPrefix )
+import Data.List ( isInfixOf, nub, foldl', stripPrefix )
 import qualified Data.Map.Strict as M
 import Frontend.Syntax
     ( STop(TStruct, TBind, TEval, TSig, TRefine),
@@ -32,7 +42,8 @@ import Frontend.Syntax
             SRec, SUpd, STup, SList, SGet, SWith, SPerform, SHandle, SExit, SStage,
             SDelay, SForce),
       SGuard(..), mapGuardE )
-import qualified Data.Set as S ( Set, fromList, insert, union )
+import Source.Span ( SourceOffset(..) )
+import qualified Data.Set as S ( Set, empty, fromList, insert, member, notMember, singleton, union )
 
 -- Parser marks survive until lowering; erase them here only when hashing
 -- module identity or explicitly requesting a positionless surface tree.
@@ -160,7 +171,7 @@ sFree = nub . go
       PRec fs -> fs
       _ -> []
     blockF [] e = go e
-    blockF (SBind n ps rhs : rest) e = filter (`notElem` ps) (go rhs) ++ filter (/= n) (blockF rest e)
+    blockF (SBind n ps rhs : rest) e = filter (`S.notMember` bindingScope S.empty n ps rhs) (go rhs) ++ filter (/= n) (blockF rest e)
     blockF (SBindPat p rhs : rest) e = go rhs ++ filter (`notElem` patB p) (blockF rest e)
     blockF (SUnit rhs : rest) e = go rhs ++ blockF rest e
 
@@ -177,6 +188,89 @@ patVars = \case
   PRec ns -> ns
   _ -> []
 
+-- What `name params = rhs;` in a block makes (the owner's rule, 5 December 2026:
+-- docs/2026-12-05-PIPELINE-STEP-1.md). With parameters, or with a lambda as its
+-- right side, it is a function definition and binds its own name, so a use of
+-- the name in there is recursion. Any other right side is a value: its own name
+-- in there is the previous binding of that name (`e = e + 1`), and the binding
+-- itself only when nothing had the name, which is how a computed right side can
+-- select a recursive closure. A parsed right side wears a position mark, so the
+-- lambda has to be looked for under it.
+bindsFunction :: [Name] -> SExpr -> Bool
+bindsFunction ps rhs = not (null ps) || case unmark rhs of
+  SLam {} -> True
+  _ -> False
+
+-- The locals that a binding's right side can use, given those bound before it.
+-- A value's own name is one of them only if an earlier local has it. Otherwise
+-- a use of it in there is a use of something outside the function, when there
+-- is anything of that name outside.
+bindingScope :: S.Set Name -> Name -> [Name] -> SExpr -> S.Set Name
+bindingScope scope n ps rhs
+  | bindsFunction ps rhs = scope <> S.fromList (n : ps)
+  | otherwise = scope
+
+-- What the type of a lambda or a local function is recorded under, for the
+-- linearity checker (Ownership.Shape.Uses): the mark on its body, which the
+-- parser puts there, or else the innermost one around it, how many times the
+-- body wears it (Infer.rememberFunction), and the parameters without those that
+-- elaboration adds for layouts. A mark below zero is not one of the source's
+-- (`tellApart`).
+functionKey :: Maybe SourceOffset -> [Name] -> SExpr -> (Maybe SourceOffset, Int, [Name])
+functionKey around ps body = case body of
+  SMark offset _ | offset >= 0 -> (Just (SourceOffset offset), worn offset body, visible)
+  _ -> (around, 0, visible)
+  where
+    visible = filter (not . isLayoutParameter) ps
+    worn offset = \case
+      SMark o e | o == offset -> 1 + worn offset e
+      _ -> 0
+
+-- A definition's clauses with each use of a name told apart from the others under
+-- the same source mark, which inference records them by: the second is in the
+-- mark -1, the third in -2, in the order in which inference visits them. With
+-- them, for each mark and name, whether each use is of a local, last one first.
+tellApart :: [([SPat], [SGuard], SExpr)] -> ([([SPat], [SGuard], SExpr)], M.Map (Maybe SourceOffset, Name) [Bool])
+tellApart clauses = runState (traverse clause clauses) M.empty
+  where
+    clause (ps, guards, body) = (ps,,) <$> traverse guard' guards <*> uses Nothing S.empty body
+    guard' = \case
+      GBool e -> GBool <$> uses Nothing S.empty e
+      GPat p e -> GPat p <$> uses Nothing S.empty e
+    uses :: Maybe SourceOffset -> S.Set Name -> SExpr -> State (M.Map (Maybe SourceOffset, Name) [Bool]) SExpr
+    uses mark bound = \case
+      SMark o e -> SMark o <$> uses (Just (SourceOffset o)) bound e
+      SVar v -> state $ \seen ->
+        let before = M.findWithDefault [] (mark, v) seen
+         in (if null before then SVar v else SMark (negate (length before)) (SVar v), M.insert (mark, v) (S.member v bound : before) seen)
+      e -> scopedChildren (uses mark) id bound e
+
+-- What a clause of a local function with several guards goes on to when they do
+-- not all hold: the clauses after it, bound once (Frontend.Parser.localClauses).
+-- A path calls it once or not at all.
+fallthrough :: Name -> Int -> Name
+fallthrough n i = n ++ "#fall" ++ show i
+
+isFallthrough :: Name -> Bool
+isFallthrough = isInfixOf "#fall"
+
+-- Every variable an expression uses or binds.
+mentioned :: SExpr -> S.Set Name
+mentioned = \case
+  SVar v -> S.singleton v
+  e -> getConst (scopedChildren (\bound x -> Const (bound <> mentioned x)) id S.empty e)
+
+-- Replace free variables by others. The new names must be ones the expression
+-- does not bind (`mentioned`).
+renameFree :: M.Map Name Name -> SExpr -> SExpr
+renameFree new
+  | M.null new = id
+  | otherwise = transformE rename S.empty
+  where
+    rename bound = \case
+      SVar v | S.notMember v bound, Just v' <- M.lookup v new -> SVar v'
+      e -> e
+
 -- generic bottom-up expr transform threading the set of locally-bound names
 transformE :: (S.Set Name -> SExpr -> SExpr) -> S.Set Name -> SExpr -> SExpr
 transformE f = transformEP f id
@@ -186,8 +280,9 @@ transformEP f pf = go
   where
     go bs e = f bs (runIdentity (scopedChildren (\scope x -> Identity (go scope x)) pf bs e))
 
--- Walk one layer. A local binding is recursive in its initializer, while a
--- pattern binding enters scope only after its initializer has run.
+-- Walk one layer. A local function is in scope in its own body; a value is
+-- not in its own right side (`bindingScope`), and a pattern binding enters
+-- scope only after its initializer has run.
 scopedChildren :: Applicative f => (S.Set Name -> SExpr -> f SExpr) -> (SPat -> SPat)
                -> S.Set Name -> SExpr -> f SExpr
 scopedChildren visit pattern' scope = \case
@@ -198,7 +293,7 @@ scopedChildren visit pattern' scope = \case
     where
       block bs [] = ([],) <$> visit bs body
       block bs (stmt:rest) = case stmt of
-        SBind n ps x -> cons <$> (SBind n ps <$> visit (bind bs (n:ps)) x) <*> block (S.insert n bs) rest
+        SBind n ps x -> cons <$> (SBind n ps <$> visit (bindingScope bs n ps x) x) <*> block (S.insert n bs) rest
         SBindPat p x -> cons <$> (SBindPat (pattern' p) <$> visit bs x) <*> block (bind bs (patVars p)) rest
         SUnit x -> cons <$> (SUnit <$> visit bs x) <*> block bs rest
       cons stmt (rest,end) = (stmt:rest,end)

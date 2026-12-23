@@ -1,0 +1,5 @@
+# clause: v1.0 semantics §10 (linear values; decided 26 Nov 2026). What a
+# primitive may not be given, it may not be given through a function that calls
+# it either: here List.map renders each value and none is released.
+Box 1 = Type (Box Int).
+main = _ = List.map print [Box 3]; Unit.

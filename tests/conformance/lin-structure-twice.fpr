@@ -1,0 +1,8 @@
+# clause: v1.0 semantics §10 (linear values). A structure's function may take a
+# linear value, but the function that is given the structure uses it once too.
+Box 1 = Type (Box Int).
+unbox w = case w of Box n -> n.
+Close = Sig { close : t -> Int }.
+Boxes = Struct Close { close = fn w -> unbox w }.
+twice (s : Close) x = s.close x + s.close x.
+main = print (twice Boxes (Box 3)).

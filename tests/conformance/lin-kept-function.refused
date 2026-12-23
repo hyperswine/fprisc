@@ -1,0 +1,1 @@
+a function in 'ops' duplicates or discards its argument, so it cannot take an owned value there
