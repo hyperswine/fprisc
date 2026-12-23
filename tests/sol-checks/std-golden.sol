@@ -1,4 +1,4 @@
-# The standard library golden tests (port of the plain-program part of the
+# Intent: The standard library golden tests (port of the plain-program part of the
 # retired tests/check_std.py): every tests/std/<name>.fpr with a <name>.expected
 # is built once with ./fpr and must print exactly its expected output, with the
 # same arguments, working directories and environment check_std.py gave it.
@@ -27,8 +27,9 @@ special = [
 specialNames = List.map (fn c -> (l, n, a, w, e) = c; n) special.
 expectedStem p = if String.endsWith ".expected" p then [String.slice p 0 (String.len p - 9)] else [].
 plain n = (n, n, [], "root", []).
-stdCases root = stems = List.concat (List.map expectedStem (ls "{root}/tests/std"));
-  wanted = List.filter (fn s -> s != "clientstate" or H.full Unit) stems;
+# the .expected of a .sol belongs to std-sol
+stdCases root = files = ls "{root}/tests/std"; stems = List.concat (List.map expectedStem files);
+  wanted = List.filter (fn s -> (s != "clientstate" or H.full Unit) and not (List.has "{s}.sol" files)) stems;
   List.append (List.map plain (List.filter (fn s -> not (List.has s specialNames)) wanted))
     (List.filter (fn c -> (l, n, a, w, e) = c; List.has n wanted) special).
 programs cs = List.fold (fn acc c -> (l, n, a, w, e) = c; if List.has n acc then acc else List.append acc [n]) [] cs.
