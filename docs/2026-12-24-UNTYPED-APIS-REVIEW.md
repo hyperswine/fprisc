@@ -263,17 +263,21 @@ Each probe stored a `String` in the field and added it to 1.
 ### 2.9 Module lookup by name
 
 `BaseHost.rowFn : Int -> Int -> a` (`core/prelude.fpr:45`) sits under
-`Mod.find` and `Mod.findAt` (`core/prelude.fpr:91-100`), which answer
-`(Int, a)`. The result takes whatever type the caller expects. QOS uses this
-for live reload and loading; see the QOS review.
+`Mod.resolve` (`core/prelude.fpr:82-87`, exported at line 140), `Mod.findAt`
+(`core/prelude.fpr:91-94`, line 139), and `Mod.find` (`core/prelude.fpr:99-100`,
+line 138), all of which answer `(Int, a)` through `modHit`. The result takes
+whatever type the caller expects. QOS uses this for live reload and loading;
+see the QOS review.
 
 ## 3. Summary of reach
 
 A user program can reach, without `unsafe`: the `Handle.to*` casts,
-`T.untyped`, `awaitReply` and the other reply readers, `handleNext`, the
-free-result `Sys.*` built-ins, lowercase constructor fields, and
-`# sol:notypes`. `T.unsafeFromInt` and the `handle*` helpers in §2.4 that
-are marked `unsafe` need the caller to be marked `unsafe`.
+`T.untyped`, `awaitReply` and the other reply readers, `handleOwn`,
+`handleBox`, `handleNext`, the free-result `Sys.*` built-ins (and `device`,
+`reg8`, and `reg32` on bare-metal), `BaseHost.rowFn`, `Mod.find`, `Mod.findAt`,
+`Mod.resolve`, lowercase constructor fields, and `# sol:notypes`.
+`T.unsafeFromInt` and the `handle*` helpers in §2.4 that are marked `unsafe`
+need the caller to be marked `unsafe`.
 
 ## 4. Boundaries that are typed but decoded at run time
 
