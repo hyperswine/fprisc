@@ -203,7 +203,13 @@ handle cfg owner raw peer me = case T.adopt 16384 (ST.Stream raw) of
         else if req.path == "/ws" then proxy local token expected cfg.viewPort req.target "" req c1
         else (case L.find (fn camera -> req.path == "/camera/{camera.id}.mjpg" or req.path == "/camera/{camera.id}.h264") cfg.cameras of
           O.Some camera -> proxy local token expected camera.port "/stream" camera.gate req c1
-        | _ -> text 404 "No such route\n" c1);
+        | _ ->
+          # A job's bed preview, "/job/NAME.png", for signed-in viewers only (jobbook.fpr).
+          if S.startsWith "/job/" req.path and S.endsWith ".png" req.path then
+            (case cfg.picture (String.sub req.path 5 (String.len req.path - 9)) of
+              Ok bytes -> gated cfg token expected (response 200 "image/png" bytes Nil) c1
+            | Err _ -> text 404 "No such picture\n" c1)
+          else text 404 "No such route\n" c1);
       _ = T.close final;
       _ = send owner (Finished (TA.any (TA.address me)));
       Unit.

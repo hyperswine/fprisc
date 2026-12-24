@@ -127,3 +127,11 @@ printerAlerts = [u [G.MarginTop (p 12), G.Padding (p 12), G.Radius (p 8), G.Back
 alertList = [u [G.PaddingLeft (p 0), G.MarginTop (p 8)]].
 printerAlert = [u [G.Display G.Block, G.Padding (p 10), G.MarginBottom (p 8), G.Radius (p 6), G.FontSize (p 12), G.WordWrap G.WrapAnywhere]].
 alertTone severity = [u [G.Background (if severity == "error" then G.Rgb 255 234 230 else if severity == "warning" then G.Rgb 255 243 220 else G.Rgb 232 239 245), G.Foreground (G.Rgb 76 48 39)]].
+# The book's sections (queue, spools and alerts, history): a heading, then tiles
+# four to a row, each with a square bed preview.
+section = [u [G.MarginTop (p 34)]].
+tiles = [grid 4, u [G.Gap (p 16), G.MarginTop (p 12)], G.narrow [G.GridColumns 2]].
+tile = [border, u [G.Radius (p 12), G.Padding (p 12), G.MinWidth (p 0), G.Background (G.ThemeColour G.Card)]].
+thumb = [u [G.Display G.Block, G.Width (G.Pct 100), G.AspectRatio 1 1, G.ObjectFit G.Contain, G.Radius (p 8), G.Background (G.Rgb 240 240 234), G.MarginBottom (p 8)]].
+noThumb = [muted, text 11, u [G.Display G.Flex, G.AlignItems G.AlignCenter, G.JustifyContent G.JustifyCenter, G.Width (G.Pct 100), G.AspectRatio 1 1, G.Radius (p 8), G.Background (G.Rgb 240 240 234), G.MarginBottom (p 8)]].
+resultTone result = u [G.Foreground (if result == "finished" then green else if result == "failed" then G.Rgb 176 64 48 else dim)].

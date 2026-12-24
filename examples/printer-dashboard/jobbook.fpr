@@ -1,0 +1,181 @@
+# The print room's book: the history of jobs every printer ran, the jobs that
+# are sliced and waiting for a bed, what those jobs need from the spools, and
+# the alerts that sends go past.
+#
+# The host writes two files and only reads the rest (cofab, the print tool,
+# writes those on the workshop machine and copies them beside the host's store):
+#
+#   STORE.history.jsonl   written here, one line per job a printer ended:
+#     {"printer": "x2d", "job": NAME, "result": "finished" | "failed",
+#      "started": TIME or "", "ended": TIME, "layers": "Layer 10 / 667", "error": TEXT}
+#   STORE.releases.jsonl  written here, one line per "Bed is clear, send" press:
+#     {"id": QUEUE-ID, "printer": "x2d", "job": NAME, "at": TIME, "at_s": SECONDS, "session": N}
+#   STORE.jobs.json       read: facts cofab knew when it sent a job
+#     {"schema": 1, "jobs": [{"job": NAME, "printer": "x2d", "ref": PATH, "sent": TIME,
+#       "hours": 2.08, "grams": 43.7, "material": "PETG-CF", "colour": "#955251", "thumb": true}]}
+#   STORE.queue.json      read: jobs waiting for a bed, with why they wait
+#     {"schema": 1, "updated": TIME, "queue": [{"id": "q7", "printer": "x2d", "job": NAME,
+#       "intent": TEXT, "added": TIME, "hours": 1.1, "grams": 9.3, "material": "PLA", "colour": "", "thumb": true}],
+#      "needs": [{"printer": "x2d", "short": false, "lines": [TEXT]}],
+#      "ignored": [{"printer": "x1c", "code": "0C00-0300-0002-0001", "note": TEXT}]}
+#   STORE.outcomes.jsonl  read: how the owner said a job came out (jobchecks.fpr)
+#   STORE.jobs/NAME.png   served by the gateway to signed-in viewers: a job's bed preview
+#
+# A press of "Bed is clear, send" starts nothing by itself. It is the owner's
+# statement, written down with its time; cofab reads it on the workshop machine
+# and runs its own send, with every check it always makes. A press older than
+# `releaseWindowS` is ignored there, so a late reader never starts a printer.
+#
+# History comes from the printers' own reports, so it holds jobs sent from any
+# tool. A job is written once: when a printer that was seen running it reports
+# it finished or failed, or when a printer first reports an ended job whose
+# name is not the last one written for it (a job that ended while the host was
+# down). Every file read is bounded; a missing, oversized or malformed file
+# changes nothing that is shown.
+unsafe base.
+J = use "std/json".
+L = use "std/list".
+S = use "std/string".
+O = use "std/option".
+F = use "std/file".
+A = use "std/actor".
+C = use "std/clock".
+PT = use "printertelemetry".
+Registry = use "registry".
+limit = 262144.
+shown = 40.
+releaseWindowS = 900.
+get key value = O.withDefault J.Null (J.field key value).
+items value = O.withDefault Nil (J.asList value).
+text key value = O.withDefault "" (O.andThen J.asString (J.field key value)).
+word bound value = case value of J.Text s -> (if String.len s <= bound and not (S.contains (String.fromCode 0) s) then s else "") | _ -> "".
+# A decimal as it is shown: the JSON number's own digits, or "" for anything else.
+amount value = case value of J.Integer n -> (if n >= 0 and n < 1000000 then str n else "") | J.Real raw -> (if String.len raw <= 12 and not (S.contains "e" (S.toLower raw)) and not (S.startsWith "-" raw) then raw else "") | _ -> "".
+flag value = case value of J.Boolean yes -> yes | _ -> False.
+# A name that may become part of a path or an address: letters, digits, dot, dash, underscore.
+nameChar c = (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 45 or c == 46 or c == 95.
+safeName name = String.len name >= 1 and String.len name <= 160 and not (S.contains ".." name) and not (S.startsWith "." name)
+  and L.all (fn i -> nameChar (String.at name i)) (L.range 0 (String.len name - 1)).
+active state = L.member state ["RUNNING", "PAUSE", "PREPARE"].
+ended state = state == "FINISH" or state == "FAILED".
+# What is remembered about one printer between looks: the job last written to
+# the history, and the job it was last seen running with when that began.
+fresh id last = {id = id, last = last, job = "", running = False, started = 0}.
+recall id seen = O.withDefault (fresh id "") (L.find (fn s -> s.id == id) seen).
+entry now old p = J.object [("printer", J.Text old.id), ("job", J.Text (S.left 160 (text "job" p))), ("result", J.Text (if text "state" p == "FINISH" then "finished" else "failed")),
+  ("started", J.Text (if old.running and old.job == text "job" p and old.started > 0 then C.iso old.started else "")), ("ended", J.Text (C.iso now)),
+  ("layers", J.Text (S.left 40 (text "layers" p))), ("error", J.Text (S.left 120 (case items (get "alerts" p) of a :: _ -> text "title" a | _ -> "")))].
+# One look at one printer's public telemetry: what to remember, and the history line to write, if any.
+observe now old p =
+  job = text "job" p;
+  state = text "state" p;
+  if text "connection" p != "ONLINE" or job == "" or job == "No current job reported" then (old, O.None)
+  else if active state then ({old | job = job, running = True, started = (if old.running and old.job == job then old.started else now)}, O.None)
+  else if ended state and ((old.running and old.job == job) or job != old.last) then ({old | last = job, job = job, running = False}, O.Some (entry now old p))
+  else ({old | running = False}, O.None).
+# Every printer in a register snapshot: the new memory and the lines to write, oldest first.
+look now seen printers = L.fold (fn acc p ->
+    (kept, lines) = acc;
+    id = text "id" p;
+    (next, line) = observe now (recall id seen) p;
+    (next :: L.filter (fn s -> s.id != id) kept, case line of O.Some value -> L.append lines [value] | O.None -> lines)) (seen, Nil) printers.
+# The lines of a JSON-lines text that are objects, oldest first; other lines are skipped.
+objects bytes = L.filterMap (fn raw ->
+    line = S.trim raw;
+    if line == "" or String.len line > 2048 or not (PT.bounded line) then O.None else
+    case J.parse line of Ok (J.Object fields) -> O.Some (J.Object fields) | _ -> O.None) (S.lines bytes).
+# The memory a history starts from: for each printer, the job of its last line.
+remembered ids lines = L.map (fn id -> fresh id (case L.find (fn e -> text "printer" e == id) (L.reverse lines) of O.Some e -> text "job" e | O.None -> "")) ids.
+# A bounded file's text: "" when it is missing, unreadable or over the bound.
+slurp path = case F.info path of
+    Err _ -> ""
+  | Ok about -> if about.size > limit then "" else (case F.readBytes path of Ok bytes -> bytes | Err _ -> "").
+# A bounded JSON document of schema 1, or an empty object.
+document path =
+  bytes = slurp path;
+  if bytes == "" or not (PT.bounded bytes) then J.object Nil else
+  case J.parse bytes of Ok value -> (if get "schema" value == J.Integer 1 then value else J.object Nil) | Err _ -> J.object Nil.
+# What cofab knew about a job when it sent it, by the job's name; an empty object when it sent no such job.
+factsFor jobs name = O.withDefault (J.object Nil) (L.find (fn j -> word 160 (get "job" j) == name) jobs).
+# The fields of a job that are shown, whatever was in the file: bounded texts and plain numbers only.
+shownFacts j = [("hours", J.Text (amount (get "hours" j))), ("grams", J.Text (amount (get "grams" j))), ("material", J.Text (word 40 (get "material" j))),
+  ("colour", J.Text (word 9 (get "colour" j))), ("thumb", J.Boolean (flag (get "thumb" j) and safeName (word 160 (get "job" j))))].
+# The newest answer to "how did it come out" for a job, or "".
+saidFor outcomes name = case L.find (fn o -> text "job" o == name) (L.reverse outcomes) of O.Some o -> S.left 16 (text "result" o) | O.None -> "".
+historyRow jobs outcomes e =
+  name = text "job" e;
+  J.object (L.append [("printer", J.Text (S.left 32 (text "printer" e))), ("job", J.Text (S.left 160 name)), ("result", J.Text (S.left 16 (text "result" e))),
+    ("started", J.Text (S.left 32 (text "started" e))), ("ended", J.Text (S.left 32 (text "ended" e))), ("layers", J.Text (S.left 40 (text "layers" e))),
+    ("error", J.Text (S.left 120 (text "error" e))), ("said", J.Text (saidFor outcomes name))] (shownFacts (factsFor jobs name))).
+queueRow releases q =
+  id = word 32 (get "id" q);
+  pressed = case L.find (fn r -> text "id" r == id) (L.reverse releases) of O.Some r -> S.left 32 (text "at" r) | O.None -> "";
+  J.object (L.append [("id", J.Text id), ("printer", J.Text (word 32 (get "printer" q))), ("job", J.Text (word 160 (get "job" q))), ("intent", J.Text (S.left 300 (word 600 (get "intent" q)))),
+    ("added", J.Text (word 32 (get "added" q))), ("released", J.Text pressed)] (shownFacts q)).
+needRow n = J.object [("printer", J.Text (word 32 (get "printer" n))), ("short", J.Boolean (flag (get "short" n))),
+  ("lines", J.Sequence (L.map (fn s -> J.Text s) (L.filter (fn s -> s != "") (L.map (fn v -> word 200 v) (L.take 8 (items (get "lines" n)))))))].
+ignoredRow i = J.object [("printer", J.Text (word 32 (get "printer" i))), ("code", J.Text (word 24 (get "code" i))), ("note", J.Text (S.left 160 (word 300 (get "note" i))))].
+# Everything the page shows from the book, newest history first. `lines` is the history, oldest first.
+assemble lines jobsDoc queueDoc outcomes releases =
+  jobs = L.take 400 (items (get "jobs" jobsDoc));
+  J.object [("history", J.Sequence (L.map (historyRow jobs outcomes) (L.take shown (L.reverse lines)))),
+    ("history_total", J.Integer (L.length lines)),
+    ("queue", J.Sequence (L.filter (fn q -> text "id" q != "" and text "printer" q != "") (L.map (queueRow releases) (L.take 24 (items (get "queue" queueDoc)))))),
+    ("queue_updated", J.Text (word 32 (get "updated" queueDoc))),
+    ("needs", J.Sequence (L.map needRow (L.take 24 (items (get "needs" queueDoc))))),
+    ("ignored", J.Sequence (L.filter (fn i -> text "code" i != "") (L.map ignoredRow (L.take 32 (items (get "ignored" queueDoc))))))].
+note what = _ = Sys.stderr "{C.iso (C.now Unit)} job book: {what}\n"; Unit.
+paths store = {history = store + ".history.jsonl", releases = store + ".releases.jsonl", jobs = store + ".jobs.json", queue = store + ".queue.json",
+  outcomes = store + ".outcomes.jsonl", pictures = store + ".jobs"}.
+append path value = case F.appendText path (J.render value + "\n") of Ok _ -> True | Err why -> _ = note "cannot append to {path}: {why}"; False.
+# The history kept in memory: the last 400 lines of the file, oldest first.
+keep lines = L.reverse (L.take 400 (L.reverse lines)).
+watch registry at ids me =
+  begun = keep (objects (slurp at.history));
+  _ = note "history starts with {L.length begun} jobs from {at.history}";
+  _ = Sys.loop (remembered ids begun, begun, 0) (fn state ->
+    (seen, lines, turn) = state;
+    printers = items (get "printers" (Registry.get registry));
+    (next, found) = look (C.now Unit) seen printers;
+    written = L.filter (fn value -> append at.history value) found;
+    _ = L.map (fn value -> note "{text "printer" value} {text "result" value} {text "job" value}") written;
+    kept = keep (L.append lines written);
+    # The files are read on every third turn (six seconds); a new history line shows at once.
+    _ = if turn % 3 == 0 or L.length written > 0 then
+        Registry.put registry (Registry.Book (assemble kept (document at.jobs) (document at.queue) (objects (slurp at.outcomes)) (objects (slurp at.releases))))
+      else Unit;
+    _ = C.sleepMs 2000;
+    (True, (next, kept, turn + 1))); Unit.
+start registry store ids = A.spawnWith (A.Static 16) (watch registry (paths store) ids).
+# A queued job, by its id, in a book; None when the book has no such job.
+queued book id = L.find (fn q -> text "id" q == id) (items (get "queue" book)).
+# Write down that the owner said the bed is clear for a queued job; the text to show.
+release store session q =
+  seconds = C.now Unit;
+  at = C.iso seconds;
+  line = J.object [("id", J.Text (text "id" q)), ("printer", J.Text (text "printer" q)), ("job", J.Text (text "job" q)), ("at", J.Text at), ("at_s", J.Integer seconds), ("session", J.Integer session)];
+  if append (paths store).releases line then "Bed clear recorded at {at}. cofab on the workshop machine runs its checks and sends within {releaseWindowS / 60} minutes, or not at all."
+  else "Not recorded: the releases file cannot be written.".
+# A job's bed preview for the gateway: Ok bytes of a PNG of at most 1 MiB, or why not.
+picture store name =
+  path = "{(paths store).pictures}/{name}.png";
+  if not (safeName name) then Err "no such picture" else
+  case F.info path of
+      Err _ -> Err "no such picture"
+    | Ok about -> if about.kind != "file" or about.size < 8 or about.size > 1048576 then Err "no such picture" else
+        (case F.readBytes path of Ok bytes -> (if S.startsWith (String.fromCode 137 + "PNG") bytes then Ok bytes else Err "not a PNG") | Err _ -> Err "unreadable").
+# What a demo host shows, so the page can be looked at without printers or files. Its queued
+# job has a picture when STORE.jobs/spindle-demo.png is there.
+demo store = J.object [
+  ("history", J.Sequence [
+    J.object [("printer", J.Text "demo"), ("job", J.Text "bracket-demo-20261224-101500"), ("result", J.Text "finished"), ("started", J.Text "2026-12-24T10:15:00Z"), ("ended", J.Text "2026-12-24T12:02:00Z"),
+      ("layers", J.Text "Layer 375 / 375"), ("error", J.Text ""), ("said", J.Text "ok"), ("hours", J.Text "1.78"), ("grams", J.Text "42.5"), ("material", J.Text "PLA"), ("colour", J.Text "#A4DBE8"), ("thumb", J.Boolean False)],
+    J.object [("printer", J.Text "demo"), ("job", J.Text "rail-demo-20261224-083000"), ("result", J.Text "failed"), ("started", J.Text ""), ("ended", J.Text "2026-12-24T09:21:00Z"),
+      ("layers", J.Text "Layer 134 / 667"), ("error", J.Text ""), ("said", J.Text ""), ("hours", J.Text ""), ("grams", J.Text ""), ("material", J.Text ""), ("colour", J.Text ""), ("thumb", J.Boolean False)]]),
+  ("history_total", J.Integer 2),
+  ("queue", J.Sequence [J.object [("id", J.Text "q1"), ("printer", J.Text "demo"), ("job", J.Text "spindle-demo"), ("intent", J.Text "After the main bed finishes"), ("added", J.Text "2026-12-24T19:20:00Z"),
+    ("released", J.Text ""), ("hours", J.Text "1.14"), ("grams", J.Text "9.3"), ("material", J.Text "PLA"), ("colour", J.Text "#A4DBE8"),
+    ("thumb", J.Boolean (case picture store "spindle-demo" of Ok _ -> True | Err _ -> False))]]),
+  ("queue_updated", J.Text "2026-12-24T19:20:00Z"),
+  ("needs", J.Sequence [J.object [("printer", J.Text "demo"), ("short", J.Boolean False), ("lines", J.Sequence [J.Text "PLA #A4DBE8, external spool: queued jobs need 9.3 g; 612 g left"])]]),
+  ("ignored", J.Sequence [J.object [("printer", J.Text "demo"), ("code", J.Text "0C00-0300-0002-0001"), ("note", J.Text "weak laser reflection; the owner said to send past it")]])].
