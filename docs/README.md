@@ -752,3 +752,7 @@ they began.
 - [Large Ints as map keys](2026-12-23-LARGE-INT-MAP-KEYS.md): `Map`, `Map 1`, `FixedMap` and the folds that the compiler builds in a hash table take an Int key of any size, where a large one stopped a native program. How such a key is hashed, stored and kept over a loop's turns.
 - [One argument order for the built-in List](2026-12-23-LIST-ARGUMENT-ORDER.md): native `List.fold`, `List.take` and `List.drop` now take their arguments as Sol and `std/list` do. How to move a program that uses them, and which mistakes the compiler cannot see.
 - [FP-RISC 0.24.0 release (23 December)](2026-12-23-FPRISC-0.24.0-RELEASE.md): release record. Most 0.23 programs need edits, with links to how; no transition version; three archives from `138106ad`, how each was built and tested, checksums, the signed index.
+
+## 24 December: untyped APIs
+
+- [Untyped APIs review (24 December)](2026-12-24-UNTYPED-APIS-REVIEW.md): read-only survey of unchecked casts, free-result signatures, unchecked constructor fields and type-checking opt-outs in fprisc, with reachability, documentation, probe results and separate runtime-decoded boundaries.
