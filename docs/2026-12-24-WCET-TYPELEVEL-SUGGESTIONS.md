@@ -112,8 +112,8 @@ Sub msg = Type (Every Int msg | SyncClientState Int msg).
   `every : (ms : Int | ms >= 1) -> msg -> Sub msg`.
 - **Suggestion:** refined constructor fields, delay >= 0 and period >= 1, or
   bounded helper constructors like QOS's.
-- **Would catch:** a zero or negative period, which would make the ticker
-  repeat with no wait, and a negative delay.
+- **Would catch:** a zero or negative period, or a negative delay, passed
+  to `Sys.sleepUs`. What that sleep then does was not checked.
 - **Not checked:** what `Sys.sleepUs` does with 0 or a negative value was not
   run. `ms * 1000` for a negative `ms` is negative.
 - **Caveats:** both constructors are public, so this is an API change. A
@@ -153,10 +153,12 @@ hold widths = case widths of
 
 - **Today:** `Pin.pulseUs` (`std/tangnano20k/pin76.fpr:17-18`) returns
   `Err` outside 1000..2000 microseconds, and `hold` turns that into `error`.
-- **Suggestion:** a `Pulse` refinement (1000..2000) on the widths, or a
-  `require` on `us` in `hold`.
-- **Would catch:** a bad width before it reaches the pin, as a precondition
-  result rather than a run-time `error`.
+- **Suggestion:** a `require` on `us` in `hold`, or a check of each parsed
+  width before it is put in the list. A `Pulse` refinement cannot be written
+  as `List Pulse`, because a refined type cannot sit inside a list (§2).
+- **Would catch:** a bad width before it reaches the pin. A `require` whose
+  condition cannot be proved becomes a run-time check, and a condition that
+  is provably false is refused at compile time.
 - **Caveat:** the widths come from command-line arguments
   (`listMap parseInt given`, line 24), so a refinement needs a check where the
   arguments are parsed. The arguments would otherwise fail a run-time check
