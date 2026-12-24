@@ -1,0 +1,48 @@
+# Intent: two timed calls in a row to a slow service, and whether the second can read the answer to the first.
+# What it abstracts: callUntil and awaitReplyUntil in std/actor.fpr, against sendAwaitUntil, the raw
+# form whose replies carry no id. The caller gives up on call 1 at its deadline and makes call 2; the
+# service answers in order, whenever it gets to it, and may end at any time.
+# Neighbors: actor-call.srs (replies carry the request's id) and actor-call-raw.srs (they do not) add
+# what a waiting caller does with the answer to the earlier call.
+#
+# State: Caller Service Requests Replies Got sys
+#   Caller    idle1 | wait1 | idle2 | wait2 | done
+#   Service   alive | ended
+#   Requests  what the service has not answered yet, oldest first: q1 | q2
+#   Replies   the caller's messages from the service, oldest first: r1 | r2
+#   Got       none | right | wrong | timeout | dead      what call 2 returned
+import "bool.srs".
+
+[] X snoc = X::[].
+(H::T) X snoc = H::(T X snoc).
+
+idle1 alive Q R G sys --> wait1 alive (Q q1 snoc) R G sys.  [call1]
+idle1 ended Q R G sys --> done ended Q R dead sys.           [call1Refused]
+wait1 S Q (r1::R) G sys --> idle2 S Q R G sys.               [answer1]
+wait1 S Q R G sys --> idle2 S Q R G sys.                     [deadline1]
+idle2 alive Q R G sys --> wait2 alive (Q q2 snoc) R G sys.  [call2]
+idle2 ended Q R G sys --> done ended Q R dead sys.           [call2Refused]
+wait2 S Q (r2::R) G sys --> done S Q R right sys.            [answer2]
+wait2 S Q R G sys --> done S Q R timeout sys.                [deadline2]
+wait2 ended Q [] G sys --> done ended Q [] dead sys.         [serviceGone]
+C alive (q1::Q) R G sys --> C alive Q (R r1 snoc) G sys.     [serviceAnswers1]
+C alive (q2::Q) R G sys --> C alive Q (R r2 snoc) G sys.     [serviceAnswers2]
+C alive Q R G sys --> C ended [] R G sys.                    [serviceEnds]
+
+init = idle1 alive [] [] none sys.
+
+wrong isWrong = true.
+none isWrong = false.
+right isWrong = false.
+timeout isWrong = false.
+dead isWrong = false.
+done isDone = true.
+idle1 isDone = false.
+wait1 isDone = false.
+idle2 isDone = false.
+wait2 isDone = false.
+C S Q R G sys wrongAnswer = G isWrong.
+C S Q R G sys returned = C isDone.
+
+check always not wrongAnswer. [answerIsToThisCall]
+check eventually returned.    [callerNeverWaitsForever]
