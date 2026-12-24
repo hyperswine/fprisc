@@ -20,6 +20,7 @@ special = [
   ("timedrecv", "timedrecv", [], "root", []),
   ("durable", "durable", ["@/durable.kvlog"], "tmp", []),
   ("liveturn", "liveturn", ["@/turn.log"], "tmp", []),
+  ("liveactors", "liveactors", [], "tmp", []),
   ("compact", "compact", [], "tmp", []),
   ("kvwire", "kvwire", [], "tmp", []),
   ("apps", "apps", [], "tmp", [("T16_HOST","from-env")]),

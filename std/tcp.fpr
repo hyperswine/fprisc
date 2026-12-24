@@ -14,6 +14,8 @@ OS = use "os".
 IO = use "os".
 ST = use "stream".
 PL = use "poller".
+A = use "actor".
+T = use "typedactor".
 
 Listener = Type (Listener Int).
 
@@ -69,20 +71,87 @@ serve l handler = Sys.loop "" (fn _ -> case accept l of
 # the same server, waiting for connections on a Poller (std/poller.fpr) instead
 # of polling the listener on a timer
 serveOn : PL.Poller -> Listener -> (ST.Stream -> String -> a) -> String .
-serveOn p l handler = case l of Listener f ->
+serveOn p l handler = acceptOn p l (fn c peer ->
+  _ = spawn (fn self -> _ = handler (ST.Stream c) peer; ST.close (ST.Stream c));
+  Unit).
+
+# accept on the Poller until it fails for good, giving each descriptor to `give`
+acceptOn : PL.Poller -> Listener -> (Int -> String -> Unit) -> String .
+acceptOn p l give = case l of Listener f ->
   Sys.loop "" (fn _ ->
     case PL.awaitResult f p of
       Err why -> (False, why)
-    | Ok _ -> (case acceptAll f handler of
+    | Ok _ -> (case acceptAll f give of
         "" -> (True, "")
       | why -> (False, why))).
 
 # one wake, EVERY connection that is waiting: a burst must not sit in the
 # kernel's backlog (128 on macOS) while we take one per poller turn.  "" = the
 # backlog is empty; anything else is why accepting failed.
-acceptAll : Int -> (ST.Stream -> String -> a) -> String .
-acceptAll f handler = Sys.loop "" (fn _ -> case OS.accept f of
-    Ok (c, peer) ->
-      _ = spawn (fn self -> _ = handler (ST.Stream c) peer; ST.close (ST.Stream c));
-      (True, "")
+acceptAll : Int -> (Int -> String -> Unit) -> String .
+acceptAll f give = Sys.loop "" (fn _ -> case OS.accept f of
+    Ok (c, peer) -> _ = give c peer; (True, "")
   | Err why -> (False, if why == "again" then "" else if busy why then _ = shortage why; "" else why)).
+
+# ---- connections that share actors --------------------------------------------------
+# Intent: `serveReusing` is serveOn for a server that runs for months.  An actor
+# that ends leaves its control block behind for good (about 900 bytes: a handle
+# to a dead actor must still answer "dead actor", runtime/actors.c), so an actor
+# per connection is a leak per connection.  Here the handler ANSWERS whether its
+# actor may carry another connection, and one that may is kept for the next.
+#
+# Answer True only when nothing can still be sent to this actor: it started no
+# actor that holds its address, and every request it made was answered.  False
+# is always safe -- the actor ends, as serveOn's do.  A handler that fails ends
+# its actor too, and no other connection.
+#
+# One dispatcher owns the idle workers.  A worker takes work only FROM the
+# dispatcher (T.takeFrom), so a message anybody else left in its mailbox is
+# never read as a connection, and it ends when the dispatcher does.
+Work = Type (Carry Int String | Retire).
+Pool = Type (Serve Int String | Idle (Actor Work)).
+
+# Idle workers kept.  Each holds a stack; past this a finished worker ends.
+maxIdle = 64.
+
+serveReusing : PL.Poller -> Listener -> (ST.Stream -> String -> Bool) -> String .
+serveReusing p l handler =
+  pool = T.startWith (A.Dynamic 256) (dispatching handler);
+  why = acceptOn p l (fn c peer -> case T.tellSure (T.current Unit) pool (Serve c peer) of
+      Ok _ -> Unit
+    | Err _ -> _ = ST.close (ST.Stream c); Unit);
+  _ = T.stop pool;
+  why.
+
+dispatching : (ST.Stream -> String -> Bool) -> Self Pool -> Unit .
+dispatching handler self =
+  _ = Sys.loop (Nil, 0) (fn st ->
+    (idle, n) = st;
+    case T.take self of
+      Serve c peer -> (True, carry self handler idle n c peer)
+    | Idle w ->
+        if n < maxIdle then (True, (w :: idle, n + 1))
+        else _ = T.tell w Retire; (True, (idle, n)));
+  Unit.
+
+# to the worker idle last (its memory is the warmest), else to a new one
+carry : Self Pool -> (ST.Stream -> String -> Bool) -> (idle : List (Actor Work) | measure idle) -> Int -> Int -> String -> (List (Actor Work), Int) .
+carry self handler idle n c peer = case idle of
+    Nil -> _ = T.start (working (T.address self) handler c peer); (Nil, 0)
+  | w :: rest -> (case T.tellSure (T.me self) w (Carry c peer) of
+        Ok _ -> (rest, n - 1)
+      | Err _ -> carry self handler rest (n - 1) c peer).
+
+working : Actor Pool -> (ST.Stream -> String -> Bool) -> Int -> String -> Self Work -> Unit .
+working pool handler c0 peer0 self =
+  _ = Sys.loop (c0, peer0) (fn st ->
+    (c, peer) = st;
+    again = handler (ST.Stream c) peer;
+    _ = ST.close (ST.Stream c);
+    if not again then (False, st) else
+    case T.tellSure (T.me self) pool (Idle (T.address self)) of
+      Err _ -> (False, st)
+    | Ok _ -> (case T.takeFrom self pool of
+          Ok (Carry c2 peer2) -> (True, (c2, keep peer2))
+        | _ -> (False, st)));
+  Unit.

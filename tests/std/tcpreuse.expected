@@ -1,0 +1,4 @@
+300 connections shared a few actors: True
+50 that may not be reused had one each: 50
+after a failed handler, 50 with stray messages all answered: True
+stopped
