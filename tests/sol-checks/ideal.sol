@@ -48,9 +48,11 @@ main u = root = H.root Unit; work = tempDir "fpr-ideal"; ideal = "{root}/example
   _ = print "eight ideal programs build; their declared bounds are proven";
   ProcessResult tc to te = H.call ["{work}/ideal-transitions"] env 60000;
   _ = must "transitions output" (tc == 0 and to == "transitions: amount=75,7 hist=5 avg=30,0\n") (to + te);
-  panics = [("negative-count", opaque root ideal "buffer" "M.build (z - 1)"),
-    ("large-count", opaque root ideal "buffer" "M.build (z + 4097)"),
-    ("negative-index", opaque root ideal "buffer" "M.peek (z - 1) (M.build 2)"),
+  # Each buffer probe must consume the owner on the success path so the
+  # compiler reaches the precondition under test before main returns.
+  panics = [("negative-count", opaque root ideal "buffer" "M.finish (M.build (z - 1))"),
+    ("large-count", opaque root ideal "buffer" "M.finish (M.build (z + 4097))"),
+    ("negative-index", opaque root ideal "buffer" "(_, next) = M.peek (z - 1) (M.build 2); M.finish next"),
     ("bad-transition", opaque root ideal "transitions" "print (M.bump z \{amount = 10, hist = 0\})"),
     ("bad-column", opaque root ideal "wc" "print (M.column z 1)"),
     ("bad-kib", opaque root ideal "report" "print (M.kib (z - 1))"),
@@ -59,7 +61,7 @@ main u = root = H.root Unit; work = tempDir "fpr-ideal"; ideal = "{root}/example
     ("bad-digests", opaque root ideal "service" "print (M.digests z \"alpha\")")];
   panicJobs = List.map (fn p -> (n, t) = p; (n, ["{root}/fpr","build",writeSrc work n t,"-o","{work}/{n}"], root, env, 600000)) panics;
   refusals = [
-    ("literal-negative-count", harness root ideal "buffer" "M.build (0 - 1)", "which is false here"),
+    ("literal-negative-count", harness root ideal "buffer" "M.finish (M.build (0 - 1))", "which is false here"),
     ("literal-bad-column", harness root ideal "wc" "print (M.column 0 1)", "which is false here"),
     ("owner-reuse", "profile base.\nM = use \"{ideal}/buffer.fpr\".\nmain = s = M.build 10; _ = M.finish s; M.finish s.\n", "linear variable|used 2 time(s)"),
     ("owner-alias", "profile base.\nM = use \"{ideal}/buffer.fpr\".\nmain = s = M.build 10; (x, next) = M.peek 0 s; _ = M.finish s; M.finish next.\n", "linear variable|used 2 time(s)"),
