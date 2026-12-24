@@ -1526,12 +1526,17 @@
   "sig": "Vector.Lin.at : Int -> (Vector 1 a) -> (a, Vector 1 a)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Read the element at a zero-based index, returning it with the successor vector owner. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
-  "profile": "fpr",
+  "profile": "both",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.at : Int -> (Vector 1 a) -> (a, Vector 1 a)",
     "doc": "Read the element at a zero-based index, returning it with the successor vector owner. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Vector.Lin.at : Int -> Vector 1 a -> (a, Vector 1 a)",
+    "doc": "Read the element at a zero-based index, returning it with the successor vector owner. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
@@ -1902,12 +1907,17 @@
   "sig": "Vector.Lin.dup : (Vector 1 a) -> (Vector 1 a, Vector 1 a)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Create an independent copy and return both linear owners. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
-  "profile": "fpr",
+  "profile": "both",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.dup : (Vector 1 a) -> (Vector 1 a, Vector 1 a)",
     "doc": "Create an independent copy and return both linear owners. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Vector.Lin.dup : Vector 1 a -> (Vector 1 a, Vector 1 a)",
+    "doc": "Create an independent copy and return both linear owners. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
@@ -2504,12 +2514,17 @@
   "sig": "Vector.Lin.Experimental.iota : Int -> Vector 1 Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Construct the integer vector 0 through n-1. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
-  "profile": "fpr",
+  "profile": "both",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.Experimental.iota : Int -> Vector 1 Int",
     "doc": "Construct the integer vector 0 through n-1. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Vector.Lin.Experimental.iota : Int -> Vector 1 Int",
+    "doc": "Construct the integer vector 0 through n-1. Experimental linear vector operation; preserve linear ownership using the returned vector(s).",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
