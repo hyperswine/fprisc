@@ -760,3 +760,7 @@ they began.
 ## 24 December: WCET and type-level suggestions
 
 - [WCET and type-level suggestions (24 December)](2026-12-24-WCET-TYPELEVEL-SUGGESTIONS.md): suggestions, not decisions, for places where WCET bounds, refined types and function preconditions could be applied in fprisc, with probe results, shared limits and sites that already use them.
+
+## 25 December
+
+- [Shared contracts for compiler primitives](2026-12-25-PRIMITIVE-CONTRACTS-INTENT.md) proposes a shared description of linear vector primitives.
