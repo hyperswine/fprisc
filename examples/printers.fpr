@@ -287,7 +287,7 @@ card v p =
             [El "h2" (UI.oneLine :: UI.heading) [Dyn (text "name" p)], El "p" [UI.muted, UI.text 12, UI.oneLine] [Dyn (text "model" p), Txt " · ", Dyn (text "location" p)]]]
         , El "div" UI.headRight
             [ El "button" (List.append (UI.bell (count > 0)) [G.send codec (Bell id), Att "type" "button", Att "aria-haspopup" "dialog",
-                Att "aria-label" "Notifications for {text "name" p}: {count}"]) [Txt "🔔 ", Dyn (str count)]
+                Att "aria-label" "Notifications for {text "name" p}: {count}"]) [UI.bellIcon, Dyn (str count)]
             , pill ((if connection == "ONLINE" then UI.online else UI.offline) :: UI.badge) connection ]]
     , El "div" UI.jobLine [El "strong" UI.jobState [Dyn (if boolean "cooling" p then "COOLING DOWN" else text "state" p)], El "span" [UI.muted] [Dyn (if boolean "cooling" p then text "cooling_text" p else text "remaining" p)]]
     , El "p" (Att "title" job :: UI.jobName) [Dyn (if job == "" then "No job" else job)]
