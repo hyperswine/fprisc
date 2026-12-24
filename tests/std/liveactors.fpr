@@ -13,25 +13,27 @@ List = use "std/list".
 Msg = Type (Quit).
 
 started u = case Sys.stkStats 0 of n :: _ -> n | Nil -> error "no actor count".
-get port path =
+get want port path =
   conn = (case Tcp.connect "127.0.0.1" port of Ok c -> c | Err e -> error e);
   _ = Stream.write "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" conn;
   answer = Stream.readAll conn;
   _ = Stream.close conn;
   _ = Sys.sleepUs 500;   # the worker says it is idle just after it closes
-  case answer of Ok text -> S.contains "count 7" text | Err why -> error why.
+  case answer of Ok text -> S.contains want text | Err why -> error why.
 # 300 requests after a few to warm up: how many actors they started
-cost port path =
-  _ = List.map (fn i -> get port path) (List.range 1 5);
+cost want port path =
+  _ = List.map (fn i -> get want port path) (List.range 1 5);
   before = started Unit;
-  answers = List.map (fn i -> get port path) (List.range 1 300);
+  answers = List.map (fn i -> get want port path) (List.range 1 300);
   (List.all (fn ok -> ok) answers, started Unit - before <= 10).
 
 client port =
-  (served, few) = cost port "/";
+  (served, few) = cost "count 7" port "/";
   _ = print "300 pages served: {served}, starting next to no actors: {few}";
-  (_, few404) = cost port "/nothing-here";
-  _ = print "300 not-found answers, the same: {few404}";
+  (said, few404) = cost "HTTP/1.1 404" port "/nothing-here";
+  _ = print "300 not-found answers: {said}, the same: {few404}";
+  (refused, few400) = cost "HTTP/1.1 400" port "/ws";
+  _ = print "300 refused upgrades: {refused}, the same: {few400}";
   Sys.exit 0.
 
 main =

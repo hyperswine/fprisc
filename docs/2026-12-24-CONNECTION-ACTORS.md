@@ -41,14 +41,20 @@ would pass it to the wrong connection. `std/live` answers:
 
 | Connection | Reused |
 |---|---|
-| A page, a 404, a refused or empty connection | yes: its one request to the register is an `ask`, already answered |
+| A page, a 404, a refused upgrade, a bad or empty request | yes: its one request to the register is an `ask`, already answered |
 | A websocket session | no: its writer holds this actor's address |
 | An app's own handler (`cfg.handlers`) | no: app code may have given the address to anybody |
 
-As a second guard a worker receives only from its dispatcher.
+A worker receives only from its dispatcher. One that finds other mail when its
+connection is over ends, whatever the handler answered, and the dispatcher
+never waits on a worker: one that refuses work is stopped. So a handler that
+breaks the rule costs an actor, not the pool. The dispatcher serves every
+connection accepted before the server stopped, and ends within seconds of a
+server that was killed.
 
 `Live.ask` uses `T.callUntil`, which starts no helper. A late answer needs no
-guarding against there: when the time runs out, `ask` ends the actor.
+guarding against there: when the time runs out, `ask` ends the actor. It tries
+again while the register's mailbox is full, as `callWithin` did.
 
 ## What still leaves a control block behind
 
@@ -70,4 +76,5 @@ that carry a generation, so that a stale one still answers "dead actor".
   `Poller.stop` does.
 
 Checks: `tests/std/tcpreuse.fpr` (who served each connection) and
-`tests/std/liveactors.fpr` (300 pages and 300 404s start at most 10 actors each).
+`tests/std/liveactors.fpr` (300 pages, 300 404s and 300 refused
+upgrades start at most 10 actors each).

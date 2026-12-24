@@ -107,40 +107,55 @@ acceptAll f give = Sys.loop "" (fn _ -> case OS.accept f of
 #
 # One dispatcher owns the idle workers.  A worker takes work only FROM the
 # dispatcher (T.takeFrom), so a message anybody else left in its mailbox is
-# never read as a connection, and it ends when the dispatcher does.
+# never read as a connection, and it ends when the dispatcher does.  One that
+# finds such a message when its connection is over ends, whatever the handler
+# answered: the next handler must not receive it, and mail that piled up would
+# fill the mailbox the dispatcher sends to.
 Work = Type (Carry Int String | Retire).
-Pool = Type (Serve Int String | Idle (Actor Work)).
+Pool = Type (Serve Int String | Idle (Actor Work) | Shut).
 
 # Idle workers kept.  Each holds a stack; past this a finished worker ends.
 maxIdle = 64.
 
 serveReusing : PL.Poller -> Listener -> (ST.Stream -> String -> Bool) -> String .
 serveReusing p l handler =
-  pool = T.startWith (A.Dynamic 256) (dispatching handler);
-  why = acceptOn p l (fn c peer -> case T.tellSure (T.current Unit) pool (Serve c peer) of
+  me = T.current Unit;
+  pool = T.startWith (A.Dynamic 256) (dispatching handler (T.anyMe me));
+  why = acceptOn p l (fn c peer -> case T.tellSure me pool (Serve c peer) of
       Ok _ -> Unit
     | Err _ -> _ = ST.close (ST.Stream c); Unit);
-  _ = T.stop pool;
+  _ = T.tellSure me pool Shut;   # behind every connection already accepted
   why.
 
-dispatching : (ST.Stream -> String -> Bool) -> Self Pool -> Unit .
-dispatching handler self =
+# Ends on Shut, or within seconds of its server being killed (nobody says Shut
+# then): with nothing to do it looks whether the server is still there.
+dispatching : (ST.Stream -> String -> Bool) -> AnyActor -> Self Pool -> Unit .
+dispatching handler server self =
   _ = Sys.loop (Nil, 0) (fn st ->
     (idle, n) = st;
-    case T.take self of
-      Serve c peer -> (True, carry self handler idle n c peer)
-    | Idle w ->
+    case T.takeUntil self (A.nowMs Unit + 5000) of
+      None -> (T.alive self server, st)
+    | Some (Serve c peer) -> (True, carry self handler idle n c peer)
+    | Some (Idle w) ->
         if n < maxIdle then (True, (w :: idle, n + 1))
-        else _ = T.tell w Retire; (True, (idle, n)));
+        else _ = T.tell w Retire; (True, (idle, n))
+    | Some Shut -> (False, st));
   Unit.
 
-# to the worker idle last (its memory is the warmest), else to a new one
+# to the worker idle last (its memory is the warmest), else to a new one.  Never
+# waits: an idle worker has room, so one that refuses has ended or been written
+# to by somebody else, and is stopped rather than allowed to hold up the rest.
 carry : Self Pool -> (ST.Stream -> String -> Bool) -> (idle : List (Actor Work) | measure idle) -> Int -> Int -> String -> (List (Actor Work), Int) .
 carry self handler idle n c peer = case idle of
     Nil -> _ = T.start (working (T.address self) handler c peer); (Nil, 0)
-  | w :: rest -> (case T.tellSure (T.me self) w (Carry c peer) of
+  | w :: rest -> (case T.tell w (Carry c peer) of
         Ok _ -> (rest, n - 1)
-      | Err _ -> carry self handler rest (n - 1) c peer).
+      | Err _ -> _ = T.stop w; carry self handler rest (n - 1) c peer).
+
+strayMail : Self Work -> Bool .
+strayMail self = case T.takeNow self of
+    None -> False
+  | Some m -> _ = T.unanswered m; True.
 
 working : Actor Pool -> (ST.Stream -> String -> Bool) -> Int -> String -> Self Work -> Unit .
 working pool handler c0 peer0 self =
@@ -148,7 +163,7 @@ working pool handler c0 peer0 self =
     (c, peer) = st;
     again = handler (ST.Stream c) peer;
     _ = ST.close (ST.Stream c);
-    if not again then (False, st) else
+    if not again or strayMail self then (False, st) else
     case T.tellSure (T.me self) pool (Idle (T.address self)) of
       Err _ -> (False, st)
     | Ok _ -> (case T.takeFrom self pool of

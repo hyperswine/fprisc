@@ -1,4 +1,5 @@
 300 connections shared a few actors: True
 50 that may not be reused had one each: 50
-after a failed handler, 50 with stray messages all answered: True
+after a failed handler, 50 left stray mail, answered by one each: 50
+20 at once all answered: True
 stopped

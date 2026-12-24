@@ -917,9 +917,14 @@ ask : Me -> Actor q -> (Reply r -> q) -> r .
 # ended actor's control block stays for good (about 900 bytes a page, and a
 # timer's tick).  The helper keeps a late answer out of this mailbox; here a
 # timeout ends the actor, so no late answer is ever read.
-ask me reg q = case (case A.deadlineAfter 10000 of Err why -> Err why | Ok at -> T.callUntil at me reg q) of
+ask me reg q = case (case A.deadlineAfter 10000 of Err why -> Err why | Ok at -> askUntil at me reg q) of
     Ok r -> r
   | Err why -> error "live: the register did not answer: {why}".
+# "mailbox full" says the request was never queued, so it is safe to try again
+askUntil : Int -> Me -> Actor q -> (Reply r -> q) -> Result r String .
+askUntil deadline me reg q = Sys.loop (Err "mailbox full") (fn _ -> case T.callUntil deadline me reg q of
+    Err why -> if why == "mailbox full" then _ = Sys.sleepUs 100; (True, Err why) else (False, Err why)
+  | Ok r -> (False, Ok r)).
 ticker : Actor (Reg msg view) -> Int -> String -> Self Unit -> Unit .
 ticker reg ms key self =
   Sys.loop Unit (fn _ ->
@@ -935,8 +940,11 @@ ticker reg ms key self =
 #
 # Answers whether this actor may carry another connection (Tcp.serveReusing):
 # yes after pages and refusals, whose one request to the register is an `ask`
-# that was answered.  No after a session, whose writer knows this actor, or an
-# app's own handler, which may have given its address to anybody.
+# that was answered.  A page's callbacks (view, css, title, route, initView) are
+# pure functions of the model; one that broke that could only leave a message
+# nobody here reads, since an `ask` takes its own answer by sender and id.  No
+# after a session, whose writer knows this actor, or an app's own handler, which
+# may have given its address to anybody.
 connection : unsafe Actor (Reg msg view) -> PL.Poller -> { body : List G.Attr | a } -> { cache : b | c } -> ST.Stream -> d -> Bool .
 connection reg poller cfg app conn peer =
   lim = H.limits;
@@ -965,7 +973,7 @@ dispatch reg poller cfg app conn peer head rd =
   (path, query) = H.splitTarget (targetOf head);
   if String.len head == 0 then (True, rd, True)   # an empty line before a request (RFC 9112 2.2)
   else if path == "/ws" then (case H.requestOfHead H.limits head rd of
-      (Ok req, rd2) -> _ = session reg poller app conn req (ST.onPoller poller rd2); (False, rd2, False)
+      (Ok req, rd2) -> (False, rd2, session reg poller app conn req (ST.onPoller poller rd2))
     | (Err why, rd2) -> _ = ST.write (H.renderResponse (H.text 400 "bad request: {why}\n")) conn; (False, rd2, True))
   else case handlerFor cfg.handlers path of
       O.Some take -> (case take (ST.unread (String.cat head "\r\n\r\n") rd) conn peer of
@@ -1040,15 +1048,16 @@ paintSlot (d, i) x = case d of
 # the upgrade, then THIS actor is the session's reader and a new one its writer.
 # The page says which protocol it speaks (lv=3) and, for routes, the address
 # it was opened at (url=/watch/abc).
-session : unsafe Actor (Reg msg view) -> a -> { cache : b | c } -> ST.Stream -> { headers : List (String, String) | d } -> ST.Reader -> Unit .
+session : unsafe Actor (Reg msg view) -> a -> { cache : b | c } -> ST.Stream -> { headers : List (String, String) | d } -> ST.Reader -> Bool .
 session reg poller app conn req rd = case WS.accept req of
-    Err why -> _ = ST.write (H.renderResponse (H.text 400 "{why}\n")) conn; Unit
+    Err why -> _ = ST.write (H.renderResponse (H.text 400 "{why}\n")) conn; True
   | Ok head ->
       _ = ST.write head conn;
       params = Enc.query req.query;
       writer = T.startWith (A.Dynamic 64) (fn self -> writerStart (protocolOf (param "lv" params)) reg app conn self);
       sid = ask (T.current Unit) reg (Join writer (param "url" params));
-      (if sid == 0 then writerFinished writer else readingRouted reg app.codec app.route writer sid rd conn A.tidySmall).
+      _ = (if sid == 0 then writerFinished writer else readingRouted reg app.codec app.route writer sid rd conn A.tidySmall);
+      False.
 
 # a query parameter's value, "" when it is absent
 param : String -> List (String, String) -> String .

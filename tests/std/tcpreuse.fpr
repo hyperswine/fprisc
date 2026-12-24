@@ -1,6 +1,7 @@
 unsafe base.
 # Intent: Tcp.serveReusing keeps a worker whose handler answers True, ends one
-# that answers False or fails, and never reads a stray message as a connection.
+# that answers False, fails, or has mail it did not ask for, and serves every
+# connection accepted before it stops.
 # Regression: a server started an actor per connection, and each one left its
 # control block (about 900 bytes) behind for good (docs/2026-12-24-CONNECTION-ACTORS.md).
 # Handles are compared with T.same: a handle PRINTS as its status, not its identity.
@@ -51,7 +52,10 @@ main = T.withMailbox (fn self ->
   _ = servedBy self;
   _ = Stream.close failing;
   stray = List.map (fn i -> serveOne self port "stray") (List.range 1 50);
-  _ = print "after a failed handler, 50 with stray messages all answered: {distinct stray <= 10}";
+  _ = print "after a failed handler, 50 left stray mail, answered by one each: {distinct stray}";
+  last = List.map (fn i -> dial port "again") (List.range 1 20);
+  _ = List.map (fn i -> servedBy self) last;   # accepted, and handed over
+  _ = print "20 at once all answered: {List.all (fn c -> Stream.readAll c == Ok "ok\n") last}";
   _ = PL.stop p;   # the accept loop's wait is refused, so the server ends
   _ = Tcp.stop l;
   case T.take self of Stopped _ -> print "stopped" | By _ -> print "served after stop?").
