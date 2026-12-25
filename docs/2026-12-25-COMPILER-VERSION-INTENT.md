@@ -1,7 +1,8 @@
 # Which compiler a package or script is written for
 
 Kind: intent, 25 December 2026, read against `8dddc21`. Nothing here is built.
-"Decided" marks what the owner chose on 25 December; the rest is proposed.
+"Decided" marks what the owner chose on 25 December. "Provisional" marks what
+the owner chose for now and may change before it is built. The rest is proposed.
 
 ## Problem
 
@@ -50,7 +51,17 @@ fpr = "0.24.0"
 include_sol = true    # default false: .sol files choose for themselves
 ```
 
-With it, rule 1 covers `.sol` files too, again with no exceptions.
+With it, rule 1 covers `.sol` files too, again with no exceptions. Two details
+are **provisional**:
+
+- **A `kind = "sol"` project counts as having the key.** Its entry is a `.sol`
+  file, so a pin that did not cover it would do nothing, and `sol main.sol`
+  could run on the wrong compiler without a message. `include_sol = false`
+  turns this off.
+- **The key also decides whether `[project] profile` reaches `.sol` files.** A
+  `.sol` file is then wholly in the package or wholly outside it. An included
+  file may still write a profile line without a version to choose its own
+  features, as a `.fpr` file may.
 
 **4. A file that no package covers can say it on its profile line.** This is
 for a `.sol` file that is not included, and for a loose `.fpr` file:
@@ -117,6 +128,11 @@ the fold order above.
   launcher. Under rule 3 it gets the default toolchain unless the project sets
   `include_sol` or the script has a line. Repositories that rely on the pin for
   `tools/*.sol` need the key first.
+- `[project] profile` reaches every `.sol` file today (`projectFeatures`,
+  `compiler/Frontend/ProjectProfile.hs`). Under rule 3 it stops where the key
+  is off. A script that uses effect syntax and relies on that default no longer
+  compiles until the project sets the key or the script starts with
+  `profile sol, effects.`
 - A compiler that predates `include_sol` refuses the manifest as an unknown
   key. That is the intended failure.
 - During 0.x, a published module or package needs a new version for almost
@@ -124,28 +140,27 @@ the fold order above.
 
 ## Order of work
 
-1. Parse the version on the profile line and `include_sol`; add the refusals.
+1. Parse the version on the profile line and `include_sol`; add the refusals;
+   make the profile default follow the key.
 2. Launcher: start from the named file, then read the profile line.
 3. Packages: version from `fpr.toml`, rule 5 on `add` and `install`.
 4. Commit: stored line, series in the hash, major version on a series change.
 5. Upgrade messages, starting with `List.fold` from 0.23.
 
 Tests that must fail without the work: a versioned `.fpr` file in a package is
-refused; a `.sol` file is free without the key and refused with it; the same
+refused; a `.sol` file with a version is accepted without the key and refused
+with it; a `.sol` file gets the project's features only with the key; a
+`kind = "sol"` project behaves as if it had the key; the same
 file run from two directories picks the same compiler; an import from another
 series is refused by name; a package file and its stored copy hash the same;
 a patch-level pin change keeps the hash.
 
 ## Open decisions
 
-1. **`kind = "sol"` projects.** Their entry is a `.sol` file, so a pin that does
-   not cover it is useless. Suggested: `fpr new --template=sol` writes
-   `include_sol = true`, and an existing sol project without the key counts as
-   having it.
-2. **The `profile` default.** `[project] profile` already reaches `.sol` files.
-   Suggested: `include_sol` governs only the version, so no script changes
-   features.
-3. **Committing a loose file with no version.** Suggested: refuse and print the
+1. **Committing a loose file with no version.** Suggested: refuse and print the
    line to add, as commit does for unpinned uses.
-4. **Old index entries.** Suggested: keep `min_fpr` as a lower bound for them,
+2. **Old index entries.** Suggested: keep `min_fpr` as a lower bound for them,
    with a warning when the series differs, and add a new field for rule 5.
+
+The two provisional details of rule 3 should be confirmed or changed before
+step 1 is built.
