@@ -399,7 +399,7 @@ _startServer routes cfg app0 initial =
           Ok answer -> answer
         | Err why -> Err "no answer in time, so the change may or may not be made ({why})");
   serving = {cfg | handlers = L.append extra cfg.handlers};
-  _ = spawn (fn self -> TCP.serveOn poller listener (_connection reg poller serving app));
+  _ = spawn (fn self -> TCP.serveReusing poller listener (_connection reg poller serving app));
   _ = (case cfg.watch of Nil -> Unit | _ -> _ = T.start (_watcher reg cfg (_stamps cfg.watch)); Unit);
   # the register's last word is a received root's payload: kept, so it
   # outlives the turn that received it, whatever loop the caller is in.  A
@@ -853,9 +853,18 @@ _without ms name xs = case xs of Nil -> Nil | (m, n) :: r -> (if m == ms and n =
 # a request to the register, answered within 10 s: a register that does not
 # answer in time is a named failure of the asker, not an actor held for ever
 _ask : Me -> Actor q -> (Reply r -> q) -> r .
-_ask me reg q = case T.callWithin 10000 me reg q of
+# callUntil, not callWithin: that one starts a helper actor per call, and an
+# ended actor's control block stays for good (about 900 bytes a page, and a
+# timer's tick).  The helper keeps a late answer out of this mailbox; here a
+# timeout ends the actor, so no late answer is ever read.
+_ask me reg q = case (case A.deadlineAfter 10000 of Err why -> Err why | Ok at -> _askUntil at me reg q) of
     Ok r -> r
   | Err why -> error "live: the register did not answer: {why}".
+# "mailbox full" says the request was never queued, so it is safe to try again
+_askUntil : Int -> Me -> Actor q -> (Reply r -> q) -> Result r String .
+_askUntil deadline me reg q = Sys.loop (Err "mailbox full") (fn _ -> case T.callUntil deadline me reg q of
+    Err why -> if why == "mailbox full" then _ = Sys.sleepUs 100; (True, Err why) else (False, Err why)
+  | Ok r -> (False, Ok r)).
 _ticker : Actor (Reg msg view gate ans) -> Int -> String -> Self Unit -> Unit .
 _ticker reg ms key self =
   Sys.loop Unit (fn _ ->
@@ -868,14 +877,25 @@ _ticker reg ms key self =
 # UNREAD; anything else is a page.  A handler that gives the connection back
 # (Some reader) has the next request read here, so one keep-alive connection
 # carries objects and pages alike.  A page ends its connection, as before.
-_connection : unsafe Actor (Reg msg view gate ans) -> PL.Poller -> { body : List G.Attr | a } -> { cache : b | c } -> ST.Stream -> d -> Unit .
+#
+# Answers whether this actor may carry another connection (Tcp.serveReusing):
+# yes after pages and refusals, whose one request to the register is an `ask`
+# that was answered.  A page's callbacks (view, css, title, route, initView) are
+# pure functions of the model; one that broke that could only leave a message
+# nobody here reads, since an `ask` takes its own answer by sender and id.  No
+# after a session, whose writer knows this actor, or an app's own handler, which
+# may have given its address to anybody.
+_connection : unsafe Actor (Reg msg view gate ans) -> PL.Poller -> { body : List G.Attr | a } -> { cache : b | c } -> ST.Stream -> d -> Bool .
 _connection reg poller cfg app conn peer =
   lim = H.limits;
-  _ = Sys.loop (ST.reader conn) (fn rd0 ->
+  (_, clean) = Sys.loop (ST.reader conn, True) (fn st ->
+    (rd0, clean0) = st;
     case ST.readUntilWithin lim.readMs lim.header "\r\n\r\n" rd0 of
-        (Err why, rd) -> _ = _headRefused why rd conn; (False, rd)
-      | (Ok head, rd) -> _dispatch reg poller cfg app conn peer head rd);
-  Unit.
+        (Err why, rd) -> _ = _headRefused why rd conn; (False, (rd, clean0))
+      | (Ok head, rd) ->
+          (more, rd2, clean1) = _dispatch reg poller cfg app conn peer head rd;
+          (more, (rd2, clean0 and clean1)));
+  clean.
 
 # a head that never ended: over std/http's limit is a 431, too slow a 408 (as
 # std/http's own server answers).  A connection that closed, or that sent
@@ -886,21 +906,22 @@ _headRefused why rd conn =
   if why == "closed" or (why == "timed out" and ST.buffered rd == 0) then Unit
   else _ = ST.write (H.renderResponse (H.text (H.refusedStatus "header: {why}") "bad request: header: {why}\n")) conn; Unit.
 
-# (True, reader): the connection carries another request, read from `reader`
-_dispatch : unsafe Actor (Reg msg view gate ans) -> PL.Poller -> { body : List G.Attr | a } -> { cache : b | c } -> ST.Stream -> d -> String -> ST.Reader -> (Bool, ST.Reader) .
+# (more, reader, clean): whether the connection carries another request, read from
+# `reader`, and whether this one left the actor fit to be reused
+_dispatch : unsafe Actor (Reg msg view gate ans) -> PL.Poller -> { body : List G.Attr | a } -> { cache : b | c } -> ST.Stream -> d -> String -> ST.Reader -> (Bool, ST.Reader, Bool) .
 _dispatch reg poller cfg app conn peer head rd =
   (path, query) = H.splitTarget (_targetOf head);
-  if String.len head == 0 then (True, rd)   # an empty line before a request (RFC 9112 2.2)
+  if String.len head == 0 then (True, rd, True)   # an empty line before a request (RFC 9112 2.2)
   else if path == "/ws" then (case H.requestOfHead H.limits head rd of
-      (Ok req, rd2) -> _ = _session reg poller app conn req (ST.onPoller poller rd2); (False, rd2)
-    | (Err why, rd2) -> _ = ST.write (H.renderResponse (H.text 400 "bad request: {why}\n")) conn; (False, rd2))
+      (Ok req, rd2) -> (False, rd2, _session reg poller app conn req (ST.onPoller poller rd2))
+    | (Err why, rd2) -> _ = ST.write (H.renderResponse (H.text 400 "bad request: {why}\n")) conn; (False, rd2, True))
   else case _handlerFor cfg.handlers path of
       O.Some take -> (case take (ST.unread (String.cat head "\r\n\r\n") rd) conn peer of
-          O.Some rd2 -> (True, rd2)
-        | O.None -> (False, rd))
+          O.Some rd2 -> (True, rd2, False)
+        | O.None -> (False, rd, False))
     | O.None -> (case H.requestOfHead H.limits head rd of
-          (Ok req, rd2) -> _ = ST.write (H.renderResponse (_pageResponse reg cfg app req)) conn; (False, rd2)
-        | (Err why, rd2) -> _ = ST.write (H.renderResponse (H.text (H.refusedStatus why) "bad request: {why}\n")) conn; (False, rd2)).
+          (Ok req, rd2) -> _ = ST.write (H.renderResponse (_pageResponse reg cfg app req)) conn; (False, rd2, True)
+        | (Err why, rd2) -> _ = ST.write (H.renderResponse (H.text (H.refusedStatus why) "bad request: {why}\n")) conn; (False, rd2, True)).
 
 # the request line's target ("/watch/abc?t=30")
 _targetOf : String -> String .
@@ -941,15 +962,16 @@ document cfg app sid view title = case app.view sid view app.cache of ((s, d), _
 # the upgrade, then THIS actor is the session's reader and a new one its writer.
 # The page says which protocol it speaks (lv=3) and, for routes, the address
 # it was opened at (url=/watch/abc).
-_session : unsafe Actor (Reg msg view gate ans) -> a -> { cache : b | c } -> ST.Stream -> { headers : List (String, String) | d } -> ST.Reader -> Unit .
+_session : unsafe Actor (Reg msg view gate ans) -> a -> { cache : b | c } -> ST.Stream -> { headers : List (String, String) | d } -> ST.Reader -> Bool .
 _session reg poller app conn req rd = case WS.accept req of
-    Err why -> _ = ST.write (H.renderResponse (H.text 400 "{why}\n")) conn; Unit
+    Err why -> _ = ST.write (H.renderResponse (H.text 400 "{why}\n")) conn; True
   | Ok head ->
       _ = ST.write head conn;
       params = Enc.query req.query;
       writer = T.startWith (A.Dynamic 64) (fn self -> _writerStart (W.protocolOf (W.param "lv" params)) reg app conn self);
       sid = _ask (T.current Unit) reg (Join writer (W.param "url" params));
-      (if sid == 0 then _writerFinished writer else _readingRouted reg app.codec app.route writer sid rd conn A.tidySmall).
+      _ = (if sid == 0 then _writerFinished writer else _readingRouted reg app.codec app.route writer sid rd conn A.tidySmall);
+      False.
 
 # frames in, events out.  A frame is {"msg": wire, "arg": text} (the client
 # script's shape); what it decodes to is a message of the app's type, or Refused.

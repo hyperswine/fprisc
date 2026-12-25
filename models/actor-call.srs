@@ -1,0 +1,4 @@
+# Intent: std/actor's call: a reply carries its request's id, and one with another id is dropped.
+# Expected: both properties VERIFIED.
+import "actor-call-common.srs".
+wait2 S Q (r1::R) G sys --> wait2 S Q R G sys.  [dropStale]
