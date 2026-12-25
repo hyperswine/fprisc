@@ -2,7 +2,7 @@
 
 25 December 2026. **Decided the same day: option A**, built as
 [the decision page](2026-12-25-INDEXING-DECISION.md) says; the second question below (freezing
-the list of facts) is still open. The compile-time half of N6 is built. This page is
+the list of facts) was answered yes the same day. The compile-time half of N6 is built. This page is
 about the other half, which nobody had defined.
 
 **Decided 15 December:** an index that is provably out of range is refused at compile time.

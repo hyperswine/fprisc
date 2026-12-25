@@ -98,12 +98,14 @@ written in.
 make an open index a refusal where the tier is "proved only" (`refusals` in
 `compiler/Precond.hs`; the status is `IndexTrap`).
 
-## Still open
+## Decided after it was built (Jasen, 25 December 2026)
 
-- **Whether the list of facts that may refuse a program is frozen at 1.0**
-  (the second question of the proposal). Not answered.
-- **Whether to prove the 85 functions before 1.0,** or to ship 1.0 with
-  Builtin testing them.
+- **1.0 ships as it is:** Builtin tests an unproved index at run time. The
+  139 stay on the ledger, and proving them is not 1.0 work.
+- **The facts that may refuse a program are frozen at 1.0.** A later prover
+  may use more facts to drop a test, never to refuse
+  ([semantics §7](2026-11-26-V1-SEMANTICS.md) lists them). No test holds a
+  later prover to the list yet.
 
 ## Tests
 

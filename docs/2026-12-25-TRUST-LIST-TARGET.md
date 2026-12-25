@@ -1,4 +1,20 @@
-# The trust list: what it vouches for, and a target (25 December 2026, proposal)
+# The trust list: what it vouches for, and a target (25 December 2026)
+
+**Decided (Jasen, 25 December 2026):**
+
+- **Owner: Jasen.** Entry to the list and exit from it, and the prelude's
+  marked functions, are theirs to approve.
+- **Target: 3 entries at 1.0-rel,** down from 104. In what the list and the
+  prelude vouch for, that is 66 marked functions and 4 contracts, down from
+  166 and 4.
+
+**Not done yet:** the list still has 104 entries. Reaching 3 takes steps 1 and
+2 of the table below (cut the list to the five entries that vouch for
+anything; mark two functions of the Prolog example). Neither was asked for
+with the decision, so neither is in this change.
+
+The rest of this page is the proposal as it was written, with the counts
+behind the number.
 
 Kind: proposal for B6 of the
 [pre-1.0 audit](2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md). The
@@ -125,8 +141,8 @@ today, 66 and 4 after step 2, 58 and 4 after step 3.
 
 ## Suggested rules for the owner
 
-- **One named person owns the list and the prelude's marked functions.** Not
-  named here.
+- **One named person owns the list and the prelude's marked functions.**
+  Jasen, since 25 December 2026.
 - **Entry is a row.** A file comes to vouch for something, or for more, only
   with a row in [std/trust.tsv](../std/trust.tsv) that says what it is and why
   it is not proved, and with the owner's approval on that change. The check
@@ -166,9 +182,8 @@ a file, where before it was nothing.
 
 ## Left for the owner
 
-1. The target: the number, and whether it is counted in entries or in what is
-   vouched for.
-2. The owner's name.
+1. The target: **decided, 3 entries** (above).
+2. The owner's name: **decided, Jasen.**
 3. Whether to cut the list to five now (step 1). It is tested and changes no
    program, but it changes the policy from "std is vouched for" to "what is
    listed is vouched for", and that is a decision.

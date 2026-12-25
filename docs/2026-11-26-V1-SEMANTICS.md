@@ -491,8 +491,17 @@ Precedence, loosest first:
   ([decision](2026-12-25-INDEXING-DECISION.md); case `precond-index-open`).
   **[differs] Builtin does not refuse an unproved index yet** (rule 3): the
   prelude and the std modules it compiles hold 139, listed in `std/open-indexes.tsv`, whose
-  count may only fall. **Open:** whether the facts that may refuse a program
-  are frozen at 1.0 ([proposal](2026-12-25-INDEXING-PROPOSAL.md)).
+  count may only fall. **Decided 25 Dec 2026 (Jasen): 1.0 ships so.**
+- **[decided 25 Dec 2026] The facts that may refuse a program are frozen at
+  1.0** (Jasen), for every precondition and not only an index. They are: a
+  literal or a constant known when compiling; the tests on the way to the use
+  (`if`, guards, the arms of a `case`, the left side of `and` and `or`); the
+  function's own stated preconditions; and a length that is known or kept
+  under a name. A later 1.x compiler may use more facts to drop a run-time
+  test, and never to refuse: a program that 1.0 accepts, every 1.x accepts.
+  The list is what the prover reads today
+  ([what the prover knows](2026-12-24-PROVED-PRECONDITIONS.md)). No test
+  holds a later prover to it yet.
 - **[is] Diagnostics go to standard error,** all of them, and the tool exits 1
   (decided 15 Dec 2026, Jack; built 24 Dec). The checker's notes (`use:`,
   `precond:`, `linear types:`) are diagnostics too, so a refusal leaves
@@ -540,10 +549,10 @@ Precedence, loosest first:
   trusted without being listed (58 `unsafe` functions), and a platform may add
   its own list (`core/trusted-modules.txt`). `std/trust.tsv` says what comes
   through the list and the prelude, and `trust.sol` holds it, so a new
-  `unsafe` function in a trusted file fails a check. A target and rules for
-  the owner are proposed in
-  [2026-12-25-TRUST-LIST-TARGET.md](2026-12-25-TRUST-LIST-TARGET.md); the
-  number and the name are still not published.
+  `unsafe` function in a trusted file fails a check. The owner (Jasen) and the
+  target (3 entries at 1.0-rel) are published in
+  [2026-12-25-TRUST-LIST-TARGET.md](2026-12-25-TRUST-LIST-TARGET.md), decided
+  25 December; the list itself still has 104 entries.
 
 ## 9. Modules
 
@@ -792,9 +801,10 @@ used once per path; `unsafe` and `measure`; pins.
    not a type-level bit.
 3. **Decide the remaining [decide] clauses.** The meaning of "safe" and
    the trust list (§6, §8) and the module-identity hash (§9) were decided
-   in outline on 8 December; what remains is to publish the shrink target
-   and the list owner (proposed on 25 December:
-   [2026-12-25-TRUST-LIST-TARGET.md](2026-12-25-TRUST-LIST-TARGET.md)), and
+   in outline on 8 December; the shrink target and the list owner
+   were published on 25 December
+   ([2026-12-25-TRUST-LIST-TARGET.md](2026-12-25-TRUST-LIST-TARGET.md));
+   what remains is to shrink the list to it and
    to specify the BLAKE3 migration. Then: the
    mailbox and ordering contract (§10); the store location; the smaller
    surface items.
