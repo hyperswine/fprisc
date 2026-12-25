@@ -72,7 +72,8 @@ What stands instead:
 - **Builtin tests an unproved index at run time,** as it always has.
   `FPR_OPEN_INDEXES=1` lists them.
 - **The count may only fall.** [std/open-indexes.tsv](../std/open-indexes.tsv)
-  lists all 139, in 85 functions of the prelude and those modules, and the
+  listed all 139, in 85 functions of the prelude and those modules (124 in 75
+  since `string`, `path` and `glob` had their bounds stated), and the
   `open-indexes` check fails on a new one and on a row left too high.
 - **A function with a time budget** reports an unproved index among the
   places it can stop, and is not refused for one, as before.

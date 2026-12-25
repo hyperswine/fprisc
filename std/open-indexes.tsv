@@ -14,8 +14,6 @@
 # the function's signature, or test it on the way. Stating it has a price in
 # compile time that the decision page gives; measure before doing many.
 _adlerGo	1
-_allCharsGo	1
-_allStars	1
 _at	1
 _bareEnd	1
 _basicStringGo	1
@@ -24,29 +22,22 @@ _bytesCodes	1
 _bytesCrcGo	1
 _bytesUintGo	1
 _charAtOr	1
-_codesGo	1
 _digitsGo	2
-_digitsLeft	2
 _doc	1
 _emptyTable	1
 _existing	1
-_extDotGo	1
 _geometry	2
 _hexGo	3
 _identified	1
 _integer	2
-_lastSlashGo	1
 _leGo	1
-_leadGo	1
 _lineAt	1
 _lineCol	1
 _lineColGo	1
 _lineEnd	2
 _lineGo	1
 _litGo	2
-_mapGo	1
 _markCopies	1
-_matchGo	4
 _nameChars	1
 _numberGo	1
 _parseDigits	3
@@ -62,7 +53,7 @@ _publish	1
 _quoteGo	2
 _radix	2
 _radixGo	2
-_sameAt	2
+_sameAt	1
 _scan	2
 _scanWhile	1
 _scanWords	1
@@ -74,7 +65,6 @@ _strTakeGo	1
 _stringGo	2
 _toEolGo	1
 _tokenEnd	1
-_trailGo	1
 _u32At	4
 _utf8In	2
 _utf8Incomplete	1

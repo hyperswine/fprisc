@@ -146,7 +146,7 @@ endsWith : String -> String -> Bool .
 endsWith p s = String.len p <= String.len s and _sameAt p s (String.len s - String.len p) 0 (String.len p).
 
 # p's characters from i on equal s's from off + i on (in place: no substring)
-_sameAt : String -> String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> Bool .
+_sameAt : (p : String) -> String -> Int -> (i : Int | i >= 0 and measure (n - i)) -> (n : Int | n <= len p) -> Bool .
 _sameAt p s off i n | i >= n = True.
 _sameAt p s off i n = if String.at p i != String.at s (off + i) then False else _sameAt p s off (i + 1) n.
 
@@ -202,7 +202,7 @@ trim s = s |> trimLeft |> trimRight.
 trimLeft : String -> String .
 trimLeft s = dropLeft (_leadGo s 0 (String.len s)) s.
 # the position of the first non-space byte (n when there is none) = how many lead
-_leadGo : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int .
+_leadGo : (s : String) -> (i : Int | i >= 0 and measure (n - i)) -> (n : Int | n <= len s) -> Int .
 _leadGo s i n | i >= n = i.
 _leadGo s i n | isSpace (String.at s i) = _leadGo s (i + 1) n.
 _leadGo _ i _ = i.
@@ -210,7 +210,7 @@ _leadGo _ i _ = i.
 trimRight : String -> String .
 trimRight s = left (_trailGo s (String.len s - 1)) s.
 # one past the last non-space byte = how many to keep
-_trailGo : String -> (i : Int | measure i) -> Int .
+_trailGo : (s : String) -> (i : Int | i < len s and measure i) -> Int .
 _trailGo s i | i < 0 = 0.
 _trailGo s i | isSpace (String.at s i) = _trailGo s (i - 1).
 _trailGo _ i = i + 1.
@@ -247,7 +247,7 @@ toLower s = mapCodes (fn c -> if c >= 65 and c <= 90 then c + 32 else c) s.
 # ---- bytes ---------------------------------------------------------------------------
 codes : String -> List Int .
 codes s = _codesGo s (String.len s - 1) Nil.
-_codesGo : String -> (i : Int | measure i) -> List Int -> List Int .
+_codesGo : (s : String) -> (i : Int | i < len s and measure i) -> List Int -> List Int .
 _codesGo s i acc | i < 0 = acc.
 _codesGo s i acc = _codesGo s (i - 1) (String.at s i :: acc).
 
@@ -258,7 +258,7 @@ _chrs cs acc = case cs of Nil -> _rev acc Nil | c :: r -> _chrs r (String.fromCo
 
 mapCodes : (Int -> Int) -> String -> String .
 mapCodes f s = strJoin "" (_mapGo f s (String.len s - 1) Nil).
-_mapGo : (Int -> Int) -> String -> (i : Int | measure i) -> List String -> List String .
+_mapGo : (Int -> Int) -> (s : String) -> (i : Int | i < len s and measure i) -> List String -> List String .
 _mapGo f s i acc | i < 0 = acc.
 _mapGo f s i acc = _mapGo f s (i - 1) (String.fromCode (f (String.at s i)) :: acc).
 
@@ -272,10 +272,10 @@ isAlpha c = (c >= 97 and c <= 122) or (c >= 65 and c <= 90).
 
 allChars : (Int -> Bool) -> String -> Bool .
 allChars pred s = _allCharsGo pred s 0 (String.len s).
-_allCharsGo : (Int -> Bool) -> String -> Int -> (rem : Int | measure rem) -> Bool .
-_allCharsGo pred s i rem =
-  if rem <= 0 then True
-  else pred (String.at s i) and _allCharsGo pred s (i + 1) (rem - 1).
+_allCharsGo : (Int -> Bool) -> (s : String) -> (i : Int | i >= 0 and measure (n - i)) -> (n : Int | n <= len s) -> Bool .
+_allCharsGo pred s i n =
+  if i >= n then True
+  else pred (String.at s i) and _allCharsGo pred s (i + 1) n.
 
 # ---- numbers -------------------------------------------------------------------------
 fromInt : Int -> String .
@@ -289,7 +289,7 @@ toInt s =
   if v <= 0 then Ok (if neg then v else 0 - v)
   # past the small range: an Int has any size, so the digits are read
   # exactly once the rest of the string is known to be digits
-  else if v == 2 and _digitsLeft s (if neg then 1 else 0) (String.len s - (if neg then 1 else 0)) then Ok (if neg then 0 - _longInt s 1 else _longInt s 0)
+  else if v == 2 and _digitsLeft s (if neg then 1 else 0) (String.len s) then Ok (if neg then 0 - _longInt s 1 else _longInt s 0)
   else Err (_toIntErr s 1).
 # The number the digits of s from `at` on write, however many: seventeen at a
 # time, then neighbours joined until one is left.  Adding one digit at a time
@@ -315,10 +315,10 @@ _pairs base parts acc = case parts of
     lo :: hi :: rest -> _pairs base rest (hi * base + lo :: acc)
   | last :: Nil -> _rev (last :: acc) Nil
   | Nil -> _rev acc Nil.
-_digitsLeft : String -> Int -> (k : Int | measure k) -> Bool .
-_digitsLeft s i k | k <= 0 = True.
-_digitsLeft s i k | String.at s i >= 48 and String.at s i <= 57 = _digitsLeft s (i + 1) (k - 1).
-_digitsLeft s i k = False.
+_digitsLeft : (s : String) -> (i : Int | i >= 0 and measure (n - i)) -> (n : Int | n <= len s) -> Bool .
+_digitsLeft s i n | i >= n = True.
+_digitsLeft s i n | String.at s i >= 48 and String.at s i <= 57 = _digitsLeft s (i + 1) n.
+_digitsLeft s i n = False.
 _isNeg : String -> Bool .
 _isNeg s = String.len s > 0 and String.at s 0 == 45.
 _toIntGo : String -> Bool -> Int .

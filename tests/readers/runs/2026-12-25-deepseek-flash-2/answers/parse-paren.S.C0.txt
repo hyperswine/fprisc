@@ -1,0 +1,7 @@
+LINE: 1
+CAUSE: The definition of `double` is recursive because it refers to `x` on its own right-hand side instead of a parameter.
+FIXED:
+```
+double x = x * 2.
+main = print (double (3)).
+```

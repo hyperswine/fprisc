@@ -1,0 +1,8 @@
+LINE: 1
+CAUSE: The type signature is missing its terminating period, so the parser continues into the next line and expects an uppercase identifier.
+FIXED:
+```
+add : Int -> Int -> Int.
+add a b = a + b.
+main = print (add 1 2).
+```

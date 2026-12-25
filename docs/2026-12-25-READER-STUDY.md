@@ -8,8 +8,9 @@ and may not be used for. It is the pilot of assurance stage A4
 through its API with a key, on parser errors and the most important families
 of messages.
 
-**State: built, and run once** (25 December, below). One run of one model
-on 22 cases is a first look, not a result.
+**State: built, and run twice** (25 December, below): once as the compiler
+was, once after four messages were reworded. Two runs of one model on 22
+cases are a first look, not a result.
 
 ## The first run
 
@@ -48,6 +49,40 @@ DeepSeek `deepseek-flash`, 88 requests, all answered; 30,058 tokens in and
   the split means nothing so far.
 - **`cause` was right 22 times of 22 with the message at C0,** by the word
   filter. The four failing answers above were read; the others were not.
+
+## The second run, after four messages were reworded
+
+The four messages of the table above were changed in the compiler, and the
+same 88 requests were sent again. Manifest, marks and answers:
+[tests/readers/runs/2026-12-25-deepseek-flash-2](../tests/readers/runs/2026-12-25-deepseek-flash-2).
+
+| programs repaired, of 22 | source only | with the compiler's message |
+| --- | ---: | ---: |
+| no context (C0), first run | 15 | 18 |
+| no context (C0), second run | 16 | **22** |
+| with the overview (C1), second run | 22 | 22 |
+
+| case | the message now | what the model did |
+| --- | --- | --- |
+| `parse-semicolon-let` | at the end of line 2, the step itself: `I expected a semicolon here. Every step of a body but the last ends with ;. Add ; at the end of this line.` | added the `;` |
+| `linear-twice` | the count, then `The first use takes the value, and after it the name holds nothing: remove the other use(s), or go on with a value the first use returns` | removed the second free |
+| `linear-unused` | the count, then `A linear value cannot be left: pass it to a function that takes it, or end it with the function that frees it (Vector.Lin.free for a linear vector)` | freed the vector |
+| `type-plus` | the mismatch, then `(+) adds numbers. To put a value into text, write it in braces inside the string: "count: {n}".` | wrote `"count: {3}"` |
+
+What this does and does not show:
+
+- **The four failures are gone, and no case got worse** with the message
+  (repaired only with the message: 6 cases; only without it: 0).
+- **It is not a fair test of the new words.** They were written with the four
+  failing answers in view, and two of the four cases (`linear-unused`,
+  `type-plus`) were held cases. For those two the held set is used up. A fair
+  test needs new cases of the same kinds that nobody has looked at.
+- **The noise is at least one case.** The source-only column moved from 15 to
+  16 though nothing it sees changed.
+- The semicolon message is found by trying the repair: the compiler looks
+  back through the definition for a line end where a `;` makes the file
+  parse, and points there. When no such line end exists the old message
+  stands.
 
 ## What it measures
 
@@ -173,7 +208,9 @@ machine, and then against the service in the run above.
 
 ## Not done
 
-- No second run, so nothing is known of how much two runs differ.
+- No repeat of a run with nothing changed. The one number there is (source
+  only, 15 then 16) says the noise is at least one case.
+- No new cases to test the reworded messages fairly.
 - No second or third model, no context C2 or C3, no second wording of any
   message to compare against.
 - The structured diagnostics of proposal §7 (codes, spans, facts) are not

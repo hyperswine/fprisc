@@ -269,7 +269,7 @@ checkDefinition li n clauses
           guardErr = concat [demandOwnership (M.findWithDefault LU v genv) ("guard uses linear variable(s) " ++ show guardUsed ++ " (guards may re-evaluate on fallthrough)") | v <- guardUsed]
           useErrs = case bc of
             Nothing -> []
-            Just c -> concat [demandOwnership (M.findWithDefault LU v genv) ("linear variable '" ++ v ++ "' used " ++ show (M.findWithDefault 0 v c) ++ " time(s), expected exactly 1") | v <- linear, M.findWithDefault 0 v c /= 1]
+            Just c -> concat [demandUse (M.findWithDefault LU v genv) (usedTimes ("linear variable '" ++ v ++ "'") (M.findWithDefault 0 v c)) (M.findWithDefault 0 v c) | v <- linear, M.findWithDefault 0 v c /= 1]
        in distinct [f | f <- wildErrs ++ ge ++ be ++ discarded ++ guardErr ++ useErrs ++ leftErr ++ heldErr ++ resultErr, case f of RequireUnrestricted v -> known v; _ -> True]
       where
         irrefutable (PVar _) = True
@@ -489,9 +489,9 @@ linFunction li env name ps body = (outer, count, LFn (Known asks) (nub (concatMa
     miscounted = case used of
       Nothing -> []
       Just cc ->
-        concat [demandOwnership s ("lambda body uses linear capture '" ++ v ++ "' " ++ show k ++ " time(s), expected exactly 1")
+        concat [demandUse s ("lambda body uses linear capture '" ++ v ++ "' " ++ show k ++ " time(s), expected exactly 1") k
           | (v, s) <- captured, let k = M.findWithDefault 0 v cc, k /= 1]
-          ++ usedOnce (\p k -> shownParameter p ++ " used " ++ show k ++ " time(s), expected exactly 1") params cc
+          ++ usedOnce (\p k -> usedTimes (shownParameter p) k) params cc
     shownParameter p = if "_$" `isPrefixOf` p then "a parameter written `_`" else "linear variable '" ++ p ++ "'"
     (outer, asked) = foldr place ([], []) (found ++ miscounted)
       where
@@ -534,9 +534,14 @@ sourceName g = let (name, hash) = break (== '@') g in name ++ dropWhile (/= '.')
 
 -- the new owners among these that were not used exactly once; one that a later
 -- variable of the same name hides was not used at all
+-- "WHAT used K time(s), expected exactly 1". What to do about it is added by
+-- Ownership.Shape.demandUse, after the note on why the value is linear.
+usedTimes :: String -> Int -> String
+usedTimes what k = what ++ " used " ++ show k ++ " time(s), expected exactly 1"
+
 usedOnce :: (Name -> Int -> String) -> [(Name, LShape)] -> Cnt -> [Finding]
 usedOnce message vs cc = concat
-  [ demandOwnership s (message v k)
+  [ demandUse s (message v k) k
   | (i, (v, s)) <- zip [1 ..] vs, isLin s,
     let k = if v `elem` map fst (drop i vs) then 0 else M.findWithDefault 0 v cc, k /= 1 ]
 
@@ -967,7 +972,7 @@ linBlock li env (SBindPat p rhs : rest) final =
       binds = bindPat li p sh
       env' = M.union (M.fromList binds) env
       (e2, c2, shf) = linBlock li env' rest final
-      errs = maybe [] (usedOnce (\v k -> "linear variable '" ++ v ++ "' used " ++ show k ++ " time(s), expected exactly 1") binds) c2
+      errs = maybe [] (usedOnce (\v k -> usedTimes ("linear variable '" ++ v ++ "'") k) binds) c2
       c2' = fmap (\cc -> foldr M.delete cc (map fst binds)) c2
    in (e1w ++ e2 ++ errs, plusCnt c1 c2', shf)
 linBlock li env (SUnit rhs : rest) final =

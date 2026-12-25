@@ -1,0 +1,8 @@
+LINE: 2
+CAUSE: The interpolation refers to `nam`, which is not in scope; it should refer to the parameter `name`.
+FIXED:
+```
+greet : String -> String .
+greet name = "hello {name}".
+main = print (greet "Ada").
+```

@@ -1,0 +1,7 @@
+LINE: 2
+CAUSE: The call to `double` is missing its closing parenthesis before the one that closes `print`.
+FIXED:
+```
+double x = x * 2.
+main = print (double (3)).
+```

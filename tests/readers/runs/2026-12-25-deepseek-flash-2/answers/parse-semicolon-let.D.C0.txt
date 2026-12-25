@@ -1,0 +1,8 @@
+LINE: 2
+CAUSE: The non-final step `x = 1` in the body is missing its required trailing semicolon.
+FIXED:
+```
+main =
+  x = 1;
+  print x.
+```

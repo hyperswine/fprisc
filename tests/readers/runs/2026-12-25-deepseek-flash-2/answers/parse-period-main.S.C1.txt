@@ -1,0 +1,7 @@
+LINE: 2
+CAUSE: The final expression `print greeting` is missing the period that every definition must end with.
+FIXED:
+```
+greeting = "hi".
+main = print greeting.
+```

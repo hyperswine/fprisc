@@ -1,0 +1,8 @@
+LINE: 2
+CAUSE: The function definition is missing the `=` sign between the parameters and the body.
+FIXED:
+```
+add : Int -> Int -> Int
+add a b = a + b.
+main = print (add 1 2).
+```
