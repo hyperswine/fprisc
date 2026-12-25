@@ -14,14 +14,14 @@ cells = 1920.
 
 draw k v i e = case i == e of
     True -> v
-  | False -> draw k (Vector.Lin.put i ((i + k) - ((i + k) / 7) * 7) v) (i + 1) e.
+  | False -> draw k (Vector.Lin.set i ((i + k) - ((i + k) / 7) * 7) v) (i + 1) e.
 
 diffc v fo bo i acc = case i == cells of
     True -> (acc, v)
   | False -> diffc1 v fo bo i acc.
 diffc1 v fo bo i acc =
-  (a, v2) = Vector.Lin.at (fo + i) v;
-  (b, v3) = Vector.Lin.at (bo + i) v2;
+  (a, v2) = Vector.Lin.get (fo + i) v;
+  (b, v3) = Vector.Lin.get (bo + i) v2;
   diffc v3 fo bo (i + 1) (acc + cmp a b).
 cmp a b = case a == b of True -> 0 | False -> 1 .
 

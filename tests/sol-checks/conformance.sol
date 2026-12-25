@@ -4,8 +4,9 @@
 #   NAME.fpr        the program; its first line names the clause it tests
 #   NAME.expected   the exact standard output bytes of a run
 #   NAME.exit       optional: the expected exit code of the run (default 0)
-#   NAME.refused    instead of .expected: the program must NOT compile, and the
-#                   compiler's output must contain this file's text
+#   NAME.refused    instead of .expected: the program must NOT compile, the
+#                   compiler's standard error must contain this file's text and
+#                   its standard output must be empty (semantics §7)
 #   NAME.warned     optional: the compile must warn with this file's text; a
 #                   case without one must compile with no refutable-binding warning
 #
@@ -27,10 +28,11 @@ lookupBytes name rows = case List.filter (fn r -> (n, _, _, _) = r; n == name) r
     r :: _ -> r
   | [] -> (name, -1, Bytes.empty Unit, "no result").
 
-refusedCase key want code out err = all = "{out}{err}";
+refusedCase key want code out err =
   if code == 0 then fail key "compiled, but the clause says it must be refused"
-  else if String.contains want all then pass key
-  else fail key "refused, but the diagnostic lacks \"{want}\":\n{tail 1500 all}".
+  else if out != "" then fail key "refused, but on standard output:\n{tail 1500 out}"
+  else if String.contains want err then pass key
+  else fail key "refused, but the diagnostic lacks \"{want}\":\n{tail 1500 err}".
 
 checkWarnings key dir name bout berr =
   all = "{bout}{berr}";
@@ -49,9 +51,10 @@ checkRunOutput key dir name code out err =
   else if out != want then fail key "stdout bytes differ\n--- want\n{tail 800 (H.text want)}\n--- got\n{tail 800 (H.text out)}"
   else pass key.
 
+# GHCRTS: a compile that runs away ends with a reason instead of filling the machine
 nativeBuildJob root dir work name =
   (name, ["{root}/fpr","build","{dir}/{name}.fpr","-o","{work}/{name}"], root,
-   [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache-native")], 900000).
+   [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache-native"),("GHCRTS","-M4g")], 900000).
 
 solCheckJob root dir work name =
   (name, ["{root}/fpr","sol","--check","{dir}/{name}.fpr"], work,

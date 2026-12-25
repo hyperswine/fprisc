@@ -34,7 +34,7 @@ want = String.join "\n" ["named 4 200","lambda 4","nested 5","rebound 14","callb
 # compared, one kept as a statement's result, one that a type of the session holds in
 # a field, and the elements of a vector that is freed. It goes on, and knows an
 # earlier line's definition from a function that has none.
-linear = String.join "\n" ["Box 1 = Type (Box Int).",
+linear = String.join "\n" ["Box = Type 1 (Box Int).",
   "unbox w = case w of Box n -> n.",
   "pairs xs = List.map (fn x -> (x, x)) xs.",
   "sum2 ps = List.map (fn p -> (a, b) = p; unbox a + unbox b) ps.",

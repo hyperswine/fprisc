@@ -6,17 +6,20 @@
 -- committed blobs), and sequences parse -> profile/layer gate -> prelude and
 -- foreign merge -> desugar/effects/preconds -> typecheck -> safety ->
 -- linearity -> resource bounds -> `emitNative`.
-module Compile (compileMain, checkedInterface, recordedInterface, parseFile, checkUnknownTypes) where
+module Compile (compileMain, checkedInterface, recordedInterface, boundsHold, parseFile, checkUnknownTypes) where
 
-import Data.Maybe (fromMaybe, isJust)
+import Data.Foldable (fold)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import System.IO (hPutStrLn, stderr)
 import Core.Typed.Callback (CallbackMode (..))
 import qualified Compiler.Native.Core as NativeCore
-import Compiler.DataLayout (Layouts (..), builtinCons, tidFor, collectCons, collectRawFields, collectI64Fields, collectShapes)
+import Compiler.DataLayout (Layouts (..), builtinCons, tidFor, collectCons, collectRawFields, collectFieldStores, collectShapes)
 import qualified Compiler.Native.Regions as Regions
 import qualified Codegen as Backend (tgtW)
+import Codegen.IR (Width (W64), intBounds)
 import Control.Monad (forM, forM_, unless, when)
 import qualified Data.List as List
+import qualified Data.Map.Lazy as Lazy
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Core.Syntax (Name, withoutAssumptions)
@@ -31,7 +34,7 @@ import Frontend.Paths
 import Frontend.Linearity
 import Frontend.Normalize
 import Frontend.Diagnostics
-import Diagnostic.Syntax (Diagnostic)
+import Diagnostic.Syntax (Diagnostic, asWritten, unhashed)
 import qualified Diagnostic.Render as Diagnostic
 import qualified Compiler.Editor as Editor
 import qualified Diagnostic.Remark as Remark
@@ -47,11 +50,13 @@ import Safety (Measure, measureCheck, checkSafety, safetyMeasures, safetyDiagnos
 import Effects (EffectEnv (..), checkEffectsIn, effectDiagnostics, fileHasEffects, lowerCoeffects, usesEffectSurface)
 import qualified Resource.NativeBudget as Budget
 import qualified Resource.Analysis as Resource
+import qualified Resource.Traps as Traps
+import Resource.Operands (labelOperands)
 import Manifest (Manifest (..), readManifest)
 import Struct (Sigs, Structs, expandStructs, sigTable, structTable)
 import qualified Infer.Builtins as Builtins
-import Modules (GraphNode (..), LoadResult (..), ModExport (..), hashAST, loadProgramReporting, solUnits)
-import Precond (PreInts (..), PreNote (..), PreStatus (..), PreTable, applyPreconds, checkedName, entryNeeded, expandRefined, preInts, refinedCtors, preTable, refinedErrors, refinedTable, refusals, renderNote, validatePre, validatePreUses)
+import Modules (GraphNode (..), LoadResult (..), ModExport (..), Watch (..), coreNames, hashAST, loadProgramReporting, solUnits)
+import Precond (PreInts (..), PreNote (..), PreStatus (..), PreTable, Tier (..), applyPreconds, checkedName, divisionRefusal, entryNeeded, expandRefined, preInts, refinedCtors, refinedIntFields, preTable, refinedErrors, refinedTable, refusals, renderNote, shownName, validatePre, validatePreUses)
 import Home (fprHome, preludeParts, underHome)
 import qualified Layers
 import System.Environment (getArgs, lookupEnv)
@@ -65,7 +70,7 @@ import GHC.IO.Encoding (setLocaleEncoding, utf8)
 import Type.Syntax (Type)
 import Compiler.Compile.Support
 import Compiler.Compile.Target (validateProfileMatrix)
-import Compiler.Compile.Cost (runCostAnalysis)
+import Compiler.Compile.Cost (publishedCosts, runCostAnalysis)
 import Compiler.Compile.Emit (EmitInputs (..), emitNative)
 
 compileMain :: IO ()
@@ -79,13 +84,13 @@ compileMain = do
   -- build their argument lists themselves.
   case [a | a@('-' : _ : _) <- oFiles parsed] of
     bad : _ -> do
-      hPutStrLn stderr ("fpr compile: unknown option " ++ bad)
+      hPutStrLn stderr ("fpr compile: unknown option " ++ bad ++ maybe "" (\now -> " (write " ++ now ++ ")") (lookup bad retiredOptions))
       hPutStrLn stderr compileUsage
       exitFailure
     [] -> compileWithArguments parsed (const (pure ()))
 
 compileUsage :: String
-compileUsage = "usage: fpr compile [--system=posix|bare-metal|qos-native|qos-portable] [--host=unix] [--profile=builtin|base|extbase|sol[,effects]] [--raw] [--lib] [--target=rv32|riscv32imc|rv64|a64|a64mac|x64|x64mac|qx64|qrv64|qa64|qa64single|qa64mac] [--plugin] [--rvv] [--stdcheck] [--prelude=FILE] <in.fpr> <out.s>"
+compileUsage = "usage: fpr compile [--system=posix|bare-metal|qos-native|qos-portable] [--host=unix] [--profile=builtin|base|extbase|sol[,effects]] [--raw] [--lib] [--target=rv32|rv64|a64|a64mac|x64|x64mac|qx64|qrv64|qa64|qa64single|qa64mac] [--plugin] [--rvv] [--stdcheck] [--quiet] [--prelude=FILE] <in.fpr> <out.s>"
 
 -- Return interfaces only after the SAME normal checker has accepted the unit.
 -- No diagnostic parsing, alternate inference path, argv mutation, or code
@@ -93,7 +98,7 @@ compileUsage = "usage: fpr compile [--system=posix|bare-metal|qos-native|qos-por
 checkedInterface :: FilePath -> IO [(Name, String)]
 checkedInterface file = do
   ref <- newIORef []
-  let opts = parseCompileArguments ["--check-only", "--lib", file, "/dev/null"]
+  let opts = (parseCompileArguments ["--check-only", "--lib", file, "/dev/null"]) {oCommitted = True}
   compileWithArguments opts (writeIORef ref)
   readIORef ref
 
@@ -109,11 +114,27 @@ checkedInterface file = do
 recordedInterface :: FilePath -> IO [(Name, String)]
 recordedInterface file = do
   ref <- newIORef []
-  let opts = parseCompileArguments ["--check-only", "--no-safety", "--lib", file, "/dev/null"]
+  let opts = parseCompileArguments (recordedCheck file)
   compileWithArguments opts (writeIORef ref)
   readIORef ref
 
+-- | Checks a committed version's own bounds under this compiler's cost model,
+-- by the rule `fpr commit` puts a new version through.  Exits like the
+-- checker when one of them no longer holds.
+boundsHold :: FilePath -> IO ()
+boundsHold file = compileWithArguments (parseCompileArguments (recordedCheck file)) {oCommitted = True} (const (pure ()))
+
 -- Helpers
+
+-- | Whether the file being compiled defines a name. A library is checked
+-- through an empty root that uses it, so its names carry its module's hash.
+moduleOwns :: CompileArguments -> [(Name, String)] -> S.Set Name -> Name -> Bool
+moduleOwns opts aliases rootBinds n = case lookup "Lib" aliases of
+  Just h | oLib opts -> ('@' : h) `List.isSuffixOf` n
+  _ -> S.member n rootBinds
+
+recordedCheck :: FilePath -> [String]
+recordedCheck file = ["--check-only", "--no-safety", "--lib", file, "/dev/null"]
 
 -- Native selection is lazy across root and dependency artifacts. Carry a
 -- checked refusal to the driver that owns stderr and the editor report.
@@ -129,12 +150,26 @@ compileWithArguments options accepted = do
       hPutStrLn stderr ("error: " ++ reason)
       exitFailure
 
+-- A program that asks what a function of its own costs (`@f.cost`) is compiled
+-- twice: what it costs is known only once it is checked and lowered, and the
+-- answer is part of the program. The first pass finds the costs, the second
+-- has them as text, and refuses a cost that came out differently for it.
 compileWithReport :: CompileArguments -> ([(Name, String)] -> IO ()) -> Editor.Report -> IO ()
-compileWithReport opts0 accepted report = do
+compileWithReport opts0 accepted report =
+  compilePass opts0 accepted report >>= mapM_ (\costs -> compilePass opts0 {oCosts = Just costs} accepted report)
+
+-- | One pass over the program. It answers the costs that another pass has to
+-- have, when this was only to find them: then nothing was emitted, and the
+-- notes were left for the other to print, except those on its imports.
+compilePass :: CompileArguments -> ([(Name, String)] -> IO ()) -> Editor.Report -> IO (Maybe (M.Map Name CostText))
+compilePass opts0 accepted report = do
   setLocaleEncoding utf8
   Editor.builtins report Builtins.builtinEnv
   let checkOnly = oCheckOnly opts0
       isNative = not (checkOnly || oStdCheck opts0)
+      -- a remark on a program the checker may still refuse, so never on stdout
+      remark line = unless (oQuiet opts0) (Editor.say report (line ++ "\n"))
+      importNote line = when (isNothing (oCosts opts0)) (remark line)
       budget resource = either (\why -> hPutStrLn stderr ("error: " ++ why) >> exitFailure) pure
         . traverse (Budget.parseLimit resource isNative)
   stackBudget <- budget Budget.Stack (oStackBudget opts0)
@@ -162,12 +197,18 @@ compileWithReport opts0 accepted report = do
   rootTops <- validateRootSurface checkOnly opts inp solView rootTops0
   rootTopsLoaded <- applyRootListRewrites codegen (not solView && not (oBuiltin opts) && not (oLib opts)) rootTops
   let checkGraph = enforceLayerGate report opts0 profile declared rootTopsParsed
-  lr <- timed "load-imports" (loadProgramReporting (Editor.resolvedImport report) checkGraph preludeTops inp rootTopsLoaded)
+  lr <- timed "load-imports" (loadProgramReporting (Watch (Editor.resolvedImport report) importNote) checkGraph preludeTops inp rootTopsLoaded)
   solUnitHashes <- readIORef solUnits
   case lr of
     Left e -> Editor.problem report "import" e Nothing >> Editor.refuse report (e ++ "\n")
-    Right (LoadResult tops0RL exports notes units0L root0L rootHash unitAnchors rootAliases unitSources _) -> do
-      mapM_ putStrLn notes
+    Right (LoadResult tops0RL exports notes units0L root0L rootHash unitAnchors rootAliases called unitSources _) -> do
+      mapM_ importNote notes
+      let defined = S.fromList [n | TBind n _ _ _ <- tops0RL]
+          priced = S.intersection defined (costsAsked tops0RL)
+          -- this pass is only to find the costs of these
+          finding = not (checkOnly || S.null priced) && isNothing (oCosts opts0)
+          note line = unless finding (remark line)
+          costs = Costs (\n -> if S.member n defined then Just (M.findWithDefault notAnalysed n (fold (oCosts opts0))) else Nothing) False
       -- spans steps 1-3: every "in NAME:" diagnostic below gets the
       -- best available anchor -- a stamped statement offset, the named
       -- token's position, or NAME's definition line (root + prelude
@@ -187,30 +228,31 @@ compileWithReport opts0 accepted report = do
               ]
           anchored = map (anchorMsg sources anchors)
           anchoredDiagnostics = map (Diagnostic.renderSourceDiagnostic sources anchors)
+          written = map (asWritten called)
       Editor.context report sources anchors
       unless (oLib opts) $ do
         checkPreludeNameClashes report inp rootSrc rootTops0 preludeParsed preludeTops units0L
-        checkUnknownTypes report inp rootSrc rootTopsParsed tops0RL root0L preludeTops
-      (tops0R, root0, units0) <- expandProgramPaths report anchored tops0RL root0L units0L
+        checkUnknownTypes report inp rootSrc rootTopsParsed [(m, (++ "@" ++ h)) | (m, h) <- rootAliases] tops0RL root0L preludeTops
+      (tops0R, root0, units0) <- expandProgramPaths report anchored costs tops0RL root0L units0L
       checkPrivilegedBuiltins report anchored inp unitAnchors root0 units0
       -- A received message dies with its turn (docs/2026-10-24-REGIONS-STAGE1.md):
       -- the runtime releases every root an actor took when the turn that
       -- took it ends, so the compiler inserts no `drop` any more (the
       -- autoDrop pass of docs/2026-08-25-MEMORY.md is retired).
       let (tops0, asNotes) = (\(ts, ns) -> (etaPrimitiveValues ts, ns)) (aritySpill tops0R)
-      mapM_ putStrLn asNotes
+      mapM_ note asNotes
       (sigs, structs, expandU, preludeE, root0E, units0E, tops0E) <-
         expandStructsAndRefined report anchored preludeTops root0 units0 tops0
       let foreignNames = S.fromList [n | TSig n _ _ <- foreignTops]
       (preludeEC, root', units, tops) <-
-        checkAndLowerEffects report anchoredDiagnostics opts inp foreignNames unitAnchors solUnitHashes preludeE root0E units0E tops0E
+        checkAndLowerEffects report written anchoredDiagnostics opts inp foreignNames unitAnchors solUnitHashes preludeE root0E units0E tops0E
       (guardNotes, preTab, preludeE', root'', units', tops', rootBinds) <-
-        checkAndApplyPreconds report anchored codegen diagnostic profile checkOnly preludeEC root' units tops
+        checkAndApplyPreconds report note anchored codegen diagnostic profile (oCost opts || not (S.null priced)) checkOnly preludeEC root' units tops
       -- typecheck the merged expanded program; rewritten tops carry
       -- operator sites resolved to prims / String.+ / s.(+)
       (inferred, terrs, notes, holes, linsigs, interfaces) <- timed "typecheck" $ do
         let inf = inferTopsChecked (Namespace rootHash) aotProf sigs structs tops'
-            ts = inferenceDiagnostics inf
+            ts = written (inferenceDiagnostics inf)
             ns = inferenceNotes inf
             hs = inferenceHoles inf
             ls = inferenceLinearity inf
@@ -220,24 +262,31 @@ compileWithReport opts0 accepted report = do
       Editor.inferredTypes report terrs notes
       unless (null terrs) $ do
         Editor.diagnostics report "type-error" terrs
-        Editor.refuse report (unlines (["=== TYPE ERRORS ==="] ++
-          map ("  * " ++) (anchoredDiagnostics terrs) ++ oldHandleNote terrs))
-      -- non-fatal inference findings (refutable block lets in 0.18)
-      mapM_ (hPutStrLn stderr . ("warning: " ++)) (anchoredDiagnostics (inferenceWarnings inferred))
+        Editor.refuse report (unlines (Editor.titled "TYPE ERRORS" (anchoredDiagnostics terrs) ++ oldHandleNote terrs))
+      -- Builtin refuses a divisor nothing proves nonzero. That waits for the
+      -- types: a float's division never traps (Precond.openDivision)
+      unless (profile /= "builtin" || null (inferenceDivisions inferred)) $ do
+        let open = [divisionRefusal owner op | (owner, _, op) <- inferenceDivisions inferred]
+        Editor.legacy report "precondition" open
+        Editor.refusal report "PRECONDITION: ERRORS" (anchored open)
+      -- non-fatal inference findings (a definition named toString, 25 Dec
+      -- 2026; refutable block lets in 0.18): on stderr, and in the editor's
+      -- report with their severity, so the editor marks them as warnings
+      let warned = written (inferenceWarnings inferred)
+      Editor.diagnostics report "reserved-name" warned
+      unless finding (mapM_ (hPutStrLn stderr . unhashed . ("warning: " ++)) (anchoredDiagnostics warned))
       validateHolesAndEvidence report holes inferred
       checkedLowering <- timed "typed-core" (either (\reason -> hPutStrLn stderr ("compiler typed Core: " ++ reason) >> exitFailure) evaluate (prepareChecked inferred))
-      noteRuntimeHoles holes
-      measures <- checkSafetyPhase report anchoredDiagnostics diagnostic opts showTimings unitAnchors expandU preludeE units0L tops notes
+      noteRuntimeHoles note holes
+      measures <- checkSafetyPhase report written anchoredDiagnostics diagnostic opts showTimings unitAnchors expandU preludeE units0L tops notes
       unless (oBuiltin opts) (checkViewPurity report anchored unitAnchors foreignNames tops)
       -- One owned source product supplies the compatibility analyses and
       -- typed structure transformation. Units keep their checked projections;
       -- root clones preserve types/identities before layout and closure lifting.
       specialized <- timed "specialize" $ case specializeCheckedSource checkedLowering of
         Left specErrs -> do
-          putStrLn "=== SIG/STRUCT: ERRORS ==="
-          mapM_ (putStrLn . ("  * " ++)) (anchored specErrs)
           Editor.legacy report "sig-struct" specErrs
-          exitFailure
+          Editor.refusal report "SIG/STRUCT: ERRORS" (anchored specErrs)
         Right source -> evaluate source
       let finalTops = specializedTops specialized
       -- ---- whole-program ANALYSES (cheap; codegen below is per-unit) ----
@@ -253,14 +302,20 @@ compileWithReport opts0 accepted report = do
           consUnits = [(h, collectCons h uts) | (h, uts) <- units]
           consAll = M.unions (consPrelude : consRoot : map snd consUnits)
           -- C6 stage 3a: which constructor fields hold raw words (fpr_layout_raw)
-          -- C6 stage 3c: I64 constructor fields hold raw bits in the images
+          -- C6 stage 3c: I64 constructor fields, and those of a bounded refined
+          -- Int (Int amendment A10.3), hold the integer's bits in the images
           -- that publish the masks (fpr_layout_raw) and whose runtime reads
           -- them: hosted Base, 64-bit, not a plugin (registered without masks),
           -- a library, a QOS app (plane memory answers no mask), Sol or the raw ABI
-          rawI64 = oBase opts && not (oBuiltin opts || oLib opts || oPlugin opts || oQosApp opts || oSol opts || usesRawAbi opts)
+          rawIntegers = oBase opts && not (oBuiltin opts || oLib opts || oPlugin opts || oQosApp opts || oSol opts || usesRawAbi opts)
                    && Backend.tgtW (oTarget opts) == 8
-          rawAll = M.unions (collectRawFields rawI64 preludeHash preludeE : collectRawFields rawI64 rootHash root' : [collectRawFields rawI64 h uts | (h, uts) <- units])
-          i64All = if rawI64 then M.unions (collectI64Fields preludeE : collectI64Fields root' : [collectI64Fields uts | (_, uts) <- units]) else M.empty
+          -- read from the declarations as written: the expansion of refined
+          -- types leaves the base type in the field
+          refinedFields
+            | rawIntegers = Just (refinedIntFields (intBounds W64) tops0)
+            | otherwise = Nothing
+          rawAll = M.unions (collectRawFields refinedFields preludeHash preludeE : collectRawFields refinedFields rootHash root' : [collectRawFields refinedFields h uts | (h, uts) <- units])
+          storesAll = maybe M.empty (\refined -> M.unions (map (collectFieldStores refined) (preludeE : root' : map snd units))) refinedFields
           -- constructor stub ownership.  Each unit's Core now carries ONLY
           -- the constructor stubs it owns and emits; the others reference the
           -- owner's symbol through schemas/arities like any cross-unit call.
@@ -279,7 +334,7 @@ compileWithReport opts0 accepted report = do
           preludeElided = allCons `S.difference` preludeCons
           unitElided h = allCons `S.difference` unitConsOf h
           shapes = collectShapes finalTops -- structural fnv ids: globally consistent
-          nativeLayouts=Layouts consAll shapes i64All
+          nativeLayouts=Layouts consAll shapes storesAll
           exportEntries=map fst (oExports opts)
             ++ [q | TSig q _ _<-finalTops,takeWhile (/='@') q `elem` map fst (oExports opts)]
           -- C adapters enter through the precondition checker when one
@@ -320,29 +375,38 @@ compileWithReport opts0 accepted report = do
             then Regions.bypass costInput
             else either error id (Regions.place
               (Regions.Options False False True (if oQosApp opts then Nothing else Options.cgPersistentLoop codegen) (Backend.tgtW (oTarget opts)==8)) regionContext costInput)
+          -- The report's own copy: its `==` says what it compares, and a
+          -- definition nobody asks the cost of is not erased a second time.
           costProg
-            | Options.cgAssumeCheck codegen = Regions.resultProgram costTurns
-            | otherwise = M.map (fmap withoutAssumptions) (Regions.resultProgram costTurns)
-      checkTidCollisions preludeHash preludeE rootHash root' units
-      checkLinearityPhase report anchoredDiagnostics linsigs (inferenceUses inferred) (inferenceTops inferred)
+            | Options.cgAssumeCheck codegen = pricedProg
+            | otherwise = Lazy.map (fmap withoutAssumptions) pricedProg
+          pricedProg = Regions.resultProgramWith labelOperands costTurns
+      checkTidCollisions report preludeHash preludeE rootHash root' units
+      checkLinearityPhase report note written anchoredDiagnostics linsigs (inferenceUses inferred) (inferenceTops inferred)
       -- ---- resource equations (docs/2026-10-02-RESOURCE-BOUNDS.md) ----
       -- The pass runs when a signature declares a bound (`| work f <= ...`),
       -- or on --cost for the report.  A declared bound is checked against
       -- the derived equation: OVER and UNPROVED are compile errors.
       let declaredAny = or [True | TSig _ _ pres <- finalTops, Just (k, _) <- pres, k `elem` ["$work", "$alloc", "$live"]]
       manifest <- loadManifestOpt report (oManifest opts)
-      let (analysis, extraResources) = Resource.analyze
-            (if oCost opts then M.keysSet costProg else S.empty)
+      let (analysis, extraResources) = Resource.analyze (Backend.tgtW (oTarget opts)) (usesRawAbi opts)
+            (if oCost opts then M.keysSet costProg else priced)
             measures (maybe M.empty mCoefs manifest) finalTops (Regions.programNative costInput) costProg
-      when (oCost opts || declaredAny) $
-        runCostAnalysis opts manifest preTab rootBinds anchored costProg analysis
+          traps = Traps.traps guardNotes [(owner, op) | (owner, _, op) <- inferenceDivisions inferred] tops
+          published = publishedCosts traps analysis priced
+      when ((oCost opts || declaredAny) && not finding) $
+        runCostAnalysis report opts manifest preTab rootBinds (moduleOwns opts rootAliases rootBinds) anchored traps costProg analysis
+      let moved = [bareName f | Just told <- [oCosts opts], (f, c) <- M.toList published, M.lookup f told /= Just c]
+      unless (null moved) $
+        Editor.refusal report "COST: ERRORS"
+          [f ++ ": its cost depends on the text of a cost it reads (@f.cost), so there is none to give" | f <- moved]
       interfaceName <- emitAcceptedInterfaces opts rootHash root' rootAliases exports interfaces rootBinds accepted
       -- Optional editor inference cannot bypass or time-limit the required
       -- contract checks above. No native emission is needed for this report.
       when (oEditorJSON opts && not (oSol opts) && not (oBuiltin opts)) $
         Editor.resources report costProg preTab (extraResources rootBinds)
       Editor.types report notes
-      unless checkOnly $ emitNative EmitInputs
+      unless (checkOnly || finding) $ emitNative EmitInputs
         { eiOpts = opts,
           eiCodegen = codegen,
           eiDiagnostic = diagnostic,
@@ -372,7 +436,7 @@ compileWithReport opts0 accepted report = do
           eiConsAll = consAll,
           eiShapes = shapes,
           eiRawAll = rawAll,
-          eiI64All = i64All,
+          eiFieldStores = storesAll,
           eiPreludeEmitted = preludeEmitted,
           eiUnitsEmitted = unitsEmitted,
           eiAllCons = allCons,
@@ -389,6 +453,7 @@ compileWithReport opts0 accepted report = do
           eiNativeUnit = nativeUnit,
           eiPrepareRegions = prepareRegions
         }
+      pure (if finding then Just published else Nothing)
 
 -- --stdcheck: parse the single file and run the std proof pass
 -- (StdBridge lowers the checkable fragment into StdCheck's interval /
@@ -617,9 +682,10 @@ checkPreludeNameClashes report inp rootSrc rootTops0 preludeParsed preludeTops u
 -- a type name in a root signature or constructor that nothing
 -- declares (`f : Strng -> Int`): the checker would treat it as an
 -- opaque type and report the first mismatch against it instead.
--- Qualified names (M.T) are the loader's to resolve.
-checkUnknownTypes :: Editor.Report -> FilePath -> String -> [STop] -> [STop] -> [STop] -> [STop] -> IO ()
-checkUnknownTypes report inp rootSrc rootTopsParsed tops0RL root0L preludeTops = do
+-- `M.T` of an `M = use "..."` is a type of that module: `named` says what the whole
+-- program calls the type T of the module M.
+checkUnknownTypes :: Editor.Report -> FilePath -> String -> [STop] -> [(Name, Name -> Name)] -> [STop] -> [STop] -> [STop] -> IO ()
+checkUnknownTypes report inp rootSrc rootTopsParsed named tops0RL root0L preludeTops = do
   let declaredTypes = S.fromList (concat [declName t | t <- tops0RL ++ root0L ++ rootTopsParsed ++ preludeTops])
       declName = \case
         TType n _ _ _ -> [n]
@@ -639,14 +705,24 @@ checkUnknownTypes report inp rootSrc rootTopsParsed tops0RL root0L preludeTops =
         _ -> []
       primitiveTypes = S.fromList ["Int", "String", "Bool", "Unit", "F64", "F32", "I64", "I32", "Addr", "List", "Option", "Result", "Vector", "VectorLin", "MapLin", "FixedMap", "Q", "Actor", "Self", "Me", "Reply", "AnyActor", "Mailbox", "Bytes", "Word", "Inf"]
       -- `Map 1` and other linear forms are resolved by Frontend.LinearForms
-      known n = S.member n declaredTypes || S.member n primitiveTypes || any (`elem` (".#? @" :: String)) n || n == "??"
+      builtinOrDeclared n = S.member n declaredTypes || S.member n primitiveTypes
+      known n = case ofModule n of
+        Just (m, t, _) -> t `elem` coreNames || any (`S.member` plainDeclared) ((m ++ "." ++ t) : [inProgram t | Just inProgram <- [lookup m named]])
+        Nothing -> builtinOrDeclared n || any (`elem` (".#? @" :: String)) n || n == "??"
+      plainDeclared = S.map (takeWhile (/= ' ')) declaredTypes
+      -- the module's name here, the type's in it, and the path of the module
+      ofModule n = case break (== '.') (takeWhile (`notElem` (" #" :: String)) n) of
+        (m, '.' : t) | '.' `notElem` t, Just spec <- lookup m [(a, s) | TUse a s <- rootTopsParsed] -> Just (m, t, takeWhile (/= '#') spec)
+        _ -> Nothing
       sigTypes = [(f, n) | TSig f (as, r) _ <- rootTopsParsed, take 1 f /= "$", t <- r : as, n <- tyNames t, take 1 n /= "$"]
         ++ [(c, n) | TType _ _ _ cs <- rootTopsParsed, (c, ts) <- cs, t <- ts, n <- tyNames t]
       unknownTypes = List.nubBy (\(_, a') (_, b') -> a' == b') [(f, n) | (f, n) <- sigTypes, not (known n)]
       rootSigAnchors = bindAnchors inp rootSrc rootTopsParsed
       unknownMsg (f, n) =
         let here = maybe (inp ++ ": ") (\(fl, l) -> fl ++ ":" ++ show l ++ ": ") (M.lookup f rootSigAnchors)
-         in here ++ "in " ++ f ++ ": unknown type " ++ n ++ ": no declaration, import or alias names it"
+         in here ++ "in " ++ f ++ ": unknown type " ++ n ++ ": " ++ case ofModule n of
+              Just (_, t, path) -> path ++ " declares no type " ++ t ++ (if builtinOrDeclared t then " (`" ++ t ++ "` without the module is one)" else "")
+              Nothing -> "no declaration, import or alias names it"
   unless (null unknownTypes) $ do
     let ms = map unknownMsg unknownTypes
     mapM_ (\m -> Editor.problem report "unknown-type" m Nothing) ms
@@ -660,16 +736,17 @@ checkUnknownTypes report inp rootSrc rootTopsParsed tops0RL root0L preludeTops =
 expandProgramPaths ::
   Editor.Report ->
   ([String] -> [String]) ->
+  Costs ->
   [STop] ->
   [STop] ->
   [(String, [STop])] ->
   IO ([STop], [STop], [(String, [STop])])
-expandProgramPaths report anchored tops0RL root0L units0L = do
+expandProgramPaths report anchored costs tops0RL root0L units0L = do
   let ptbl = shapeTyTable tops0RL
       ttbl = typeTyTable tops0RL
-      (pathErrsM, tops0R) = expandPathLits ptbl ttbl tops0RL
-      (pathErrsR, root0) = expandPathLits ptbl ttbl root0L
-      unitsPR = [(h, expandPathLits ptbl ttbl uts) | (h, uts) <- units0L]
+      (pathErrsM, tops0R) = expandPathLits costs ptbl ttbl tops0RL
+      (pathErrsR, root0) = expandPathLits costs ptbl ttbl root0L
+      unitsPR = [(h, expandPathLits costs ptbl ttbl uts) | (h, uts) <- units0L]
       -- a module reached by two spellings (`ep` and `../programs/mods/ep`,
       -- a pin and a path) is ONE unit: its hash is its identity.  Listed
       -- twice it was compiled once (the cache) and linked twice (duplicate
@@ -677,10 +754,8 @@ expandProgramPaths report anchored tops0RL root0L units0L = do
       units0 = dedupeUnits [(h, ts) | (h, (_, ts)) <- unitsPR]
       pathErrs = List.nub (pathErrsM ++ pathErrsR ++ concat [es | (_, (es, _)) <- unitsPR])
   unless (null pathErrs) $ do
-    putStrLn "=== PATH LITERALS: ERRORS ==="
-    mapM_ (putStrLn . ("  * " ++)) (anchored pathErrs)
     Editor.legacy report "path-literal" pathErrs
-    exitFailure
+    Editor.refusal report "PATH LITERALS: ERRORS" (anchored pathErrs)
   pure (tops0R, root0, units0)
 
 -- Privileged builtins (std/map's trie node access: nodeGet,
@@ -707,10 +782,8 @@ checkPrivilegedBuiltins report anchored inp unitAnchors root0 units0 = do
           | (h, uts) <- ("", root0) : units0, if null h then not rootPrivileged else S.notMember h privHashes,
             (n, b) <- privilegedMentions uts ]
   unless (null privErrs) $ do
-    putStrLn "=== PRIVILEGED BUILTINS: ERRORS ==="
-    mapM_ (putStrLn . ("  * " ++)) (anchored privErrs)
     Editor.legacy report "privileged-builtin" privErrs
-    exitFailure
+    Editor.refusal report "PRIVILEGED BUILTINS: ERRORS" (anchored privErrs)
 
 -- ---- ML-style modules: expand sigs/structures and refined aliases ----
 -- The global sig table spans units (prelude sigs are visible
@@ -744,15 +817,11 @@ expandStructsAndRefined report anchored preludeTops root0 units0 tops0 = do
       units0E = [(h, expandU (etaPrimitiveValues (fst (aritySpill uts)))) | (h, uts) <- units0]
       tops0E = expandU tops0
   unless (null refinedErrs) $ do
-    putStrLn "=== PRECONDITION: ERRORS ==="
-    mapM_ (putStrLn . ("  * " ++)) (anchored refinedErrs)
     Editor.legacy report "precondition" refinedErrs
-    exitFailure
+    Editor.refusal report "PRECONDITION: ERRORS" (anchored refinedErrs)
   unless (null preludeExpErrs) $ do
-    putStrLn "=== SIG/STRUCT: ERRORS ==="
-    mapM_ (putStrLn . ("  * " ++)) (anchored preludeExpErrs)
     Editor.legacy report "sig-struct" preludeExpErrs
-    exitFailure
+    Editor.refusal report "SIG/STRUCT: ERRORS" (anchored preludeExpErrs)
   pure (sigs, structs, expandU, preludeE, root0E, units0E, tops0E)
 
 -- ---- effects & coeffects (checking + hidden context-arg lowering) ----
@@ -760,6 +829,7 @@ expandStructsAndRefined report anchored preludeTops root0 units0 tops0 = do
 -- the trust list (v1.0 Q3, option A1).
 checkAndLowerEffects ::
   Editor.Report ->
+  ([Diagnostic] -> [Diagnostic]) ->
   ([Diagnostic] -> [String]) ->
   CompileArguments ->
   FilePath ->
@@ -771,7 +841,7 @@ checkAndLowerEffects ::
   [(String, [STop])] ->
   [STop] ->
   IO ([STop], [STop], [(String, [STop])], [STop])
-checkAndLowerEffects report anchoredDiagnostics opts inp foreignNames unitAnchors solUnitHashes preludeE root0E units0E tops0E = do
+checkAndLowerEffects report written anchoredDiagnostics opts inp foreignNames unitAnchors solUnitHashes preludeE root0E units0E tops0E = do
   trustedPathsE <- trustedLibraryPaths
   rootTrustedE <- (`S.member` trustedPathsE) <$> canonicalizePath inp
   let trustedHashesE = S.fromList [drop 1 h | (n, (p, _)) <- M.toList unitAnchors, S.member p trustedPathsE, let h = dropWhile (/= '@') n, not (null h)]
@@ -792,14 +862,12 @@ checkAndLowerEffects report anchoredDiagnostics opts inp foreignNames unitAnchor
       effRes = checkEffectsIn (impureViewPrimitives `S.union` foreignNames) (EffectEnv isTrustedE ('@' `elem`) isPlainE (const Nothing)) tops0E
       -- a program that uses none of the surface skips the pass
       effectsUsed = oSol opts || usesEffectSurface tops0E
-      effErrs = if effectsUsed then effectDiagnostics effRes else []
+      effErrs = if effectsUsed then written (effectDiagnostics effRes) else []
   -- every profile, builtin included (review bug 10: a builtin unit used
   -- to fail later with an unbound `$ef_missing` name)
   unless (null effErrs) $ do
-    putStrLn "=== EFFECTS: ERRORS ==="
-    mapM_ (putStrLn . ("  * " ++)) (anchoredDiagnostics effErrs)
     Editor.diagnostics report "effects" effErrs
-    exitFailure
+    Editor.refusal report "EFFECTS: ERRORS" (anchoredDiagnostics effErrs)
   let lowerE = if effectsUsed then lowerCoeffects effRes True else id
   pure (lowerE preludeE, lowerE root0E, [(h, lowerE uts) | (h, uts) <- units0E], lowerE tops0E)
 
@@ -812,27 +880,29 @@ checkAndLowerEffects report anchoredDiagnostics opts inp foreignNames unitAnchor
 -- is deterministic per-bind so unit and root rewrites agree.
 checkAndApplyPreconds ::
   Editor.Report ->
+  (String -> IO ()) ->
   ([String] -> [String]) ->
   Options.CodegenOptions ->
   Options.DiagnosticOptions ->
   String ->
+  Bool -> -- a report will list the sites a run can stop at
   Bool ->
   [STop] ->
   [STop] ->
   [(String, [STop])] ->
   [STop] ->
   IO ([PreNote], PreTable, [STop], [STop], [(String, [STop])], [STop], S.Set Name)
-checkAndApplyPreconds report anchored codegen diagnostic profile checkOnly preludeEC root' units tops = do
+checkAndApplyPreconds report note anchored codegen diagnostic profile listing checkOnly preludeEC root' units tops = do
   let preTab = preTable tops
       -- proved and caller-checked predicates stay in the program as
       -- assumptions for the range pass, on the profiles that run it
-      preIntTab = (preInts tops) {piAssume = Options.cgAssume codegen && profile /= "sol"}
+      -- Builtin has no run-time tier for what is not proved
+      tier = if profile == "builtin" then ProvedOnly else ChecksAtRunTime
+      preIntTab = (preInts tops) {piAssume = Options.cgAssume codegen && profile /= "sol", piMark = tier == ProvedOnly || listing}
       preFragErrs = validatePre preTab ++ validatePreUses preTab tops
   unless (null preFragErrs) $ do
-    putStrLn "=== PRECONDITION: ERRORS ==="
-    mapM_ (putStrLn . ("  * " ++)) (anchored preFragErrs)
     Editor.legacy report "precondition" preFragErrs
-    exitFailure
+    Editor.refusal report "PRECONDITION: ERRORS" (anchored preFragErrs)
   let (pnAll, tops') = applyPreconds preTab preIntTab tops
       -- Bodyless foreign signatures keep a global name across imports.
       -- Their checked entries must have one owner, even when multiple
@@ -854,31 +924,31 @@ checkAndApplyPreconds report anchored codegen diagnostic profile checkOnly prelu
       root'' = removeShared (snd (applyPreconds preTab preIntTab root')) ++ sharedEntryTops
       units' = [(h, removeShared (snd (applyPreconds preTab preIntTab uts))) | (h, uts) <- units]
       rootBinds = S.fromList [fst3 b | b@TBind {} <- root']
-      pnRoot = [n | n <- pnAll, S.member (pnCaller n) rootBinds]
+      obligations = [n | n <- pnAll, pnStatus n /= IndexTrap]
+      pnRoot = [n | n <- obligations, S.member (pnCaller n) rootBinds]
       nDis = length [() | n <- pnAll, pnStatus n == Discharged]
       nRt = length [() | n <- pnAll, pnStatus n == RuntimeCheck]
       nTrap = length [() | n <- pnAll, pnStatus n == BuiltinTrap]
-      msgs = refusals pnAll
+      msgs = refusals tier pnAll
   unless (null msgs) $ do
-    putStrLn "=== PRECONDITION: ERRORS ==="
-    mapM_ (putStrLn . ("  * " ++)) msgs
     Editor.legacy report "precondition" msgs
-    exitFailure
+    Editor.refusal report "PRECONDITION: ERRORS" (anchored msgs)
   -- per-obligation notes are telemetry, not signal: 100+ lines per
   -- compile buried the errors.  FPR_PRECOND_NOTES=1 restores them;
-  -- the one-line summary below always prints.
-  when (Options.diagPreconditions diagnostic) $ mapM_ (putStrLn . renderNote) pnRoot
-  unless (null pnAll) $
-    putStrLn ("precond: " ++ show (length pnAll) ++ " obligations: "
+  -- the one-line summary below prints unless --quiet.
+  when (Options.diagPreconditions diagnostic) $ mapM_ (note . renderNote) pnRoot
+  unless (null obligations) $
+    note ("precond: " ++ show (length obligations) ++ " obligations: "
               ++ show nDis ++ " discharged, " ++ show nRt
               ++ " runtime-checked, " ++ show nTrap ++ " builtin traps")
   -- `fpr check` lists the run-time checks this file's own code gets, so
-  -- an unproved precondition is as visible as a type error avoided
+  -- an unproved precondition is as visible as a type error avoided.
+  -- Its child runs with --quiet, so these lines are not `note`s
   when checkOnly $
     forM_ [n | n <- pnRoot, pnStatus n == RuntimeCheck] $ \n ->
-      putStrLn ("precond: runtime check: " ++ pnCaller n
-                ++ (if pnCallee n == "require" then ": require (" else " -> " ++ pnCallee n ++ " (")
-                ++ pnPred n ++ ")")
+      Editor.say report ("precond: runtime check: " ++ shownName (pnCaller n)
+                ++ (if pnCallee n == "require" then ": require (" else " -> " ++ shownName (pnCallee n) ++ " (")
+                ++ pnPred n ++ ")\n")
   pure (pnAll, preTab, preludeE', root'', units', tops', rootBinds)
 
 -- typed holes: NAMED holes typecheck everything around them and
@@ -889,11 +959,9 @@ validateHolesAndEvidence :: Editor.Report -> [(Name, String)] -> InferenceResult
 validateHolesAndEvidence report holes inferred = do
   let named = [(n, t) | (n, t) <- holes, not (null n)]
   unless (null named) $ do
-    putStrLn "=== TYPED HOLES ==="
-    mapM_ (\(n, t) -> putStrLn ("  * got into a typed hole, ?" ++ n ++ " : " ++ t)) named
-    Editor.legacy report "typed-hole" ["got into a typed hole, ?" ++ n ++ " : " ++ t | (n, t) <- named]
-    unless (null [t | (_, t) <- holes, False]) (pure ())
-    exitFailure
+    let found = ["got into a typed hole, ?" ++ n ++ " : " ++ t | (n, t) <- named]
+    Editor.legacy report "typed-hole" found
+    Editor.refusal report "TYPED HOLES" found
   case inferenceEvidence inferred of
     Right (Just _) -> pure ()
     Left reason -> hPutStrLn stderr ("compiler inference evidence: " ++ reason) >> exitFailure
@@ -901,15 +969,14 @@ validateHolesAndEvidence report holes inferred = do
 
 -- the ?? holes (runtime traps), noted once typed Core is prepared, as before
 -- the split: a typed Core failure prints only its reason
-noteRuntimeHoles :: [(Name, String)] -> IO ()
-noteRuntimeHoles holes =
-  unless (null [() | (n, _) <- holes, null n]) $
-    mapM_ (\(_, t) -> putStrLn ("note: ?? hole (runtime trap) : " ++ t)) [h | h@(n, _) <- holes, null n]
+noteRuntimeHoles :: (String -> IO ()) -> [(Name, String)] -> IO ()
+noteRuntimeHoles note holes = sequence_ [note ("note: ?? hole (runtime trap) : " ++ t) | (n, t) <- holes, null n]
 
 -- the safe/unsafe line (Safety.hs): recursion and unsafe-taint must be
 -- DECLARED. --no-safety exists for transition only.
 checkSafetyPhase ::
   Editor.Report ->
+  ([Diagnostic] -> [Diagnostic]) ->
   ([Diagnostic] -> [String]) ->
   Options.DiagnosticOptions ->
   CompileArguments ->
@@ -921,7 +988,7 @@ checkSafetyPhase ::
   [STop] ->
   [(Name, String)] ->
   IO (M.Map Name Measure)
-checkSafetyPhase report anchoredDiagnostics diagnostic opts showTimings unitAnchors expandU preludeE units0L tops notes
+checkSafetyPhase report written anchoredDiagnostics diagnostic opts showTimings unitAnchors expandU preludeE units0L tops notes
   | oNoSafety opts || oBuiltin opts = pure (fst (measureCheck tops))
   | otherwise = phaseTime showTimings "safety" $ do
       -- FPR_SAFETY_NO_TRUST=1 audits the trust list itself: no library is
@@ -937,16 +1004,13 @@ checkSafetyPhase report anchoredDiagnostics diagnostic opts showTimings unitAnch
           -- inserted guards wrap call arguments, and a measure must read
           -- the user's arguments to verify the descent
           safety = checkSafety (M.keysSet builtinEnv) preludeNames tops notes
-          serrs = safetyDiagnostics safety
+          serrs = written (safetyDiagnostics safety)
           ssug = safetySuggestions safety
       unless (null serrs) $ do
-        putStrLn "=== SAFETY: the safe/unsafe line ==="
-        mapM_ (putStrLn . ("  * " ++)) (anchoredDiagnostics serrs)
+        let suggested = Options.diagUnsafeSuggest diagnostic && not (null ssug)
         Editor.diagnostics report "safety" serrs
-        when (Options.diagUnsafeSuggest diagnostic && not (null ssug)) $ do
-          putStrLn "-- paste-ready signatures (inferred types):"
-          mapM_ (putStrLn . ("SUGGEST " ++)) ssug
-        exitFailure
+        Editor.refuse report (unlines (Editor.titled "SAFETY: the safe/unsafe line" (anchoredDiagnostics serrs)
+          ++ (if suggested then "-- paste-ready signatures (inferred types):" : map ("SUGGEST " ++) ssug else [])))
       pure (safetyMeasures safety)
 
 checkViewPurity :: Editor.Report -> ([String] -> [String]) -> M.Map Name (FilePath, Int) -> S.Set Name -> [STop] -> IO ()
@@ -959,14 +1023,12 @@ checkViewPurity report anchored unitAnchors foreignNames tops = do
         ]
       vpErrs = viewPurityErrors gameApps (impureViewPrimitives `S.union` foreignNames) tops
   unless (null vpErrs) $ do
-    putStrLn "=== VIEW PURITY: ERRORS ==="
-    mapM_ (putStrLn . ("  * " ++)) (anchored vpErrs)
     Editor.legacy report "view-purity" vpErrs
-    exitFailure
+    Editor.refusal report "VIEW PURITY: ERRORS" (anchored vpErrs)
 
 -- tid collision check (fnv32 is probabilistic; fail LOUDLY)
-checkTidCollisions :: String -> [STop] -> String -> [STop] -> [(String, [STop])] -> IO ()
-checkTidCollisions preludeHash preludeE rootHash root' units = do
+checkTidCollisions :: Editor.Report -> String -> [STop] -> String -> [STop] -> [(String, [STop])] -> IO ()
+checkTidCollisions report preludeHash preludeE rootHash root' units = do
   let tidDecls =
         [ (t, ownerT ++ "." ++ n)
           | (ownerT, ownerH, uts) <-
@@ -979,10 +1041,9 @@ checkTidCollisions preludeHash preludeE rootHash root' units = do
       -- real tid clash check: same tid, different qualified type name
       byTid = M.fromListWith (++) [(t, [q]) | (t, q) <- tidDecls]
       bad = [(t, qs) | (t, qs) <- M.toList byTid, length (S.toList (S.fromList qs)) > 1]
-  unless (null bad) $ do
-    putStrLn "=== TYPEID COLLISION (content-addressed tid clash; rename a type) ==="
-    forM_ bad $ \(t, qs) -> putStrLn ("  tid " ++ show t ++ ": " ++ unwords qs)
-    exitFailure
+  unless (null bad) $
+    Editor.refusal report "TYPEID COLLISION (content-addressed tid clash; rename a type)"
+      ["tid " ++ show t ++ ": " ++ unwords qs | (t, qs) <- bad]
 
 -- linearity shapes come from THREE sources, most-authored
 -- first (M.union is left-biased): explicit TSigs, then the
@@ -996,8 +1057,8 @@ checkTidCollisions preludeHash preludeE rootHash root' units = do
 -- The program is the one inference typed, so that the types of
 -- its uses can be found: before Struct copies a function that
 -- takes a structure for each structure it is given.
-checkLinearityPhase :: Editor.Report -> ([Diagnostic] -> [String]) -> [(Name, ([LShape], LShape))] -> Uses -> [STop] -> IO ()
-checkLinearityPhase report anchoredDiagnostics linsigs uses tops = do
+checkLinearityPhase :: Editor.Report -> (String -> IO ()) -> ([Diagnostic] -> [Diagnostic]) -> ([Diagnostic] -> [String]) -> [(Name, ([LShape], LShape))] -> Uses -> [STop] -> IO ()
+checkLinearityPhase report note written anchoredDiagnostics linsigs uses tops = do
   let li0 = buildLinInfo tops
       li =
         li0
@@ -1008,24 +1069,22 @@ checkLinearityPhase report anchoredDiagnostics linsigs uses tops = do
             liUses = uses
           }
       linearity = checkLinearity li tops
-      lerrs = linearityDiagnostics linearity
+      lerrs = written (linearityDiagnostics linearity)
   -- those that are linear whatever they are used at: declared `T 1`, or with an
   -- owner in a field
   let linearTypes = S.toList (declaredOwners (liOwners li) `S.union` M.keysSet (heldOwners (liOwners li)))
   unless (null linearTypes) $
-    putStrLn ("linear types: " ++ unwords linearTypes)
+    note ("linear types: " ++ unwords linearTypes)
   unless (null lerrs) $ do
-    putStrLn "=== LINEARITY: ERRORS ==="
-    mapM_ (putStrLn . ("  * " ++)) (anchoredDiagnostics lerrs)
     Editor.diagnostics report "linearity" lerrs
-    exitFailure
+    Editor.refusal report "LINEARITY: ERRORS" (anchoredDiagnostics lerrs)
 
 loadManifestOpt :: Editor.Report -> Maybe FilePath -> IO (Maybe Manifest)
 loadManifestOpt _ Nothing = pure Nothing
 loadManifestOpt report (Just path) = do
   r <- readManifest path
   case r of
-    Left err -> putStrLn ("=== MANIFEST: ERROR ===\n  * " ++ err) >> exitFailure
+    Left err -> Editor.refusal report "MANIFEST: ERROR" [err]
     Right m -> do
       body <- readFile path
       Editor.source report path body

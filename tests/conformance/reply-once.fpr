@@ -1,7 +1,7 @@
 # Core spec Q4, phase T4: every way to use a Reply once. A service answers a
 # request itself, passes it on, has a new actor answer it, keeps it for a later
 # turn, or gives it up, and the caller cannot tell which of the first four.
-T = use "std/typedactor".
+T = use "std/typedactor". Result = use "std/result".
 L = use "std/list".
 Q = Type (Ask Int (Reply Int) | Aside Int (Reply Int) | Via Int (Reply Int) | Wait (Reply Int) | Wake Int | Quiet (Reply Int) | Twice Int (Reply Int)).
 P = Type (P Int (Reply Int)).
@@ -31,7 +31,7 @@ main =
   next = T.start (middle last);
   a = T.start (fn self -> T.serveEach self (step self next) Nil);
   _ = print "{T.call me a (Ask 1)} {T.call me a (Aside 2)} {T.call me a (Via 3)}";
-  _ = print "{T.callSure me a (Aside 4)} {T.callWithin 2000 me a (Via 5)} {T.callOrDie me a (Ask 6)}";
+  _ = print "{T.callSure me a (Aside 4)} {T.callWithin 2000 me a (Via 5)} {Result.unwrap (T.callSure me a (Ask 6))}";
   _ = T.start (fn self -> _ = Sys.sleepUs 20000; _ = T.tell a (Wake 7); Unit);
   _ = print "{T.call me a Wait}";
   _ = print "{T.callEachWithin 2000 me [a, a, a] (Via 8)}";

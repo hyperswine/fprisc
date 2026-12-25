@@ -1,0 +1,20 @@
+lines: Installed ann [] Installed bob [] Installed gone
+lines: [hold 12A, 1.0 charge ann, 2.1 mail ann, hold 13B, 3.0 charge bob, 4.1 mail bob]
+lines: ([], ann, free)
+lines: True, then ([], ann, free)
+lines: Installed eve [] [hold 13B, 5.0 charge eve, 6.1 mail eve]
+small: Installed ann [] Installed bob [] Installed gone
+small: [hold 12A, 1.0 charge ann, 2.1 mail ann, hold 13B, 3.0 charge bob, 4.1 mail bob]
+small: ([], ann, free)
+small: True, then ([], ann, free)
+small: Installed eve [] [hold 13B, 5.0 charge eve, 6.1 mail eve]
+synced: Installed ann [] Installed bob [] Installed gone
+synced: [hold 12A, 1.0 charge ann, 2.1 mail ann, hold 13B, 3.0 charge bob, 4.1 mail bob]
+synced: ([], ann, free)
+synced: True, then ([], ann, free)
+synced: Installed eve [] [hold 13B, 5.0 charge eve, 6.1 mail eve]
+lines: True [free free, ann free, ann bob]
+small: True [free free, ann free, ann bob]
+two: ann bob
+the store is not saved: No such file or directory
+No such file or directory

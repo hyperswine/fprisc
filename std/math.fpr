@@ -57,39 +57,41 @@ quot a b =
   if q < 0 then (if (a - (q + 1) * b) + b == 0 then q else q + 1) else q.
 
 # the truncated remainder (sign of the dividend, D8): `rem (0 - 7) 2 == -1`
-remNeg : Int -> Int -> Int -> Int
-  | work remNeg <= 10 | alloc remNeg <= 16 .
-remNeg a b q =
+_remNeg : Int -> Int -> Int -> Int
+  | work _remNeg <= 10 | alloc _remNeg <= 16 .
+_remNeg a b q =
   r0 = a - (q + 1) * b;
   if r0 + b == 0 then 0 else r0.
 rem : Int -> (b : NonZero) -> Int
   | work rem <= 20 | alloc rem <= 32 .
 rem a b =
   q = a / b;
-  if q < 0 then remNeg a b q else a - q * b.
+  if q < 0 then _remNeg a b q else a - q * b.
 
 isEven : Int -> Bool
   | work isEven <= 10 | alloc isEven <= 16 .
 isEven n = n - (n / 2) * 2 == 0.
 
-# Euclidean GCD on 63-bit Ints finishes in at most 91 steps (Lamé's theorem).
+# Euclid's, for Ints of any size.  The second number falls at every step, so it
+# is itself a bound on them (a fixed 128 was enough while an Int had 63 bits,
+# and gave a wrong answer once it had more).
 gcd : Int -> Int -> Int .
-gcd a b = gcdGo 128 (abs a) (abs b).
-gcdGo : (fuel : Int | measure fuel) -> Int -> Int -> Int .
-gcdGo fuel a b =
+gcd a b = _gcdGo (abs b + 1) (abs a) (abs b).
+_gcdGo : (fuel : Int | measure fuel) -> Int -> Int -> Int .
+_gcdGo fuel a b =
   if fuel <= 0 then a
   else if b == 0 then a
-  else gcdGo (fuel - 1) b (rem a b).
+  else _gcdGo (fuel - 1) b (rem a b).
 
 # exact, by squaring; a negative exponent has no exact answer and gives 0
 powInt : Int -> Int -> Int .
 powInt a n | n < 0 = 0.
-powInt a n = powGo 64 a n 1.
-powGo : (fuel : Int | measure fuel) -> Int -> Int -> Int -> Int .
-powGo fuel a n acc =
+powInt a n = _powGo 64 a n 1.
+_powGo : (fuel : Int | measure fuel) -> Int -> Int -> Int -> Int .
+_powGo fuel a n acc =
   if fuel <= 0 then acc
   else if n <= 0 then acc
-  else powGo (fuel - 1) (a * a) (n / 2) (if rem n 2 == 1 then acc * a else acc).
+  else _powGo (fuel - 1) (a * a) (n / 2) (if rem n 2 == 1 then acc * a else acc).
 
 # ---- F64 ---------------------------------------------------------------------------
 pi = 3.141592653589793.
@@ -112,10 +114,13 @@ ceiling x = case F64.toInt x of
     None -> None
   | Some t -> Some (if F64.ofInt t < x then t + 1 else t).
 
-# halves away from zero
+# halves away from zero. What is past the whole part decides, because that is
+# exact: `x + 0.5` is itself rounded, which gave 1 for the largest number below
+# 0.5, and its neighbour for an odd whole number between 2^52 and 2^53.
 round : F64 -> Option Int .
-round x | x < 0.0 = case floor (0.5 - x) of None -> None | Some t -> Some (0 - t).
-round x = floor (x + 0.5).
+round x = case F64.toInt x of
+    None -> None
+  | Some t -> (part = x - F64.ofInt t; Some (if part >= 0.5 then t + 1 else if part <= 0.0 - 0.5 then t - 1 else t)).
 
 sqrt : F64 -> F64 .
 sqrt x = F64.sqrt x.
@@ -142,8 +147,9 @@ cos x = F64.cos x.
 tan : F64 -> F64 .
 tan x = F64.sin x / F64.cos x.
 
+# (minus zero is not below zero, and its magnitude is zero)
 absF : F64 -> F64 .
-absF x | x < 0.0 = 0.0 - x.
+absF x | x <= 0.0 = 0.0 - x.
 absF x = x.
 
 minF : F64 -> F64 -> F64 .

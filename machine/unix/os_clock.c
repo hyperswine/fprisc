@@ -11,6 +11,7 @@ FPR_FN(fpr_g_Os_x2ewallClock, h_wall_clock, 1);
 /* the local zone's offset from UTC at that instant, in seconds east (DST
  * included): the one thing a clock needs that only the OS knows */
 static V h_tz_offset(V secs) {
+  if (!ISINT(secs)) return TAG(0); /* no calendar reaches it, as when localtime_r refuses */
   time_t t = (time_t)UNTAG(secs);
   struct tm tm;
   if (!localtime_r(&t, &tm)) return TAG(0);

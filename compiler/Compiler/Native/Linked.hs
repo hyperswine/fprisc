@@ -3,7 +3,7 @@
 -- one artifact emits each symbol. Private code keeps its source owner/contract.
 module Compiler.Native.Linked
   (ArtifactId(..),NativeArtifact,artifact,artifactId,artifactCore,artifactExports,artifactElided,
-   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,mapLookupsLinked,localProductsLinked,localPacksLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,ownedMapsLinked,ownedListsLinked,productReturnsLinked,variantReturnsLinked,reuseLinked,callRegionsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
+   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,mapLookupsLinked,localProductsLinked,localPacksLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,ownedMapsLinked,ownedListsLinked,unusedCodeLinked,productReturnsLinked,variantReturnsLinked,reuseLinked,callRegionsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
 import Compiler.Native.Core
 import Compiler.DataLayout
 import Core.Typed.Program
@@ -316,6 +316,18 @@ productReturnsLinked planned most p=do
       Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
     output<-linkArtifacts (M.elems artifacts)
     pure (output,["# typed product returns: "++show made])
+
+-- Private code that no function of the image reaches any more. `kept`: the
+-- functions that a region plan names. The count is the entries it drops.
+unusedCodeLinked :: S.Set String -> LinkedProgram -> Either String (LinkedProgram,Int)
+unusedCodeLinked kept p=do
+  (changed,dropped)<-unusedCodeNativePrograms kept (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
+  if dropped==0 then pure (p,0) else do
+    artifacts<-M.traverseWithKey (\key a->case M.findWithDefault Nothing key changed of
+      Nothing->pure a
+      Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
+    output<-linkArtifacts (M.elems artifacts)
+    pure (output,dropped)
 
 -- Variant returns, the last stage: a function that answers a small sum
 -- answers its discriminant and fields in registers to the cases that read

@@ -1,0 +1,40 @@
+# One source, run natively and as Sol (tests/sol-checks/std-shared.sol):
+# `@T.codec` is a codec with its type described, read from the declaration, so
+# what std/api publishes about a type cannot differ from what it decodes.
+# It fails when a declared name, a constructor's order, a predicate's text or
+# the range read from it changes, or when `@Rec.codec` stops being the path to
+# a field of that name.
+J = use "std/json".
+
+Page = Refine (n : Int | n >= 1 and n <= 500).
+Query = Refine (q : String | len q > 0 and len q <= 4096).
+Odd = Refine (k : Int | k > -3 and (k < 10 or k == 2 * (6 - 1) + 1)).
+Few = Refine (xs : List Int | len xs <= 3).
+Order = Type (New | Top | Since Int (List String)).
+Ask = Type (Go Page Query | Pick Few | Stop).
+Summary = Record { id : String, likes : Int, shown : Bool, order : Order }.
+Listing = Record { videos : List Summary, span : (Int, String) }.
+Answers = Record { names : List String, codec : Int }.
+
+say t = print (J.render (J.fromWire t)).
+said r = case r of Ok x -> "ok {x}" | Err why -> "refused: {why}".
+
+main =
+  _ = say (@Int.codec).type;
+  _ = say (@Page.codec).type;
+  _ = say (@Query.codec).type;
+  _ = say (@Odd.codec).type;
+  _ = say (@Ask.codec).type;
+  _ = say (@Listing.codec).type;
+  _ = say (@Answers.names.codec).type;
+  # the codec beside the description is the type's own
+  page = @Page.codec;
+  _ = print (said (page.dec (WStr "7")));
+  _ = print (said (page.dec (WInt 501)));
+  asked = @Ask.codec;
+  _ = print (J.encode asked (Go 7 "cats"));
+  _ = print (case asked.dec (WCon "Pick" [WList [WInt 1, WInt 2, WInt 3, WInt 4]]) of Ok _ -> "ok" | Err why -> why);
+  # a record with a field named codec keeps the path to it
+  field = @Answers.codec;
+  _ = print (field.get {names = Nil, codec = 3});
+  0.

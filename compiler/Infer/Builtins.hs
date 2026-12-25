@@ -160,8 +160,6 @@ builtinEnv =
       ("Vector.Lin.len", scheme [0] (TFn (tVector (sv 0)) (TTupT [tInt, tVector (sv 0)]))),
       ("Vector.Lin.get", scheme [0] (TFn tInt (TFn (tVector (sv 0)) (TTupT [sv 0, tVector (sv 0)])))),
       ("Vector.Lin.set", scheme [0] (TFn tInt (TFn (sv 0) (TFn (tVector (sv 0)) (tVector (sv 0)))))),
-      ("Vector.Lin.at", scheme [0] (TFn tInt (TFn (tVector (sv 0)) (TTupT [sv 0, tVector (sv 0)])))),
-      ("Vector.Lin.put", scheme [0] (TFn tInt (TFn (sv 0) (TFn (tVector (sv 0)) (tVector (sv 0)))))),
       ("Vector.Lin.pack", mono (TFn tInt (TFn tInt (TFn (tVector tInt) (TTupT [tStr, tVector tInt]))))),
       ("Vector.Lin.map", scheme [0, 1] (TFn (TFn (sv 0) (sv 1)) (TFn (tVector (sv 0)) (tVector (sv 1))))),
       ("Vector.Lin.mapSame", scheme [0] (TFn (TFn (sv 0) (sv 0)) (TFn (tVector (sv 0)) (tVector (sv 0))))),

@@ -40,7 +40,8 @@ main u =
   _ = writeSource "{work}/alpha.fpr" "choose x = x + 1.\n";
   _ = writeSource "{work}/beta.fpr" "choose x = x + 2.\n";
   _ = writeSource fixture "A = use \"alpha\".\nB = use \"beta\".\napplyOnce f n = f n.\nvia f n = applyOnce f n.\nratio a n = a / n.\nbounded : Int -> (n : Int | n != 0) -> Int .\nbounded a n = a / n.\nmain = print (via A.choose 3 + applyOnce B.choose 2 + ratio 9 3 + bounded 10 5).\n";
-  run = native root work fixture;
+  # the checker's notes are diagnostics too (semantics N2): --quiet leaves the trace alone on stderr
+  run flags = native root work fixture ("--quiet" :: flags);
   (quiet,plain) = run [] True;
   (trace,traced) = run ["--trace-fn","applyOnce"] True;
   (again,_) = run ["--trace-fn=applyOnce"] True;

@@ -75,7 +75,10 @@ These were plain bugs, fixed without a design change:
    It is now refused with a message, unless the lambda is passed where an
    effectful traversal has an `$exit` twin (that case was always lowered
    correctly). Lowering `exit` per handler site, so the lambda can exit, is
-   left for later.
+   left for later. On 24 December two cases left over from this were fixed: the
+   word `exit` inside a lambda or local function in a handler arm (refused), and
+   an operation on the right of `and`/`or`, which ran even when the left side
+   had already decided the answer. `tests/conformance/exit-*.fpr` has both.
 2. **Name capture in callback summaries.** A lambda's summary saw only its
    own parameters, so a captured local named like a user's top-level
    effectful function was taken for that function. The enclosing locals are

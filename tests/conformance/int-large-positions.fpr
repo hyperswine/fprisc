@@ -1,0 +1,40 @@
+# clause: v1.0 core spec §1.2 -- an Int has no largest value, wherever one is asked for
+# 2^64 is 0 in a machine word's low bits, and a large Int is a cell with an
+# address. A position, a length or a count read either way was silently another
+# number: `Vector.Lin.get (2^64) v` answered element 0 in Sol, and `Vector.Lin.set`
+# wrote there. Every line below asks with a number just past 2^64.
+T = use "std/typedactor".
+L = use "std/list".
+S = use "std/string".
+same : a -> a .
+same v = v.
+two64 : Unit -> Int .
+two64 u = same 18446744073709551616.
+see : String -> (Unit -> String) -> Unit .
+see n f = print "{n} {case T.aside (T.current Unit) (fn self -> f Unit) of Ok s -> String.cat "= " s | Err why -> (if S.contains "out of range" why then "out of range" else why)}".
+main =
+  k = two64 Unit;
+  _ = see "list index" (fn u -> "{[1, 2, 3] ! k}");
+  _ = see "list index 1" (fn u -> "{[1, 2, 3] ! (k + 1)}");
+  _ = see "string at" (fn u -> "{String.at "abc" k}");
+  _ = see "string at 1" (fn u -> "{String.at "abc" (k + 1)}");
+  _ = see "String.sub" (fn u -> String.sub "abcdef" (k + 1) 2);
+  _ = see "String.sub len" (fn u -> String.sub "abcdef" 1 (k + 2));
+  _ = see "String.sub neg" (fn u -> String.sub "abcdef" (1 - k) (k + 2));
+  _ = see "String.fromCode" (fn u -> String.fromCode (k + 65));
+  _ = see "String.fromCodes" (fn u -> S.fromCodes [k + 65]);
+  _ = see "Vector.get" (fn u -> "{Vector.get k (Vector.fromList [1, 2])}");
+  _ = see "Vector.set" (fn u -> "{Vector.toList (Vector.set k 9 (Vector.fromList [1, 2]))}");
+  _ = see "Vector.Lin.get" (fn u -> ((x, v) = Vector.Lin.get k (Vector.Lin.fromList [1, 2]); "{x} {Vector.Lin.toList v}"));
+  _ = see "Vector.Lin.set" (fn u -> "{Vector.Lin.toList (Vector.Lin.set k 9 (Vector.Lin.fromList [1, 2]))}");
+  _ = see "Vector.Lin.range" (fn u -> "{Vector.Lin.toList (Vector.Lin.range k (k + 2))}");
+  _ = see "take" (fn u -> "{List.take k [1, 2]} {List.drop k [1, 2]} {L.take (k + 1) [1, 2]} {L.drop (k + 1) [1, 2]} {L.splitAt (k + 1) [1, 2]}");
+  _ = see "list get" (fn u -> "{L.get k [1, 2]} {L.setAt k 9 [1, 2]} {L.removeAt k [1, 2]} {L.getWithDefault 7 k [1, 2]}");
+  _ = see "slice" (fn u -> "{S.slice 1 (k + 2) "abc"} {S.slice (k + 1) (k + 2) "abc"} {S.left (k + 1) "abc"} {S.right (k + 1) "abc"} {S.dropLeft (k + 1) "abc"}|{S.dropRight (k + 1) "abc"}");
+  _ = see "index from" (fn u -> "{S.indexFrom (k + 1) "b" "abc"}");
+  _ = see "repeat" (fn u -> "{S.repeat (0 - k) "ab"}|{L.repeat (1 - k) 7}");
+  _ = see "bits" (fn u -> "{BITSHIFTR 5 k} {BITTEST 5 k}");
+  _ = see "power" (fn u -> "{1 ^ k} {(0 - 1) ^ (k + 1)} {0 ^ k}");
+  _ = see "f64" (fn u -> "{F64.toInt (F64.ofInt (k + 1))}");
+  _ = see "hash" (fn u -> "{strHash "abc" == strHash "abc"}");
+  0.

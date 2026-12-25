@@ -1,0 +1,294 @@
+#: expect txndurable: HOLDS
+# std/txn/durable at every moment a crash can come. A stage plays the disk and
+# the world, and keeps in order what happened to either and what the customers
+# were told. Each story is played once. Then the program is started again from
+# every beginning of what happened, and again from every beginning of that, and
+# whatever such a start leaves must be right:
+#   - a seat is held outside when, and only when, the store says it is booked;
+#   - each booking's commands were done once and in order, no others were, and
+#     the mails are in the order of the commits;
+#   - who was told yes has the booking, and who was told no has not.
+# Some stories are played again with each of their writes failing in turn, both
+# when nothing of it was saved and when all of it was.
+#
+# It catches: something done outside before it is written down, a commit that is
+# more than one record, a yes before the commit is saved, a step taken back
+# while its transaction is in progress (or never, or oldest first), a failed
+# write that is forgotten, a command id used twice, and commands done in another
+# order than their commits.
+T = use "std/typedactor".
+D = use "std/txn/durable".
+C = use "std/txn/core".
+R = use "std/txn".
+J = use "std/txn/journal".
+V = use "std/json".
+L = use "std/list".
+M = use "std/sortedmap".
+S = use "std/string".
+
+Event = Type (Wrote (List (String, V.Value)) | Held String | Freed String | Ran String String | Told String Bool).
+# `failing`: which write answers Err (0: none), and `lands`: it is saved all the same.
+# `refuses` and `mute` name commands, "hold SEAT" and tokens: one try of each is
+# refused, or done without an answer. `blind`: the world cannot say what was done.
+Stage = Record { seen : List Event, writes : Int, failing : Int, lands : Bool, refuses : List String, mute : List String, blind : Bool }.
+Ask = Type (Write (List (String, V.Value)) (Reply (Result Unit String)) | Read String (Reply (List (String, V.Value)))
+  | Hold String (Reply J.Verdict) | Undo String (Reply J.Verdict) | Run String String (Reply J.Verdict) | Did String (Reply J.Verdict)
+  | Say String Bool (Reply Unit) | Seen (Reply (List Event))).
+calm : Stage .
+calm = { seen = Nil, writes = 0, failing = 0, lands = False, refuses = Nil, mute = Nil, blind = False }.
+
+# what the events, newest first, leave in the store and outside
+stored events = L.fold (fn m e -> case e of Wrote recs -> M.insertAll recs m | _ -> m) (M.empty S.compare) (L.reverse events).
+held events = L.fold (fn seats e -> case e of Held s -> s :: seats | Freed s -> without s seats | _ -> seats) Nil (L.reverse events).
+ran events = L.filterMap (fn e -> case e of Ran _ cmd -> Some cmd | _ -> None) (L.reverse events).
+freed events = L.filterMap (fn e -> case e of Freed s -> Some s | _ -> None) (L.reverse events).
+without x xs = L.filter (fn y -> y != x) xs.
+
+# one thing asked of the world, as the stage's lists say; `events` if it is done
+tried what events to st =
+  if L.member what st.refuses then (_ = T.reply to (J.Refused "not now"); {st | refuses = without what st.refuses})
+  else if L.member what st.mute then (_ = T.reply to (J.Unknown "no answer"); {st | mute = without what st.mute, seen = L.append events st.seen})
+  else (_ = T.reply to J.Done; {st | seen = L.append events st.seen}).
+play : Stage -> Ask -> Stage .
+play st q = case q of
+    Write recs to ->
+      n = st.writes + 1;
+      _ = T.reply to (if n == st.failing then Err "no room" else Ok Unit);
+      if n == st.failing and not st.lands then {st | writes = n} else {st | writes = n, seen = Wrote recs :: st.seen}
+  | Read start to -> _ = T.reply to (L.filter (fn (key, _) -> S.startsWith start key) (M.entries (stored st.seen))); st
+  | Hold seat to -> tried "hold {seat}" (Held seat :: Nil) to st
+  | Undo token to ->
+      seat = S.dropLeft 5 token;
+      tried token (if L.member seat (held st.seen) then Freed seat :: Nil else Nil) to st
+  | Run id cmd to -> tried cmd (Ran id cmd :: Nil) to st
+  | Did id to ->
+      _ = T.reply to (if st.blind then J.Unknown "cannot tell"
+        else if L.any (fn e -> case e of Ran done _ -> done == id | _ -> False) st.seen then J.Done else J.Refused "never seen");
+      st
+  | Say who yes to -> _ = T.reply to Unit; {st | seen = Told who yes :: st.seen}
+  | Seen to -> _ = T.reply to st.seen; st.
+
+asked a q = case T.call (T.current Unit) a q of Ok answer -> answer | Err why -> error why.
+stage : Stage -> Actor Ask .
+stage st = T.start (fn self -> T.serveEach self play st).
+diskOf a = { fresh = fn u -> "b", read = fn start -> Ok (asked a (Read start)), write = fn recs -> asked a (Write recs) }.
+worldOf a = { undo = fn token -> asked a (Undo token), perform = fn id cmd -> asked a (Run id cmd), performed = fn id cmd -> asked a (Did id) }.
+opened a = case D.open (diskOf a) "seats" of Ok store -> store | Err why -> error why.
+
+# ---- the stories: each answers what the program saw --------------------------------------------
+# A booking: hold the seat, charge the card if `pay`, and write it down with a
+# mail to the customer and one to the crew. No seat, no booking.
+book a who seat pay wish store =
+  (txn, s1) = D.begin store;
+  (did, t1, s2) = holds a seat txn s1;
+  end = only did wish;
+  (out, s3) = (if pay then D.finishAfter (worldOf a) "charge {who}" end (writes who seat t1) s2 else D.finish end (writes who seat t1) s2);
+  _ = heard a who out;
+  (out, s3).
+holds a seat txn store = D.step "free {seat}" (fn u -> asked a (Hold seat)) txn store.
+writes who seat txn = D.defer "mail crew" (D.defer "mail {who}" (D.put seat who txn)).
+only did wish = case did of J.Done -> wish | J.Refused why -> Err (C.Refused why) | J.Unknown why -> Err (C.Refused why).
+# what the customer is told: nothing while it is not certain
+heard a who out = case out of D.Installed _ -> asked a (Say who True) | D.Discarded _ -> asked a (Say who False) | _ -> Unit.
+
+one pay wish a =
+  (out, s1) = book a "ann" "12A" pay wish (opened a);
+  (left, s2) = D.settle (worldOf a) s1;
+  _ = D.close s2;
+  "{out} {left}".
+# a program that does not look at a step's answer cannot commit without the step
+careless a =
+  (txn, s1) = D.begin (opened a);
+  (_, t1, s2) = holds a "12A" txn s1;
+  (out, s3) = D.finish (Ok "ann") (writes "ann" "12A" t1) s2;
+  _ = heard a "ann" out;
+  (left, s4) = D.settle (worldOf a) s3;
+  _ = D.close s4;
+  "{out} {left}".
+# a second booking after a restart: its commands are not the first one's
+twice a =
+  first = one False (Ok "ann") a;
+  (out, s1) = book a "bob" "13B" True (Ok "bob") (opened a);
+  (left, s2) = D.settle (worldOf a) s1;
+  _ = D.close s2;
+  "{first} {out} {left}".
+# two bookings before anything owed is done
+queue a =
+  (_, s1) = book a "ann" "12A" False (Ok "ann") (opened a);
+  (_, s2) = book a "bob" "13B" False (Ok "bob") s1;
+  (left, s3) = D.settle (worldOf a) s2;
+  (rest, s4) = D.settle (worldOf a) s3;
+  _ = D.close s4;
+  "{left} {rest}".
+# two transactions at once, the later one done first: so is its mail
+overtaken a =
+  (ann, s1) = D.begin (opened a);
+  (bob, s2) = D.begin s1;
+  (did, a1, s3) = holds a "12A" ann s2;
+  (too, b1, s4) = holds a "13B" bob s3;
+  (first, s5) = D.finish (only too (Ok "bob")) (writes "bob" "13B" b1) s4;
+  _ = heard a "bob" first;
+  (second, s6) = D.finish (only did (Ok "ann")) (writes "ann" "12A" a1) s5;
+  _ = heard a "ann" second;
+  (left, s7) = D.settle (worldOf a) s6;
+  _ = D.close s7;
+  "{first} {second} {left}".
+# two transactions at once over one count: the second must give its seat back,
+# and not before it is refused
+crowd a =
+  (ann, s1) = D.begin (opened a);
+  (bob, s2) = D.begin s1;
+  (did, a1, s3) = holds a "12A" ann s2;
+  (too, b1, s4) = holds a "13B" bob s3;
+  (none, a2) = D.readKey "count" a1;
+  (also, b2) = D.readKey "count" b1;
+  (first, s5) = D.finish (only did (Ok "ann")) (D.put "count" "1" (writes "ann" "12A" a2)) s4;
+  _ = heard a "ann" first;
+  (_, s6) = D.settle (worldOf a) s5;
+  during = held (asked a Seen);
+  (second, s7) = D.finish (only too (Ok "bob")) (D.put "count" "1" (writes "bob" "13B" b2)) s6;
+  _ = heard a "bob" second;
+  (left, s8) = D.settle (worldOf a) s7;
+  _ = D.close s8;
+  "{first} {second} {during} {left}".
+# two seats given back, the last one first
+back a =
+  (txn, s1) = D.begin (opened a);
+  (_, t1, s2) = holds a "12A" txn s1;
+  (_, t2, s3) = holds a "13B" t1 s2;
+  (out, s4) = D.finish (Err (C.Refused "full")) (writes "ann" "12A" t2) s3;
+  _ = heard a "ann" out;
+  (left, s5) = D.settle (worldOf a) s4;
+  (rest, s6) = D.settle (worldOf a) s5;
+  _ = D.close s6;
+  "{out} {left} {rest} {freed (asked a Seen)}".
+# the card company does not answer: the seat's key waits, others do not
+doubt after a =
+  (out, s1) = book a "ann" "12A" True (Ok "ann") (opened a);
+  (t1, s2) = D.begin s1;
+  (same, s3) = D.finish (Ok "eve") (D.put "12A" "eve" t1) s2;
+  _ = heard a "eve" same;
+  (t2, s4) = D.begin s3;
+  (other, s5) = D.finish (Ok "note") (D.put "note" "x" t2) s4;
+  (left, s6) = D.settle (worldOf a) s5;
+  (last, s7) = after (worldOf a) s6;
+  _ = D.close s7;
+  "{out} {same} {other} {left}{last}".
+nothing w store = ("", store).
+person happened w store =
+  (told, s1) = D.decide 1 happened store;
+  (left, s2) = D.settle w s1;
+  (" {told} {left}", s2).
+# std/txn's retry over a store: two conflicts and then a commit, and its work
+retried a =
+  body = fn k log -> (l = C.defer "mail crew" (C.defer "mail ann" (C.put "tries" "{k}" log)); (if k < 2 then Err C.Conflict else Ok k, l));
+  (end, s1) = D.run 3 body (fn f -> R.Retry) (fn ms -> Ok Unit) (opened a);
+  (left, s2) = D.settle (worldOf a) s1;
+  (txn, s3) = D.begin s2;
+  (tries, t1) = D.readKey "tries" txn;
+  (last, s4) = D.finish (Err (C.Refused "only looking")) t1 s3;
+  _ = D.close s4;
+  "{end} {left} {tries} {last}".
+
+# ---- every crash ----------------------------------------------------------------------------
+# what any later start does: it settles, and has nothing more to do after that
+again : List Event -> (List Event, Bool) .
+again seen =
+  a = stage {calm | seen = seen};
+  (left, s1) = D.settle (worldOf a) (opened a);
+  before = L.length (asked a Seen);
+  (rest, s2) = D.settle (worldOf a) s1;
+  _ = D.close s2;
+  events = asked a Seen;
+  _ = T.stop a;
+  (events, L.isEmpty left and L.isEmpty rest and L.length events == before).
+
+# the bookings a story may come to, in the order they are made
+Booking = Record { who : String, seat : String, paid : Bool }.
+booking who seat paid = { who = who, seat = seat, paid = paid }.
+right : List Booking -> List Event -> Bool .
+right bookings events =
+  cells = stored events;
+  made = L.filter (fn b -> case M.get "seats/{b.seat}" cells of Some v -> V.render v == "[\"Kept\",1,\"{b.who}\"]" | None -> False) bookings;
+  is = fn b -> L.any (fn m -> m.who == b.who) made;
+  L.all (fn b -> L.any (fn m -> m.seat == b.seat) made == L.member b.seat (held events)) bookings
+    and L.all (fn b -> L.filter (S.contains b.who) (ran events) == (if not (is b) then Nil else if b.paid then ["charge {b.who}", "mail {b.who}"] else ["mail {b.who}"])) bookings
+    and L.filter (S.startsWith "mail") (ran events) == L.concatMap (fn b -> ["mail {b.who}", "mail crew"]) made
+    and L.all (fn e -> case e of Told who yes -> yes == L.any (fn b -> b.who == who) made | _ -> True) events
+    and L.all (fn (key, v) -> not (S.startsWith "seats$txn/" key) or S.contains "[\"Free\"]" (V.render v)) (M.entries cells).
+
+# (starts, wrong) over every beginning of `events` (newest first) of `done` or
+# more, and every beginning of what each of those starts did, `deep` times
+crashes : (deep : Int | measure deep) -> List Booking -> List Event -> Int -> (Int, Int) .
+crashes deep bookings events done =
+  if deep <= 0 then (0, 0) else L.fold (fn (starts, wrong) keep ->
+    seen = L.drop (L.length events - keep) events;
+    (after, settled) = again seen;
+    bad = if settled and right bookings after then 0 else (_ = print "wrong after {keep}: holds {held after}, did {ran after}"; 1);
+    (more, worse) = crashes (deep - 1) bookings after (keep + 1);
+    (starts + 1 + more, wrong + bad + worse)) (0, 0) (L.range done (L.length events)).
+
+# a story on such a stage, what it must say, and all its crashes
+told name st bookings wanted story =
+  a = stage st;
+  said = story a;
+  events = asked a Seen;
+  _ = T.stop a;
+  (starts, wrong) = crashes 2 bookings events 0;
+  _ = print "{name}: {L.length events} events, {starts} starts, {wrong} wrong";
+  _ = if said == wanted then Unit else print "{name} said: {said}";
+  wrong == 0 and starts > 0 and said == wanted.
+# the story again with each of its writes failing
+failing name bookings story =
+  a = stage calm;
+  _ = story a;
+  count = L.count (fn e -> case e of Wrote _ -> True | _ -> False) (asked a Seen);
+  _ = T.stop a;
+  (starts, wrong) = L.fold (fn (n, bad) (k, lands) ->
+    b = stage {calm | failing = k, lands = lands};
+    _ = story b;
+    events = asked b Seen;
+    _ = T.stop b;
+    (more, worse) = crashes 1 bookings events 0;
+    (n + more, bad + worse)) (0, 0) (L.concatMap (fn k -> [(k, False), (k, True)]) (L.range 2 count));
+  _ = print "{name}, each of {count} writes failing: {starts} starts, {wrong} wrong";
+  wrong == 0 and starts > 0.
+
+main =
+  paid = [booking "ann" "12A" True];
+  plain = [booking "ann" "12A" False];
+  both = [booking "ann" "12A" False, booking "bob" "13B" False];
+  after = [booking "ann" "12A" False, booking "bob" "13B" True];
+  swapped = [booking "bob" "13B" False, booking "ann" "12A" False];
+  doubted = [booking "ann" "12A" True, booking "eve" "12A" False];
+  waits = "Discarded (Refused '12A' waits for a command whose outcome is not known) Installed note";
+  b = stage calm;
+  tries = retried b;
+  results = [
+    told "paid" calm paid "Installed ann []" (one True (Ok "ann")),
+    told "plain" calm plain "Installed ann []" (one False (Ok "ann")),
+    told "seat taken" {calm | refuses = ["hold 12A"]} plain "Discarded (Refused not now) []" (one False (Ok "ann")),
+    told "seat unanswered" {calm | mute = ["hold 12A"]} plain "Discarded (Refused no answer) []" (one False (Ok "ann")),
+    told "answer ignored" {calm | mute = ["hold 12A"]} plain "Discarded (Refused 'free 12A' may have happened: no answer) []" careless,
+    told "refusal ignored" {calm | refuses = ["hold 12A"]} plain "Discarded (Refused not now) []" careless,
+    told "card refused" {calm | refuses = ["charge ann"]} paid "Discarded (Refused not now) []" (one True (Ok "ann")),
+    told "body says no" calm paid "Discarded (Refused full) []" (one True (Err (C.Refused "full"))),
+    told "after a restart" calm after "Installed ann [] Installed bob []" twice,
+    told "mail refused" {calm | refuses = ["mail ann"]} both "[Work 2 not now [mail ann, mail crew], Work 4 an earlier command is not done [mail bob, mail crew]] []" queue,
+    told "mail unanswered" {calm | mute = ["mail ann"]} both "[Work 2 no answer [mail ann, mail crew], Work 4 an earlier command is not done [mail bob, mail crew]] []" queue,
+    told "overtaken" calm swapped "Installed bob Installed ann []" overtaken,
+    told "crowd" calm both "Installed ann Discarded Conflict [13B, 12A] []" crowd,
+    told "given back" {calm | refuses = ["free 13B"]} both "Discarded (Refused full) [Undo 1 not now [free 13B, free 12A]] [] [13B, 12A]" back,
+    told "card unanswered" {calm | mute = ["charge ann"]} doubted "InDoubt no answer ann {waits} []" (doubt nothing),
+    told "a person says yes" {calm | mute = ["charge ann"], blind = True} doubted "InDoubt no answer ann {waits} [Doubt 1 cannot tell charge ann] Ok () []" (doubt (person True)),
+    failing "paid" paid (one True (Ok "ann")),
+    failing "after a restart" after twice,
+    failing "queue" both queue,
+    failing "overtaken" swapped overtaken,
+    failing "crowd" both crowd,
+    failing "given back" both back,
+    failing "answer ignored" plain careless,
+    tries == "Ended (Installed 2) [] Some 2 Discarded (Refused only looking)" and ran (asked b Seen) == ["mail ann", "mail crew"],
+    (case D.open (diskOf b) "a/b" of Ok store -> _ = D.close store; False | Err why -> why == "a store's name is not empty and has no / or $: 'a/b'")];
+  _ = T.stop b;
+  print (if L.all (fn r -> r) results then "txndurable: HOLDS" else "failed: {results}").

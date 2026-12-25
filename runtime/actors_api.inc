@@ -30,6 +30,7 @@ static V spawn_on_pid_cap_heap(uw hart, V f, uw pin, uw pid, uint32_t cap, uint3
   fpr_spawns++;
   if (hart >= fpr_live_harts) fpr_trap("spawnOn: no such hart (Sys.harts is the live count)");
   if (ISINT(f) || TID(f) != T_PAP) fpr_trap("spawn: argument must be a function");
+  if (!pin) hart = FPR_SCHED_HOME(hart);
   if (!admitted && pid == (uw)-1) spawn_gate();
   acb_t *a = admitted ? admitted->acb : (acb_t *)acb_block();
   uw stk_sz = admitted ? admitted->stack_size : 0;
@@ -61,6 +62,7 @@ static V spawn_on_pid_cap_heap(uw hart, V f, uw pin, uw pid, uint32_t cap, uint3
   a->dp_n = a->dp_oldest = 0;
   a->msg_slab = 0;
   a->running = 0; /* the block may be reused: no hart has this context yet */
+  a->gone = 0;
   /* nobody is parked on a new actor and it is parked on nobody.  The acb
    * arena is carved from recycled buddy blocks, not zeroed memory: left
    * unset, a stale word here read as a watcher count and every death
@@ -83,6 +85,7 @@ static V spawn_on_pid_cap_heap(uw hart, V f, uw pin, uw pid, uint32_t cap, uint3
   a->mbdyn = dyn;
   a->mbcap = cap;
   a->prio = 0;
+  a->weight = 1; /* the lottery's (select_backlog): a stale word here was a share of its own */
   a->in_rq = 0;
   for (int i = 0; i < MAXSND; i++) {
     a->ch[i].dyn = dyn;
@@ -108,6 +111,7 @@ static V spawn_on_pid_cap_heap(uw hart, V f, uw pin, uw pid, uint32_t cap, uint3
   a->stack_sz = stk_sz;
   a->external_cleanup = 0; a->external_arg = 0;
   a->why[0] = 0;
+  a->ending = 0;
   a->resources = 0;
   a->wait_kind = a->wait_arg = 0;
   a->slp_on = 0;
@@ -150,8 +154,7 @@ static V a_spawn(V f) {
  * actors table (spawn_cap), so a process's Static ring refuses and says
  * so exactly as the plane's own would. */
 static uint32_t cap_of(V nv) {
-  if (!ISINT(nv)) fpr_trap("spawnCap: n must be an Int");
-  sw n = UNTAG(nv);
+  sw n = fpr_int_near(nv);
   /* rounded UP to a power of two of at least 8 (the inline ring); a size
    * below 1 or above RING_MAX is refused by name, not clamped */
   if (n < 1) fpr_trap("spawnCap: a ring holds at least 1 message (n < 1)");
@@ -422,7 +425,11 @@ static int ring_push(acb_t *a, chan_t *c, uw key, V m, uw charge) {
       if (locked) fpr_unlock(&a->shlock);
       return -1;
     }
-    if (!c) { c = chan_for(a, key, 1); shared = c->sender == SHARED_KEY; }
+    if (!c) {
+      c = chan_for(a, key, locked ? CH_CLAIM_LOCKED : CH_CLAIM);
+      if (!c) { if (locked) fpr_unlock(&a->shlock); return -1; }
+      shared = c->sender == SHARED_KEY;
+    }
     ringv_t *rv = c->rv; /* dedicated: single producer, private rt */
     uint32_t rt = c->rt;
     /* the cached head first: rh is the consumer's line, read only when
@@ -463,6 +470,12 @@ static int ring_push(acb_t *a, chan_t *c, uw key, V m, uw charge) {
     fpr_unlock(&a->shlock);
   }
 }
+/* the same for an actor without a bounded inbox, whose channel is looked up
+ * outside the lock: 1 queued, 0 full, -1 dead */
+static int chan_send(acb_t *a, uw key, V m) {
+  chan_t *c = chan_for(a, key, CH_CLAIM);
+  return c ? ring_push(a, c, key, m, 0) : -1;
+}
 static acb_t syscall_mb; /* below: the syscall trampoline's reply mailbox */
 
 /* the small-message path (fpr_msg_inline_size): the cell goes into the
@@ -488,9 +501,9 @@ __attribute__((noinline)) static int send_inline(acb_t *a, uw key, V m) {
      * and every later step re-checks death under the same lock */
     fpr_lock(&a->shlock);
     if (__atomic_load_n(&a->var, __ATOMIC_ACQUIRE) == ST_DEAD) { fpr_unlock(&a->shlock); return 0; }
-    c = chan_for(a, key, 1);
+    c = chan_for(a, key, CH_CLAIM_LOCKED);
     fpr_unlock(&a->shlock);
-  } else c = chan_for(a, key, 1);
+  } else c = chan_for(a, key, CH_CLAIM);
   if (!c || c->sender == SHARED_KEY) return 0;
   ringv_t *rv = c->rv; /* dedicated: single producer */
   if (!rv->inl) {
@@ -585,14 +598,11 @@ V fpr_send_as(uw sender_key, V av, V m) {
 #ifdef FPR_COST_PROBE
   uint64_t q2 = FPR_PROBE_NOW();
 #endif
-  int pushed = -1;
+  int pushed;
   if (a->inbox_max_messages) {
     INBOX_TEST(4, a);
     pushed = ring_push(a, 0, sender_key, m, charge);
-  } else if (__atomic_load_n(&a->var, __ATOMIC_ACQUIRE) != ST_DEAD) {
-    chan_t *c = chan_for(a, sender_key, 1);
-    pushed = ring_push(a, c, sender_key, m, charge);
-  }
+  } else pushed = chan_send(a, sender_key, m);
   if (pushed != 1) {
     if (a->inbox_max_messages && sender) send_cancel(sender);
     else { fpr_arc_decref(m); if (a->inbox_max_messages) inbox_release(a, charge); }
@@ -697,7 +707,6 @@ static V a_send_linear(V av, V m) {
     } else if (sender) sender->send_root = m;
     return bounded_publish(a, m, charge);
   }
-  chan_t *c = 0;
   if (!movable) {
     V orig = m;
     m = fpr_msg_copy_to(m, a->pid);
@@ -705,11 +714,7 @@ static V a_send_linear(V av, V m) {
     if (!ISINT(orig) && fpr_in_heap(orig) && TID(orig) == T_VEC)
       fpr_vec_release(orig); /* the bulk case: consume frees it now */
   }
-  int pushed = -1;
-  if (__atomic_load_n(&a->var, __ATOMIC_ACQUIRE) != ST_DEAD) {
-    c = chan_for(a, actor_value(fpr_hart()->current), 1);
-    pushed = ring_push(a, c, actor_value(fpr_hart()->current), m, 0);
-  }
+  int pushed = chan_send(a, actor_value(fpr_hart()->current), m);
   if (pushed != 1) {
     fpr_arc_decref(m); /* consumed either way: the value left the sender */
     return send_err(pushed < 0 ? "dead actor" : "mailbox full");
@@ -793,11 +798,8 @@ static V send_built_con(acb_t *target, acb_t *sender, uint32_t tid, uint32_t var
   }
   return a_send_linear((V)target, root);
 }
-static V a_send_con_n(V av, V hdrv, uw n, const V *fs) {
-  if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("sendCon: target is not an actor");
-  uint64_t hv = (uint64_t)UNTAG(hdrv);
-  uint32_t tid = (uint32_t)(hv & 0xffffffffu);
-  uint32_t var = (uint32_t)(hv >> 32);
+static V send_con(V av, uint32_t tid, uint32_t var, uw n, const V *fs) {
+  if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("send: target is not an actor");
   if (!fpr_plane_actors && !fpr_plane_memory) {
     acb_t *target = actor_lookup(av);
     acb_t *sender = fpr_hart()->current;
@@ -809,6 +811,10 @@ static V a_send_con_n(V av, V hdrv, uw n, const V *fs) {
   t->tid = tid; t->var = var;
   for (uw i = 0; i < n; i++) FPR_FLD(t, i) = fs[i];
   return a_send(av, (V)t);
+}
+static V a_send_con_n(V av, V hdrv, uw n, const V *fs) {
+  uint64_t hv = (uint64_t)UNTAG(hdrv);
+  return send_con(av, (uint32_t)(hv & 0xffffffffu), (uint32_t)(hv >> 32), n, fs);
 }
 static V a_send_con1(V av, V hdr, V f0) { V fs[1] = {f0}; return a_send_con_n(av, hdr, 1, fs); }
 static V a_send_con2(V av, V hdr, V f0, V f1) { V fs[2] = {f0, f1}; return a_send_con_n(av, hdr, 2, fs); }
@@ -869,6 +875,36 @@ static chan_t *next_ready_channel(acb_t *a) {
   return 0;
 }
 
+/* An answer to a request, or the note that the request moved on (fpr.h FPR_ANSWER,
+ * FPR_MOVED). Only Handle.await gives one to a program. */
+static inline int is_marked(V m) {
+  return ISPTR(m) && ((hdr_t *)m)->tid == T_TUP2 && ((hdr_t *)m)->var != 0;
+}
+/* The ordinary receives take a message through these two. An actor that receives
+ * waits for no answer, so one that they meet is late: its request is over. It is
+ * dropped here, or the program would read it as a message of its own type. */
+static int take_any(acb_t *a, V *m) {
+  chan_t *c;
+  while ((c = next_ready_channel(a))) {
+    *m = take_at(a, c, c->rh);
+    if (!is_marked(*m)) return 1;
+    fpr_arc_decref(*m);
+  }
+  return 0;
+}
+static int take_from(acb_t *a, uw sender, V *m) {
+  for (;;) {
+    chan_t *c = chan_for(a, sender, CH_FIND);
+    uint32_t k;
+    if (c && ch_avail(c)) k = c->rh;
+    else if (sh_has_from(a, sender, &k)) c = sh_chan(a);
+    else return 0;
+    *m = take_at(a, c, k);
+    if (!is_marked(*m)) return 1;
+    fpr_arc_decref(*m);
+  }
+}
+
 /* fair receive: round-robin over channels, FIFO within a channel */
 static V a_receive(V me) {
   if (fpr_plane_actors) return fpr_plane_actors->receive(me);
@@ -881,9 +917,8 @@ static V a_receive(V me) {
   uint64_t r0 = FPR_PROBE_NOW();
 #endif
   for (;;) {
-    chan_t *c = next_ready_channel(a);
-    if (c) {
-      V got = take_at(a, c, c->rh);
+    V got;
+    if (take_any(a, &got)) {
 #ifdef FPR_COST_PROBE
       FPR_COST_ADD(fpr_hart(), xr_recv_n, 1);
       FPR_COST_ADD(fpr_hart(), xr_scan_ns, FPR_PROBE_NOW() - r0);
@@ -909,6 +944,13 @@ static V a_receive(V me) {
  * (std/actor.fpr receiveWithin). */
 static const struct { uint32_t tid, var; uw len; uint8_t bytes[8]; } __attribute__((aligned(8))) recv_empty_s = {T_STR, 0, 5, "empty"};
 static const struct { uint32_t tid, var; V f; } __attribute__((aligned(8))) recv_empty = {T_RESULT, 1, (V)&recv_empty_s};
+static V ok_of(V m) {
+  V *ok = (V *)fpr_alloc(8 + sizeof(uw));
+  ((hdr_t *)ok)->tid = T_RESULT;
+  ((hdr_t *)ok)->var = 0;
+  FPR_FLD(ok, 0) = m;
+  return (V)ok;
+}
 static V a_receive_now(V me) {
   if (fpr_plane_actors) return fpr_plane_actors->receive_now(me);
   fpr_hart_t *h = fpr_hart();
@@ -916,16 +958,8 @@ static V a_receive_now(V me) {
     fpr_cpanic("receiveNow: not the current actor's handle");
   acb_t *a = h->current;
   drop_drain(a); /* the previous activation's borrows are dead here */
-  chan_t *c = next_ready_channel(a);
-  if (c) {
-    V m = take_at(a, c, c->rh);
-    V *ok = (V *)fpr_alloc(8 + sizeof(uw));
-    ((hdr_t *)ok)->tid = T_RESULT;
-    ((hdr_t *)ok)->var = 0;
-    FPR_FLD(ok, 0) = m;
-    return (V)ok;
-  }
-  return (V)&recv_empty;
+  V m;
+  return take_any(a, &m) ? ok_of(m) : (V)&recv_empty;
 }
 
 /* selective receive by SENDER: only that sender's channel, FIFO */
@@ -946,10 +980,8 @@ static V a_receive_from(V me, V fromv) {
 #define RECV_DONE(x) return (x)
 #endif
   for (;;) {
-    chan_t *c = chan_for(a, sid, 0);
-    if (c && ch_avail(c)) RECV_DONE(take_at(a, c, c->rh));
-    uint32_t k;
-    if (sh_has_from(a, sid, &k)) RECV_DONE(take_at(a, sh_chan(a), k));
+    V m;
+    if (take_from(a, sid, &m)) RECV_DONE(m);
 #ifdef FPR_COST_PROBE
     FPR_COST_ADD(fpr_hart(), xr_scan_ns, FPR_PROBE_NOW() - r0);
     FPR_COST_ADD(fpr_hart(), xr_block_n, 1);
@@ -1037,13 +1069,13 @@ static void wake_watchers(acb_t *s) {
     if (n < WATCH_BATCH) return;
   }
 }
-
-static V ok_of(V m) {
-  V *ok = (V *)fpr_alloc(8 + sizeof(uw));
-  ((hdr_t *)ok)->tid = T_RESULT;
-  ((hdr_t *)ok)->var = 0;
-  FPR_FLD(ok, 0) = m;
-  return (V)ok;
+/* The end of an actor, once it can say no more.  A kill makes an actor DEAD at once,
+ * but a hart that is running it goes on until it lets go: to the end of a slice, or
+ * of a call into C.  Until then it may still send, so its watchers wait, and its
+ * slots in others' mailboxes stay its own (chan_for). */
+static void actor_gone(acb_t *a) {
+  __atomic_store_n(&a->gone, 1, __ATOMIC_SEQ_CST);
+  wake_watchers(a);
 }
 
 /* Selective poll, including the shared overflow channel. Empty/dead are
@@ -1058,12 +1090,8 @@ static int receive_from_native(V me, V fromv, V *message) {
     fpr_trap("receiveFromNow: sender is not an actor");
   acb_t *a = h->current;
   drop_drain(a);
-  int dead = __atomic_load_n(&(actor_lookup(fromv))->var, __ATOMIC_SEQ_CST) == ST_DEAD;
-  chan_t *c = chan_for(a, (uw)fromv, 0);
-  if (c && ch_avail(c)) { *message = take_at(a, c, c->rh); return 1; }
-  uint32_t k;
-  if (sh_has_from(a, (uw)fromv, &k)) { *message = take_at(a, sh_chan(a), k); return 1; }
-  return dead ? -1 : 0;
+  int dead = is_gone(actor_lookup(fromv));
+  return take_from(a, (uw)fromv, message) ? 1 : dead ? -1 : 0;
 }
 
 static V a_receive_from_now(V me, V fromv) {
@@ -1094,18 +1122,15 @@ static int any_or_due(acb_t *a, uw unused) {
   return p_any(a, unused) || hal_mtime() >= a->wake_at;
 }
 
-static int wait_mailbox_until(V me, V from, uint64_t deadline) {
-  if (fpr_plane_actors) return 0;
-  fpr_hart_t *h = fpr_hart();
-  acb_t *a = h->current;
-  if (!a || actor_value(a) != me || (from && (ISINT(from) || TID(from) != T_ACTOR)))
-    fpr_cpanic("waitFromUntil: invalid actor");
-  if ((from ? p_from_dead(a, (uw)from) : p_any(a, 0)) || hal_mtime() >= deadline) return 1;
+/* What to wait for: `ready` alone, and `or_due`, the same or the deadline. The
+ * watched sender's end wakes the actor too, when there is one. */
+static int park_until(acb_t *a, pred_t ready, pred_t or_due, uw arg, enum wait_kind kind, acb_t *sender, uint64_t deadline) {
+  if (ready(a, arg) || hal_mtime() >= deadline) return 1;
   /* An earlier ordinary sleep can still be linked, here or on a remote hart
    * (it migrated mid-sleep): leave that list first, never link twice. */
   sleeper_settle(a);
-  h = fpr_hart(); /* settling may have parked us onto another hart */
-  if ((from ? p_from_dead(a, (uw)from) : p_any(a, 0)) || hal_mtime() >= deadline) return 1;
+  fpr_hart_t *h = fpr_hart(); /* settling may have parked us onto another hart */
+  if (ready(a, arg) || hal_mtime() >= deadline) return 1;
   /* Only the running actor changes its pin after spawn. Thieves read it
    * under bl_lock, so synchronize transitions only for migratable actors. */
   int temporary_pin = FPR_NHARTS > 1 && !a->pin;
@@ -1115,12 +1140,10 @@ static int wait_mailbox_until(V me, V from, uint64_t deadline) {
     backlog_unlock(h);
   }
   sleeper_link(h, a, deadline);
-  if (from) watch_add(a, actor_lookup(from));
-  pred_t ready = from ? from_dead_or_due : any_or_due;
+  if (sender) watch_add(a, sender);
   int parked = 0;
-  while (!ready(a, (uw)from))
-    parked |= block_unless(a, ready, (uw)from, from ? WAIT_FROM : WAIT_ANY);
-  if (from) watch_del(a);
+  while (!or_due(a, arg)) parked |= block_unless(a, or_due, arg, kind);
+  if (sender) watch_del(a);
   sleeper_unlink_local(a);
   if (temporary_pin) {
     backlog_lock(h);
@@ -1128,6 +1151,15 @@ static int wait_mailbox_until(V me, V from, uint64_t deadline) {
     backlog_unlock(h);
   }
   return 1 + parked;
+}
+
+static int wait_mailbox_until(V me, V from, uint64_t deadline) {
+  if (fpr_plane_actors) return 0;
+  acb_t *a = fpr_hart()->current;
+  if (!a || actor_value(a) != me || (from && (ISINT(from) || TID(from) != T_ACTOR)))
+    fpr_cpanic("waitFromUntil: invalid actor");
+  return from ? park_until(a, p_from_dead, from_dead_or_due, (uw)from, WAIT_FROM, actor_lookup(from), deadline)
+              : park_until(a, p_any, any_or_due, 0, WAIT_ANY, 0, deadline);
 }
 
 int fpr_wait_from_until_c(V me, V from, uint64_t deadline) {
@@ -1170,18 +1202,12 @@ static const struct { uint32_t tid, var; uw len; uint8_t bytes[16]; } __attribut
 static const struct { uint32_t tid, var; V f; } __attribute__((aligned(8))) recv_deadline = {T_RESULT, 1, (V)&recv_deadline_s};
 
 /* ms on the uptimeMs clock -> absolute mtime ticks (10 MHz).  At or before
- * 0: already due.  A deadline past the 64-bit tick range (or a positive
- * BigInt) never comes due: the wait then ends only by a message. */
+ * 0: already due.  A deadline past the 64-bit tick range never comes due:
+ * the wait then ends only by a message. */
 static uint64_t deadline_ticks(V dlv, const char *who) {
-  if (ISINT(dlv)) {
-    sw ms = UNTAG(dlv);
-    if (ms <= 0) return 0;
-    if ((uint64_t)ms > UINT64_MAX / 10000) return UINT64_MAX;
-    return (uint64_t)ms * 10000;
-  }
-  if (dlv && TID(dlv) == T_BIGINT) return ((hdr_t *)dlv)->var ? 0 : UINT64_MAX;
-  fpr_cpanic(who);
-  return 0;
+  if (!ISINT(dlv) && !(dlv && TID(dlv) == T_BIGINT)) fpr_cpanic(who);
+  uint64_t ms = fpr_count_of_int(dlv);
+  return ms > UINT64_MAX / 10000 ? UINT64_MAX : ms * 10000;
 }
 
 /* the any-sender poll of receiveNow, consuming the message without a box */
@@ -1191,10 +1217,7 @@ static int receive_any_native(V me, V *message) {
     fpr_cpanic("receiveUntil: not the current actor's handle");
   acb_t *a = h->current;
   drop_drain(a);
-  chan_t *c = next_ready_channel(a);
-  if (!c) return 0;
-  *message = take_at(a, c, c->rh);
-  return 1;
+  return take_any(a, message);
 }
 
 static V some_of(V m) {
@@ -1274,17 +1297,117 @@ static V a_receive_from_res(V me, V fromv) {
     acb_t *s = actor_lookup(fromv); /* resolve again after any suspension */
     /* read DEAD first: its seq_cst load orders every send the sender
      * made before dying ahead of the queue check below */
-    int dead = __atomic_load_n(&s->var, __ATOMIC_SEQ_CST) == ST_DEAD;
-    chan_t *c = chan_for(a, sid, 0);
-    if (c && ch_avail(c)) return ok_of(take_at(a, c, c->rh));
-    uint32_t k;
-    if (sh_has_from(a, sid, &k)) return ok_of(take_at(a, sh_chan(a), k));
+    int dead = is_gone(s);
+    V m;
+    if (take_from(a, sid, &m)) return ok_of(m);
     if (dead) return dead_of(s);
     watch_add(a, s);
     block_unless(a, p_from_dead, sid, WAIT_FROM);
     watch_del(a);
   }
 }
+
+/* ---- answers: Handle.answer, Handle.moved, Handle.await, Handle.dropLate ------
+ * std/typedactor's calls and the prelude's `ask` send and read an answer through
+ * these. A request says who is waiting and under which id (std/typedactor Reply);
+ * its answer travels as an ordinary message does, with the same room and the same
+ * refusals, but marked, so the service may send the caller any other message
+ * before it, and the caller still reads the answer as the answer. */
+static V send_marked(V to, uint32_t mark, V id, V what) {
+  V pair[2] = {id, what};
+  return send_con(to, T_TUP2, mark, 2, pair);
+}
+static V a_answer(V to, V id, V value) { return send_marked(to, FPR_ANSWER, id, value); }
+static V a_moved(V to, V id, V holder) { return send_marked(to, FPR_MOVED, id, holder); }
+
+/* A wait for a marked message from `holder`: [0] its own channel, [1] the shared
+ * one, and how far each has been looked through. Ordinary messages from it stay
+ * queued, and each is looked at once however often the waiter is woken. */
+typedef struct { uw holder; chan_t *ch[2]; uint32_t at[2]; } answer_wait_t;
+static answer_wait_t answer_wait(acb_t *a, V holder) {
+  if (ISINT(holder) || TID(holder) != T_ACTOR) fpr_trap("await: the request's holder is not an actor");
+  return (answer_wait_t){(uw)holder, {0, sh_chan(a)}, {0, sh_chan(a)->rh}};
+}
+/* which of the two has one, at `at`; -1: neither, yet */
+static int answer_in(acb_t *a, answer_wait_t *w) {
+  chan_t *own = chan_for(a, w->holder, CH_FIND);
+  if (own != w->ch[0]) { w->ch[0] = own; w->at[0] = own ? own->rh : 0; }
+  for (int i = 0; i < 2; i++) {
+    if (!w->ch[i]) continue;
+    uint32_t rt = __atomic_load_n(&w->ch[i]->rt, __ATOMIC_ACQUIRE);
+    ringv_t *rv = __atomic_load_n(&w->ch[i]->rv, __ATOMIC_ACQUIRE); /* after rt */
+    for (; w->at[i] != rt; w->at[i]++)
+      if ((!i || TAGAT(rv, w->at[i]) == w->holder) && is_marked(SLOT(rv, w->at[i]))) return i;
+  }
+  return -1;
+}
+static int p_answer(acb_t *a, uw arg) {
+  answer_wait_t *w = (answer_wait_t *)arg;
+  return answer_in(a, w) >= 0 || is_gone(actor_lookup((V)w->holder));
+}
+static int answer_or_due(acb_t *a, uw arg) { return p_answer(a, arg) || hal_mtime() >= a->wake_at; }
+
+/* The answer to request `id`, which `holder` has: Ok (id, answer), still marked, so
+ * that a helper can send it on (sendLinear) as the answer it is; Err "deadline";
+ * or receiveFromRes's Err for a holder that has ended. A holder that passed the
+ * request on says to whom, and that actor is awaited from then on. An answer with
+ * another id is to a request that is over, and is dropped. No request has id 0
+ * (Sys.nextId): it asks for the next answer from the holder whatever its id, which
+ * is how a caller reads the helper that waits in its place. Only for a holder that
+ * runs nothing but the library's own code: any other can have a late answer queued. */
+static V a_await(V me, V holder, V id, V dlv) {
+  if (fpr_plane_actors) return fpr_plane_actors->await_answer(me, holder, id, dlv);
+  acb_t *a = fpr_hart()->current;
+  if (!a || actor_value(a) != me) fpr_cpanic("await: not the current actor's handle");
+  drop_drain(a); /* as every receive */
+  int timed = VAR(dlv) != 0; /* Some deadline */
+  uint64_t deadline = timed ? deadline_ticks(FPR_FLD(dlv, 0), "await: deadline must be an Int (ms)") : 0;
+  answer_wait_t w = answer_wait(a, holder);
+  for (;;) {
+    acb_t *s = actor_lookup((V)w.holder);
+    int dead = is_gone(s); /* before the queues: receiveFromRes */
+    int i = answer_in(a, &w);
+    if (i >= 0) {
+      V m = take_at(a, w.ch[i], w.at[i]++);
+      int answer = ((hdr_t *)m)->var == FPR_ANSWER, ours = FPR_FLD(m, 0) == id;
+      if (answer && (ours || id == TAG(0))) return ok_of(m);
+      if (!answer && ours) w = answer_wait(a, FPR_FLD(m, 1));
+      fpr_arc_decref(m);
+    } else if (dead) return dead_of(s);
+    else if (!timed) {
+      watch_add(a, s);
+      block_unless(a, p_answer, (uw)&w, WAIT_ANSWER);
+      watch_del(a);
+    } else {
+      if (hal_mtime() >= deadline) return (V)&recv_deadline;
+      park_until(a, p_answer, answer_or_due, (uw)&w, WAIT_ANSWER, s, deadline);
+    }
+  }
+}
+/* The answers to requests before `id`, at the front of the queues, are late. Every
+ * call drops them before it sends, or a caller that takes no other message would
+ * fill its mailbox with them. (An id is a tagged Int: Sys.nextId, in order.) */
+static V a_drop_late(V id) {
+  if (fpr_plane_actors) return fpr_plane_actors->drop_late(id);
+  acb_t *a = fpr_hart()->current;
+  for (int i = 0; i < MAXSND; i++) {
+    chan_t *c = &a->ch[i];
+    if (!__atomic_load_n(&c->sender, __ATOMIC_ACQUIRE)) { /* slots are claimed in order: only the shared one is left */
+      if (i < SHIDX) i = SHIDX - 1;
+      continue;
+    }
+    while (ch_avail(c)) {
+      V m = SLOT(__atomic_load_n(&c->rv, __ATOMIC_ACQUIRE), c->rh);
+      if (!is_marked(m) || (ISINT(FPR_FLD(m, 0)) && (sw)FPR_FLD(m, 0) >= (sw)id)) break;
+      fpr_arc_decref(take_at(a, c, c->rh));
+    }
+  }
+  return V_UNIT;
+}
+FPR_FN(fpr_g_Handle_x2eanswer, a_answer, 3);
+FPR_FN(fpr_g_Handle_x2emoved, a_moved, 3);
+FPR_FN(fpr_g_Handle_x2eawait, a_await, 4);
+FPR_FN(fpr_g_Handle_x2edropLate, a_drop_late, 1);
 
 /* selective receive by TYPE: next T_RESULT from any channel */
 static V a_receive_res(V me) {
@@ -1351,17 +1474,23 @@ static V a_kill(V av) {
 }
 
 static V kill_native_actor(acb_t *a) {
-  if (a != fpr_hart()->current && !a->why[0]) why_set(a, "killed"); /* its own failure, if racing, says more */
+  FPR_SCHED_EVENT(FPR_SCHED_RACE, fpr_hart()->id, a->id);
+  stopped_for(a, "killed"); /* also by itself; one that failed has its reason already */
   if (single_scheduler()) fpr_hart()->bl_ordered_ready = 0;
   uint32_t st = __atomic_load_n(&a->var, __ATOMIC_ACQUIRE);
   while (st != ST_DEAD &&
          !__atomic_compare_exchange_n(&a->var, &st, ST_DEAD, 0, __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE)) {}
-  if (st == ST_DEAD) return V_UNIT; /* already ended: its watchers were woken then */
-  wake_watchers(a);
+  FPR_SCHED_EVENT(FPR_SCHED_RACE, fpr_hart()->id, a->id);
   if (a == fpr_hart()->current) {
+    /* its own stop does not return, not even when another hart has just stopped it */
     to_sched(); /* never resumed: deq skips DEAD */
     fpr_cpanic("actors: dead actor resumed");
   }
+  if (st == ST_DEAD) return V_UNIT; /* already ended */
+  /* From here on nobody sends to it, and no hart starts to run it (hart_loop asks
+   * again once it has set `running`). One that is running it now goes on until it
+   * lets go, and reap tells the watchers then. */
+  if (!__atomic_load_n(&a->running, __ATOMIC_SEQ_CST)) actor_gone(a);
   /* A READY actor is on a queue and a RUNNING one returns to its hart loop:
    * both are reaped there.  A BLOCKED one is on no queue, and nothing would
    * ever reap it -- its stack, pool and channel block leaked.  Hand it to

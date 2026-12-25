@@ -490,7 +490,7 @@ function analyze(uri, text) {
     if (consumed) continue;
 
     // Structural record type aliases, used by field paths and persistence.
-    if ((m = head.match(/^([A-Z][\w']*)\s*=\s*\{/)) && /:\s*/.test(clean.slice(i, endLine + 1).join('\n'))) {
+    if ((m = head.match(/^(_?[A-Z][\w']*)\s*=\s*\{/)) && /:\s*/.test(clean.slice(i, endLine + 1).join('\n'))) {
       const children = [];
       for (let li = i; li <= endLine; li++) {
         for (const f of clean[li].matchAll(/([a-z_][\w']*)\s*:(?!:)/g))
@@ -501,7 +501,7 @@ function analyze(uri, text) {
     }
     // `Name = Effect { op : T | class, ... }.`, or the keyword form
     // `effect Name { ... }.` (docs/2026-12-04-EFFECT-DECLARATION-SYNTAX.md)
-    if ((m = head.match(/^([A-Z][\w']*)\s*=\s*Effect\b/)) || (m = head.match(/^effect\s+([A-Z][\w']*)/))) {
+    if ((m = head.match(/^(_?[A-Z][\w']*)\s*=\s*Effect\b/)) || (m = head.match(/^effect\s+(_?[A-Z][\w']*)/))) {
       const name = m[1];
       const decl = {
         name, line: i, endLine, children: [], doc: docAbove(i), kind: SymbolKind.Interface,
@@ -519,7 +519,7 @@ function analyze(uri, text) {
       continue;
     }
     // `Name = Coeffect T.`, or the keyword form `coeffect Name : T.`
-    if ((m = head.match(/^([A-Z][\w']*)\s*=\s*Coeffect\b\s*(.*)$/)) || (m = head.match(/^coeffect\s+([A-Z][\w']*)\s*:(?!:)\s*(.*)$/))) {
+    if ((m = head.match(/^(_?[A-Z][\w']*)\s*=\s*Coeffect\b\s*(.*)$/)) || (m = head.match(/^coeffect\s+(_?[A-Z][\w']*)\s*:(?!:)\s*(.*)$/))) {
       const type = clean.slice(i, endLine + 1).join(' ').replace(/^.*?(?:Coeffect\b|:)/, '').replace(/\.\s*$/, '').replace(/\s+/g, ' ').trim();
       decls.push({
         name: m[1], line: i, endLine, children: [], doc: docAbove(i), kind: SymbolKind.Class,
@@ -529,8 +529,9 @@ function analyze(uri, text) {
     }
 
     // Type / Sig / Struct
-    if ((m = head.match(/^([A-Z][\w']*)\s*(1\s*)?(?:[a-z_][\w']*\s+)*=\s*(Type|Sig|Struct|Layout|Record|Refine)\b/))) {
-      const name = m[1], form = m[3], linear = !!m[2];
+    // a linear type carries its mark after the former: `Handle = Type 1 Int.`
+    if ((m = head.match(/^(_?[A-Z][\w']*)\s*(?:[a-z_][\w']*\s+)*=\s*(Type|Sig|Struct|Layout|Record|Refine)\b(\s+1\b)?/))) {
+      const name = m[1], form = m[2], linear = form === 'Type' && !!m[3];
       const body = clean.slice(i, endLine + 1).join('\n');
       const decl = {
         name, line: i, endLine, children: [], doc: docAbove(i),
@@ -538,7 +539,7 @@ function analyze(uri, text) {
         detail: form + (linear ? ' (linear)' : ''),
       };
       if (form === 'Type') {
-        const re = /[(|]\s*([A-Z][\w']*)/g;
+        const re = /[(|]\s*(_?[A-Z][\w']*)/g;
         let cm;
         while ((cm = re.exec(body)) !== null) {
           const pos = offsetToLineCol(body, cm.index + cm[0].length - cm[1].length);
@@ -822,7 +823,7 @@ function findDefinition(uri, doc, pos, wantDeclaration) {
 // A Core type or constructor (Option, Some, None, Result, ...) by its bare
 // name: `O.Some` resolves to it when module O declares no Some of its own.
 function coreMember(uri, name) {
-  if (!/^[A-Z]/.test(name)) return null;
+  if (!/^_?[A-Z]/.test(name)) return null;
   const b = builtinFor(uri, name);
   return b && (b.section === 'Constructors' || b.section === 'Types') ? b : null;
 }
@@ -830,7 +831,7 @@ function coreMember(uri, name) {
 // `Cmd.None`: a constructor of a builtin type, named through the type (Sol
 // writes "no command" this way; a bare None is the Option constructor).
 function builtinConstructor(uri, type, name) {
-  const b = /^[A-Z]/.test(name) && builtinFor(uri, type);
+  const b = /^_?[A-Z]/.test(name) && builtinFor(uri, type);
   const body = b && /=\s*Type\s*\((.*)\)/.exec(b.sig || '');
   return body && body[1].split('|').some(c => c.trim().split(/\s+/)[0] === name) ? b : null;
 }
@@ -979,8 +980,9 @@ function resourceHover(summary) {
   const lines = [];
   for (const [key, title, unit] of [['work', 'Work', 'abstract ops'], ['allocation', 'Allocation', 'requested bytes']]) {
     const b = summary.inferred[key];
-    lines.push(`${title}: ${b.status === 'proved' ? '<= ' : 'unknown; equation '}${clean(b.display)} ${unit}`);
+    lines.push(`${title}: ${b.status === 'unknown' ? 'unknown; equation ' : '<= '}${clean(b.display)} ${unit}${b.status === 'conditional' ? ', while every Int stays small' : ''}`);
     if (b.unknowns.length) lines.push(`  Unknown dependencies: ${b.unknowns.map(clean).join(', ')}`);
+    if (b.assumes && b.assumes.length) lines.push(`  Not proved small: ${b.assumes.map(clean).join(', ')}`);
     if (summary.declared[key]) lines.push(`Declared ${title.toLowerCase()}: <= ${clean(summary.declared[key].display)} ${unit}`);
   }
   if (summary.domains.length) lines.push(`Requires: ${summary.domains.map(clean).join('; ')}`);
@@ -1119,12 +1121,12 @@ function unresolvedDiagnostics(doc) {
       // qualified constructor or not.  A Type names its fields by position,
       // so the scanner cannot know them any other way.
       for (const m of block.matchAll(
-        /^\s*([A-Z][\w']*(?:\.[A-Za-z_][\w']*)*\s+[a-z_][\w']*(?:\s+[a-z_][\w']*)*)\s*=(?!=)/gm))
+        /^\s*(_?[A-Z][\w']*(?:\.[A-Za-z_][\w']*)*\s+[a-z_][\w']*(?:\s+[a-z_][\w']*)*)\s*=(?!=)/gm))
         for (const name of m[1].match(/[a-z_][\w']*/g) || []) additional.add(name);
       // a handler arm binds its parameters:
       // `handle Process.run spec -> ... | Log.say msg -> ... in { ... }`
       if (doc.effects)
-        for (const m of block.matchAll(/(?:\bhandle|\|)\s*[A-Z][\w']*(?:\.[A-Za-z_][\w']*)*\.[a-z_][\w']*((?:\s+[a-z_][\w']*)*)\s*->/g))
+        for (const m of block.matchAll(/(?:\bhandle|\|)\s*_?[A-Z][\w']*(?:\.[A-Za-z_][\w']*)*\.[a-z_][\w']*((?:\s+[a-z_][\w']*)*)\s*->/g))
           for (const name of m[1].match(/[a-z_][\w']*/g) || []) additional.add(name);
       for (const name of foreignNames) additional.add(name);
       for (let li = from; li <= to; li++) {
@@ -1342,7 +1344,7 @@ function builtinNamespaces(uri) {
 function builtinToken(name) {
   // Prelude type/structure names also occur in the reference database.
   // Their presence there must not override the grammar with a function token.
-  return /^[A-Z][\w']*$/.test(name) ? TT.type : TT.function;
+  return /^_?[A-Z][\w']*$/.test(name) ? TT.type : TT.function;
 }
 
 const KEYWORDS = new Set(['case', 'of', 'fn', 'use', 'Type', 'Sig', 'Struct', 'Layout', 'Effect', 'Coeffect', 'Record', 'Refine', 'if', 'then', 'else', 'and', 'or', 'profile', 'unsafe', 'measure']);
@@ -1457,7 +1459,7 @@ function scanSemanticTokens(doc) {
       }
       if (ctorOwner.has(word)) { push(li, col, word.length, TT.enumMember); continue; }
       // Vector.push, F64.sqrt: the head of a builtin's qualified name
-      if (dotted && builtinSpaces.has(word) && /^[A-Z]/.test(word)) { push(li, col, word.length, TT.namespace, TM.defaultLibrary); continue; }
+      if (dotted && builtinSpaces.has(word) && /^_?[A-Z]/.test(word)) { push(li, col, word.length, TT.namespace, TM.defaultLibrary); continue; }
       if (builtinFor(doc.uri, word)) { push(li, col, word.length, builtinToken(word), TM.defaultLibrary); continue; }
       // unknown: emit nothing
     }
@@ -1504,19 +1506,26 @@ function documentSymbols(doc) {
 }
 
 // Completion uses the same declarations and profile-filtered reference as hover.
+// A name that starts with `_` is marked "not for use" outside the file that
+// defines it (v1.0 N4). Nothing enforces the mark, so the editor's part is not
+// to suggest such a name from another module or from the prelude until the
+// user has typed the `_` themselves. A file's own names are always offered.
+const markedName = name => /^_[A-Za-z0-9]/.test(name);
+
 function completions(doc, pos) {
   const before = (doc.code[pos.line] || '').slice(0, pos.character);
   const match = before.match(/([A-Za-z_][\w']*(?:\.[A-Za-z_][\w']*)*)\.([\w']*)$/);
   const items = new Map();
   const add = (name, detail, documentation) => items.set(name, { label: name, kind: 3, detail, documentation });
+  const offered = name => !markedName(name) || (match && match[2].startsWith('_'));
   if (match) {
     if (locallyBound(doc, match[1].split('.')[0], pos.line, before.length - match[0].length)) return [];
     for (const [name, entry] of qualifiedDeclarations(doc))
-      if (name.startsWith(match[1] + '.' + match[2])) add(name.slice(match[1].length + 1), entry.decl.detail, entry.decl.doc || '');
+      if (name.startsWith(match[1] + '.' + match[2]) && offered(name.slice(match[1].length + 1))) add(name.slice(match[1].length + 1), entry.decl.detail, entry.decl.doc || '');
     const resolved = resolveQualifier(doc, match[1]);
     if (resolved) {
       const declarations = resolved.kind === 'module' ? resolved.doc.decls : resolved.decl.children || [];
-      for (const d of declarations) if (d.name.startsWith(match[2]) && !items.has(d.name)) add(d.name, d.detail || d.name, d.doc || '');
+      for (const d of declarations) if (d.name.startsWith(match[2]) && !items.has(d.name) && offered(d.name)) add(d.name, d.detail || d.name, d.doc || '');
       return [...items.values()];
     }
     for (const d of doc.decls) if (d.name.startsWith(match[1] + '.' + match[2])) add(d.name.slice(match[1].length + 1), d.detail, d.doc || '');
@@ -1528,8 +1537,9 @@ function completions(doc, pos) {
     const b = builtinFor(doc.uri, name);
     if (!b || !/^[A-Za-z_]/.test(name)) continue;
     if (match) {
-      if (name.startsWith(match[1] + '.' + match[2]) && !items.has(name.slice(match[1].length + 1))) add(name.slice(match[1].length + 1), b.sig, b.doc);
-    } else if (!items.has(name)) add(name, b.sig, b.doc);
+      const member = name.slice(match[1].length + 1);
+      if (name.startsWith(match[1] + '.' + match[2]) && !items.has(member) && offered(member)) add(member, b.sig, b.doc);
+    } else if (!items.has(name) && !markedName(name)) add(name, b.sig, b.doc);
   }
   return [...items.values()];
 }

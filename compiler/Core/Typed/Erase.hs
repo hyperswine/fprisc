@@ -22,7 +22,7 @@ import Control.Monad.State.Strict (lift)
 import Data.List (sort,sortOn,intercalate)
 import qualified Data.Map.Strict as M
 import Compiler.VectorLayout (builderRuntimeName)
-import Compiler.DataLayout (i64StoreAt,i64Load)
+import Compiler.DataLayout (FieldStore,storeFieldsAt,loadField)
 
 regionTerms :: Region.Terms String Core
 regionTerms = Region.Terms
@@ -38,8 +38,8 @@ data Layout m = Layout
     constructorLayout :: String -> Maybe (Int,Int,Int),
     recordLayouts :: M.Map [String] Int,
     registerJoin :: String -> [String] -> Core -> m (),
-    -- C6 stage 3c: a constructor's fields declared I64, stored as raw bits
-    constructorI64 :: String -> [Int] }
+    -- a constructor's fields that hold an integer's bits
+    constructorStores :: String -> [(Int,FieldStore)] }
 
 eraseFunction :: Monad m => TypeContext -> Layout m -> Function -> m (Either String ([String],Core))
 eraseFunction = eraseFunctionWith M.empty
@@ -61,8 +61,8 @@ eraseVerifiedFunctionWithCasts casts=eraseWith casts False (\_ -> id) Nothing
 eraseFunctionAnnotated :: Monad m => (Expr -> Core -> Core) -> M.Map CodeId CodeContract -> TypeContext -> Layout m -> Function -> m (Either String ([String],Core))
 eraseFunctionAnnotated annotation=eraseWith Record.isLayoutCast True annotation Nothing
 
-eraseRegionFunctionWith :: Monad m => TypeContext -> Layout m -> R.Function -> m (Either String ([String],Core))
-eraseRegionFunctionWith types layout region=eraseWith Record.isLayoutCast True (\_ -> id) (Just region) (R.functionContracts region) types layout actual
+eraseRegionFunctionWith :: Monad m => (Expr -> Core -> Core) -> TypeContext -> Layout m -> R.Function -> m (Either String ([String],Core))
+eraseRegionFunctionWith annotation types layout region=eraseWith Record.isLayoutCast True annotation (Just region) (R.functionContracts region) types layout actual
   where
     source=R.functionSource region
     actual=case R.functionBody region of
@@ -145,7 +145,7 @@ eraseWith casts checkInput annotation region contracts types layout f = runExcep
       Construct name xs -> do
         (tid,var,ar)<-con name
         unless (ar==length xs) (throwError "typed Core constructor value layout arity")
-        CMk tid var . i64StoreAt (constructorI64 layout name) <$> mapM (go env names) xs
+        CMk tid var . storeFieldsAt (constructorStores layout name) <$> mapM (go env names) xs
       TupleValue xs -> do
         (tid,var,_)<-con ("Tup"++show (length xs))
         CMk tid var <$> mapM (go env names) xs
@@ -261,7 +261,7 @@ eraseWith casts checkInput annotation region contracts types layout f = runExcep
         Pattern.integer= \x n->equal x (CInt n),
         Pattern.string= \x s->equal x (CStr s),
         Pattern.branch=CIf, Pattern.tag=CTagEq, Pattern.project=CProj,
-        Pattern.loadI64=i64Load, Pattern.constructor=con, Pattern.rawFields=constructorI64 layout,
+        Pattern.loadStored=loadField, Pattern.constructor=con, Pattern.storedFields=constructorStores layout,
         Pattern.badArity=throwError "typed Core constructor pattern layout arity",
         Pattern.recordBinding= \p name b scrut rest->do
           x<-project (Just (patType p)) scrut name

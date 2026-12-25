@@ -1849,10 +1849,16 @@ static inline __attribute__((always_inline)) void str_copy(uint8_t *d, const uin
  * prefix of a page (read) with this; doing it via chr+strcat would be
  * one allocation PER BYTE of every page moved. */
 static V g_substr(V sv, V off, V len) {
-  if (ISINT(sv) || TID(sv) != T_STR) fpr_trap("substr: not a String");
+  if (ISINT(sv) || TID(sv) != T_STR) fpr_trap("String.sub: not a String");
   str_t *s = (str_t *)sv;
-  sw o = UNTAG(off), l = UNTAG(len);
-  if (o < 0) { l += o; o = 0; } /* [off, off+len) cut to the string, both ends */
+  sw o, l;
+  if (ISINT(off) && ISINT(len)) {
+    o = UNTAG(off); l = UNTAG(len);
+    if (o < 0) { l += o; o = 0; } /* [off, off+len) cut to the string, both ends */
+  } else { /* the same cut, of Ints past the small range */
+    if (fpr_int_negative(off)) { len = fpr_prim_fn__x2b(len, off); off = TAG(0); }
+    o = fpr_int_near(off); l = fpr_int_near(len);
+  }
   if (l < 0) l = 0;
   if ((uw)o >= s->len) { o = 0; l = 0; }
   if ((uw)l > s->len - (uw)o) l = (sw)(s->len - (uw)o);

@@ -186,6 +186,7 @@ int fpr_layout_register(const uw *table) {
 static uw layout_recent[LAYOUT_RECENT];
 #endif
 uw fpr_layout_fields(uw tid, uw variant) {
+  if (tid==T_TUP2) return 2; /* and an answer, which has a variant of its own (fpr.h FPR_ANSWER) */
   if (tid==T_STORED_LIST) return 2+(variant&7);
   /* Wide tuples encode their arity in the reserved type-id range. They
    * are synthesized during erasure and need no image-owned table row. */

@@ -175,11 +175,25 @@ because of its *pattern* (a later `A when …` after an unguarded `A`).
 The checker does not try to prove the Boolean, so two arms
 `n when n > 0` and `n when n <= 0` still need a third, unguarded arm.
 
+**Falling through** (fixed 24 December). A failed guard goes on to the arms
+after it as if the guarded arm were not there. Three things follow, and each
+was wrong before, natively and in Sol:
+
+- The later arms see the names from outside the `case`, not the failed arm's.
+  `case s of Bar x when x > 5 -> x | _ -> x` answers the *parameter* `x` for
+  `Bar 3`; it answered 3.
+- An unguarded arm before a guarded one counts as covering. `Dot -> 0` followed
+  by `Bar v when v > 0 -> …` was reported as "no arm matches `Dot`".
+- The arms after a guard are compiled once, whatever number of guards lead to
+  them. Each guard used to double them: ten guarded arms took 22 seconds.
+
+Tests: `tests/conformance/case-guards*.fpr`.
+
 **Linearity.** Reuse the clause-guard rules (Linearity.hs:279–294): a
 guard may be retried on fallthrough, so it may not use a linear
 variable, and a later failing guard may not discard a newly bound
 linear value. Write an explicit `case` when the scrutinee is owned and
-the guard might fail.
+the guard might fail; a `case` with `when` on an owned value is refused.
 
 ### Refutable block lets: a compile error
 

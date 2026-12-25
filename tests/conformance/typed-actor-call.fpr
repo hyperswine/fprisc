@@ -1,6 +1,6 @@
 # Core spec Q4, phase T0: std/typedactor. Each request fixes its reply's type,
 # an actor that ends is an Err, and handles go to and from Int unchanged.
-T = use "std/typedactor".
+T = use "std/typedactor". Result = use "std/result".
 A = use "std/actor".
 L = use "std/list".
 Query = Type (Put String Int (Reply Unit) | Get String (Reply (Option Int)) | Count (Reply Int) | Later (Reply String) | Flush | Quit (Reply Unit)).
@@ -38,12 +38,12 @@ main =
   _ = print "{show (T.call me db (Put "a" 41))} {show (T.call me db (Put "b" 2))}";
   _ = case T.call me db (Get "a") of Ok (Some v) -> print (v + 1) | Ok None -> print "missing" | Err why -> print why;
   _ = case T.callSure me db (Get "zz") of Ok (Some v) -> print v | Ok None -> print "missing" | Err why -> print why;
-  _ = print (T.callOrDie me db Count);
+  _ = print (Result.unwrap (T.callSure me db Count));
   _ = T.start (fn self ->
     _ = Sys.sleepUs 20000;
     _ = T.tell db Flush;
     Unit);
-  _ = print "{T.callOrDie me db Later}";
+  _ = print "{Result.unwrap (T.callSure me db Later)}";
   # a handle is the same word as Int
   _ = print (T.toInt db == T.toInt (T.address (Handle.toSelf (T.toInt db))));
   _ = print "{T.same (T.any db) (T.any db)} {T.same (T.any db) (T.any (T.start adder))}";

@@ -619,7 +619,7 @@ static V i64_ofField(V bits) { return vu64((uint64_t)bits); }
 /* rotations are modular (masked); shifts are not: the compiler proves
  * 0 <= k < 64 (Precond.builtinPres), and the trap is only for a caller that
  * bypassed it (never a masked or undefined shift) */
-static unsigned cnt64(V k) { return (unsigned)((uint64_t)UNTAG(k) & 63u); }
+static unsigned cnt64(V k) { return (unsigned)(bi_trunc_u64(k) & 63u); }
 static unsigned shift64(V k) {
   sw n = UNTAG(k);
   if (n < 0 || n >= 64) fpr_trap("I64: shift count out of range");
@@ -779,16 +779,20 @@ static V i64_toInt(V a) {
 }
 /* the halves as unsigned 32-bit Ints, and back (each half masked to 32 bits) */
 static V i64_half(uint32_t x) {
-#if UINTPTR_MAX <= 0xFFFFFFFFu
+#if UINTPTR_MAX > 0xFFFFFFFFu
+  return TAG((sw)x);
+#elif defined(FPR_BUILTIN_RAW)
   if ((uint64_t)x > (uint64_t)INT_MAX_TAGGED)
     fpr_trap("I64.hi/lo: unsigned half does not fit an Int; use hi32/lo32");
-#endif
   return TAG((sw)x);
+#else
+  return bi_from_i64((int64_t)(uint64_t)x); /* past the small range, a cell */
+#endif
 }
 static V i64_hi(V a) { return i64_half((uint32_t)(u64(a) >> 32)); }
 static V i64_lo(V a) { return i64_half((uint32_t)u64(a)); }
 static V i64_fromParts(V hi, V lo) {
-  return vu64(((uint64_t)UNTAG(hi) & 0xFFFFFFFFu) << 32 | ((uint64_t)UNTAG(lo) & 0xFFFFFFFFu));
+  return vu64(bi_trunc_u64(hi) << 32 | (bi_trunc_u64(lo) & 0xFFFFFFFFu));
 }
 static V i64_hi32(V a) { return fpr_i32_pack((uint32_t)(u64(a) >> 32)); }
 static V i64_lo32(V a) { return fpr_i32_pack((uint32_t)u64(a)); }

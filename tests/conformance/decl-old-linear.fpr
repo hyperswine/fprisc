@@ -1,0 +1,4 @@
+# clause: declaration formers, decisions 4 and 5 (S2). The old place of the
+# linearity mark is refused, and the refusal prints the rewrite.
+Token 1 = Type (Token Int).
+main = print 1.

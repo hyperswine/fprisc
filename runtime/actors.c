@@ -58,6 +58,21 @@
  */
 #include "fpr.h"
 #include "sched_probe.h"
+#ifdef FPR_SCHED_PROBE
+/* A probe that defines one of these takes over (sched_probe.h). Everything below
+ * then reads the probe's clock. */
+void hal_timer_arm(uw hart, uint64_t delta);
+void hal_wfi(void);
+__attribute__((weak)) sw fpr_sched_slice(uw hart, sw usual) { (void)hart; return usual; }
+__attribute__((weak)) uw fpr_sched_rank(uw hart, uw actor) { (void)hart; (void)actor; return 0; }
+__attribute__((weak)) uw fpr_sched_home(uw hart) { return hart; }
+__attribute__((weak)) uint64_t fpr_sched_mtime(void) { return hal_mtime(); }
+__attribute__((weak)) void fpr_sched_timer_arm(uw hart, uint64_t delta) { hal_timer_arm(hart, delta); }
+__attribute__((weak)) void fpr_sched_wfi(void) { hal_wfi(); }
+#define hal_mtime fpr_sched_mtime
+#define hal_timer_arm fpr_sched_timer_arm
+#define hal_wfi fpr_sched_wfi
+#endif
 
 /* An actor's FIRST stack: exactly one 128 KiB buddy block.  It was 256 KiB,
  * which the buddy rounded (with its header) to a 512 KiB block -- reasonable
@@ -262,9 +277,10 @@ typedef struct fpr_acb {
                                    * every other actor the hart ran allocate into that arena,
                                    * torn down at the step's end under them. */
   fpr_lock_t shlock; /* producers' lock on the shared ring */
-  uw wait_kind, wait_arg; /* while BLOCKED: 1 any, 2 from(arg = sender acb), 3 res */
+  uw wait_kind, wait_arg; /* while BLOCKED (enum wait_kind): any, from (arg = the sender), res, answer (arg = answer_wait_t *) */
   uint8_t tr[16]; uw tr_i; /* scheduler transition trace (site codes; the deadlock dump reads it) */
   uint32_t running; /* 0, or 1 + the hart whose loop has switched into this context and not yet back */
+  uint32_t gone; /* DEAD, and no hart runs it any more: nothing more comes from it (actor_gone) */
   uint32_t irq_target; /* bound to an interrupt source: the world outside can wake it */
   struct fpr_acb *slp_next; /* the hart's sleeper list (Sys.sleepUs) */
   struct fpr_acb *x_next;   /* the destination hart's wake overflow stack (xpush, a full ring) */
@@ -314,6 +330,7 @@ typedef struct fpr_acb {
   struct fpr_acb *watch_head, *watch_nx;
   fpr_lock_t watch_lock;
   char why[FPR_WHY_BYTES]; /* why it died: a trap's text, "killed"; empty = it returned */
+  uint32_t ending;         /* `why` is still open (0), being written by the one that stops it (1), or settled (2): stopped_for */
   struct pidpol *pol;      /* its process's confinement or ending, if any (Sys.confine, Sys.killPid);
                             * what it spawns into the same process inherits it */
   uint8_t budget_refused;  /* its last take was refused by that budget, not by the machine */
@@ -1073,6 +1090,8 @@ static volatile uw g_sleepers;     /* of which: parked with a deadline */
 static volatile uw g_irq_waiting;  /* of which: an interrupt's actor, waiting for it */
 static volatile uw g_io_waiting;   /* of which: parked on a descriptor (fpr_io_wait) */
 static void watch_del(struct fpr_acb *a); /* with wake_watchers, below */
+static void actor_gone(struct fpr_acb *a);
+static int ends_itself(struct fpr_acb *a, const char *failure);
 static void io_cancel(acb_t *a);  /* fpr_io_wait's slot, below */
 static void release_host_resources(acb_t *a) {
   if (a->external_cleanup) {
@@ -1106,6 +1125,7 @@ static void par_release(acb_t *owner) {
 
 static void reap(acb_t *a) {
   if (__atomic_load_n(&a->running, __ATOMIC_ACQUIRE)) return;
+  if (!__atomic_load_n(&a->gone, __ATOMIC_ACQUIRE)) actor_gone(a);
   uint32_t expected = 0;
   if (!__atomic_compare_exchange_n(&a->reaping, &expected, 1, 0,
                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
@@ -1186,7 +1206,7 @@ static acb_t *g_all;
  * not safe beside other harts, so a pointer stays good and every handle is
  * one. An image asks the kernel which it is, and works under both. */
 #ifdef FPR_PROCESS_HANDLES
-static acb_t expired_actor = { .tid = T_ACTOR, .var = ST_DEAD, .pid = (uw)-2 };
+static acb_t expired_actor = { .tid = T_ACTOR, .var = ST_DEAD, .gone = 1, .pid = (uw)-2 };
 static inline int handles_numbered(void) {
   return fpr_plane_actors ? fpr_plane_actors->numbered != 0 : FPR_NHARTS == 1;
 }

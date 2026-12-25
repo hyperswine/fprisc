@@ -1,5 +1,5 @@
 # clause: v1.0 semantics §10 (linear values; decided 26 Nov 2026). A persistent
 # vector is as linear as its elements, and its length is not one of them: here the
 # boxes are lost.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 main = print (Vector.len (Vector.fromList [Box 1, Box 2])).

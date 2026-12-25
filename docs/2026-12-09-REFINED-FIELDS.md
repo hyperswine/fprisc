@@ -2,7 +2,7 @@
 
 Kind: delivery record for A4 (decided A10.4) of the
 [`Int` amendment](2026-12-02-V1-INT-AND-ADDITIONS-AMENDMENT.md), constructor half.
-Record (`Shape`) fields stay refused in 1.0 (decided); raw storage is not in this change. See the end.
+Record (`Shape`) fields stay refused in 1.0 (decided). Raw storage (A10.3) landed on 24 December, below.
 
 ```
 Pos = Refine (n : Int | n > 0).
@@ -44,6 +44,45 @@ run n = case checkPos n of IsPos p -> double p | NotPos -> 0.   # p > 0 is a fac
 - `tests/Preconditions.hs`: field allowed; `List Pos` field and a `Shape` field
   still refused. `sol-preconds.sol`: refused, checked and proved in Sol.
 
+## Raw storage of a bounded field (24 December 2026)
+
+A field whose alias gives both ends of a range holds the integer itself, not a
+tagged value. Nothing a program can see changes: it prints, compares, copies
+and matches as before.
+
+```
+Pct = Refine (n : Int | n >= 0 and n <= 100).
+Mix = Type (Mix Pct Pct).
+total : Mix -> Int.
+total m = case m of Mix a b -> a * 3 + b.
+```
+
+On arm64 `total` goes from 71 instructions to 41. The two calls into the
+big-integer routines are gone: the field says `a` and `b` are small, so the
+code tests neither.
+
+- **Which fields.** Both ends must be constants inside the small range (63
+  bits). `Pos`, with one end, stays tagged, because its values can be large. A
+  part of the predicate the compiler cannot read (`n % 2 == 1`) only leaves the
+  range wider. Two ranges joined by `or` count as no range.
+- **Which programs.** The ones that already store `I64` fields raw: Base on a
+  64-bit host. Builtin, libraries, plugins, QOS apps, Sol and 32-bit targets
+  keep tagged fields.
+- **How it is built.** `Precond.refinedIntFields` reads the ranges from the
+  declarations. `Compiler.DataLayout.FieldStore` says how each field is made and
+  read: `Int.toField x` and `Int.ofField lo hi x`, both a register move. The
+  load carries the bounds, which `Codegen.Interval` uses to drop overflow tests
+  and `Resource.SmallInt` uses to prove a cost bound.
+- **Why the bounds can be trusted.** Every construction goes through the checked
+  `$new:C`. With `FPR_ASSUME_CHECK=1` the load claims no more than "a small
+  `Int`", so the tests stay in.
+
+Tests: `layout-raw-int.sol` (the layout table, both ends of the range,
+arithmetic that leaves it, copies between harts, shared and fused sends,
+in-place rebuilds, and the generated code), `Preconditions` (which predicates
+give a range), `Interval` and `TypedIR` (the two operations), and
+`cost-verdicts.sol` (a bound on such a field is `PROVEN`).
+
 ## Not in this change
 
 - **`Shape` (record) fields: refused in 1.0, decided** (Jack, 9 Dec 2026).
@@ -65,7 +104,4 @@ run n = case checkPos n of IsPos p -> double p | NotPos -> 0.   # p > 0 is a fac
   shape (no read fact), and making a refined shape nominal (a type-system
   change). Either can come after 1.0 without breaking a 1.0 program, since
   1.0 refuses the form.
-- **Raw storage of a field whose type is a two-sided bounded refinement**
-  (A10.3). It is a layout change (`fpr_layout_raw_mask`), not a semantic one:
-  a `Pct` field is still a tagged `Int` today.
 - **`Pos.check` / `Pos.must`** (formers page §11.2).

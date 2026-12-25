@@ -61,6 +61,7 @@ library
       Core.Opt.Vector
       Core.LoweringPlan
       Core.ProductResult
+      Core.Opt.Vector.Body
       Core.Opt.Vector.Plan
       Core.Opt.Vector.Site
       Core.Opt.LocalNames
@@ -273,7 +274,10 @@ library
       Cost
       Resource.NativeBudget
       Resource.Analysis
+      Resource.Operands
       Resource.ResultSize
+      Resource.SmallInt
+      Resource.Traps
       Manifest
       StdBridge
       StdCheck
@@ -359,6 +363,7 @@ library sol-vm
       Sol.Val
       Sol.Web
       Sol.WebAssets
+      Sol.WebLive
       Sol.Width
       Sol.FMath
       Sol.Serial

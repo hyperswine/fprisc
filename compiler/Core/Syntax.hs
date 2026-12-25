@@ -4,10 +4,11 @@
 {-# LANGUAGE LambdaCase #-}
 -- The native Core syntax and lexical queries, independent of parsing/inference.
 -- Constructor order and Binary encoding remain compatible with FPRISC.Core.
-module Core.Syntax (Name, Core(..), Prog, directConstructor, representationNode, traverseCoreChildren, substituteCore, occurs, freeVars, definitionReferences, programReferences, assumptionText, isAssumption, withoutAssumptions,
+module Core.Syntax (Name, isTypeName, isValueName, Core(..), Prog, directConstructor, representationNode, traverseCoreChildren, substituteCore, occurs, freeVars, definitionReferences, programReferences, assumptionText, isAssumption, pastAssumption, withoutAssumptions,
   ProductMarker(..), productMarker, packName, valueName, spineOf, floatLitBits
 ) where
 import Representation.Contract (Rep)
+import Data.Char (isDigit, isLower, isUpper)
 import Data.Functor.Identity (Identity(..))
 import Data.List (isPrefixOf, stripPrefix)
 import Control.DeepSeq (NFData)
@@ -17,6 +18,20 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
 type Name = String
+
+-- | Whether a name is a type's, constructor's or module's, or a value's; of a dotted
+-- name, its first part. One leading `_` marks a name as not for use elsewhere (a
+-- convention, not enforced) and does not count: `_Node` is a type's name, `_go` a
+-- value's. A lone `_` is the wildcard, which is neither.
+isTypeName, isValueName :: Name -> Bool
+isTypeName n = case n of
+  '_' : c : _ -> isUpper c
+  c : _ -> isUpper c
+  [] -> False
+isValueName n = case n of
+  '_' : c : _ -> isLower c || isDigit c
+  c : _ -> isLower c
+  [] -> False
 
 data Core
   = CVar Name
@@ -98,8 +113,8 @@ withoutAssumptions :: Core -> Core
 withoutAssumptions = go
   where
     go = \case
-      CLet s _ b | Just x <- passing b, not (occurs s x) -> go x
-      e | Just x <- passing e -> go x
+      CLet s _ b | Just x <- pastAssumption b, not (occurs s x) -> go x
+      e | Just x <- pastAssumption e -> go x
       CApp a b -> CApp (go a) (go b)
       CLam ps b -> CLam ps (go b)
       CLet x a b -> CLet x (go a) (go b)
@@ -108,10 +123,13 @@ withoutAssumptions = go
       CTagEq t v x -> CTagEq t v (go x)
       CProj i x -> CProj i (go x)
       e -> e
-    passing = \case
-      CIf _ x (CErr m) | isAssumption m -> Just x
-      CIf _ (CErr m) x | isAssumption m -> Just x
-      _ -> Nothing
+
+-- the arm an assumption passes to, when the expression is one
+pastAssumption :: Core -> Maybe Core
+pastAssumption = \case
+  CIf _ x (CErr m) | isAssumption m -> Just x
+  CIf _ (CErr m) x | isAssumption m -> Just x
+  _ -> Nothing
 
 -- does `x` occur free in `e`?  Stops at the first occurrence, where
 -- `freeVars` lists every one (and filters the list at every lambda).

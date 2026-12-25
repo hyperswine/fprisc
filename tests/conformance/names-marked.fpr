@@ -1,0 +1,34 @@
+# clause: N4 (pre-1.0 audit): a name may begin with one `_`. The mark says "not for use
+# outside this file", by convention only: the name is an ordinary one, what follows the
+# mark says which kind it is (a value, a type or constructor, a module), and another
+# file may still write it. Catches a lexer or a host that reads `_x` as the wildcard
+# and an `x`, or that refuses a marked type, field or module name.
+_M = use "mods/marked".
+
+_Tree = Type (_Leaf | _Node Int).
+_Row = Record {_id : Int, name : String}.
+
+_1 = 41.
+
+_twice : Int -> Int .
+_twice _n = _n + _n.
+
+_depth : _Tree -> Int .
+_depth t = case t of _Leaf -> 0 | _Node _d -> _d.
+
+_plus a b = a + b.
+
+_idOf : _Row -> Int .
+_idOf r = r._id.
+
+main =
+  _r = {_id = 7, name = "seven"};
+  (_a, _) = (1, 2);
+  print (_twice 21);
+  print (_1 + 1);
+  print (_depth (_Node 3) + _depth _Leaf);
+  print (_idOf _r);
+  print (3 `_plus` 4);
+  print (_M._helper 5);
+  print (_M.public 5);
+  print _a.

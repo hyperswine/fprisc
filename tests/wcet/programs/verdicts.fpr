@@ -5,7 +5,8 @@ profile builtin.
 # no path leaves the small Ints: the preconditions bound every operand
 bounded : (a : Int | a >= 0 and a < 1000) -> (b : Int | b >= 0 and b < 1000) -> Int .
 bounded a b = if a < b then a * b else a - b.
-# the same loop with and without a bound on its measure
+# the same loop with and without a bound on its measure; every precondition is
+# proved, so the bounded one has no check left to trap in
 sumTo : (n : Int | n >= 0 and n <= 50 and measure n) -> (acc : Int | acc >= 0 and acc <= 100000) -> Int .
 sumTo n acc = if n <= 0 then acc else sumTo (n - 1) (if acc > 90000 then 0 else acc + n).
 sumAll : (n : Int | measure n) -> Int -> Int .
@@ -31,7 +32,7 @@ fact n = if n <= 1 then 1 else n * fact (n - 1).
 # == on two Ints, division, an Int literal that is not small, and `error`
 same : Int -> Int -> Int .
 same a b = if a == b then 1 else 0.
-quot : Int -> Int -> Int .
+quot : Int -> (b : Int | b != 0) -> Int .
 quot a b = a / b.
 wide : Int -> Int .
 wide a = a + 5000000000.

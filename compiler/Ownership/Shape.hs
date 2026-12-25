@@ -253,7 +253,7 @@ lown n as = LCon n True as
 -- Which types of a program make a value linear, for the source-level checker;
 -- Frontend.LinearTypes.owners reads it off the declarations.
 data Owners = Owners
-  { -- declared so: `T 1 = Type (...)`
+  { -- declared so: `T = Type 1 (...)`
     declaredOwners :: S.Set String,
     -- What a value of a type holds in its fields, besides the values of its type
     -- parameters: a shape for each kind of owner there, in one order for each type.

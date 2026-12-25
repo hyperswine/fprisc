@@ -1,0 +1,67 @@
+# clause: v1.0 semantics §4 and §7. What a map's callback works out once is worked out
+# once, and a row fails where the callback does. The compiler used to copy each local
+# into every place that names it: sixteen lines of `b = a + a` in a map over a vector of
+# pairs used up its memory, and so did a chain of maps or a JSON codec in the callback.
+J = use "std/json".
+T = use "std/typedactor".
+Row = Record { count : Int, rest : Int }.
+
+doubled : (Int, Int) -> (Int, Int) .
+doubled p =
+  (a0, b) = p; a1 = a0 + a0; a2 = a1 + a1; a3 = a2 + a2; a4 = a3 + a3; a5 = a4 + a4; a6 = a5 + a5; a7 = a6 + a6;
+  a8 = a7 + a7; a9 = a8 + a8; a10 = a9 + a9; a11 = a10 + a10; a12 = a11 + a11; a13 = a12 + a12; a14 = a13 + a13;
+  a15 = a14 + a14; a16 = a15 + a15; a17 = a16 + a16; a18 = a17 + a17; a19 = a18 + a18; a20 = a19 + a19;
+  a21 = a20 + a20; a22 = a21 + a21; a23 = a22 + a22; a24 = a23 + a23; a25 = a24 + a24; a26 = a25 + a25;
+  a27 = a26 + a26; a28 = a27 + a27; a29 = a28 + a28; a30 = a29 + a29; a31 = a30 + a30; a32 = a31 + a31;
+  a33 = a32 + a32; a34 = a33 + a33; a35 = a34 + a34; a36 = a35 + a35; a37 = a36 + a36; a38 = a37 + a37;
+  a39 = a38 + a38; a40 = a39 + a39; (a40 - b, b + a1).
+
+halved : (F64, F64) -> (F64, F64) .
+halved p =
+  (a0, b) = p; a1 = (a0 + a0) * 0.75; a2 = (a1 + a1) * 0.75; a3 = (a2 + a2) * 0.75; a4 = (a3 + a3) * 0.75;
+  a5 = (a4 + a4) * 0.75; a6 = (a5 + a5) * 0.75; a7 = (a6 + a6) * 0.75; a8 = (a7 + a7) * 0.75; a9 = (a8 + a8) * 0.75;
+  a10 = (a9 + a9) * 0.5; a11 = (a10 + a10) * 0.5; a12 = (a11 + a11) * 0.5; a13 = (a12 + a12) * 0.5;
+  a14 = (a13 + a13) * 0.5; a15 = (a14 + a14) * 0.5; a16 = (a15 + a15) * 0.5; a17 = (a16 + a16) * 0.5;
+  a18 = (a17 + a17) * 0.5; a19 = (a18 + a18) * 0.5; a20 = (a19 + a19) * 0.5; a21 = (a20 + a20) * 0.5;
+  a22 = (a21 + a21) * 0.5; a23 = (a22 + a22) * 0.5; a24 = (a23 + a23) * 0.5; (a24, a2 - b).
+
+# a helper used twice, inside another used twice, and once inside itself
+turn : F64 -> F64 -> (F64, F64) .
+turn x y = if x > y then (x - y, y) else (x + 1.0, y * 0.5).
+both : F64 -> F64 -> (F64, F64) .
+both x y = (a, b) = turn x y; (c, d) = turn b a; (e, f) = turn (a + c) (b + d); (e - f, f + a).
+turned : (F64, F64) -> (F64, F64) .
+turned p = (x, y) = p; (a, b) = both x y; (c, d) = both b a; (e, f) = both (c + 1.0) d; (g, h) = turn e f; (g + a, h * 2.0).
+
+step : (Int, Int) -> (Int, Int) .
+step p = (a, b) = p; (a + a, b + a).
+
+written : Row -> Row .
+written r = case J.decode @Row.codec (J.encode @Row.codec r) of Ok same -> {same | count = same.count + 1} | Err _ -> r.
+
+# the first of a row's two failures is the callback's first, wherever its result goes
+low : Int -> Int .
+low n = if n < 0 then error "low {n}" else n.
+strict : (Int, Int) -> (Int, Int) .
+strict p = (a, b) = p; u = low a; w = 100 / b; (w, u).
+unused : (Int, Int) -> (Int, Int) .
+unused p = (a, b) = p; u = low a; (b, b).
+
+shown : (F64, F64) -> String .
+shown p = (a, b) = p; "{F64.str a} {F64.str b}".
+ints : Result (List (Int, Int)) String -> String .
+ints r = case r of Ok rows -> "{rows}" | Err why -> why.
+
+main = T.withMailbox (fn self -> (
+  _ = print (Vector.Lin.toList (Vector.Lin.map doubled (Vector.Lin.fromList [(5, 1), (0 - 6, 2), (2 ^ 61, 3), (1, 4)])));
+  _ = print (List.map shown (Vector.Lin.toList (Vector.Lin.map halved (Vector.Lin.fromList [(1.0, 0.5), (0.0 - 4.0, 2.0)]))));
+  _ = print (List.map shown (Vector.Lin.toList (Vector.Lin.map turned (Vector.Lin.fromList [(1.5, 0.25), (3.0, 7.0), (0.0 - 2.0, 9.0)]))));
+  v = Vector.Lin.map step (Vector.Lin.map step (Vector.Lin.map step (Vector.Lin.map step (Vector.Lin.fromList [(5, 1), (0 - 6, 2)]))));
+  v = Vector.Lin.map step (Vector.Lin.map step (Vector.Lin.map step (Vector.Lin.map step (Vector.Lin.map step (Vector.Lin.map step v)))));
+  v = Vector.Lin.map step (Vector.Lin.map step (Vector.Lin.map step (Vector.Lin.map step (Vector.Lin.map step (Vector.Lin.map step v)))));
+  v = Vector.Lin.map step (Vector.Lin.map step (Vector.Lin.map step (Vector.Lin.map step (Vector.Lin.map step (Vector.Lin.map step v)))));
+  _ = print (Vector.Lin.toList v);
+  _ = print (Vector.Lin.toList (Vector.Lin.map written (Vector.Lin.fromList [{count = 1, rest = 2}, {count = 0 - 3, rest = 4}])));
+  _ = print (ints (T.aside (T.me self) (fn _ -> Vector.Lin.toList (Vector.Lin.map strict (Vector.Lin.fromList [(1, 2), (0 - 1, 0)])))));
+  _ = print (ints (T.aside (T.me self) (fn _ -> Vector.Lin.toList (Vector.Lin.map unused (Vector.Lin.fromList [(1, 2), (0 - 2, 10)])))));
+  0)).

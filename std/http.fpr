@@ -30,29 +30,29 @@ E = use "encoding".
 # ---- headers ---------------------------------------------------------------------
 # the first header of that (lower-case) name
 header : String -> { headers : List (String, String) | r } -> O.Option String .
-header name m = headerGo (S.toLower name) m.headers.
-headerGo : String -> (hs : List (String, String) | measure hs) -> O.Option String .
-headerGo name hs = case hs of
+header name m = _headerGo (S.toLower name) m.headers.
+_headerGo : String -> (hs : List (String, String) | measure hs) -> O.Option String .
+_headerGo name hs = case hs of
     Nil -> O.None
-  | (k, v) :: r -> if k == name then O.Some v else headerGo name r.
+  | (k, v) :: r -> if k == name then O.Some v else _headerGo name r.
 
 # "Name: value" lines -> pairs, names lower-cased; a line without ":" is dropped
 parseHeaders : List String -> List (String, String) .
-parseHeaders ls = parseHeadersGo ls Nil.
-parseHeadersGo : (ls : List String | measure ls) -> List (String, String) -> List (String, String) .
-parseHeadersGo ls acc = case ls of
+parseHeaders ls = _parseHeadersGo ls Nil.
+_parseHeadersGo : (ls : List String | measure ls) -> List (String, String) -> List (String, String) .
+_parseHeadersGo ls acc = case ls of
     Nil -> L.reverse acc
   | l :: r ->
       at = strIndexOf ":" l;
-      if at < 0 then parseHeadersGo r acc
-      else parseHeadersGo r ((S.toLower (S.trim (S.left at l)), S.trim (S.dropLeft (at + 1) l)) :: acc).
+      if at < 0 then _parseHeadersGo r acc
+      else _parseHeadersGo r ((S.toLower (S.trim (S.left at l)), S.trim (S.dropLeft (at + 1) l)) :: acc).
 
 renderHeaders : List (String, String) -> String .
-renderHeaders hs = strJoin "" (renderHeadersGo hs Nil).
-renderHeadersGo : (hs : List (String, String) | measure hs) -> List String -> List String .
-renderHeadersGo hs acc = case hs of
+renderHeaders hs = strJoin "" (_renderHeadersGo hs Nil).
+_renderHeadersGo : (hs : List (String, String) | measure hs) -> List String -> List String .
+_renderHeadersGo hs acc = case hs of
     Nil -> L.reverse acc
-  | (k, v) :: r -> renderHeadersGo r ("\r\n" :: v :: ": " :: k :: acc).
+  | (k, v) :: r -> _renderHeadersGo r ("\r\n" :: v :: ": " :: k :: acc).
 
 # ---- responses, for a server -------------------------------------------------------
 response : Int -> String -> String -> { status : Int, headers : List (String, String), body : String } .
@@ -83,14 +83,14 @@ limits = { header = 65536, body = 1048576, readMs = 10000 }.
 serve : TCP.Listener -> ({ method : String, path : String, query : String, headers : List (String, String), body : String } -> { status : Int, headers : List (String, String), body : String }) -> String .
 serve listener handler = serveWith limits listener handler.
 serveWith : { header : Int, body : Int, readMs : Int } -> TCP.Listener -> ({ method : String, path : String, query : String, headers : List (String, String), body : String } -> { status : Int, headers : List (String, String), body : String }) -> String .
-serveWith lim listener handler = TCP.serve listener (fn conn peer -> answerWith lim (ST.reader conn) handler conn).
+serveWith lim listener handler = TCP.serve listener (fn conn peer -> _answerWith lim (ST.reader conn) handler conn).
 
 serveOn : PL.Poller -> TCP.Listener -> ({ method : String, path : String, query : String, headers : List (String, String), body : String } -> { status : Int, headers : List (String, String), body : String }) -> String .
 serveOn p listener handler = serveOnWith limits p listener handler.
 serveOnWith : { header : Int, body : Int, readMs : Int } -> PL.Poller -> TCP.Listener -> ({ method : String, path : String, query : String, headers : List (String, String), body : String } -> { status : Int, headers : List (String, String), body : String }) -> String .
-serveOnWith lim p listener handler = TCP.serveOn p listener (fn conn peer -> answerWith lim (ST.readerOn p conn) handler conn).
+serveOnWith lim p listener handler = TCP.serveOn p listener (fn conn peer -> _answerWith lim (ST.readerOn p conn) handler conn).
 
-answerWith lim rd handler conn = case serverRequestOn lim rd of
+_answerWith lim rd handler conn = case _serverRequestOn lim rd of
     Err why -> ST.write (renderResponse (text (refusedStatus why) "bad request: {why}\n")) conn
   | Ok req -> ST.write (renderResponse (handler req)) conn.
 
@@ -102,10 +102,10 @@ refusedStatus why =
   else 400.
 
 readRequest : ST.Stream -> Result { method : String, path : String, query : String, headers : List (String, String), body : String } String .
-readRequest conn = serverRequestOn limits (ST.reader conn).
+readRequest conn = _serverRequestOn limits (ST.reader conn).
 readRequestWith : { header : Int, body : Int, readMs : Int } -> ST.Stream -> Result { method : String, path : String, query : String, headers : List (String, String), body : String } String .
-readRequestWith lim conn = serverRequestOn lim (ST.reader conn).
-serverRequestOn lim rd = case nextRequest lim rd of (res, _) -> res.
+readRequestWith lim conn = _serverRequestOn lim (ST.reader conn).
+_serverRequestOn lim rd = case nextRequest lim rd of (res, _) -> res.
 
 # one request from a Reader, and the Reader to go on with: a request
 # pipelined behind it stays buffered there (a server that keeps the
@@ -122,7 +122,7 @@ requestOfHead : { header : Int, body : Int, readMs : Int } -> String -> ST.Reade
 requestOfHead lim head r = case S.split "\r\n" head of
     Nil -> (Err "empty request", r)
   | line :: hs -> (case S.split " " line of
-        method :: target :: _ -> withBody lim method target (parseHeaders hs) r
+        method :: target :: _ -> _withBody lim method target (parseHeaders hs) r
       | _ -> (Err "malformed request line", r)).
 
 # the request line's target split at its "?": (path, query)
@@ -131,9 +131,9 @@ splitTarget target =
   at = strIndexOf "?" target;
   (if at < 0 then target else S.left at target, if at < 0 then "" else S.dropLeft (at + 1) target).
 
-withBody lim method target hs r =
+_withBody lim method target hs r =
   (path, query) = splitTarget target;
-  case bodyLength hs of
+  case _bodyLength hs of
     Err why -> (Err why, r)
   | Ok n ->
       if n > lim.body then (Err "body: larger than {lim.body} bytes (content-length {n})", r)
@@ -143,8 +143,8 @@ withBody lim method target hs r =
               Ok body -> (Ok { method = method, path = path, query = query, headers = hs, body = body }, r2)
             | Err why -> (Err "body: {why}", r2)).
 
-bodyLength : List (String, String) -> Result Int String .
-bodyLength hs = case headerGo "content-length" hs of
+_bodyLength : List (String, String) -> Result Int String .
+_bodyLength hs = case _headerGo "content-length" hs of
     O.None -> Ok 0
   | O.Some t -> (case S.toInt (S.trim t) of
         Err _ -> Err "content-length is not a number: {t}"
@@ -162,41 +162,41 @@ parseResponse : String -> Result { status : Int, headers : List (String, String)
 parseResponse raw =
   at = strIndexOf "\r\n\r\n" raw;
   if at < 0 then Err "malformed reply (no end of headers)"
-  else responseFrom (S.split "\r\n" (S.left at raw)) (S.dropLeft (at + 4) raw).
-responseFrom ls body = case ls of
+  else _responseFrom (S.split "\r\n" (S.left at raw)) (S.dropLeft (at + 4) raw).
+_responseFrom ls body = case ls of
     Nil -> Err "empty reply"
   | line :: hs -> (case S.split " " line of
         _ :: code :: _ -> (case S.toInt code of
             Err _ -> Err "malformed status line: {line}"
-          | Ok status -> finish status (parseHeaders hs) body)
+          | Ok status -> _finish status (parseHeaders hs) body)
       | _ -> Err "malformed status line: {line}").
-finish status hs body = case headerGo "transfer-encoding" hs of
+_finish status hs body = case _headerGo "transfer-encoding" hs of
     O.Some enc ->
       if S.contains "chunked" (S.toLower enc) then
-        case dechunk (String.len body + 1) body 0 Nil of Ok b -> Ok { status = status, headers = hs, body = b } | Err e -> Err e
+        case _dechunk (String.len body + 1) body 0 Nil of Ok b -> Ok { status = status, headers = hs, body = b } | Err e -> Err e
       else Ok { status = status, headers = hs, body = body }
   | O.None -> Ok { status = status, headers = hs, body = body }.
 
-dechunk : (fuel : Int | measure fuel) -> String -> Int -> List String -> Result String String .
-dechunk fuel s i acc =
+_dechunk : (fuel : Int | measure fuel) -> String -> Int -> List String -> Result String String .
+_dechunk fuel s i acc =
   if fuel <= 0 then Err "malformed chunked body"
   else
     eol = strIndexFrom "\r\n" s i;
     if eol < 0 then Err "malformed chunked body"
-    else case hexSize s i (eol - i) 0 of
+    else case _hexSize s i (eol - i) 0 of
         O.None -> Err "malformed chunk size"
       | O.Some n ->
           if n == 0 then Ok (strJoin "" (L.reverse acc))
-          else dechunk (fuel - 1) s (eol + 2 + n + 2) (String.sub s (eol + 2) n :: acc).
-hexSize : String -> Int -> (rem : Int | measure rem) -> Int -> O.Option Int .
-hexSize s i rem acc =
+          else _dechunk (fuel - 1) s (eol + 2 + n + 2) (String.sub s (eol + 2) n :: acc).
+_hexSize : String -> Int -> (rem : Int | measure rem) -> Int -> O.Option Int .
+_hexSize s i rem acc =
   if rem <= 0 then O.Some acc
   else if String.at s i == 59 then O.Some acc
-  else case hexVal (String.at s i) of
+  else case _hexVal (String.at s i) of
       O.None -> O.None
-    | O.Some d -> hexSize s (i + 1) (rem - 1) (acc * 16 + d).
-hexVal : Int -> O.Option Int .
-hexVal c =
+    | O.Some d -> _hexSize s (i + 1) (rem - 1) (acc * 16 + d).
+_hexVal : Int -> O.Option Int .
+_hexVal c =
   if c >= 48 and c <= 57 then O.Some (c - 48)
   else if c >= 97 and c <= 102 then O.Some (c - 87)
   else if c >= 65 and c <= 70 then O.Some (c - 55)
@@ -206,39 +206,39 @@ hexVal c =
 Options = Record { headerBytes : Int, bodyBytes : Int, timeoutMs : Int, trust : TLS.Trust, minimum : TLS.Minimum }.
 defaults = {headerBytes = 16384, bodyBytes = 4194304, timeoutMs = 60000, trust = TLS.DefaultRoots, minimum = TLS.TLS12}.
 clientDefaults = defaults.
-invalid why = Err (T.Invalid why).
+_invalid why = Err (T.Invalid why).
 controls : String -> Int -> Bool .
 controls text at = not (S.allChars (fn c -> c >= 32 and c != 127) (if at <= 0 then text else S.dropLeft at text)).
-isTokenChar : Int -> Bool .
-isTokenChar c =
+_isTokenChar : Int -> Bool .
+_isTokenChar c =
   (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or
   strIndexOf (String.fromCode c) "!#$%&'*+-.^_`|~" >= 0.
 token : String -> Bool .
-token s = String.len s > 0 and S.allChars isTokenChar s.
-fieldValue : String -> Int -> Bool .
-fieldValue s i = S.allChars (fn c -> c == 9 or (c >= 32 and c != 127)) (if i <= 0 then s else S.dropLeft i s).
-decimal text = if String.len text == 0 then invalid "empty content-length" else digits text 0 (String.len text) 0 (2 ^ 62 - 1).
-digits : String -> Int -> (rem : Int | measure rem) -> Int -> Int -> Result Int T.Failure .
-digits text i rem n hi =
+token s = String.len s > 0 and S.allChars _isTokenChar s.
+_fieldValue : String -> Int -> Bool .
+_fieldValue s i = S.allChars (fn c -> c == 9 or (c >= 32 and c != 127)) (if i <= 0 then s else S.dropLeft i s).
+decimal text = if String.len text == 0 then _invalid "empty content-length" else _digits text 0 (String.len text) 0 (2 ^ 62 - 1).
+_digits : String -> Int -> (rem : Int | measure rem) -> Int -> Int -> Result Int T.Failure .
+_digits text i rem n hi =
   if rem <= 0 then Ok n
   else
     d = String.at text i - 48;
-    if d < 0 or d > 9 or n > (hi - d) / 10 then invalid "invalid content-length"
-    else digits text (i + 1) (rem - 1) (n * 10 + d) hi.
-firstDelimiter : String -> Int .
-firstDelimiter s = firstDelimiterGo s 0 (String.len s).
-firstDelimiterGo : String -> Int -> (rem : Int | measure rem) -> Int .
-firstDelimiterGo s i rem =
+    if d < 0 or d > 9 or n > (hi - d) / 10 then _invalid "invalid content-length"
+    else _digits text (i + 1) (rem - 1) (n * 10 + d) hi.
+_firstDelimiter : String -> Int .
+_firstDelimiter s = _firstDelimiterGo s 0 (String.len s).
+_firstDelimiterGo : String -> Int -> (rem : Int | measure rem) -> Int .
+_firstDelimiterGo s i rem =
   if rem <= 0 then i
   else
     c = String.at s i;
-    if c == 47 or c == 63 or c == 35 then i else firstDelimiterGo s (i + 1) (rem - 1).
+    if c == 47 or c == 63 or c == 35 then i else _firstDelimiterGo s (i + 1) (rem - 1).
 parseUrl url =
   at = strIndexOf "://" url;
   if at < 0 then Err "not a URL (no scheme): {url}" else
   scheme = S.toLower (S.left at url);
   rest = S.dropLeft (at + 3) url;
-  cut = firstDelimiter rest;
+  cut = _firstDelimiter rest;
   authority = S.left cut rest;
   suffix = S.dropLeft cut rest;
   target = if suffix == "" then "/" else if S.startsWith "?" suffix then "/{suffix}" else suffix;
@@ -258,7 +258,7 @@ parseUrl url =
     port = if portText == "" then Ok (if scheme == "https" then 443 else 80) else decimal portText;
     case port of Err _ -> Err "bad port in the URL" | Ok p ->
       if host == "" or p < 1 or p > 65535 then Err "invalid host or port" else Ok {scheme = scheme, host = host, port = p, target = target}.
-validHeaders hs = L.all (fn pair -> case pair of (key, value) -> token key and fieldValue value 0 and
+validHeaders hs = L.all (fn pair -> case pair of (key, value) -> token key and _fieldValue value 0 and
   not (L.member (S.toLower key) ["host", "content-length", "transfer-encoding", "connection", "accept-encoding", "expect"])) hs.
 requestHead q u =
   host = if strIndexOf ":" u.host >= 0 then "[{u.host}]" else u.host;
@@ -269,20 +269,20 @@ clientRequest options q = case T.forMs options.timeoutMs of Err why -> Err why |
     result = requestOn T.timerWait budget pool options q;
     cleanup = T.resolverClose pool;
     case cleanup of Ok _ -> result | Err why -> case result of Ok _ -> Err why | Err before -> Err (T.CleanupFailed before why).
-requestOn wait budget pool options q = if options.headerBytes < 4 or options.bodyBytes < 0 then invalid "invalid HTTP limits" else
-  if not (token q.method) or not (validHeaders q.headers) then invalid "invalid or reserved HTTP request header/method" else
-  if String.len q.body > options.bodyBytes then invalid "HTTP request body exceeds limit" else
-  case parseUrl q.url of Err why -> invalid why | Ok u ->
+requestOn wait budget pool options q = if options.headerBytes < 4 or options.bodyBytes < 0 then _invalid "invalid HTTP limits" else
+  if not (token q.method) or not (validHeaders q.headers) then _invalid "invalid or reserved HTTP request header/method" else
+  if String.len q.body > options.bodyBytes then _invalid "HTTP request body exceeds limit" else
+  case parseUrl q.url of Err why -> _invalid why | Ok u ->
     head = requestHead q u;
-    if String.len head > options.headerBytes then invalid "HTTP request header exceeds limit" else
+    if String.len head > options.headerBytes then _invalid "HTTP request header exceeds limit" else
     case T.connectWith wait budget pool u.host u.port 16384 of
       Err why -> Err why
     | Ok tcp -> if u.scheme == "https" then
         case TLS.upgrade budget u.host options.trust options.minimum tcp of
           Err why -> Err why
-        | Ok tls -> T.withConnection tls (exchange budget options q.method head q.body)
-      else T.withConnection tcp (exchange budget options q.method head q.body).
-exchange budget options method head body conn = case T.writeAll budget head conn of
+        | Ok tls -> T.withConnection tls (_exchange budget options q.method head q.body)
+      else T.withConnection tcp (_exchange budget options q.method head q.body).
+_exchange budget options method head body conn = case T.writeAll budget head conn of
     (Err (why, _), c) -> (Err why, c)
   | (Ok _, c) -> case T.writeAll budget body c of
       (Err (why, _), c2) -> (Err why, c2)
@@ -292,93 +292,93 @@ line budget limit pending conn =
   Sys.loop (Err T.EndOfStream, pending, conn) (fn st -> case st of (_, cur, c0) ->
     at = strIndexOf "\r\n" cur;
     if at >= 0 then
-      if at + 2 > limit then (False, (invalid "HTTP line exceeds limit", cur, c0))
+      if at + 2 > limit then (False, (_invalid "HTTP line exceeds limit", cur, c0))
       else (False, (Ok (S.left at cur), S.dropLeft (at + 2) cur, c0))
-    else if String.len cur >= limit then (False, (invalid "HTTP line exceeds limit", cur, c0)) else
+    else if String.len cur >= limit then (False, (_invalid "HTTP line exceeds limit", cur, c0)) else
       room = limit - String.len cur;
       case T.readSome budget (if room < 4096 then room else 4096) c0 of
         (Err (why, _), c) -> (False, (Err why, cur, c))
       | (Ok bytes, c) -> if bytes == "" then (False, (Err T.EndOfStream, cur, c)) else (True, (Err T.EndOfStream, cur + bytes, c))).
 headers : T.Budget -> Int -> (count : Int | measure (101 - count)) -> List (String, String) -> String -> T.Connection s -> (Result (List (String, String)) T.Failure, String, T.Connection s) .
-headers budget left count acc pending conn = if count > 100 then (invalid "too many HTTP headers", pending, conn) else
+headers budget left count acc pending conn = if count > 100 then (_invalid "too many HTTP headers", pending, conn) else
   case line budget left pending conn of
     (Err why, rest, c) -> (Err why, rest, c)
   | (Ok raw, rest, c) -> if raw == "" then (Ok (L.reverse acc), rest, c) else
       at = strIndexOf ":" raw;
       key = if at < 1 then "" else S.left at raw;
       value = if at < 0 then "" else S.dropLeft (at + 1) raw;
-      if at < 1 or not (token key) or not (fieldValue value 0) then (invalid "malformed HTTP header", rest, c) else
+      if at < 1 or not (token key) or not (_fieldValue value 0) then (_invalid "malformed HTTP header", rest, c) else
       headers budget (left - String.len raw - 2) (count + 1) ((S.toLower key, S.trim value) :: acc) rest c.
 readResponse : T.Budget -> Options -> String -> (interim : Int | measure (8 - interim)) -> String -> T.Connection s -> (Result {status : Int, headers : List (String, String), body : String} T.Failure, T.Connection s) .
 readResponse budget options method interim pending conn = case line budget options.headerBytes pending conn of
     (Err why, _, c) -> (Err why, c)
   | (Ok statusLine, rest, c) ->
       status = case S.split " " statusLine of version :: code :: _ ->
-          if (version != "HTTP/1.1" and version != "HTTP/1.0") or String.len code != 3 then invalid "malformed HTTP status" else decimal code
-        | _ -> invalid "malformed HTTP status";
+          if (version != "HTTP/1.1" and version != "HTTP/1.0") or String.len code != 3 then _invalid "malformed HTTP status" else decimal code
+        | _ -> _invalid "malformed HTTP status";
       case status of Err why -> (Err why, c) | Ok code ->
-        if code < 100 or code > 599 or controls statusLine 0 then (invalid "malformed HTTP status", c) else
+        if code < 100 or code > 599 or controls statusLine 0 then (_invalid "malformed HTTP status", c) else
         case headers budget (options.headerBytes - String.len statusLine - 2) 0 Nil rest c of
           (Err why, _, c2) -> (Err why, c2)
         | (Ok hs, body, c2) -> if code >= 100 and code < 200 then
-            if code == 101 then (invalid "unsupported HTTP upgrade or excessive interim responses", c2)
-            else if interim >= 8 then (invalid "unsupported HTTP upgrade or excessive interim responses", c2)
+            if code == 101 then (_invalid "unsupported HTTP upgrade or excessive interim responses", c2)
+            else if interim >= 8 then (_invalid "unsupported HTTP upgrade or excessive interim responses", c2)
             else readResponse budget options method (interim + 1) body c2
           else if method == "HEAD" or code == 204 or code == 304 then (Ok {status = code, headers = hs, body = ""}, c2) else
-            (result, c3) = readBody budget options hs body c2;
+            (result, c3) = _readBody budget options hs body c2;
             (case result of Err why -> Err why | Ok bytes -> Ok {status = code, headers = hs, body = bytes}, c3).
-readBody budget options hs pending conn =
+_readBody budget options hs pending conn =
   lengths = L.filter (fn pair -> case pair of (k, _) -> k == "content-length") hs;
   encodings = L.filter (fn pair -> case pair of (k, _) -> k == "transfer-encoding") hs;
-  if L.length lengths > 1 or L.length encodings > 1 or (lengths != Nil and encodings != Nil) then (invalid "ambiguous HTTP body framing", conn) else
+  if L.length lengths > 1 or L.length encodings > 1 or (lengths != Nil and encodings != Nil) then (_invalid "ambiguous HTTP body framing", conn) else
   case encodings of
-    [(_, value)] -> if S.toLower value != "chunked" then (invalid "unsupported HTTP transfer encoding", conn) else chunked budget options 0 0 Nil pending conn
+    [(_, value)] -> if S.toLower value != "chunked" then (_invalid "unsupported HTTP transfer encoding", conn) else _chunked budget options 0 0 Nil pending conn
   | _ -> case lengths of
       [(_, value)] -> (case decimal value of Err why -> (Err why, conn) | Ok n ->
-        if n > options.bodyBytes then (invalid "HTTP body exceeds limit", conn) else
+        if n > options.bodyBytes then (_invalid "HTTP body exceeds limit", conn) else
         case exact budget n pending conn of (result, _, c) -> (result, c))
-    | _ -> untilEnd budget options.bodyBytes (String.len pending) [pending] conn.
+    | _ -> _untilEnd budget options.bodyBytes (String.len pending) [pending] conn.
 exact budget n pending conn = if String.len pending >= n then (Ok (S.left n pending), S.dropLeft n pending, conn) else
   case T.readExactly budget (n - String.len pending) conn of
     (Err (why, _), c) -> (Err why, "", c)
   | (Ok bytes, c) -> (Ok (pending + bytes), "", c).
-untilEnd : T.Budget -> Int -> Int -> List String -> T.Connection s -> (Result String T.Failure, T.Connection s) .
-untilEnd budget limit count0 acc0 conn0 =
+_untilEnd : T.Budget -> Int -> Int -> List String -> T.Connection s -> (Result String T.Failure, T.Connection s) .
+_untilEnd budget limit count0 acc0 conn0 =
   case Sys.loop (Err T.EndOfStream, count0, acc0, conn0) (fn st -> case st of (_, count, acc, conn) ->
-    if count > limit then (False, (invalid "HTTP body exceeds limit", count, acc, conn)) else
+    if count > limit then (False, (_invalid "HTTP body exceeds limit", count, acc, conn)) else
       room = limit - count;
       case T.readSome budget (if room < 4096 then room + 1 else 4096) conn of
         (Err (why, _), c) -> (False, (Err why, count, acc, c))
       | (Ok bytes, c) -> if bytes == "" then (False, (Ok (strJoin "" (L.reverse acc)), count, acc, c))
           else (True, (Err T.EndOfStream, count + String.len bytes, bytes :: acc, c))) of
     (res, _, _, c) -> (res, c).
-chunkSize text =
+_chunkSize text =
   semicolon = strIndexOf ";" text;
   digits = if semicolon < 0 then text else S.left semicolon text;
-  if String.len digits == 0 or not (fieldValue text 0) then invalid "invalid HTTP chunk size" else hexGo digits 0 (String.len digits) 0 (2 ^ 62 - 1).
-hexGo : String -> Int -> (rem : Int | measure rem) -> Int -> Int -> Result Int T.Failure .
-hexGo text i rem n hi =
+  if String.len digits == 0 or not (_fieldValue text 0) then _invalid "invalid HTTP chunk size" else _hexGo digits 0 (String.len digits) 0 (2 ^ 62 - 1).
+_hexGo : String -> Int -> (rem : Int | measure rem) -> Int -> Int -> Result Int T.Failure .
+_hexGo text i rem n hi =
   if rem <= 0 then Ok n
   else
     d = E.hexVal (String.at text i);
-    if d < 0 or n > (hi - d) / 16 then invalid "invalid HTTP chunk size"
-    else hexGo text (i + 1) (rem - 1) (n * 16 + d) hi.
-chunked : T.Budget -> Options -> Int -> (chunks : Int | measure (65536 - chunks)) -> List String -> String -> T.Connection s -> (Result String T.Failure, T.Connection s) .
-chunked budget options count chunks acc pending conn = if chunks >= 65536 then (invalid "too many HTTP chunks", conn) else
+    if d < 0 or n > (hi - d) / 16 then _invalid "invalid HTTP chunk size"
+    else _hexGo text (i + 1) (rem - 1) (n * 16 + d) hi.
+_chunked : T.Budget -> Options -> Int -> (chunks : Int | measure (65536 - chunks)) -> List String -> String -> T.Connection s -> (Result String T.Failure, T.Connection s) .
+_chunked budget options count chunks acc pending conn = if chunks >= 65536 then (_invalid "too many HTTP chunks", conn) else
   case line budget options.headerBytes pending conn of
     (Err why, _, c) -> (Err why, c)
-  | (Ok raw, rest, c) -> case chunkSize raw of Err why -> (Err why, c) | Ok n ->
-      if n > options.bodyBytes - count then (invalid "HTTP body exceeds limit", c) else
+  | (Ok raw, rest, c) -> case _chunkSize raw of Err why -> (Err why, c) | Ok n ->
+      if n > options.bodyBytes - count then (_invalid "HTTP body exceeds limit", c) else
       if n == 0 then case headers budget options.headerBytes 0 Nil rest c of
           (Err why, _, c2) -> (Err why, c2)
-        | (Ok trailers, _, c2) -> if L.any (fn pair -> case pair of (k, _) -> L.member k ["content-length", "transfer-encoding", "host"]) trailers then (invalid "forbidden HTTP trailer", c2)
+        | (Ok trailers, _, c2) -> if L.any (fn pair -> case pair of (k, _) -> L.member k ["content-length", "transfer-encoding", "host"]) trailers then (_invalid "forbidden HTTP trailer", c2)
             else (Ok (strJoin "" (L.reverse acc)), c2)
       else case exact budget n rest c of
         (Err why, _, c2) -> (Err why, c2)
       | (Ok bytes, after, c2) -> case exact budget 2 after c2 of
           (Err why, _, c3) -> (Err why, c3)
-        | (Ok crlf, more, c3) -> if crlf != "\r\n" then (invalid "malformed HTTP chunk terminator", c3) else
-            chunked budget options (count + n) (chunks + 1) (bytes :: acc) more c3.
+        | (Ok crlf, more, c3) -> if crlf != "\r\n" then (_invalid "malformed HTTP chunk terminator", c3) else
+            _chunked budget options (count + n) (chunks + 1) (bytes :: acc) more c3.
 
 get url = request { method = "GET", url = url, headers = Nil, body = "" }.
 post url contentType body = request { method = "POST", url = url, headers = [("content-type", contentType)], body = body }.

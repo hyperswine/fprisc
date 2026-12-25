@@ -49,108 +49,108 @@ parseWith : Limits -> String -> Result Json String .
 parseWith limits s = case limits of
   Limits input depth items field -> (if String.len s > input
       then Err "json: input byte limit exceeded"
-      else (case value (String.len s * 4 + 4) limits 0 s (ws s 0) of
+      else (case _value (String.len s * 4 + 4) limits 0 s (_ws s 0) of
           Err why -> Err why
-        | Ok (v, i) -> (if ws s i >= String.len s
+        | Ok (v, i) -> (if _ws s i >= String.len s
               then Ok v
               else Err "json: trailing characters at {i}"))).
 
-peek : String -> Int -> Int .
-peek s i = if i >= String.len s then 0 else String.at s i.
-ws : String -> Int -> Int .
-ws s i = wsGo s i (String.len s - i).
-wsGo : String -> Int -> (rem : Int | measure rem) -> Int .
-wsGo s i rem =
+_peek : String -> Int -> Int .
+_peek s i = if i >= String.len s then 0 else String.at s i.
+_ws : String -> Int -> Int .
+_ws s i = _wsGo s i (String.len s - i).
+_wsGo : String -> Int -> (rem : Int | measure rem) -> Int .
+_wsGo s i rem =
   if rem <= 0 then i
-  else if S.isSpace (String.at s i) then wsGo s (i + 1) (rem - 1)
+  else if S.isSpace (String.at s i) then _wsGo s (i + 1) (rem - 1)
   else i.
 
-value : (fuel : Int | measure fuel) -> Limits -> Int -> String -> Int -> Result (Json, Int) String .
-value fuel limits depth s i =
+_value : (fuel : Int | measure fuel) -> Limits -> Int -> String -> Int -> Result (Json, Int) String .
+_value fuel limits depth s i =
   if fuel <= 0 then Err "json: unexpected end of input"
-  else case peek s i of
-    123 -> container (fuel - 1) limits depth s i
-  | 91 -> container (fuel - 1) limits depth s i
+  else case _peek s i of
+    123 -> _container (fuel - 1) limits depth s i
+  | 91 -> _container (fuel - 1) limits depth s i
   | 34 -> (case string limits s (i + 1) of Ok (t, j) -> Ok (JStr t, j) | Err e -> Err e)
-  | 116 -> literal s i "true" (JBool True)
-  | 102 -> literal s i "false" (JBool False)
-  | 110 -> literal s i "null" JNull
+  | 116 -> _literal s i "true" (JBool True)
+  | 102 -> _literal s i "false" (JBool False)
+  | 110 -> _literal s i "null" JNull
   | c -> (if c == 45 or S.isDigit c
-        then number s i
+        then _number s i
         else (if i >= String.len s
             then Err "json: unexpected end of input"
             else Err "json: unexpected character at {i}")).
 
-literal : String -> Int -> String -> Json -> Result (Json, Int) String .
-literal s i word v = if String.sub s i (String.len word) == word
+_literal : String -> Int -> String -> Json -> Result (Json, Int) String .
+_literal s i word v = if String.sub s i (String.len word) == word
     then Ok (v, i + String.len word)
     else Err "json: invalid literal at {i}".
 
-container : (fuel : Int | measure fuel) -> Limits -> Int -> String -> Int -> Result (Json, Int) String .
-container fuel limits depth s i =
+_container : (fuel : Int | measure fuel) -> Limits -> Int -> String -> Int -> Result (Json, Int) String .
+_container fuel limits depth s i =
   if fuel <= 0 then Err "json: unexpected end of input"
   else case limits of
   Limits input maxDepth items field -> (if depth >= maxDepth
       then Err "json: nesting depth limit exceeded"
-      else (if peek s i == 123
-          then object (fuel - 1) limits (depth + 1) s (ws s (i + 1)) 0 Nil
-          else array (fuel - 1) limits (depth + 1) s (ws s (i + 1)) 0 Nil)).
+      else (if _peek s i == 123
+          then _object (fuel - 1) limits (depth + 1) s (_ws s (i + 1)) 0 Nil
+          else _array (fuel - 1) limits (depth + 1) s (_ws s (i + 1)) 0 Nil)).
 
-itemLimit : Limits -> Int .
-itemLimit limits = case limits of Limits input depth items field -> items.
+_itemLimit : Limits -> Int .
+_itemLimit limits = case limits of Limits input depth items field -> items.
 
-array : (fuel : Int | measure fuel) -> Limits -> Int -> String -> Int -> Int -> List Json -> Result (Json, Int) String .
-array fuel limits depth s i n acc =
+_array : (fuel : Int | measure fuel) -> Limits -> Int -> String -> Int -> Int -> List Json -> Result (Json, Int) String .
+_array fuel limits depth s i n acc =
   if fuel <= 0 then Err "json: unexpected end of input"
-  else if n == 0 and peek s i == 93
+  else if n == 0 and _peek s i == 93
     then Ok (JArr Nil, i + 1)
-    else (if n >= itemLimit limits
+    else (if n >= _itemLimit limits
         then Err "json: container item limit exceeded"
-        else (case value (fuel - 1) limits depth s i of
+        else (case _value (fuel - 1) limits depth s i of
             Err e -> Err e
-          | Ok (v, j) -> (case peek s (ws s j) of
-                44 -> array (fuel - 1) limits depth s (ws s (ws s j + 1)) (n + 1) (v :: acc)
-              | 93 -> Ok (JArr (L.reverse (v :: acc)), ws s j + 1)
-              | _ -> Err "json: expected ',' or ']' at {ws s j}"))).
+          | Ok (v, j) -> (case _peek s (_ws s j) of
+                44 -> _array (fuel - 1) limits depth s (_ws s (_ws s j + 1)) (n + 1) (v :: acc)
+              | 93 -> Ok (JArr (L.reverse (v :: acc)), _ws s j + 1)
+              | _ -> Err "json: expected ',' or ']' at {_ws s j}"))).
 
-object : (fuel : Int | measure fuel) -> Limits -> Int -> String -> Int -> Int -> List (String, Json) -> Result (Json, Int) String .
-object fuel limits depth s i n acc =
+_object : (fuel : Int | measure fuel) -> Limits -> Int -> String -> Int -> Int -> List (String, Json) -> Result (Json, Int) String .
+_object fuel limits depth s i n acc =
   if fuel <= 0 then Err "json: unexpected end of input"
-  else if n == 0 and peek s i == 125
+  else if n == 0 and _peek s i == 125
     then Ok (JObj Nil, i + 1)
-    else (if n >= itemLimit limits
+    else (if n >= _itemLimit limits
         then Err "json: container item limit exceeded"
-        else (if peek s i == 34
+        else (if _peek s i == 34
             then (case string limits s (i + 1) of
                 Err e -> Err e
-              | Ok (k, j) -> (if peek s (ws s j) == 58
-                    then (case value (fuel - 1) limits depth s (ws s (ws s j + 1)) of
+              | Ok (k, j) -> (if _peek s (_ws s j) == 58
+                    then (case _value (fuel - 1) limits depth s (_ws s (_ws s j + 1)) of
                         Err e -> Err e
-                      | Ok (v, j2) -> (case peek s (ws s j2) of
-                            44 -> object (fuel - 1) limits depth s (ws s (ws s j2 + 1)) (n + 1) ((k, v) :: acc)
-                          | 125 -> Ok (JObj (L.reverse ((k, v) :: acc)), ws s j2 + 1)
-                          | _ -> Err "json: expected ',' or '}' at {ws s j2}"))
-                    else Err "json: expected ':' at {ws s j}"))
+                      | Ok (v, j2) -> (case _peek s (_ws s j2) of
+                            44 -> _object (fuel - 1) limits depth s (_ws s (_ws s j2 + 1)) (n + 1) ((k, v) :: acc)
+                          | 125 -> Ok (JObj (L.reverse ((k, v) :: acc)), _ws s j2 + 1)
+                          | _ -> Err "json: expected ',' or '}' at {_ws s j2}"))
+                    else Err "json: expected ':' at {_ws s j}"))
             else Err "json: expected a key at {i}")).
 
 # ---- numbers -----------------------------------------------------------------
 
-digits : String -> Int -> Int .
-digits s i = digitsGo s i (String.len s - i).
-digitsGo : String -> Int -> (rem : Int | measure rem) -> Int .
-digitsGo s i rem =
+_digits : String -> Int -> Int .
+_digits s i = _digitsGo s i (String.len s - i).
+_digitsGo : String -> Int -> (rem : Int | measure rem) -> Int .
+_digitsGo s i rem =
   if rem <= 0 then i
-  else if S.isDigit (String.at s i) then digitsGo s (i + 1) (rem - 1)
+  else if S.isDigit (String.at s i) then _digitsGo s (i + 1) (rem - 1)
   else i.
 
-number : String -> Int -> Result (Json, Int) String .
-number s i =
-  start = (if peek s i == 45 then i + 1 else i);
-  case integerEnd s start of
+_number : String -> Int -> Result (Json, Int) String .
+_number s i =
+  start = (if _peek s i == 45 then i + 1 else i);
+  case _integerEnd s start of
     Err e -> Err e
-  | Ok a -> (case fractionEnd s a of
+  | Ok a -> (case _fractionEnd s a of
         Err e -> Err e
-      | Ok b -> (case exponentEnd s b of
+      | Ok b -> (case _exponentEnd s b of
             Err e -> Err e
           | Ok j ->
               t = String.sub s i (j - i);
@@ -158,36 +158,36 @@ number s i =
                   then Ok (JNum (parseInt t), j)
                   else Ok (JReal t, j)))).
 
-integerEnd : String -> Int -> Result Int String .
-integerEnd s i = if peek s i == 48
-    then (if S.isDigit (peek s (i + 1)) then Err "json: leading zero at {i}" else Ok (i + 1))
-    else (if peek s i >= 49 and peek s i <= 57
-        then Ok (digits s (i + 1))
+_integerEnd : String -> Int -> Result Int String .
+_integerEnd s i = if _peek s i == 48
+    then (if S.isDigit (_peek s (i + 1)) then Err "json: leading zero at {i}" else Ok (i + 1))
+    else (if _peek s i >= 49 and _peek s i <= 57
+        then Ok (_digits s (i + 1))
         else Err "json: expected digit at {i}").
-fractionEnd : String -> Int -> Result Int String .
-fractionEnd s i = if peek s i == 46
-    then (if S.isDigit (peek s (i + 1)) then Ok (digits s (i + 1)) else Err "json: expected fraction at {i}")
+_fractionEnd : String -> Int -> Result Int String .
+_fractionEnd s i = if _peek s i == 46
+    then (if S.isDigit (_peek s (i + 1)) then Ok (_digits s (i + 1)) else Err "json: expected fraction at {i}")
     else Ok i.
-exponentEnd : String -> Int -> Result Int String .
-exponentEnd s i = if peek s i == 101 or peek s i == 69
+_exponentEnd : String -> Int -> Result Int String .
+_exponentEnd s i = if _peek s i == 101 or _peek s i == 69
     then
-      j = (if peek s (i + 1) == 43 or peek s (i + 1) == 45 then i + 2 else i + 1);
-      (if S.isDigit (peek s j) then Ok (digits s j) else Err "json: expected exponent at {j}")
+      j = (if _peek s (i + 1) == 43 or _peek s (i + 1) == 45 then i + 2 else i + 1);
+      (if S.isDigit (_peek s j) then Ok (_digits s j) else Err "json: expected exponent at {j}")
     else Ok i.
 
 # ---- strings -----------------------------------------------------------------
 
-fieldLimit : Limits -> Int .
-fieldLimit limits = case limits of Limits input depth items field -> field.
+_fieldLimit : Limits -> Int .
+_fieldLimit limits = case limits of Limits input depth items field -> field.
 
 # `i` is just past the opening quote; answers the decoded text and the position
 # past the closing quote.  [from, i) is a clean run, acc the decoded pieces
 # newest first, size their total bytes.
 string : Limits -> String -> Int -> Result (String, Int) String .
-string limits s i = stringGo (fieldLimit limits) s i i (String.len s - i) Nil 0.
+string limits s i = _stringGo (_fieldLimit limits) s i i (String.len s - i) Nil 0.
 
-stringGo : Int -> String -> Int -> Int -> (rem : Int | measure rem) -> List String -> Int -> Result (String, Int) String .
-stringGo limit s from i rem acc size =
+_stringGo : Int -> String -> Int -> Int -> (rem : Int | measure rem) -> List String -> Int -> Result (String, Int) String .
+_stringGo limit s from i rem acc size =
   if rem <= 0 then
     if size + (i - from) > limit then Err "json: string byte limit exceeded"
     else Err "json: unterminated string"
@@ -197,26 +197,26 @@ stringGo limit s from i rem acc size =
     | 92 ->
         acc1 = String.sub s from (i - from) :: acc;
         size1 = size + (i - from);
-        (case decodeEscape s i of
+        (case _decodeEscape s i of
             Err e -> Err e
           | Ok (t, step) ->
-              if step == 2 then stringGo limit s (i + 2) (i + 2) (rem - 2) (t :: acc1) (size1 + String.len t)
-              else if step == 6 then stringGo limit s (i + 6) (i + 6) (rem - 6) (t :: acc1) (size1 + String.len t)
-              else stringGo limit s (i + 12) (i + 12) (rem - 12) (t :: acc1) (size1 + String.len t))
+              if step == 2 then _stringGo limit s (i + 2) (i + 2) (rem - 2) (t :: acc1) (size1 + String.len t)
+              else if step == 6 then _stringGo limit s (i + 6) (i + 6) (rem - 6) (t :: acc1) (size1 + String.len t)
+              else _stringGo limit s (i + 12) (i + 12) (rem - 12) (t :: acc1) (size1 + String.len t))
     | c -> (if c < 32
           then Err "json: raw control character in string at {i}"
-          else stringGo limit s from (i + 1) (rem - 1) acc size).
+          else _stringGo limit s from (i + 1) (rem - 1) acc size).
 
 # `i` is at the backslash; returns (decoded, bytesConsumed in {2, 6, 12})
-decodeEscape : String -> Int -> Result (String, Int) String .
-decodeEscape s i = case peek s (i + 1) of
-    117 -> decodeUnicode s i
-  | c -> (case simpleEscape c of
+_decodeEscape : String -> Int -> Result (String, Int) String .
+_decodeEscape s i = case _peek s (i + 1) of
+    117 -> _decodeUnicode s i
+  | c -> (case _simpleEscape c of
         "" -> Err "json: invalid escape at {i}"
       | t -> Ok (t, 2)).
 
-simpleEscape : Int -> String .
-simpleEscape c =
+_simpleEscape : Int -> String .
+_simpleEscape c =
   if c == 110 then "\n"
   else if c == 116 then "\t"
   else if c == 114 then "\r"
@@ -228,32 +228,32 @@ simpleEscape c =
   else "".
 
 # \uXXXX at i, possibly the first half of a surrogate pair
-decodeUnicode : String -> Int -> Result (String, Int) String .
-decodeUnicode s i = case hex4 s (i + 2) of
+_decodeUnicode : String -> Int -> Result (String, Int) String .
+_decodeUnicode s i = case _hex4 s (i + 2) of
     Err e -> Err e
   | Ok hi -> (if hi >= 55296 and hi <= 56319
         then (if String.sub s (i + 6) 2 == "\\u"
-            then (case hex4 s (i + 8) of
+            then (case _hex4 s (i + 8) of
                 Err e -> Err e
               | Ok lo -> (if lo >= 56320 and lo <= 57343
-                    then Ok (utf8 (65536 + (hi - 55296) * 1024 + (lo - 56320)), 12)
+                    then Ok (_utf8 (65536 + (hi - 55296) * 1024 + (lo - 56320)), 12)
                     else Err "json: invalid low surrogate at {i + 6}"))
             else Err "json: missing low surrogate at {i}")
         else (if hi >= 56320 and hi <= 57343
             then Err "json: unpaired low surrogate at {i}"
-            else Ok (utf8 hi, 6))).
+            else Ok (_utf8 hi, 6))).
 
-hex4 : String -> Int -> Result Int String .
-hex4 s i = hexGo s i 4 0.
-hexGo : String -> Int -> (n : Int | measure n) -> Int -> Result Int String .
-hexGo s i n acc = if n <= 0
+_hex4 : String -> Int -> Result Int String .
+_hex4 s i = _hexGo s i 4 0.
+_hexGo : String -> Int -> (n : Int | measure n) -> Int -> Result Int String .
+_hexGo s i n acc = if n <= 0
     then Ok acc
-    else (case hexVal (peek s i) of
+    else (case _hexVal (_peek s i) of
         16 -> Err "json: invalid unicode escape at {i}"
-      | d -> hexGo s (i + 1) (n - 1) (acc * 16 + d)).
+      | d -> _hexGo s (i + 1) (n - 1) (acc * 16 + d)).
 # 0..15, or 16 for "not a hex digit"
-hexVal : Int -> Int .
-hexVal c =
+_hexVal : Int -> Int .
+_hexVal c =
   if c < 48 then 16
   else if c <= 57 then c - 48
   else if c < 65 then 16
@@ -263,8 +263,8 @@ hexVal c =
   else 16.
 
 # a code point as UTF-8 bytes
-utf8 : Int -> String .
-utf8 cp = if cp < 128
+_utf8 : Int -> String .
+_utf8 cp = if cp < 128
     then String.fromCode cp
     else (if cp < 2048
         then strJoin "" [String.fromCode (192 + cp / 64), String.fromCode (128 + cp % 64)]
@@ -281,46 +281,46 @@ render j = case j of
   | JNum n -> "{n}"
   | JReal t -> t
   | JStr t -> quote t
-  | JArr xs -> "[{strJoin "," (L.reverse (renderArr xs Nil))}]"
-  | JObj kvs -> "\{{strJoin "," (L.reverse (renderObj kvs Nil))}\}".
-renderArr : (xs : List Json | measure xs) -> List String -> List String .
-renderArr xs acc = case xs of Nil -> acc | x :: r -> renderArr r (render x :: acc).
-renderObj : (kvs : List (String, Json) | measure kvs) -> List String -> List String .
-renderObj kvs acc = case kvs of Nil -> acc | (k, v) :: r -> renderObj r ("{quote k}:{render v}" :: acc).
+  | JArr xs -> "[{strJoin "," (L.reverse (_renderArr xs Nil))}]"
+  | JObj kvs -> "\{{strJoin "," (L.reverse (_renderObj kvs Nil))}\}".
+_renderArr : (xs : List Json | measure xs) -> List String -> List String .
+_renderArr xs acc = case xs of Nil -> acc | x :: r -> _renderArr r (render x :: acc).
+_renderObj : (kvs : List (String, Json) | measure kvs) -> List String -> List String .
+_renderObj kvs acc = case kvs of Nil -> acc | (k, v) :: r -> _renderObj r ("{quote k}:{render v}" :: acc).
 
 # a string as a JSON string literal
 quote : String -> String .
-quote t = "\"{strJoin "" (L.reverse (quoteGo t 0 0 (String.len t) Nil))}\"".
+quote t = "\"{strJoin "" (L.reverse (_quoteGo t 0 0 (String.len t) Nil))}\"".
 # [from, i) is a run that needs no escape; acc the pieces, newest first
-quoteGo : String -> Int -> Int -> (rem : Int | measure rem) -> List String -> List String .
-quoteGo t from i rem acc = if rem <= 0
+_quoteGo : String -> Int -> Int -> (rem : Int | measure rem) -> List String -> List String .
+_quoteGo t from i rem acc = if rem <= 0
     then String.sub t from (i - from) :: acc
-    else (case escapeOf (String.at t i) of
-        "" -> quoteGo t from (i + 1) (rem - 1) acc
-      | e -> quoteGo t (i + 1) (i + 1) (rem - 1) (e :: String.sub t from (i - from) :: acc)).
-escapeOf : Int -> String .
-escapeOf c =
+    else (case _escapeOf (String.at t i) of
+        "" -> _quoteGo t from (i + 1) (rem - 1) acc
+      | e -> _quoteGo t (i + 1) (i + 1) (rem - 1) (e :: String.sub t from (i - from) :: acc)).
+_escapeOf : Int -> String .
+_escapeOf c =
   if c == 34 then "\\\""
   else if c == 92 then "\\\\"
-  else if c < 32 then "\\u00{hexDigit (c / 16)}{hexDigit (c % 16)}"
+  else if c < 32 then "\\u00{_hexDigit (c / 16)}{_hexDigit (c % 16)}"
   else "".
-hexDigit : Int -> String .
-hexDigit n = String.sub "0123456789abcdef" n 1.
+_hexDigit : Int -> String .
+_hexDigit n = String.sub "0123456789abcdef" n 1.
 
 # two-space indentation; empty containers and scalars stay inline
 pretty : Json -> String .
-pretty j = prettyAt "" j.
-prettyAt : String -> (j : Json | measure j) -> String .
-prettyAt ind j = case j of
-    JArr xs -> (case xs of Nil -> "[]" | _ -> "[\n{indented ind (L.reverse (prettyArr "{ind}  " xs Nil))}\n{ind}]")
-  | JObj kvs -> (case kvs of Nil -> "\{\}" | _ -> "\{\n{indented ind (L.reverse (prettyObj ind kvs Nil))}\n{ind}\}")
+pretty j = _prettyAt "" j.
+_prettyAt : String -> (j : Json | measure j) -> String .
+_prettyAt ind j = case j of
+    JArr xs -> (case xs of Nil -> "[]" | _ -> "[\n{_indented ind (L.reverse (_prettyArr "{ind}  " xs Nil))}\n{ind}]")
+  | JObj kvs -> (case kvs of Nil -> "\{\}" | _ -> "\{\n{_indented ind (L.reverse (_prettyObj ind kvs Nil))}\n{ind}\}")
   | _ -> render j.
-prettyArr : String -> (xs : List Json | measure xs) -> List String -> List String .
-prettyArr ind xs acc = case xs of Nil -> acc | x :: r -> prettyArr ind r (prettyAt ind x :: acc).
-prettyObj : String -> (kvs : List (String, Json) | measure kvs) -> List String -> List String .
-prettyObj ind kvs acc = case kvs of Nil -> acc | (k, v) :: r -> prettyObj ind r ("{quote k}: {prettyAt "{ind}  " v}" :: acc).
-indented : String -> List String -> String .
-indented ind xs = strJoin ",\n" (L.map (fn x -> "{ind}  {x}") xs).
+_prettyArr : String -> (xs : List Json | measure xs) -> List String -> List String .
+_prettyArr ind xs acc = case xs of Nil -> acc | x :: r -> _prettyArr ind r (_prettyAt ind x :: acc).
+_prettyObj : String -> (kvs : List (String, Json) | measure kvs) -> List String -> List String .
+_prettyObj ind kvs acc = case kvs of Nil -> acc | (k, v) :: r -> _prettyObj ind r ("{quote k}: {_prettyAt "{ind}  " v}" :: acc).
+_indented : String -> List String -> String .
+_indented ind xs = strJoin ",\n" (L.map (fn x -> "{ind}  {x}") xs).
 
 # ---- accessors: each answers a Result, so they chain with |>? ----------------
 

@@ -1,0 +1,13 @@
+# One source, run natively and as Sol (tests/sol-checks/std-shared.sol): a program
+# as std/program sees it -- no arguments, its name, an environment, an empty
+# standard input, both output streams, and an exit status from inside.
+Program = use "std/program".
+O = use "std/option".
+main =
+  _ = print "{Program.name Unit} {Program.args Unit}";
+  _ = print "{Program.envOr "unset" "CFGT_HOST"} {Program.envOr "unset" "CFGT_NOT_THERE"}";
+  _ = print "{O.isSome (Program.readLine Unit)} {Program.readLines Unit}";
+  _ = Program.writeError "to standard error";
+  _ = Program.fail 7 "and out";
+  _ = print "not reached";
+  0.

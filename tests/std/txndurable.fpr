@@ -1,0 +1,107 @@
+profile base.
+# std/txn/durable over a real file (std/kvlog). tests/base/txndurable.fpr tries
+# every crash on a store in memory; this is about the file: it is cut in and
+# between its records, as a crash in the middle of an append leaves it, and
+# compacted, and each time a new store must open on it with whole bookings only,
+# and with ids that go on from the old ones. It fails if a commit is not one
+# record of the file, if a torn last line is taken for a record or stops the
+# store, or if what a compaction drops was needed.
+KV = use "std/kvlog".
+D = use "std/txn/durable".
+C = use "std/txn/core".
+J = use "std/txn/journal".
+F = use "std/file".
+L = use "std/list".
+O = use "std/option".
+S = use "std/string".
+T = use "std/typedactor".
+
+# what the world was asked, oldest first; an id without the store's own text
+Heard = Type (Hear String (Reply Unit) | Told (Reply (List String))).
+hears xs q = case q of Hear x to -> _ = T.reply to Unit; L.append xs [x] | Told to -> _ = T.reply to xs; Nil.
+listener : Unit -> Actor Heard .
+listener u = T.start (fn self -> T.serveEach self hears Nil).
+hear a x = case T.call (T.current Unit) a (Hear x) of Ok _ -> J.Done | Err why -> J.Unknown why.
+told a = case T.call (T.current Unit) a Told of Ok xs -> xs | Err why -> error why.
+short id = strJoin "." (L.drop 2 (S.split "." id)).
+worldOf a = { undo = fn token -> hear a token, perform = fn id cmd -> hear a "{short id} {cmd}", performed = fn id cmd -> J.Refused "never seen" }.
+
+okay r = case r of Ok x -> x | Err why -> error why.
+logOf fmt p = okay (KV.openWith fmt p).
+store disk = okay (D.open disk "seats").
+book a who seat s =
+  (txn, s1) = D.begin s;
+  (_, t1, s2) = D.step "free {seat}" (fn u -> hear a "hold {seat}") txn s1;
+  D.finishAfter (worldOf a) "charge {who}" (Ok who) (D.defer "mail {who}" (D.put seat who t1)) s2.
+seat key s = (txn, s1) = D.begin s; (value, t1) = D.readKey key txn; (_, s2) = D.finish (Ok Unit) t1 s1; (O.withDefault "free" value, s2).
+
+# ann books, bob books and gives his seat back; then the same file from a new start
+story name fmt disk =
+  p = "{name}.kvlog";
+  _ = F.remove p;
+  a = listener Unit;
+  (one, s1) = book a "ann" "12A" (store (disk (logOf fmt p)));
+  (left, s2) = D.settle (worldOf a) s1;
+  (two, s3) = book a "bob" "13B" s2;
+  (more, s4) = D.settle (worldOf a) s3;
+  (t1, s5) = D.begin s4;
+  (gone, s6) = D.finish (Ok "gone") (D.delete "13B" t1) s5;
+  _ = D.close s6;
+  _ = print "{name}: {one} {left} {two} {more} {gone}";
+  _ = print "{name}: {told a}";
+  _ = print "{name}: {again a p disk}";
+  whole = okay (F.readBytes p);
+  # a compaction keeps the last record of each key, and that is all it needs
+  dropped = KV.compact Nil (logOf fmt p);
+  _ = print "{name}: {case dropped of Ok n -> n > 0 | Err why -> error why}, then {again a p disk}";
+  # and the next booking's ids are new
+  (three, s7) = book a "eve" "13B" (store (disk (logOf fmt p)));
+  (rest, s8) = D.settle (worldOf a) s7;
+  _ = D.close s8;
+  _ = print "{name}: {three} {rest} {told a}";
+  whole.
+again a p disk =
+  db = okay (KV.open p);
+  (left, s1) = D.settle (worldOf a) (store (disk db));
+  (ann, s2) = seat "12A" s1;
+  (bob, s3) = seat "13B" s2;
+  _ = D.close s3;
+  _ = okay (KV.close db);
+  (left, ann, bob).
+
+# The file cut short: what a new start finds, and that a start after that finds
+# the same and has nothing left to do. Every place next to the end of a line and
+# every fifth other one: a cut tail waits for the disk, a few milliseconds each.
+cuts name all =
+  torn = "{name}-torn.kvlog";
+  a = listener Unit;
+  seen = L.map (fn n ->
+      _ = okay (F.writeText torn (String.sub all 0 n));
+      first = again a torn KV.disk;
+      asked = told a;
+      second = again a torn KV.disk;
+      if first == second and L.isEmpty (told a) and (case first of (left, _, _) -> L.isEmpty left) then (case first of (_, ann, bob) -> "{ann} {bob}") else "WRONG at {n}: {first} {second} {asked}")
+    (L.filter (fn n -> n % 5 == 0 or L.any (fn i -> i >= 0 and i < String.len all and String.at all i == 10) [n - 2, n - 1, n, n + 1]) (L.range 0 (String.len all)));
+  "{name}: {L.length seen > 100} {L.unique seen}".
+
+main =
+  lines = story "lines" KV.Lines KV.disk;
+  small = story "small" KV.Small KV.disk;
+  synced = story "synced" KV.Lines KV.deviceDisk;
+  _ = print (cuts "lines" lines);
+  _ = print (cuts "small" small);
+  # two stores in one log, one name the beginning of the other
+  _ = F.remove "two.kvlog";
+  db = logOf KV.Lines "two.kvlog";
+  a = listener Unit;
+  (_, s1) = book a "ann" "1" (okay (D.open (KV.disk db) "seats"));
+  (_, b1) = book a "bob" "1" (okay (D.open (KV.disk db) "seats2"));
+  _ = D.close s1; _ = D.close b1;
+  (one, s2) = seat "1" (okay (D.open (KV.disk db) "seats"));
+  (two, b2) = seat "1" (okay (D.open (KV.disk db) "seats2"));
+  _ = D.close s2; _ = D.close b2;
+  _ = print "two: {one} {two}";
+  # a store that cannot be written does not open, and says why
+  _ = print (case D.open (KV.disk (logOf KV.Lines "no/such/folder.kvlog")) "seats" of Ok s -> _ = D.close s; "opened" | Err why -> why);
+  _ = print (case D.open (KV.deviceDisk (logOf KV.Lines "no/such/folder.kvlog")) "seats" of Ok s -> _ = D.close s; "opened" | Err why -> why);
+  0.

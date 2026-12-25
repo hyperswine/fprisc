@@ -6,7 +6,7 @@ sumAt v i n acc = case i == n of
     True -> (acc, v)
   | False -> sumAt1 v i n acc.
 sumAt1 v i n acc =
-  (x, v) = Vector.Lin.at i v;
+  (x, v) = Vector.Lin.get i v;
   sumAt v (i + 1) n (acc + x).
 rounds v k acc = case k == 0 of
     True -> (acc, v)

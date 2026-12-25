@@ -1,0 +1,4 @@
+# Intent: Receiving from one actor leaves the others' messages where they are.
+Scenario
+  [ Part 0 [Tell 2 1], Part 0 [Take Forever, Tell 2 2]
+  , Part 0 [Tell 1 3, TakeFrom 1 Forever, TakeFrom 1 Forever, TakeFrom 0 Forever, Take Glance] ]

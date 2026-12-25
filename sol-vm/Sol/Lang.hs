@@ -24,9 +24,9 @@
 module Sol.Lang (module Sol.Lang, module FPRISC) where
 
 -- This profile adapter preserves its public frontend compatibility exports.
+import Core.Syntax (isTypeName)
 import FPRISC hiding (collectCons, collectShapes)
-import Data.Char (isUpper)
-import Data.List (foldl', nub, sort, sortOn, isPrefixOf)
+import Data.List (foldl', intercalate, nub, sort, sortOn, isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -154,8 +154,47 @@ renGuards re rp = go
        in (bs', GPat (rp p) (re bs e) : gs')
 
 
+-- Splice a module under its alias: `rn` gives every name it defines, and every
+-- name of the modules spliced inside it, its new spelling. The nested modules'
+-- definitions (they have dotted names by now) take only the dotted part of `rn`:
+-- what their plain names mean was settled when they were spliced, so `str` in
+-- std/json stays the built-in inside std/wire, which has a `str` of its own.
 renameTops :: M.Map Name Name -> [STop] -> [STop]
-renameTops rn tops0 = map top tops0
+renameTops rn = renameTopsTy rn rn
+
+-- The same, with the spellings of names in TYPE positions given apart (`rnTy`).
+-- A name the module has only as an import (`Result = use "std/result".`, the line
+-- std/result.fpr's own header gives) is a value: `Result Int String` in one of
+-- that module's signatures is still the builtin type. Renamed with the values it
+-- became `Mod.Result`, and Sol refused a module that FP-RISC accepts ("The types
+-- Mod.Result and Result do not match"). The script itself was never affected: its
+-- names are not renamed.
+renameTopsTy :: M.Map Name Name -> M.Map Name Name -> [STop] -> [STop]
+renameTopsTy rn rnTy tops0 = map (\t -> if nested t then inner t else outer t) tops0
+  where
+    nested t = any ('.' `elem`) (take 1 (topNames [t]))
+    structs = S.fromList [n | TStruct n _ _ <- tops0]
+    dotted = M.filterWithKey (\n _ -> '.' `elem` n)
+    outer = renameTopTy structs rn rnTy
+    inner = renameTopTy structs (dotted rn) (dotted rnTy)
+
+-- The names a module has only as imports: bound by `use`, and declared as nothing
+-- else. `uses` are the module's own `ALIAS = use "..."` aliases; `tops` is the
+-- module after its imports were spliced, where qualifyUses has left each alias
+-- as a binding of that name.
+importOnlyNames :: [Name] -> [STop] -> S.Set Name
+importOnlyNames uses tops = S.difference aliases (S.fromList (topNames (filter (not . isAlias) tops)))
+  where
+    aliases = S.fromList uses
+    isAlias = \case
+      TBind n [] [] _ -> S.member n aliases
+      _ -> False
+
+renameTop :: S.Set Name -> M.Map Name Name -> STop -> STop
+renameTop structNames rn = renameTopTy structNames rn rn
+
+renameTopTy :: S.Set Name -> M.Map Name Name -> M.Map Name Name -> STop -> STop
+renameTopTy structNames rn rnTy = top
   where
     look n = M.findWithDefault n n rn
     -- dotted-head renaming exists ONLY for struct field self-references
@@ -163,7 +202,6 @@ renameTops rn tops0 = map top tops0
     -- NOT fire for other dotted names: diamond file-module imports leave
     -- canonical cross-module refs like `logic.base.findCh` whose head
     -- coincides with a use-binding name — renaming those dangles them.
-    structNames = S.fromList [n | TStruct n _ _ <- tops0]
     structPrefixes = reverse (sortOn length [n | n <- S.toList structNames, M.member n rn])
     lookDotted v = case M.lookup v rn of
       Just r -> r
@@ -195,7 +233,8 @@ renameTops rn tops0 = map top tops0
       Just (k, SVar c) | k `elem` ["$coeffect", "$effect"] -> Just (k, SVar (look c))
       Just (k, STup [idx, SVar c]) | k `elem` ["$paramCoeffect", "$paramEffect"] -> Just (k, STup [idx, SVar (look c)])
       other -> other
-    rt = renameTypeNames look
+    -- written types take their names from `rnTy` (see renameTopsTy)
+    rt = renameTypeNames (\n -> M.findWithDefault n n rnTy)
     rp = \case
       PCon c ps -> PCon (look c) (map rp ps)
       PTup ps -> PTup (map rp ps)
@@ -212,10 +251,11 @@ renameTops rn tops0 = map top tops0
       -- occurrence does: rename the root with the type (Modules.reSelf is the
       -- AOT twin); a sol file path (no renamed upper-case root) is untouched
       SApp (SVar "Path") (SStrI [SegStr p])
-        | (root@(c : _), fields) <- break (== '.') p,
-          isUpper c,
+        | (root, fields) <- break (== '.') p,
+          isTypeName root,
           Just r <- M.lookup root rn ->
             SApp (SVar "Path") (SStrI [SegStr (r ++ fields)])
+        | Just (f, fields) <- costPath p -> SApp (SVar "Path") (SStrI [SegStr (intercalate "." (lookDotted f : "cost" : fields))])
       _ -> e
 
 
@@ -293,7 +333,7 @@ qualifyUses aliases = map top
     step bs e = case e of
       -- `@Store.Query.mailbox`: the type of a `use`d module, as in a signature
       SApp (SVar "Path") (SStrI [SegStr p])
-        | (_, '.' : c : _) <- break (== '.') p, isUpper c -> SApp (SVar "Path") (SStrI [SegStr (retgt p)])
+        | (_, '.' : named) <- break (== '.') p, isTypeName named || costPath p /= Nothing -> SApp (SVar "Path") (SStrI [SegStr (retgt p)])
       SProj (SVar m) (f : rest)
         | Just canon <- M.lookup m aliases,
           not (S.member m bs) ->
@@ -336,9 +376,23 @@ coreBuiltinNames = ["Option", "None", "Some", "Result", "Ok", "Err"]
 coreBuiltinMarks :: [Name] -> M.Map Name Name
 coreBuiltinMarks defined = M.fromList [(b, '@' : b) | b <- coreBuiltinNames, b `notElem` defined]
 
-resolveCoreBuiltins :: [STop] -> [STop] -> ([STop], [STop])
-resolveCoreBuiltins prel prog = (map (renameNamesBy prelName) prel, map (renameNamesBy progName . shadowTop) prog)
+resolveCoreBuiltins :: S.Set Name -> [STop] -> [STop] -> ([STop], [STop])
+resolveCoreBuiltins runtime prel prog = (map prelTop prel, map (renameNamesBy progName . shadowTop . ownTop) prog)
   where
+    -- `None` is `Cmd`'s constructor in its declaration alone: a function of the
+    -- preamble means the builtin by it (`ask`), as everyone does
+    prelTop t = case t of
+      TType "Cmd" _ _ _ -> renameNamesBy prelName t
+      _ -> t
+    -- A function the script itself defines under the name of one the runtime
+    -- provides (`str`, `read`: no body in the preamble) is the script's alone,
+    -- for the same reason: the modules it imports, the preamble and string
+    -- interpolation go on meaning the runtime's.
+    provided = S.union runtime (S.fromList [n | TSig n _ _ <- prel]) `S.difference` S.fromList [n | TBind n _ _ _ <- prel]
+    own = S.intersection provided (S.fromList [n | TBind n _ _ _ <- rootTops])
+    ownTop t
+      | S.null own || not (isRoot t) = t
+      | otherwise = renameTop S.empty (M.fromSet ("Main." ++) own) t
     -- THE ROOT SCRIPT SHADOWS. A type or constructor the script itself
     -- declares under a builtin type's name (`Option`, `Result`) or a preamble
     -- type's or constructor's (`Cmd`, `Msg`) is the script's: the two used to
@@ -399,6 +453,11 @@ resolveCoreBuiltins prel prog = (map (renameNamesBy prelName) prel, map (renameN
           base `elem` coreBuiltinNames,
           S.notMember n defined -> base
         | otherwise -> n
+
+-- the functions of the script itself, under the names `resolveCoreBuiltins`
+-- leaves them: a spliced module's are qualified by its alias
+rootFunctions :: [STop] -> S.Set Name
+rootFunctions tops = S.fromList [n | TBind n _ _ _ <- tops, '.' `notElem` n || "Main." `isPrefixOf` n]
 
 -- rename every constructor, type and value reference (and constructor
 -- definitions) by a function; locals are lowercase, so no binder can collide

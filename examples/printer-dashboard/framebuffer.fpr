@@ -6,8 +6,8 @@ FrameHost.append : Int -> String -> Result Unit String.
 FrameHost.finish : Int -> Result String String.
 FrameHost.close : Int -> Result Unit String.
 FrameHost.usage : Unit -> (Int, Int, Int).
-Buffer 1 = Type (Buffer Int).
-Opened 1 = Type (Opened Buffer | Refused String).
+Buffer = Type 1 (Buffer Int).
+Opened = Type 1 (Opened Buffer | Refused String).
 open size = if not (R.validFrame size) then Refused "invalid frame capacity" else
   case FrameHost.create size of Err why -> Refused why | Ok id -> Opened (Buffer id).
 append bytes owner = Buffer id = owner; (FrameHost.append id bytes, Buffer id).

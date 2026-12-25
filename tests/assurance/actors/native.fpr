@@ -1,0 +1,13 @@
+# Intent: play.fpr on a host with files.
+#   native FILE FIRST-RUN RUNS PATIENCE-MS
+unsafe program.
+Chosen = use "chosen".
+F = use "std/file".
+P = use "std/program".
+text : String -> String .
+text path = case F.readText path of
+    Ok t -> t
+  | Err why -> error "{path}: {why}".
+main = case P.args Unit of
+    [file, from, times, patience] -> Chosen.plays (parseInt patience) (text file) (parseInt from) (parseInt times)
+  | _ -> error "usage: native FILE FIRST-RUN RUNS PATIENCE-MS".

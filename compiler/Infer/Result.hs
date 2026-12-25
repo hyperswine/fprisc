@@ -1,9 +1,10 @@
+{-# LANGUAGE LambdaCase #-}
 -- One inference run owns its program, reports, checked source facts and
 -- elaboration decisions. Private fields keep the product's construction local;
 -- public accessors do not permit record updates across checking runs.
 module Infer.Result
   (InferenceResult, resultFromState, inferenceErrors, inferenceDiagnostics, inferenceWarnings, inferenceNotes,
-   inferenceHoles, inferenceLinearity, inferenceUses, inferenceTops, inferenceInterfaces,
+   inferenceHoles, inferenceDivisions, inferenceLinearity, inferenceUses, inferenceTops, inferenceInterfaces,
    inferenceEvidence, inferenceElaborations, inferenceSchemes, inferencePatterns, inferenceConstructors, inferenceBinderNames, inferenceLayoutContracts,
    inferenceConstructorTraps, inferenceSignatures, inferenceStructures, inferenceDefaultingWork, PatternInfo(..), PatternSite(..), mapPatternTypesM, bindPattern) where
 import Diagnostic.Syntax (Diagnostic,renderLegacyDiagnostic)
@@ -15,7 +16,10 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Ownership.Shape (LShape, Uses)
 import Infer.State
-import Infer.Elaboration (ElaborationFact)
+import Infer.Elaboration (ElaborationFact (..), OpTarget (..))
+import Source.Span (SourceOffset)
+import qualified Data.IntMap.Strict as IM
+import qualified Data.IntSet as IS
 import qualified Infer.Evidence as E
 import Compiler.VectorLayout (LayoutContract)
 import Struct (Sigs,Structs)
@@ -28,7 +32,7 @@ data InferenceResult = Result
     resultPatterns :: M.Map PatternSite PatternInfo, resultConstructors :: M.Map Name Scheme,
     resultBinderNames :: M.Map BinderId Name, resultLayoutContracts :: M.Map Name LayoutContract,
     resultConstructorTraps :: M.Map Name Int, resultSignatures :: Sigs, resultStructures :: Structs,
-    resultDefaultingWork :: Int, resultUses :: Uses }
+    resultDefaultingWork :: Int, resultUses :: Uses, resultDivisions :: [(Name, Maybe SourceOffset, Name)] }
 resultFromState :: IEnv -> [STop] -> Either String (Maybe E.Evidence)
                 -> [ElaborationFact] -> M.Map Name Scheme -> M.Map Name [Type] -> Sigs -> Structs -> Uses -> InferenceResult
 resultFromState st tops proof sites schemes layouts sigs structs uses = Result
@@ -38,7 +42,18 @@ resultFromState st tops proof sites schemes layouts sigs structs uses = Result
     resultPatterns=iPatterns st, resultConstructors=iConstructorSchemes st, resultBinderNames=iBinderTargets st,
     resultLayoutContracts=iLayoutContracts st,
     resultConstructorTraps=M.fromListWith min (S.toList (iHoledCons st)), resultSignatures=sigs, resultStructures=structs,
-    resultDefaultingWork=iDefaultWork st, resultUses=uses }
+    resultDefaultingWork=iDefaultWork st, resultUses=uses,
+    resultDivisions=[ (maybe "" id owner, elaborationOffset site, elaborationOperation site)
+                    | site <- sites, elaborationSite site `IS.member` iDivisions st, integral (elaborationTarget site),
+                      let owner = IM.findWithDefault Nothing (elaborationSite site) (iSiteOwners st) ] }
+  where
+    -- a float's division never traps, and a type's own operator states its
+    -- own conditions; at a type parameter the type may be an integer
+    integral = \case
+      OpPrim p -> p `elem` ["/", "I32./", "I64./", "I32.mod", "I64.mod"]
+      OpGlobal g -> g == "Int.mod"
+      OpProj _ _ -> True
+      _ -> False
 -- operator sites numeric defaulting visited over the whole run (work, not output)
 inferenceDefaultingWork :: InferenceResult -> Int
 inferenceDefaultingWork = resultDefaultingWork
@@ -53,6 +68,10 @@ inferenceNotes :: InferenceResult -> [(Name,String)]
 inferenceNotes = resultNotes
 inferenceHoles :: InferenceResult -> [(String,String)]
 inferenceHoles = resultHoles
+-- the integer divisions the precondition pass marked as not proved
+-- (Precond.openDivision): the function, where, and the operator
+inferenceDivisions :: InferenceResult -> [(Name, Maybe SourceOffset, Name)]
+inferenceDivisions = resultDivisions
 inferenceLinearity :: InferenceResult -> [(Name,([LShape],LShape))]
 inferenceLinearity = resultLinearity
 -- what the linearity checker needs from types alone (Ownership.Shape.Uses)

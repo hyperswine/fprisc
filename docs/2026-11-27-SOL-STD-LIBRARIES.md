@@ -1,6 +1,16 @@
 # One library for FP-RISC and Sol, and the board runner in Sol (27 November)
 
-Kind: delivery record. Branch `sol-libs`. Item 5 of the
+Kind: delivery record. Since 24 December Sol also loads `std/live` (through its own
+server), `std/program`, `std/persistent`, `std/ed25519`, `std/signkey`, `std/apischeme` and
+`std/apihttp`, among others:
+[one Live app](2026-12-24-ONE-LIVE-APP-SOL-AND-NATIVE.md),
+[typed APIs](2026-12-24-TYPED-WRITE-APIS.md). 63 of the 89 modules load.
+The rest are over native actors, sockets, files or clocks: `std/api`, `http`, `tcp`, `tls`,
+`ws`, `mqtt`, `transport`, `ownedtransport`, `kvlog`, `journal`, `store`, `file`, `stream`,
+`log`, `job`, `task`, `poller`, `readiness`, `reload`, `livereload`, `browser`, `clock`,
+`digest`, `crypto`, `media`, and the old `std/std`.
+
+Branch `sol-libs`. Item 5 of the
 [Sol review](2026-11-26-SOL-SCRIPTING-REVIEW.md) order (one library with `std`,
 audit item 6), and the rest of item 3: the C helpers the board runner needed.
 The first step, byte-indexed strings, is

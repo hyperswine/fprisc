@@ -75,16 +75,16 @@ insTail name ps@(_,k,v,_) (h,l,k2,v2,r)=
   let test=b 9 bool;result=b 10 answer;l2=b 11 tree;a=b 12 int
   in letIn test (less ps k2) (cases (ref test)
        [yes (letIn result (self name ps l) (cases (ref result)
-          [arm (pairP l2 a) (tuple [invoke tree "balance@h" [ref l2,ref k2,ref v2,ref r],ref a])])),
+          [arm (pairP l2 a) (tuple [invoke tree "_balance@h" [ref l2,ref k2,ref v2,ref r],ref a])])),
         no (tuple [node [ref h,ref l,ref k,ref v,ref r],num 0])])
--- balance l k v r: one rotation when l is a Node, the Node as given otherwise
-balance=Function "balance@h" [l,k,v,r] (cases (ref l)
+-- _balance l k v r: one rotation when l is a Node, the Node as given otherwise
+balance=Function "_balance@h" [l,k,v,r] (cases (ref l)
     [arm (conP tree "Leaf@h" []) (node [num 1,ref l,ref k,ref v,ref r]),
      arm (conP tree "Node@h" [wild int,bindP ll,bindP lk,bindP lv,bindP lr])
        (node [num 2,ref ll,ref lk,ref lv,node [num 1,ref lr,ref k,ref v,ref r]])])
   where l=b 20 tree;k=b 21 int;v=b 22 int;r=b 23 tree
         ll=b 24 tree;lk=b 25 int;lv=b 26 int;lr=b 27 tree
-helpers=M.fromList [("balance@h",balance)]
+helpers=M.fromList [("_balance@h",balance)]
 twinOf fn=walkerTwin space types hashes helpers M.empty (entry fn)
 twinWith hs known fn=walkerTwin space types hashes hs known (entry fn)
 
@@ -126,7 +126,7 @@ main=do
   check "a walker has a twin that takes the tree at its slot" (slot==3 && key=="$worker.mapown.walk.ins@h")
   check "the twin calls itself" (names "CodeCall (CodeId \"$worker.mapown.walk.ins@h\")" (codeBody twin) && not (names "Global \"ins@h\"" (codeBody twin)))
   check "a Node of the tree's own fields is written over the tree" (t' `elem` written)
-  check "balance is inlined" (not (names "balance@h" (codeBody twin)))
+  check "balance is inlined" (not (names "_balance@h" (codeBody twin)))
   check "its Nodes take the tree's cell and the cell of the tree the twin's call answered"
     (length written==4 && length (filter (==t') written)==3 && S.size (S.fromList written)==2)
   check "the twin is checked code of the walker" (M.member (codeId twin) (closedCode (installed noLibrary ins twin)))
@@ -244,7 +244,7 @@ main=do
     (lateSites (invoke mapT "late" [global "ints@h" mapT,num 3])==1
       && lateSites (invoke mapT "late" [global "ints@h" mapT,invoke int "work" [num 3]])==0)
 
-  -- sorted map static reuse twins: SortedMap@h wrapper, 3-tuple popMin + remGo/glue,
+  -- sorted map static reuse twins: SortedMap@h wrapper, 3-tuple _popMin + _remGo/_glue,
   -- and SortedMap.remove OpTier twin
   let smapT=TAp (TAp (TC "SortedMap@h") int) int
       smWrapper fs=e smapT (Construct "SortedMap@h" fs)
@@ -253,50 +253,50 @@ main=do
       smTypes=TypeContext [] (M.fromList [(name,Forall [] [] (foldr TFn result fields)) | (name,fields,result)<-
         [("Leaf@h",[],tree),("Node@h",[int,tree,int,int,tree],tree),("Tip@h",[int,int],tree),
          ("Map@h",[cmpT,int,tree],mapT),("SortedMap@h",[cmpT,int,tree],smapT),("True",[],bool),("False",[],bool)]])
-      popMin=Function "popMin@h" [b 70 tree] (cases (ref (b 70 tree))
+      popMin=Function "_popMin@h" [b 70 tree] (cases (ref (b 70 tree))
         [arm (conP tree "Leaf@h" []) (tuple [num 0,num 0,leaf]),
          arm (conP tree "Node@h" [wild int,bindP (b 71 tree),bindP (b 72 int),bindP (b 73 int),bindP (b 74 tree)])
            (cases (ref (b 71 tree))
              [arm (conP tree "Leaf@h" []) (tuple [ref (b 72 int),ref (b 73 int),ref (b 74 tree)]),
               arm (wild tree)
-                (letIn (b 75 (tripleT [int,int,tree])) (invoke (tripleT [int,int,tree]) "popMin@h" [ref (b 71 tree)])
+                (letIn (b 75 (tripleT [int,int,tree])) (invoke (tripleT [int,int,tree]) "_popMin@h" [ref (b 71 tree)])
                   (cases (ref (b 75 (tripleT [int,int,tree])))
                     [arm (tripleP [b 76 int,b 77 int,b 78 tree])
-                       (tuple [ref (b 76 int),ref (b 77 int),invoke tree "balance@h" [ref (b 78 tree),ref (b 72 int),ref (b 73 int),ref (b 74 tree)]])]))])])
+                       (tuple [ref (b 76 int),ref (b 77 int),invoke tree "_balance@h" [ref (b 78 tree),ref (b 72 int),ref (b 73 int),ref (b 74 tree)]])]))])])
       Just (Right (popSlot,popTwin))=walkerTwin space smTypes hashes helpers M.empty (entry popMin)
-      known0=M.fromList [(DefinitionCallee "popMin@h",Twin popSlot (codeId popTwin) 1 False)]
-      glue=Function "glue@h" [b 80 tree,b 81 tree] (cases (ref (b 80 tree))
+      known0=M.fromList [(DefinitionCallee "_popMin@h",Twin popSlot (codeId popTwin) 1 False)]
+      glue=Function "_glue@h" [b 80 tree,b 81 tree] (cases (ref (b 80 tree))
         [arm (conP tree "Leaf@h" []) (ref (b 81 tree)),
          arm (wild tree) (cases (ref (b 81 tree))
            [arm (conP tree "Leaf@h" []) (ref (b 80 tree)),
             arm (wild tree)
-              (letIn (b 82 (tripleT [int,int,tree])) (invoke (tripleT [int,int,tree]) "popMin@h" [ref (b 81 tree)])
+              (letIn (b 82 (tripleT [int,int,tree])) (invoke (tripleT [int,int,tree]) "_popMin@h" [ref (b 81 tree)])
                 (cases (ref (b 82 (tripleT [int,int,tree])))
                   [arm (tripleP [b 83 int,b 84 int,b 85 tree])
-                     (invoke tree "balance@h" [ref (b 80 tree),ref (b 83 int),ref (b 84 int),ref (b 85 tree)])]))])])
-      remHelpers=M.fromList [("balance@h",balance),("glue@h",glue)]
-      remGo=Function "remGo@h" [b 90 cmpT,b 91 int,b 92 tree] (cases (ref (b 92 tree))
+                     (invoke tree "_balance@h" [ref (b 80 tree),ref (b 83 int),ref (b 84 int),ref (b 85 tree)])]))])])
+      remHelpers=M.fromList [("_balance@h",balance),("_glue@h",glue)]
+      remGo=Function "_remGo@h" [b 90 cmpT,b 91 int,b 92 tree] (cases (ref (b 92 tree))
         [arm (conP tree "Leaf@h" []) (tuple [leaf,num 0]),
          arm (conP tree "Node@h" [wild int,bindP (b 93 tree),bindP (b 94 int),bindP (b 95 int),bindP (b 96 tree)])
            (letIn (b 97 bool) (e bool (Apply (e (TFn int bool) (Apply (ref (b 90 cmpT)) (ref (b 91 int)))) (ref (b 94 int))))
              (cases (ref (b 97 bool))
-               [yes (letIn (b 98 answer) (invoke answer "remGo@h" [ref (b 90 cmpT),ref (b 91 int),ref (b 93 tree)])
+               [yes (letIn (b 98 answer) (invoke answer "_remGo@h" [ref (b 90 cmpT),ref (b 91 int),ref (b 93 tree)])
                       (cases (ref (b 98 answer)) [arm (pairP (b 99 tree) (b 100 int))
-                        (tuple [invoke tree "balance@h" [ref (b 99 tree),ref (b 94 int),ref (b 95 int),ref (b 96 tree)],ref (b 100 int)])])),
-                no (tuple [invoke tree "glue@h" [ref (b 93 tree),ref (b 96 tree)],num 1])]))])
+                        (tuple [invoke tree "_balance@h" [ref (b 99 tree),ref (b 94 int),ref (b 95 int),ref (b 96 tree)],ref (b 100 int)])])),
+                no (tuple [invoke tree "_glue@h" [ref (b 93 tree),ref (b 96 tree)],num 1])]))])
       Just (Right (remSlot,remTwin))=walkerTwin space smTypes hashes remHelpers known0 (entry remGo)
-  check "popMin 3-tuple walker gets a twin" (popSlot==0 && codeId popTwin==walkerTwinKey (DefinitionCallee "popMin@h"))
-  check "remGo inlines glue and calls popMin twin"
-    (remSlot==2 && not (names "glue@h" (codeBody remTwin)) && names "$worker.mapown.walk.popMin@h" (codeBody remTwin))
+  check "popMin 3-tuple walker gets a twin" (popSlot==0 && codeId popTwin==walkerTwinKey (DefinitionCallee "_popMin@h"))
+  check "_remGo inlines _glue and calls _popMin twin"
+    (remSlot==2 && not (names "_glue@h" (codeBody remTwin)) && names "$worker.mapown.walk._popMin@h" (codeBody remTwin))
   let smRemove=Function "remove@h" [b 110 int,b 111 smapT]
         (cases (ref (b 111 smapT)) [arm (conP smapT "SortedMap@h" [bindP (b 112 cmpT),bindP (b 113 int),bindP (b 114 tree)])
-          (letIn (b 115 answer) (invoke answer "remGo@h" [ref (b 112 cmpT),ref (b 110 int),ref (b 114 tree)])
+          (letIn (b 115 answer) (invoke answer "_remGo@h" [ref (b 112 cmpT),ref (b 110 int),ref (b 114 tree)])
             (cases (ref (b 115 answer)) [arm (pairP (b 116 tree) (b 117 int))
               (smWrapper [ref (b 112 cmpT),invoke int "-" [ref (b 113 int),ref (b 117 int)],ref (b 116 tree)])]))])
-      remWalkers=M.fromList [(DefinitionCallee "remGo@h",Twin remSlot (codeId remTwin) 3 False)]
+      remWalkers=M.fromList [(DefinitionCallee "_remGo@h",Twin remSlot (codeId remTwin) 3 False)]
       Just (smRemSlot,smRemTwin)=ownerTwin space hashes OpTier remWalkers M.empty (entry smRemove)
   check "SortedMap.remove gets an OpTier twin reusing SortedMap@h"
-    (smRemSlot==1 && roots (codeBody smRemTwin)==[binderId (codeParameters smRemTwin!!1)] && names "$worker.mapown.walk.remGo@h" (codeBody smRemTwin))
+    (smRemSlot==1 && roots (codeBody smRemTwin)==[binderId (codeParameters smRemTwin!!1)] && names "$worker.mapown.walk._remGo@h" (codeBody smRemTwin))
 
   -- the region of a loop twin
   let bit=2^(58::Int);component k=k*2^(52::Int)

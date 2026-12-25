@@ -2,6 +2,7 @@
 -- and the named projection consumed by ownership and resource analysis.
 module Core.Typed.Pattern (Target(..), multipleTests, match, matchCase, irrefutable, Binding(..), Temporary(..), bindPattern, bindIrrefutable, Arms(..), caseArms, functionArms) where
 
+import Compiler.DataLayout (FieldStore)
 import Core.Typed.Syntax
 import Control.Monad (unless)
 import qualified Core.VectorRead as Read
@@ -13,10 +14,11 @@ data Target m e = Target
     branch :: e -> e -> e -> e,
     tag :: Int -> Int -> e -> e,
     project :: Int -> e -> e,
-    loadI64 :: e -> e,
+    -- the value of a field that holds an integer's bits
+    loadStored :: FieldStore -> e -> e,
     recordBinding :: Pattern -> String -> Binder -> e -> m e -> m e,
     constructor :: String -> m (Int,Int,Int),
-    rawFields :: String -> [Int],
+    storedFields :: String -> [(Int,FieldStore)],
     badArity :: m ()
   }
 
@@ -58,7 +60,7 @@ lower t covered scrut p success failure = case patNode p of
   ConstructorPattern name fs -> do
     (tid,variant,arity) <- constructor t name
     unless (arity == length fs) (badArity t)
-    inside <- fields (rawFields t name) fs
+    inside <- fields (storedFields t name) fs
     pure (if covered name tid then inside else tagged tid variant inside)
   TuplePattern fs -> do
     (tid,variant,_) <- constructor t ("Tup" ++ show (length fs))
@@ -67,12 +69,12 @@ lower t covered scrut p success failure = case patNode p of
   where
     test condition = pure (branch t condition success failure)
     tagged tid variant inside = branch t (tag t tid variant scrut) inside failure
-    fields raw ps = foldr field (pure success) (zip [0..] ps)
+    fields stored ps = foldr field (pure success) (zip [0..] ps)
       where
         field (i,child) rest = do
           next <- rest
           let value = project t i scrut
-          match t (if i `elem` raw then loadI64 t value else value) child next failure
+          match t (maybe value (\s -> loadStored t s value) (lookup i stored)) child next failure
 
 -- A block `pattern = e;` binding. The checker refuses a refutable one
 -- (Infer, refutableBinding; v1.0 goal amendment 1.9), so the pattern is
@@ -85,19 +87,19 @@ irrefutable t scrut p success = case patNode p of
   ConstructorPattern name fs -> do
     (_,_,arity) <- constructor t name
     unless (arity == length fs) (badArity t)
-    fields (rawFields t name) fs
+    fields (storedFields t name) fs
   TuplePattern fs -> fields [] fs
   RecordPattern fs -> foldr (\(name,b) -> recordBinding t p name b scrut) (pure success) fs
   IntegerPattern _ -> refutable
   StringPattern _ -> refutable
   where
     refutable = error ("internal: a refutable block let reached lowering (the checker refuses it): " ++ patDisplay p)
-    fields raw ps = foldr field (pure success) (zip [0..] ps)
+    fields stored ps = foldr field (pure success) (zip [0..] ps)
       where
         field (i,child) rest = do
           next <- rest
           let value = project t i scrut
-          irrefutable t (if i `elem` raw then loadI64 t value else value) child next
+          irrefutable t (maybe value (\s -> loadStored t s value) (lookup i stored)) child next
 
 data Temporary = SavedHandle | PatternValue
 

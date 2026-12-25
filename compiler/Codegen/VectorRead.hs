@@ -41,7 +41,6 @@ planRead policy op callee args
   | not (canRead policy op callee)=Nothing
   | otherwise=case (op,args) of
       (Read.Length,[vec])->Just (Length callee vec)
-      (Read.At,[index,vec])->Just (Element callee index vec)
       (Read.Get,[index,vec])->Just (Element callee index vec)
       _->Nothing
 

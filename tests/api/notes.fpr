@@ -1,0 +1,47 @@
+# Notes v1: a client, made from the API's scheme by std/apischeme `client`.
+# Make it again when the API changes; do not edit it.
+#
+#   A = use "std/apihttp".
+#   case A.client "https://..." keyFile of Ok client -> ... | Err why -> ...
+C = use "std/apiclient".
+
+scheme : C.Scheme .
+scheme = { base = "/api/v1", audience = "https://notes.example", hash = "sha256:566317aa96e53e10aa2f3c5420ddeb0675152675fd4f867299d3e2c95235effb" }.
+
+Order = Type (Newest | Oldest).
+Page = Refine (n : Int | n >= 1).
+Colour = Type (Plain | Red | Mixed Int Int).
+Note = Record { id : Int, by : String, text : String, colour : Colour }.
+Notes = Record { notes : List Note, total : Int }.
+Text = Refine (t : String | len t >= 1 and len t <= 200).
+Left = Record { left : Int }.
+
+# GET /notes: The notes, 20 to a page.
+#   order: which come first (the server's default is Newest)
+#   page: the page (the server's default is 1)
+getNotes : C.Client -> Order -> Page -> Result Notes C.Failure .
+getNotes client order page =
+  C.ask client scheme "GET" ["notes"]
+    [] [C.given "order" @Order.codec order, C.given "page" @Page.codec page] [] @Notes.codec.
+
+# GET /notes/{id}: One note.
+#   id: its number
+getNotesById : C.Client -> Int -> Result Note C.Failure .
+getNotesById client id =
+  C.ask client scheme "GET" ["notes", "\{id\}"]
+    [C.given "id" @Int.codec id] [] [] @Note.codec.
+
+# POST /notes: Add a note.
+#   text: what it says
+#   colour: how it looks (the server's default is Plain)
+postNotes : C.Client -> Text -> Colour -> Result Note C.Failure .
+postNotes client text colour =
+  C.ask client scheme "POST" ["notes"]
+    [] [] [C.given "text" @Text.codec text, C.given "colour" @Colour.codec colour] @Note.codec.
+
+# POST /notes/{id}/remove: Remove a note of your own.
+#   id: its number
+postNotesByIdRemove : C.Client -> Int -> Result Left C.Failure .
+postNotesByIdRemove client id =
+  C.ask client scheme "POST" ["notes", "\{id\}", "remove"]
+    [C.given "id" @Int.codec id] [] [] @Left.codec.

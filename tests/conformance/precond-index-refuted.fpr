@@ -1,0 +1,5 @@
+# clause: an index that is out of range wherever it is reached does not compile
+# (v1.0 semantics §7), here because the test was written the wrong way round.
+at : String -> Int -> Int .
+at s i = if i >= String.len s then String.at s i else 0.
+main = print (at "abc" 1).

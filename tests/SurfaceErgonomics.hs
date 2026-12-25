@@ -1,5 +1,6 @@
 -- Intent: Regression suite for unary minus, automatic Unit discard, and prelude
--- bounded range iteration (docs/2026-12-02-SURFACE-ERGONOMICS-IMPACT-ANALYSIS.md).
+-- bounded range iteration (docs/2026-12-02-SURFACE-ERGONOMICS-IMPACT-ANALYSIS.md),
+-- and for names that begin with `_`.
 module Main (main) where
 
 import Control.Monad (unless)
@@ -54,6 +55,30 @@ main :: IO ()
 main = do
   preludeSrcs <- mapM readFile =<< preludeParts "core/prelude.fpr"
   let preludeTops = mergePreludeParts (map parseSrc preludeSrcs)
+
+  -- 0. A name may begin with one `_` (audit N4). It is a name like any other, and
+  -- what follows the mark says which kind; alone, `_` is still the wildcard. Each
+  -- text is read with the first letter of `zz`, `ZZ` and `q1` written as `_`, and
+  -- must give the same tree (the same length, since some names hold an offset).
+  let swap text = case text of
+        'z' : 'z' : r -> "_z" ++ swap r
+        'Z' : 'Z' : r -> "_Z" ++ swap r
+        'q' : '1' : r -> "_1" ++ swap r
+        c : r -> c : swap r
+        [] -> []
+      marked label src = assert ("marked names: " ++ label) (show (parseSrc (swap src)) == swap (show (parseSrc src)))
+      refusedWith label needle src = assert label (either ((needle `isInfixOf`) . errorBundlePretty) (const False) (parse program "test" src))
+      parameters src = [length ps | TBind _ ps _ _ <- parseSrc src]
+  marked "a function and its signature" "zzgo : Int -> Int.\nzzgo zzn = zzn + 1."
+  marked "a digit after the mark" "q1 = 2.\nf x = x + q1."
+  marked "types and constructors" "ZZTree = Type (ZZLeaf | ZZNode Int).\nf : ZZTree -> Int.\nf t = case t of ZZLeaf -> 0 | ZZNode n -> n."
+  marked "records and fields" "ZZRow = Record {zzid : Int}.\nf r = r.zzid + (g r).zzid.\nmk x = {zzid = x}.\ng {zzid} = @ZZRow.zzid."
+  marked "modules" "ZZM = use \"m\".\nzzm = use \"n\".\nf : ZZM.ZZTree -> zzm.ZZTree.\nf x = ZZM.zzgo (zzm.zzgo x) (ZZM.ZZNode x)."
+  marked "an operator in backquotes" "f x y = x `zzplus` y."
+  marked "a block and a pattern's names" "main = zza = 1; (zzb, _) = g zza; case zzb of Some zzc as zzd -> zzc | _ -> 2."
+  assert "f _x takes one parameter, f _ x two" (parameters "f _x = 1.\ng _ x = 1." == [1, 2])
+  refusedWith "two marks are refused" "unexpected" "__x = 1."
+  refusedWith "a number is not two names" "without `_` between its digits" "x = 1_000."
 
   -- 1. Unary minus precedence & backward compatibility
   sameAst "unary minus looser than application (-f x == -(f x))"

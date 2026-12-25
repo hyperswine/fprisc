@@ -1,8 +1,11 @@
 # Floored Int division on negatives and minInt / -1, and exact
 # two's-complement-infinite band/bor/bxor including T_BIGINT (demotion,
-# mixed small + bignum, and a fused List.map pipeline).
+# mixed small + bignum, and a fused List.map pipeline). And the fixed widths'
+# rotations and halves for counts and parts outside a machine word: only their
+# low bits count, where the address of the large Int's cell did.
 profile base.
 List = use "std/list".
+T = use "std/typedactor".
 
 pow : unsafe Int -> Int -> Int .
 pow _ 0 = 1.
@@ -24,4 +27,13 @@ main =
   _ = print "bxorBig {bxor p100 p100} {bxor p100 p100 == 0} {bxor p100 7}";
   xs = p100 :: (0 - 3) :: 15 :: big1 :: Nil;
   _ = print "fused {xs |> List.map (fn x -> band x 15)}";
+  k = away (2 ^ 64 + 3);
+  _ = print "rotate64 {I64.toInt (I64.rotl (I64.truncN 1) k)} {I64.toInt (I64.rotr (I64.truncN 16) k)} {I64.toInt (I64.rotl (I64.truncN 1) (0 - k))}";
+  _ = print "rotate32 {I32.toInt (I32.rotl (I32.truncN 1) k)} {I32.toInt (I32.rotr (I32.truncN 16) k)} {I32.toInt (I32.rotl (I32.truncN 1) (0 - k))}";
+  _ = print "parts {I64.toInt (I64.fromParts (k * 7) k)} {I64.toInt (I64.fromParts (0 - k) (0 - k))}";
+  _ = print "halves {I64.hi (I64.truncN (0 - 1))} {I64.lo (I64.truncN (away (2 ^ 31)))} {I64.hi (I64.truncN (away (5 * 2 ^ 32)))}";
   print "ok".
+
+# where the compiler does not see the value
+away : a -> a .
+away v = case T.aside (T.current Unit) (fn self -> v) of Ok r -> r | Err why -> error why.

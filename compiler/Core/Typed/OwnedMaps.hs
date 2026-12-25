@@ -5,12 +5,12 @@
 -- the loop gave up. The functions that take such a map get private twins
 -- that write the nodes they take apart in place.
 --
--- A walker (`insGo`, `altGo`, a copy callback specialization made): a
+-- A walker (`_insGo`, `_altGo`, a copy callback specialization made): a
 -- function that tests a tree parameter `t` for Leaf, and whose Node arm
 -- answers tuples `(tree, d)`. Its twin `$worker.mapown.walk.NAME`:
 --   * calls itself on a child of `t`;
 --   * writes a Node built from `t`'s own fields over `t`;
---   * has `balance`, `node` and the rotations of a rebalanced result
+--   * has `_balance`, `_node` and the rotations of a rebalanced result
 --     inlined, their Nodes taking the cells of `t`, of the trees its own
 --     calls answered, and of the Nodes taken apart from those.
 module Core.Typed.OwnedMaps
@@ -36,7 +36,7 @@ import qualified Data.Set as S
 type Helpers=M.Map String Function
 
 helperNames :: String -> [String]
-helperNames h=[b++"@"++h | b<-["balance","node","rotRight","rotLeft","glue","join"]]
+helperNames h=[b++"@"++h | b<-["_balance","_node","_rotRight","_rotLeft","_glue","_join"]]
 
 isMapCon :: S.Set String -> String -> Bool
 isMapCon hashes n=case break (=='@') n of
@@ -145,8 +145,8 @@ selfCallsOnly self arity e
       _->all (selfCallsOnly self arity) (kids e)
 
 -- The trees a walker's own calls (or known sub-walker twins) answer: either
--- a direct Tree result (joinRight/joinLeft) or any Tree-typed field of a
--- returned tuple (insGo/remGo/altGo/popMin/splitGo).
+-- a direct Tree result (_joinRight/_joinLeft) or any Tree-typed field of a
+-- returned tuple (_insGo/_remGo/_altGo/_popMin/_splitGo).
 resultTrees :: Type -> (Expr -> Bool) -> Expr -> S.Set BinderId
 resultTrees treeTy isSelf body=S.fromList (concatMap trees (nodes body))
   where
@@ -178,8 +178,8 @@ mapLeavesM f e=case exprNode e of
 type Build=StateT Int (Either String)
 
 -- The twin of a walker, when some Node of it is written in place. `known`:
--- sub-walker twins built in an earlier round (e.g. popMin, joinRight,
--- joinLeft) so inlined glue/join redirect into their twins.
+-- sub-walker twins built in an earlier round (e.g. _popMin, _joinRight,
+-- _joinLeft) so inlined _glue/_join redirect into their twins.
 walkerTwin :: Namespace -> TypeContext -> S.Set String -> Helpers -> Twins -> Entry -> Maybe (Either String (Int,CodeFunction))
 walkerTwin (Namespace ns) types@(TypeContext linears _) hashes helpers known entry@(Entry self cs ps body)=do
   sh0<-shape hashes ps body
@@ -242,7 +242,7 @@ walkerTwin (Namespace ns) types@(TypeContext linears _) hashes helpers known ent
       helper x=case calleeOf x of
         Just (DefinitionCallee n,args) | Just g<-M.lookup n helpers,n `elem` helperNames h,length args==length (functionParameters g)->Just (g,args)
         _->Nothing
-      -- the helpers of a rebalanced result, inlined: glue/join, balance,
+      -- the helpers of a rebalanced result, inlined: _glue/_join, _balance,
       -- rotations, and the nodes they build
       expand :: Int -> Expr -> Build Expr
       expand depth e=do
@@ -254,12 +254,12 @@ walkerTwin (Namespace ns) types@(TypeContext linears _) hashes helpers known ent
       expandBody depth k e
         | k>0,Let b a r<-exprNode e=(\r'->e {exprNode=Let b a r'}) <$> expandBody depth (k-1) r
         | otherwise=expand depth e
-      rebalanceName n=n `elem` ["balance@"++h,"glue@"++h,"join@"++h]
+      rebalanceName n=n `elem` ["_balance@"++h,"_glue@"++h,"_join@"++h]
       anyKnownTwin x=or [S.member k knownKeys | y<-nodes x,CodeCall k _ _<-[exprNode y]]
       rewriteTree afterExprs f0=case direct f0 of
         Just f0'->pure (True,f0')
         Nothing | Just (g,_)<-helper (unNote f0),rebalanceName (functionName g)->do
-          -- four deep: glue/join -> balance -> rotations -> node
+          -- four deep: _glue/_join -> _balance -> rotations -> _node
           expanded0<-expand 4 (unNote f0)
           let expanded=redirectKnownAll expanded0
               al=M.union al0 (M.fromList [(r,r) | r<-S.toList (resultTrees treeTy isTwinCall expanded)])

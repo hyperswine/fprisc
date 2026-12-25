@@ -47,7 +47,7 @@ source = unlines
   , "pipeline x = x |> identity."
   , "sequence x = print x >> x."
   , "text x = print x."
-  , "Token 1 = Type Int."
+  , "Token = Type 1 Int."
   , "take : Token -> Token."
   , "take token = token."
   , "aggregate x = (x,x)."

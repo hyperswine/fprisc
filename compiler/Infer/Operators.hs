@@ -14,7 +14,7 @@ module Infer.Operators
   )
 where
 
-import Control.Monad (foldM, forM, forM_, when)
+import Control.Monad (foldM, forM, forM_, unless, when)
 import Control.Monad.State.Strict (gets, modify)
 import qualified Data.IntMap.Strict as IM
 import qualified Data.List
@@ -291,17 +291,21 @@ prepareVectorEvidence binds = do
         let direct = maybe [] pure (layoutElement op t)
         required <- mapM zonk (direct ++ IM.findWithDefault [] k refs)
         pure (k,filter unresolvedLayout required)
-      let plans = M.map nub $ M.fromListWith (++) [(n,es) | (k,es) <- entries, not (null es), Just n <- [IM.lookup k owned]]
+      -- An entry point has no caller from which to receive evidence.
+      -- Likewise a hidden type absent from the binding's public type is
+      -- ambiguous; allowing it would let raw floats masquerade as pointers.
+      -- Neither is a caller's to answer: handed on, a hidden type would come
+      -- back from every call as a new unknown, and no round would be the last.
+      asked <- forM (M.toList $ M.map nub $ M.fromListWith (++) [(n,es) | (k,es) <- entries, not (null es), Just n <- [IM.lookup k owned]]) $ \(n,es) -> do
+        fn <- maybe freshT zonk (M.lookup n defs)
+        let (fv,fr) = ftv fn
+            public e = let (v,r) = ftv e in n `notElem` ["main","machineMain","machineInterrupt"] && v `S.isSubsetOf` fv && r `S.isSubsetOf` fr
+        pure (n, Data.List.partition public es)
+      let plans = M.fromList [(n,es) | (n,(es@(_:_),_)) <- asked]
       modify (\st -> st { iVecPlans=plans, iVecRefs=refs })
-      if plans == old then do
-        -- An entry point has no caller from which to receive evidence.
-        -- Likewise a hidden type absent from the binding's public type is
-        -- ambiguous; allowing it would let raw floats masquerade as pointers.
-        forM_ (M.toList plans) $ \(n,es) -> do
-          fn <- maybe freshT zonk (M.lookup n defs)
-          let (fv,fr) = ftv fn
-          when (n `elem` ["main","machineMain","machineInterrupt"] || any (\e -> let (v,r)=ftv e in not (v `S.isSubsetOf` fv && r `S.isSubsetOf` fr)) es) $
-            reportIn n Diag.InferenceError "vector output layout is ambiguous at this entry; give its element a concrete type"
+      if plans == old then
+        forM_ asked $ \(n,(_,hidden)) -> unless (null hidden) $
+          reportIn n Diag.InferenceError "vector output layout is ambiguous at this entry; give its element a concrete type"
       -- A wrapper chain can be as long as the program. Bound the solver
       -- by its graph size rather than imposing a 32-helper language limit.
       else if round' >= IM.size sites + M.size defs then report "vector layout requirements did not converge" else stabilize owned (round'+1)

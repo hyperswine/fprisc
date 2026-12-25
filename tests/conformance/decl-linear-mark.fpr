@@ -1,0 +1,14 @@
+# clause: declaration formers, decision 4 (5 Dec 2026, built 25 Dec). A linear
+# type carries its `1` after the former: constructors, a parameter, and the
+# new-type form. Each value is used once; using one twice is still refused
+# (decl-linear-mark-twice).
+Token = Type 1 (Token Int).
+Slot a = Type 1 (Empty | Full a).
+Count = Type 1 Int.
+spend : Token -> Int.
+spend t = Token n = t; n.
+open : Slot Int -> Int.
+open s = case s of Empty -> 0 | Full n -> n.
+tally : Count -> Int.
+tally c = Count n = c; n.
+main = print (spend (Token 3), open (Full 4), open Empty, tally (Count 5)).

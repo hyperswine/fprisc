@@ -111,7 +111,10 @@ the body ignored the message's contents.
 
 In each, `r` is fixed by neither the actor nor the request. By contrast,
 `call` (line 104) takes `Actor (Actor (Int, r), Int, q)`, so the reply type is
-tied to the service's type.
+tied to the service's type. It still takes whatever that service sends next: one
+that tells its caller something else before it answers is misread. `T.call` and `ask`
+did the same until 25 December 2026
+([typed actors, T4](2026-12-13-TYPED-ACTORS-T4.md)); `std/actor`'s functions still do.
 
 - **Documented:** partly. `sendAwait`, `awaitFrom`, `sendAwaitUntil` and
   `awaitFromUntil` are marked "DEPRECATED (13 December 2026)" (lines 142-143).
@@ -141,18 +144,20 @@ from calling them.
 | `handleYield` | 171 | `unsafe Int -> a` |
 | `handleOwn` | 545 | `Me -> Actor r` |
 | `handleBox` | 547 | `Me -> Self r` |
-| `handleNext` | 549 | `Int -> Actor q` |
+| `handleAnswer` | 550 | `Me -> Actor q -> Int -> Result (Int, r) String` |
 
 - **Documented:** the comment at lines 159-161 says the interrupt router and the
   log actor "hold handles as Int and use the actor verbs through these. Nothing
   else in the prelude does."
 - `handleTake`, `handleFrom` and `handleYield` have a free result type, and
-  `handleOwn`, `handleBox` and `handleNext` give a handle any message type.
+  `handleOwn` and `handleBox` give a handle any message type. (`handleNext`, which
+  did the same, went on 25 December 2026. `handleAnswer`, new then, reads the
+  answer to a request at any type.)
 - **Probes (ran):**
   - `handleTake 0` in a file headed `unsafe base.` compiled, and panicked at run
     time with "receive: not the current actor's handle".
-  - `handleNext 0` compiled with no `unsafe` header, and `send` to it panicked
-    with "send: target is not an actor".
+  - `handleNext 0` (gone since) compiled with no `unsafe` header, and `send` to it
+    panicked with "send: target is not an actor".
   - In Sol, `handleTake` is not in scope.
 
 ### 2.5 Built-ins with a free result type
@@ -273,7 +278,7 @@ see the QOS review.
 
 A user program can reach, without `unsafe`: the `Handle.to*` casts,
 `T.untyped`, `awaitReply` and the other reply readers, `handleOwn`,
-`handleBox`, `handleNext`, the free-result `Sys.*` built-ins (and `device`,
+`handleBox`, `handleAnswer`, the free-result `Sys.*` built-ins (and `device`,
 `reg8`, and `reg32` on bare-metal), `BaseHost.rowFn`, `Mod.find`, `Mod.findAt`,
 `Mod.resolve`, lowercase constructor fields, and `# sol:notypes`.
 `T.unsafeFromInt` and the `handle*` helpers in §2.4 that are marked `unsafe`

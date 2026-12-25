@@ -35,7 +35,6 @@
 -- mechanical rather than archaeological.
 module Safety (SafetyResult, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, safetyCheck, trustedLibraryPaths, trustedLibraryChecker, Measure (..), MeasureKind (..), measureCheck, recursionChecks, entryFacts, linearMaximum) where
 
-import Data.Char (isHexDigit)
 import Data.Functor.Const (Const (..))
 import Data.IORef (newIORef, readIORef, writeIORef)
 import System.Directory (canonicalizePath, doesFileExist)
@@ -59,9 +58,13 @@ import Productivity (ProductivityResult (..), checkProductivity)
 -- service plumbing. Qualification alone conveys no trust. These are source
 -- allow-list entries, not proof certificates; local toolchain configuration
 -- controls their resolution. New library files require an explicit entry:
--- tests/check_trust.py refuses a std module that is not listed here, and
--- docs/2026-10-15-SAFETY-ALLOW-LIST-REVIEW.md records what each module's
--- unsafe helpers are (the review that admits a module).
+-- tests/sol-checks/trust.sol (once tests/check_trust.py) refuses a std module
+-- that is not listed here, and
+-- docs/archive/2026-10-15-SAFETY-ALLOW-LIST-REVIEW.md records what each
+-- module's unsafe helpers were (the review that admitted a module).
+-- What an entry vouches for today is a row of std/trust.tsv, which the same
+-- check holds to the source: an entry with no row vouches for nothing
+-- (docs/2026-12-25-TRUST-LIST-TARGET.md).
 homeRoots :: IO [FilePath]
 homeRoots = do
   h <- fprHome
@@ -148,6 +151,9 @@ approvedLibraries =
     "sol/lib/web.sol",
     "std/actor.fpr",
     "std/api.fpr",
+    "std/apiclient.fpr",
+    "std/apihttp.fpr",
+    "std/apischeme.fpr",
     "std/txn.fpr",
     "std/binary.fpr",
     "std/browser.fpr",
@@ -178,13 +184,16 @@ approvedLibraries =
     "std/json.fpr",
     "std/jsondoc.fpr",
     "std/keyedlist.fpr",
+    "std/kvlines.fpr",
     "std/kvlog.fpr",
     "std/lens.fpr",
     "std/list.fpr",
     "std/listcore.fpr",
     "std/live.fpr",
+    "std/livefields.fpr",
     "std/livejs.fpr",
     "std/livereload.fpr",
+    "std/livewire.fpr",
     "std/log.fpr",
     "std/map.fpr",
     "std/math.fpr",
@@ -243,10 +252,10 @@ safetyCheck :: S.Set Name -> S.Set Name -> [STop] -> [(Name, String)] -> ([Strin
 safetyCheck builtins names tops notes = let result=checkSafety builtins names tops notes
   in (map Diagnostic.renderLegacyDiagnostic (safetyDiagnostics result),safetySuggestions result)
 -- primitives whose inverse is the author's word (Effects.assertedInverse),
--- and the cast that claims a mailbox's message type for a bare Int: using one
--- is a reason to be marked `unsafe`
+-- the cast that claims a mailbox's message type for a bare Int, and the wait
+-- that claims the type of an answer: using one is a reason to be marked `unsafe`
 assertedInverses :: [Name]
-assertedInverses = ["Proc.runUndoable", "Handle.toActor"]
+assertedInverses = ["Proc.runUndoable", "Handle.toActor", "Handle.await"]
 
 -- `builtins`: the profile's primitives, which no top-level form defines.
 -- `preludeNames`: the functions the allow-list vouches for.
@@ -331,15 +340,12 @@ checkSafety builtins preludeNames tops notes = SafetyResult errs suggests measTa
                not (blessed n),
                not (moduleUnsafe n)
            ]
-    tyOf n = unhash (holed (maybe "_" id (M.lookup n (M.fromList notes))))
     -- the suggestion must be SOURCE: the inferred type names this module's
     -- own types by their hash-qualified compile names (Caps@81bf...), which
     -- the signature grammar does not read.  Pasting one used to be
     -- silently dropped (qos's svc.fpr accumulated nine stale copies per
     -- function); now it would be a parse error.  Print the bare name.
-    unhash [] = []
-    unhash ('@' : rest) | (h, rest') <- span isHexDigit rest, length h == 32 = unhash rest'
-    unhash (c : rest) = c : unhash rest
+    tyOf n = Diagnostic.unhashed (holed (maybe "_" id (M.lookup n (M.fromList notes))))
     -- rows aren't writable in the sig grammar: print '_' (the mono
     -- hole) for any {...} segment, balanced-brace aware
     holed [] = []
@@ -350,7 +356,7 @@ checkSafety builtins preludeNames tops notes = SafetyResult errs suggests measTa
     dropBraces k ('}' : s') = dropBraces (k - 1) s'
     dropBraces k (_ : s') = dropBraces k s'
     dropBraces _ [] = []
-    suggests = [n ++ " : unsafe " ++ tyOf n ++ " ." | n <- violated]
+    suggests = [Diagnostic.unhashed n ++ " : unsafe " ++ tyOf n ++ " ." | n <- violated]
 
 --------------------------------------------------------------------------------
 -- the call graph: shared by the safe/unsafe line and the measure checker
@@ -548,7 +554,7 @@ measureCheckCG cg tops = (M.fromList [(mFn m, m) | m <- concat oks], concat errs
     -- the first clause's names, except that a parameter the measure is over
     -- has the measure's name for it
     pnamesOf n = case firstClause n of
-      Just (ps, _, _) -> [M.findWithDefault (maybe ("_p" ++ show i) id (pnameOf p)) i measured | (i, p) <- zip [0 :: Int ..] ps]
+      Just (ps, _, _) -> [M.findWithDefault (maybe ("$p" ++ show i) id (pnameOf p)) i measured | (i, p) <- zip [0 :: Int ..] ps]
       Nothing -> []
       where measured = M.fromList [(i, v) | (v, i) <- M.toList (placesOf n)]
     -- Which parameter each name in a measure is. The signature keeps the name

@@ -26,8 +26,12 @@
 #
 #   AC = use "../std/actor".
 #   fs = AC.spawnWith (AC.Dynamic 64) (QL.actor dev);
-#   AC.sendOrDie who msg          # the old behaviour, explicitly
 #   AC.sendRetry me who msg 8     # yield between tries, Result back
+#
+# No policy here stops the sender: `send` answers a Result, and a sender that
+# cannot go on without the message says so itself, `Result.unwrap (send who
+# msg)` (std/result). `sendOrDie` was that as a twin; it was removed with the
+# other panic twins on 25 December 2026 (docs/2026-12-25-STD-ERROR-POLICY.md).
 # ============================================================================
 
 Cap = Type (Static n | Dynamic n).
@@ -51,13 +55,6 @@ answers me = Handle.toSelf (Handle.ofMe me).
 # did it go?
 sent r = case r of Ok u -> True | Err e -> False.
 
-# a refusal is fatal here: for the places where losing the message is
-# worse than stopping (a service's own reply, a driver's one command)
-sendOrDie : Actor q -> q -> Unit .
-sendOrDie who m = case send who m of
-    Ok u -> u
-  | Err e -> error "send: {e}".
-
 # up to n retries with a yield between (the sender gives its hart away
 # so the receiver can drain); the last Result comes back
 sendRetry : Me -> Actor q -> q -> (n : Int | measure n) -> Result Unit String .
@@ -79,7 +76,10 @@ sendSure me who m = case sendSureResult me who m of Ok u -> True | Err why -> Fa
 sendSureResult : Me -> Actor q -> q -> Result Unit String .
 # (Handle.message: a request is used once by handing it over, here; the tries
 # below copy plain data)
-sendSureResult me who msg = m = Handle.message msg; Sys.loop (Err "mailbox full") (fn _ -> case send who m of
+sendSureResult me who msg = m = Handle.message msg; untilRoom me (fn _ -> send who m).
+# any send, again and again while the mailbox it goes to is full
+untilRoom : Me -> (Unit -> Result Unit String) -> Result Unit String .
+untilRoom me try = Sys.loop (Err "mailbox full") (fn _ -> case try Unit of
     Ok u -> (False, Ok u)
   | Err why -> if why == "mailbox full" then _ = yield (answers me); (True, Err why) else (False, Err why)).
 
@@ -101,6 +101,8 @@ sendSureResult me who msg = m = Handle.message msg; Sys.loop (Err "mailbox full"
 # reply whose id is not this request's belongs to an earlier request its caller
 # stopped waiting for, and is dropped rather than read as this answer.  Tuples,
 # not a declared type, so separately compiled units (QOS plugins) agree on it.
+# The answer is an ordinary message: the service must send this caller nothing
+# else, or it is read as an answer (std/typedactor's calls take only an answer).
 call : Me -> Actor (Actor (Int, r), Int, q) -> q -> Result r String .
 call me a q =
   id = Sys.nextId Unit;
@@ -253,14 +255,20 @@ awaitFromUntil deadline me a =
 #
 # AFTER a boundary use only what it returned: anything else you were holding
 # pointed into the pool that was just reset.
+# The state goes as the answer to a request of its own (`Handle.answer`), so
+# whatever this actor told itself before stays queued. When its mailbox has no
+# room, nothing is reset and the state stays where it is: a later boundary tries
+# again.
 boundary : Me -> a -> a .
 boundary me state =
-  _ = send (answersTo me) state;
-  _ = Sys.poolReset 0;
-  m = receiveFrom (answers me) (answersTo me);
-  fresh = keep m;
-  _ = drop m;
-  fresh.
+  id = Sys.nextId Unit;
+  case Handle.answer (answersTo me) id state of
+    Err why -> if why == "mailbox full" then state else error "actor boundary: {why}"
+  | Ok u ->
+      _ = Sys.poolReset 0;
+      case Handle.await me (answersTo me) id None of
+          Err why -> error "actor boundary: {why}"
+        | Ok m -> (_, moved) = m; fresh = keep moved; _ = drop m; fresh.
 
 # The same, but only when the heap has DOUBLED since the last one, so the copy
 # is paid for by the garbage it frees (amortized, as a copying collector is):

@@ -1,0 +1,5 @@
+# Intent: A sender hears of a full mailbox, and `sendSure` waits until there is room; with room for
+# eight messages, no more and no fewer are there at once.
+Scenario
+  [ Part 1 [Fill 0 12 1, Take Forever, Take Forever, Tell 1 20, Take Forever, Take Forever, Take Forever, Take Forever, Take Forever, Take Forever, Take (Within 60)]
+  , Part 0 [Take Forever, TellSure 0 30] ]

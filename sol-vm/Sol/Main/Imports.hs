@@ -40,6 +40,13 @@ import System.IO.Unsafe (unsafePerformIO)
 moduleEffects :: IORef (M.Map Name Bool)
 moduleEffects = unsafePerformIO (newIORef M.empty)
 
+-- What a spliced module itself calls a function or constructor of its own, by the name it
+-- has in the script (`below` for `R.below`): a failure is told in the module's words, as
+-- in a native program, which does not know the importer's alias (Precond.piShown).
+{-# NOINLINE moduleNames #-}
+moduleNames :: IORef (M.Map Name Name)
+moduleNames = unsafePerformIO (newIORef M.empty)
+
 -- ---- compile-time module import ---------------------------------------------
 -- Recognize `m = use "name#hash".` at top level: resolve + hash-verify the
 -- module, recursively expand ITS uses, rename every top-level definition
@@ -65,6 +72,13 @@ expandUses = expandUsesWith Editor.disabled
 {-# NOINLINE layerGraph #-}
 layerGraph :: IORef (M.Map String GraphNode)
 layerGraph = unsafePerformIO (newIORef M.empty)
+
+-- The name each module the script uses is spliced under: the script's own name for it,
+-- or that of the first place that reached it (`D.V` for the script's `V`, when its `D`
+-- uses the same module). The script's `V.Value` is the program's `D.V.Value`.
+{-# NOINLINE modulePlaces #-}
+modulePlaces :: IORef (M.Map Name Name)
+modulePlaces = unsafePerformIO (newIORef M.empty)
 
 expandUsesWith :: Editor.Report -> Int -> String -> (FilePath -> IO Bool) -> IORef (S.Set Name) -> IORef (M.Map String String) -> IORef [ImportStamp] -> String -> FilePath -> [STop] -> IO [STop]
 expandUsesWith report depth prefix isTrusted trustRef seenRef stampsRef impExt baseDir tops
@@ -99,10 +113,10 @@ expandUsesIn (selfHash, selfPath, selfSrc) report depth prefix isTrusted trustRe
                 Left _ -> pure ()
     r <- resolveModuleParsedWith record impExt baseDir spec
     Editor.resolvedImport report (if null selfHash then "" else selfPath) spec
-      (case r of Left _ -> Nothing; Right (file, h, _, _) -> Just (file, "b3:" ++ h, file))
+      (case r of Left _ -> Nothing; Right (file, _, (_, pin), _) -> Just (file, "b3:" ++ pin, file))
     case r of
       Left e -> Editor.problem report "import" e Nothing >> diagnostic e >> exitFailure >> pure ([], (mn, mn))
-      Right (mpath, h, pinned, mtops0) -> do
+      Right (mpath, h, (pinned, pin), mtops0) -> do
         approved <- isTrusted mpath
         msrc <- readIORef srcRef
         stamp <- sourceDigest msrc
@@ -112,8 +126,12 @@ expandUsesIn (selfHash, selfPath, selfSrc) report depth prefix isTrusted trustRe
            ++ [prefix ++ mn ++ "." ++ n ++ "." ++ f | TStruct n _ fs <- mtops0, (f, _) <- fs]))
         let featured = fileHasEffects mpath mtops0
         modifyIORef' moduleEffects (M.union (M.fromList [(prefix ++ mn ++ "." ++ n, featured) | TBind n _ _ _ <- mtops0]))
+        modifyIORef' moduleNames (M.union (M.fromList [(prefix ++ mn ++ "." ++ n, n) | top <- mtops0, n <- case top of
+          TBind n _ _ _ -> [n]
+          TType _ _ _ cs -> map fst cs
+          _ -> []]))
         unless pinned $
-          verbose ("[sol] use (compile): " ++ spec ++ " resolves to " ++ spec ++ "#b3:" ++ h ++ " (pin this)")
+          verbose ("[sol] use (compile): " ++ spec ++ " resolves to " ++ spec ++ "#b3:" ++ pin ++ " (pin this)")
         modifyIORef' usesRef ((useLine selfSrc mn spec, spec, h) :)
         seen <- readIORef seenRef
         case M.lookup h seen of
@@ -129,14 +147,20 @@ expandUsesIn (selfHash, selfPath, selfSrc) report depth prefix isTrusted trustRe
             mtops1 <- expandUsesIn (h, mpath, msrc) report (depth - 1) (prefix ++ mn ++ ".") isTrusted trustRef seenRef stampsRef (takeExtension mpath) (takeDirectory mpath) mtops0
             let defs = [t | t <- mtops1, notEval t]
                 own = topNames defs
+                -- a name the module has only as an import is a value: in a
+                -- written type it is not the module's (renameTopsTy, Sol.Lang)
+                importOnly = importOnlyNames [a | TUse a _ <- mtops0] defs
                 -- an .fpr module's references to Core builtins it does not
                 -- define stay builtin (resolveCoreBuiltins, Sol.Lang)
-                marks = if takeExtension mpath == ".fpr" then coreBuiltinMarks own else M.empty
-                rn = M.union (M.fromList [(n, mn ++ "." ++ n) | n <- own]) marks
-            pure (renameTops rn defs, (mn, mn))
+                marks = if takeExtension mpath == ".fpr" then coreBuiltinMarks [n | n <- own, S.notMember n importOnly] else M.empty
+                ownNames = M.fromList [(n, mn ++ "." ++ n) | n <- own]
+                rn = M.union ownNames marks
+                rnTy = M.union (M.withoutKeys ownNames importOnly) marks
+            pure (renameTopsTy rn rnTy defs, (mn, mn))
   uses <- readIORef usesRef
   modifyIORef' layerGraph (M.insert selfHash (GraphNode selfPath selfHash (reverse uses)))
   let aliasMap = M.fromList (map snd pairs)
+  when (null prefix) $ writeIORef modulePlaces aliasMap
   pure (concatMap fst pairs ++ qualifyUses aliasMap tops)
   where
     notEval TEval {} = False

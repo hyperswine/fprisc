@@ -1,0 +1,424 @@
+# std/apischeme.fpr -- what a typed API says about itself (Builtin; Sol loads it too).
+#
+#   AS = use "std/apischeme".
+#   AS.scheme api                  # one JSON value: the endpoints and the types
+#   AS.openapi api                 # OpenAPI 3.1, for other tools
+#   AS.reference measured api      # the page people read
+#   AS.client (AS.scheme api)      # a client module in FP-RISC, or why not
+#
+# Intent: an API is described ONCE, by its routes and by the declarations of its
+# types (`@T.codec`'s `type`).  Everything here is a pure function of that, so a
+# document cannot say something the server does not do.
+#
+# An `api` is a record: { title, base, audience, window, remember, endpoints }.
+# `audience` is "" for an API that only reads; `window` and `remember` are the
+# seconds a signed request is good for and an idempotency key is remembered.
+# Each endpoint is { method, path, title, takes, answer, result, limit, cost }:
+#   path     "videos/:id"
+#   takes    { name, place ("path" "query" "body"), type, rule, kind, fallback }
+#   result   Some type, or None for a route that only names its answer
+#   limit    Some (times, seconds): so many requests a key in so many seconds
+#   cost     Some { function, work, alloc, status, assumes } (std/api `costs`)
+#
+# THE SCHEME writes types as FP-RISC does ("List Summary"), with each declared
+# type once under "types".  `client` takes only the scheme, so a program can
+# make a client of an API it has only the address of.  It checks every name and
+# type it copies: a scheme from elsewhere can make a client that does not
+# compile, never one that does something else.
+J = use "json".
+L = use "list".
+M = use "sortedmap".
+O = use "option".
+S = use "string".
+Sha = use "sha".
+
+# ---- types, as text --------------------------------------------------------------
+
+# a type as FP-RISC writes it, where a type stands alone
+typeText : Wire -> String .
+typeText t = case t of
+    WCon "List" (a :: Nil) -> "List {_atom a}"
+  | other -> _atom other.
+# and where it is one of several (a constructor's field, a List's element)
+_atom : (t : Wire | measure t) -> String .
+_atom t = case t of
+    WCon "List" (a :: Nil) -> "(List {_atom a})"
+  | WCon "Tuple" ts -> "({strJoin ", " (_atoms ts)})"
+  | WCon kind (WStr name :: _) -> name
+  | WCon basic _ -> basic
+  | _ -> "?".
+_atoms : (ts : List Wire | measure ts) -> List String .
+_atoms ts = case ts of Nil -> Nil | t :: r -> _atom t :: _atoms r.
+
+# the right side of a declared type's declaration
+_declared : Wire -> String .
+_declared t = case t of
+    WCon "Record" (_ :: WRec fields :: Nil) ->
+      "Record \{ {strJoin ", " (L.map (fn f -> case f of (name, ft) -> "{name} : {typeText ft}") fields)} \}"
+  | WCon "Sum" (_ :: cons) -> "Type ({strJoin " | " (L.map _constructor cons)})"
+  | WCon "Refined" (_ :: under :: WStr v :: WStr rule :: _) -> "Refine ({v} : {typeText under} | {rule})"
+  | _ -> "?".
+_constructor : Wire -> String .
+_constructor c = case c of WCon name ts -> strJoin " " (name :: _atoms ts) | _ -> "?".
+
+# every declared type a type names, itself last: (name, description)
+_names : Wire -> List (String, Wire) .
+_names t = L.reverse (_named t Nil).
+_named : (t : Wire | measure t) -> List (String, Wire) -> List (String, Wire) .
+_named t acc = case t of
+    WCon "List" ts -> _namedAll ts acc
+  | WCon "Tuple" ts -> _namedAll ts acc
+  | WCon "Record" (WStr name :: WRec fields :: Nil) -> (name, t) :: _namedFields fields acc
+  | WCon "Sum" (WStr name :: cons) -> (name, t) :: _namedCases cons acc
+  | WCon "Refined" (WStr name :: under :: _) -> (name, t) :: _named under acc
+  | _ -> acc.
+_namedAll : (ts : List Wire | measure ts) -> List (String, Wire) -> List (String, Wire) .
+_namedAll ts acc = case ts of Nil -> acc | t :: r -> _namedAll r (_named t acc).
+_namedFields : (fs : List (String, Wire) | measure fs) -> List (String, Wire) -> List (String, Wire) .
+_namedFields fs acc = case fs of Nil -> acc | (_, t) :: r -> _namedFields r (_named t acc).
+_namedCases : (cs : List Wire | measure cs) -> List (String, Wire) -> List (String, Wire) .
+_namedCases cs acc = case cs of
+    Nil -> acc
+  | WCon _ ts :: r -> _namedCases r (_namedAll ts acc)
+  | _ :: r -> _namedCases r acc.
+
+# the types of an API, each once, a type after those it is made of
+_types api = L.fold (fn seen entry -> case entry of (name, _) ->
+    if L.any (fn s -> case s of (n, _) -> n == name) seen then seen else L.append seen [entry]) Nil (allNames api).
+allNames api = L.concat (L.map (fn e ->
+    L.concat (L.map _names (L.append (L.filterMap (fn t -> t.type) e.takes) (case e.result of O.Some t -> [t] | O.None -> Nil)))) api.endpoints).
+
+# ---- the scheme ------------------------------------------------------------------
+
+_text name value = (name, J.Text value).
+# "videos/:id" as "/videos/\{id\}"
+template : String -> String .
+template path = "/" + strJoin "/" (L.map (fn p -> if S.startsWith ":" p then "\{" + S.dropLeft 1 p + "\}" else p) (S.split "/" path)).
+
+# getVideosById: what a client calls the endpoint
+endpointName : String -> String -> String .
+endpointName method path =
+  strJoin "" (S.toLower method :: L.map (fn p ->
+    if S.startsWith ":" p then "By" + _capital (_identifier (S.dropLeft 1 p)) else _capital (_identifier p)) (S.split "/" path)).
+_capital : String -> String .
+_capital s = S.toUpper (S.left 1 s) + S.dropLeft 1 s.
+
+scheme api = J.object (L.concat [
+    [("fpr-api", J.Integer 1), _text "title" api.title, _text "base" api.base],
+    (if api.audience == "" then Nil else [_text "audience" api.audience, ("window", J.Integer api.window), ("remember", J.Integer api.remember)]),
+    [("types", J.Sequence (L.map (fn t -> case t of (name, how) -> J.object [_text "name" name, _text "is" (_declared how)]) (_types api))),
+     ("endpoints", J.Sequence (L.map _endpoint api.endpoints))]]).
+_endpoint e = J.object (L.concat [
+    [_text "name" (endpointName e.method e.path), _text "method" e.method, _text "path" (template e.path), _text "title" e.title,
+     ("takes", J.Sequence (L.map _take e.takes)),
+     _text "answer" (case e.result of O.Some t -> typeText t | O.None -> e.answer),
+     ("typed", J.Boolean (O.isSome e.result and L.all (fn t -> O.isSome t.type) e.takes))],
+    (case e.limit of O.None -> Nil | O.Some (times, seconds) -> [("limit", J.Sequence [J.Integer times, J.Integer seconds])]),
+    (case e.cost of O.None -> Nil | O.Some c -> [("cost", _cost c)])]).
+# a bound nobody has is left out
+_cost c = J.object (L.filterMap (fn part -> case part of (_, "") -> O.None | (name, s) -> O.Some (_text name s))
+    [("function", c.function), ("work", c.work), ("alloc", c.alloc), ("status", c.status), ("assumes", c.assumes)]).
+_take t = J.object (L.append
+    [_text "name" t.name, _text "in" t.place, _text "type" (case t.type of O.Some ty -> typeText ty | O.None -> t.kind), _text "text" t.rule]
+    (case t.fallback of O.None -> Nil | O.Some s -> [_text "default" s])).
+
+# what an answer says it was made by, for a client to compare: all of the scheme
+# but the costs, which no client depends on and a new compiler may bound better
+hash : J.Value -> String .
+hash made = "sha256:" + Sha.sha256 (J.render (case made of
+    J.Object m -> J.Object (M.alter "endpoints" (O.map (fn v -> case v of J.Sequence es -> J.Sequence (L.map _uncosted es) | _ -> v)) m)
+  | _ -> made)).
+_uncosted e = case e of J.Object m -> J.Object (M.remove "cost" m) | _ -> e.
+
+# ---- OpenAPI ---------------------------------------------------------------------
+
+_schema : Wire -> J.Value .
+_schema t = J.object (_parts t).
+_parts : (t : Wire | measure t) -> List (String, J.Value) .
+_parts t = case t of
+    WCon "Int" _ -> [_text "type" "integer"]
+  | WCon "String" _ -> [_text "type" "string"]
+  | WCon "Bool" _ -> [_text "type" "boolean"]
+  | WCon "List" (a :: Nil) -> [_text "type" "array", ("items", J.object (_parts a))]
+  | WCon "Tuple" ts -> _row (_partsAll ts)
+  | WCon _ (WStr name :: _) -> [_text "$ref" "#/components/schemas/{name}"]
+  | _ -> Nil.
+_partsAll : (ts : List Wire | measure ts) -> List J.Value .
+_partsAll ts = case ts of Nil -> Nil | t :: r -> J.object (_parts t) :: _partsAll r.
+# an array of exactly these
+_row : List J.Value -> List (String, J.Value) .
+_row each = [_text "type" "array", ("prefixItems", J.Sequence each), ("items", J.Boolean False), ("minItems", J.Integer (L.length each))].
+
+# a declared type's own schema.  A constructor is ["Name", field, ...], as
+# std/json writes it.  A refinement says what JSON Schema can say, and always the
+# whole rule: a String's length is in bytes here and in characters there, and a
+# character is one to four bytes.
+_definition : Wire -> J.Value .
+_definition t = J.object (case t of
+    WCon "Record" (_ :: WRec fields :: Nil) ->
+      [_text "type" "object",
+       ("properties", J.object (L.map (fn f -> case f of (name, ft) -> (name, _schema ft)) fields)),
+       ("required", J.Sequence (L.map (fn f -> case f of (name, _) -> J.Text name) fields)),
+       ("additionalProperties", J.Boolean False)]
+  | WCon "Sum" (_ :: cons) -> [("oneOf", J.Sequence (L.map (fn c -> case c of
+        WCon name ts -> J.object (_row (J.object [_text "const" name] :: _partsAll ts))
+      | _ -> J.Null) cons))]
+  | WCon "Refined" (_ :: under :: WStr v :: WStr rule :: WRec ends :: Nil) ->
+      L.concat [_parts under, L.concat (L.map (_bound under) ends), [_text "x-fpr-refine" "{v} : {typeText under} | {rule}"]]
+  | _ -> Nil).
+_bound : Wire -> (String, Wire) -> List (String, J.Value) .
+_bound under end = case (basis under, end) of
+    ("Int", ("min", WInt n)) -> [("minimum", J.Integer n)]
+  | ("Int", (_, WInt n)) -> [("maximum", J.Integer n)]
+  | ("String", ("min", WInt n)) -> [("minLength", J.Integer ((n + 3) / 4))]
+  | ("String", (_, WInt n)) -> [("maxLength", J.Integer n)]
+  | ("List", ("min", WInt n)) -> [("minItems", J.Integer n)]
+  | ("List", (_, WInt n)) -> [("maxItems", J.Integer n)]
+  | _ -> Nil.
+# what a refinement's values are, through any it is made on
+basis : (t : Wire | measure t) -> String .
+basis t = case t of
+    WCon "Refined" (_ :: under :: _) -> basis under
+  | WCon kind _ -> kind
+  | _ -> "".
+
+# a query or path parameter is text: a bare constructor by its name, and
+# whatever is not one word as JSON
+_parameterSchema : Wire -> (String, J.Value) .
+_parameterSchema t = case t of
+    WCon "Sum" (_ :: cons) -> (if L.all (fn c -> case c of WCon _ Nil -> True | _ -> False) cons
+        then ("schema", J.object [_text "type" "string", ("enum", J.Sequence (L.map (fn c -> J.Text (_constructor c)) cons))])
+        else _asJson t)
+  | _ -> (if _word t then ("schema", _schema t) else _asJson t).
+_asJson t = ("content", J.object [("application/json", J.object [("schema", _schema t)])]).
+# is a value one word of text (std/json `wireText`)?
+_word : Wire -> Bool .
+_word t = L.member (basis t) ["Int", "String", "Bool"].
+
+parameter t = J.object (L.concat [
+    [_text "name" t.name, _text "in" t.place, ("required", J.Boolean (not (O.isSome t.fallback))), _text "description" t.rule],
+    (case t.type of
+        O.Some ty -> [_parameterSchema ty]
+      | O.None -> [("schema", J.object (L.append [_text "type" t.kind, _text "x-fpr-refine" t.rule]
+          (case t.fallback of O.None -> Nil | O.Some s -> [("default", if t.kind == "integer" then J.Integer (case S.toInt s of Ok n -> n | _ -> 0) else J.Text s)])))]),
+    (case (t.type, t.fallback) of (O.Some ty, O.Some s) -> [("x-fpr-default", _valueOf ty s)] | _ -> Nil)]).
+# a default is kept as text (std/json `wireText`); this is the value it stands for
+_valueOf : Wire -> String -> J.Value .
+_valueOf t s = case basis t of
+    "Int" -> (case S.toInt s of Ok n -> J.Integer n | Err _ -> J.Text s)
+  | "Bool" -> J.Boolean (s == "true")
+  | "String" -> J.Text s
+  | _ -> (case J.parse s of Ok v -> v | Err _ -> J.Text s).
+
+_requestBody takes = J.object [("required", J.Boolean True), ("content", J.object [("application/json", J.object [("schema", J.object [
+    _text "type" "object",
+    ("properties", J.object (L.map (fn t -> (t.name, case t.type of
+        O.Some ty -> J.object (L.concat [_parts ty, [_text "description" t.rule], (case t.fallback of O.Some s -> [("default", _valueOf ty s)] | O.None -> Nil)])
+      | O.None -> J.object Nil)) takes)),
+    ("required", J.Sequence (L.filterMap (fn t -> if O.isSome t.fallback then O.None else O.Some (J.Text t.name)) takes)),
+    ("additionalProperties", J.Boolean False)])])])].
+
+operation e =
+  body = L.filter (fn t -> t.place == "body") e.takes;
+  writes = e.method != "GET";
+  J.object (L.concat [
+    [_text "operationId" (endpointName e.method e.path), _text "summary" e.title,
+     ("parameters", J.Sequence (L.append (L.map parameter (L.filter (fn t -> t.place != "body") e.takes))
+       (if writes then [J.object [_text "$ref" "#/components/parameters/idempotency-key"]] else Nil)))],
+    (if writes then [("requestBody", _requestBody body),
+        ("security", J.Sequence [J.object (L.map (fn h -> (h, J.Sequence Nil)) _signing)])] else Nil),
+    [("responses", J.object (("200", J.object [_text "description" (case e.result of O.Some t -> typeText t | O.None -> e.answer),
+        ("content", J.object [("application/json", J.object (case e.result of O.Some t -> [("schema", _schema t)] | O.None -> Nil))])])
+      :: L.map (fn r -> case r of (status, why) -> (status, J.object [_text "description" why, ("content", J.object [("application/json", J.object [("schema", J.object [_text "$ref" "#/components/schemas/Problem"])])])]))
+        (if writes then L.append _refusals (if O.isSome e.limit then [("429", "Too many requests with this key: retry-after says when")] else Nil)
+         else [("400", "An argument its type refuses"), ("404", "Not found"), ("503", "The server could not read its data in time")])))],
+    (case e.cost of O.None -> Nil | O.Some c -> [("x-fpr-cost", _cost c)]),
+    (case e.limit of O.None -> Nil | O.Some (times, seconds) -> [("x-fpr-limit", J.object [("times", J.Integer times), ("seconds", J.Integer seconds)])])]).
+_refusals = [("400", "An argument its type refuses, or a header that is missing or malformed"),
+  ("401", "Not signed by a key the API knows, or signed for another time or audience"),
+  ("409", "The nonce was used before, or the API refuses the change"),
+  ("422", "The idempotency key was used for another request"),
+  ("503", "The change may not be saved: send it again with the same idempotency key")].
+_signing = ["fpr-key", "fpr-time", "fpr-nonce", "fpr-signature"].
+
+openapi api =
+  writes = api.audience != "";
+  J.object [("openapi", J.Text "3.1.0"),
+    ("info", J.object [_text "title" api.title, _text "version" "v1"]),
+    ("paths", J.object (L.map (fn path -> (api.base + path, J.object (L.filterMap (fn e ->
+        if template e.path == path then O.Some (S.toLower e.method, operation e) else O.None) api.endpoints)))
+      (L.unique (L.map (fn e -> template e.path) api.endpoints)))),
+    ("components", J.object (L.append
+      [("schemas", J.object (("Problem", J.object [_text "type" "object", ("properties", J.object [("error", J.object [_text "type" "string"]), ("got", J.object [_text "type" "string"])])])
+        :: L.map (fn t -> case t of (name, how) -> (name, _definition how)) (_types api)))]
+      (if not writes then Nil else
+        [("parameters", J.object [("idempotency-key", J.object [_text "name" "idempotency-key", _text "in" "header", ("required", J.Boolean False),
+            _text "description" "The same key and request within {api.remember} s get the first answer again instead of a second change.",
+            ("schema", J.object [_text "type" "string"])])]),
+         ("securitySchemes", J.object (L.map (fn h -> (h, J.object [_text "type" "apiKey", _text "in" "header", _text "name" h, _text "description" (_signingText api h)])) _signing))])))].
+_signingText api header = case header of
+    "fpr-key" -> "The caller's Ed25519 public key, in hex."
+  | "fpr-time" -> "When the request was signed, in seconds since 1970. It is good for {api.window} s either way."
+  | "fpr-nonce" -> "16 to 128 letters, digits, - or _, never used before with this key."
+  | _ -> "The Ed25519 signature, in hex, of these lines, each ended by a newline: fpr-signkey/v1, fpr-api/v1, {api.audience}, the method and the target (path and query) with a space between, the SHA-256 of the body in hex, fpr-time, fpr-nonce, and the idempotency key or nothing.".
+
+# ---- the reference ---------------------------------------------------------------
+
+_escape : String -> String .
+_escape s = S.replace ">" "&gt;" (S.replace "<" "&lt;" (S.replace "\"" "&quot;" (S.replace "&" "&amp;" s))).
+_code : String -> String .
+_code s = "<code>" + _escape s + "</code>".
+
+# `measured` is what a server has seen since it started: endpoint name, how many
+# requests, and the microseconds half and 99 in 100 of them stayed under
+reference : List (String, Int, Int, Int) -> _ -> String .
+reference measured api = strJoin "" (L.concat [
+    ["<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width'><title>", _escape api.title, " v1</title>",
+     "<style>body\{font:16px/1.5 system-ui;max-width:46rem;margin:2rem auto;padding:0 1rem;color-scheme:light dark\}code\{font-size:.95em\}dt\{margin-top:.5rem\}</style>",
+     "<h1>", _escape api.title, " v1</h1><p><a href='scheme.json'>Scheme</a> · <a href='openapi.json'>OpenAPI</a> · <a href='client.fpr'>FP-RISC client</a></p>"],
+    (if api.audience == "" then Nil else
+      ["<p>A write is signed with the caller's Ed25519 key for the audience ", _code api.audience, " and is good for ", str api.window,
+       " s. With an <code>idempotency-key</code>, sending it again within ", str api.remember, " s gives the first answer, not a second change.</p>"]),
+    L.concat (L.map (_section measured api) api.endpoints),
+    (if L.isEmpty (_types api) then Nil else ["<h2>Types</h2><dl>"]),
+    L.map (fn t -> case t of (name, how) -> "<dt>" + _code "{name} = {_declared how}." + "</dt>") (_types api),
+    (if L.isEmpty (_types api) then Nil else ["</dl>"]),
+    ["</html>"]]).
+_section measured api e =
+  name = endpointName e.method e.path;
+  L.concat [
+    ["<h2 id='", name, "'>", _escape e.method, " ", _escape (api.base + template e.path), "</h2><p>", _escape e.title, "</p>"],
+    (if L.isEmpty e.takes then Nil else L.concat [["<ul>"], L.map taken e.takes, ["</ul>"]]),
+    ["<p>Answers ", _code (case e.result of O.Some t -> typeText t | O.None -> e.answer), ".</p>"],
+    (case e.limit of O.None -> Nil | O.Some (times, seconds) -> ["<p>At most ", str times, " requests a key in ", str seconds, " s.</p>"]),
+    (case e.cost of O.None -> Nil | O.Some c -> [_costText c]),
+    L.filterMap (fn m -> case m of (n, count, half, most) -> (if n != name then O.None else
+      O.Some "<p>Measured since the server started, over {count} requests: half under {_ms half}, 99 in 100 under {_ms most}.</p>")) measured].
+# what one call of the function costs, which is less than what a request does
+_costText c =
+  atMost bound unit = if bound == "" then Nil else ["at most {_code bound} {unit}"];
+  bounds = L.append (atMost c.work "steps") (atMost c.alloc "bytes of new memory");
+  "<p>Its function " + _code c.function + (if L.isEmpty bounds then ": " else " takes " + strJoin " and " bounds + ": ")
+    + _escape c.status + (if c.assumes == "" then "" else ", " + _escape c.assumes) + ".</p>".
+taken t = "<li>" + _code t.name + " (" + _escape t.place + "): " + _code (case t.type of O.Some ty -> typeText ty | O.None -> t.kind) + ", "
+  + _escape t.rule + (case t.fallback of O.None -> "" | O.Some s -> "; " + _code s + " when left out") + "</li>".
+# microseconds as milliseconds to two places
+_ms : Int -> String .
+_ms us = "{us / 1000}.{S.padLeft 2 "0" (str (us % 1000 / 10))} ms".
+
+# ---- a client --------------------------------------------------------------------
+
+# letters, digits and _, starting with a letter; and not a word of the language
+_identifier : String -> String .
+_identifier raw =
+  kept = strJoin "" (L.map (fn c -> if _letter c or _digit c or c == 95 then String.fromCode c else "_") (S.codes raw));
+  started = (if kept != "" and _letter (String.at kept 0) then kept else "x" + kept);
+  if L.member started ["fn", "case", "of", "if", "then", "else", "use", "and", "or", "not", "client"] then started + "_" else started.
+_letter : Int -> Bool .
+_letter c = (c >= 97 and c <= 122) or (c >= 65 and c <= 90).
+_digit : Int -> Bool .
+_digit c = c >= 48 and c <= 57.
+
+# may this text stand where a type does?  No quote, comment, full stop or line
+# end, so it cannot end the declaration it is copied into
+_typeLike : String -> Bool .
+_typeLike s = s != "" and L.all (fn c -> _letter c or _digit c or L.member c [32, 40, 41, 42, 43, 44, 45, 58, 60, 61, 62, 95, 123, 124, 125]) (S.codes s) and not (S.contains "--" s).
+# one line of a comment
+_oneLine : String -> String .
+_oneLine s = S.replace "\n" " " (S.replace "\r" " " s).
+
+# what a scheme says of one parameter and one endpoint, checked
+Take = Record { name : String, as : String, place : String, type : String, about : String }.
+_need : String -> J.Value -> Result String String .
+_need key v = case J.field key v of O.Some (J.Text s) -> Ok s | _ -> Err "the scheme has no text \"{key}\"".
+_needType : String -> J.Value -> Result String String .
+_needType key v = case _need key v of
+    Ok s -> if _typeLike s then Ok s else Err "\"{_oneLine s}\" is not a type"
+  | Err why -> Err why.
+_several : String -> J.Value -> Result (List J.Value) String .
+_several key v = case J.field key v of O.Some (J.Sequence xs) -> Ok xs | _ -> Err "the scheme has no list \"{key}\"".
+_each : (J.Value -> Result a String) -> (xs : List J.Value | measure xs) -> Result (List a) String .
+_each f xs = case xs of
+    Nil -> Ok Nil
+  | x :: r -> (case f x of
+        Err why -> Err why
+      | Ok y -> (case _each f r of Ok ys -> Ok (y :: ys) | Err why -> Err why)).
+
+_takeOf : J.Value -> Result Take String .
+_takeOf v = case (_need "name" v, _need "in" v, _needType "type" v, _need "text" v) of
+    (Ok name, Ok place, Ok ty, Ok about) -> (
+      if S.contains "\"" name or S.contains "\\" name or S.contains "\{" name or S.contains "\n" name then Err "a parameter is called {_oneLine name}"
+      else Ok {name = name, as = _identifier name, place = place, type = ty,
+        about = about + (case J.field "default" v of O.Some (J.Text d) -> " (the server's default is {d})" | _ -> "")})
+  | (Err why, _, _, _) -> Err why
+  | (_, Err why, _, _) -> Err why
+  | (_, _, Err why, _) -> Err why
+  | (_, _, _, Err why) -> Err why.
+
+_typeOf : J.Value -> Result (String, String) String .
+_typeOf v = case (_needType "name" v, _needType "is" v) of
+    (Ok name, Ok how) -> Ok (name, how)
+  | (Err why, _) -> Err why
+  | (_, Err why) -> Err why.
+
+# The codec a type is read and written by.  A type with a name has its own;
+# another (List Summary) is a field of the record `Unnamed`, which is how a codec
+# of such a type is named.
+_codecOf : String -> String .
+_codecOf ty = if S.contains " " ty then "@Unnamed.{_plainName ty}.codec" else "@{ty}.codec".
+_plainName : String -> String .
+_plainName ty = "t" + strJoin "" (L.map (fn c -> if _letter c or _digit c then String.fromCode c else "_") (S.codes ty)).
+
+_function : J.Value -> Result (String, List String) String .
+_function v = case (_need "name" v, _need "method" v, _need "path" v, _need "title" v, _several "takes" v, _needType "answer" v) of
+    (Ok name, Ok method, Ok path, Ok title, Ok raw, Ok answer) -> (case _each _takeOf raw of
+        Err why -> Err "{_oneLine name}: {why}"
+      | Ok takes ->
+          segments = L.filter (fn p -> p != "") (S.split "/" path);
+          part = fn place -> strJoin ", " (L.map (fn t -> "C.given \"{t.name}\" {_codecOf t.type} {t.as}") (L.filter (fn t -> t.place == place) takes));
+          if J.field "typed" v != O.Some (J.Boolean True) then Err "{_oneLine name}: its types are not in the scheme"
+          else if name != _identifier name or not (L.member method ["GET", "POST"]) then Err "an endpoint is called {_oneLine name}, {_oneLine method}"
+          else if not (L.all _plain segments) then Err "{name}: its path is {_oneLine path}"
+          else if L.length (L.unique (L.map (fn t -> t.as) takes)) != L.length takes then Err "{name}: two parameters have one name"
+          else Ok (strJoin "" (L.concat [
+            ["\n# ", method, " ", path, ": ", _oneLine title, "\n"],
+            L.map (fn t -> "#   {t.as}: {_oneLine t.about}\n") takes,
+            [name, " : ", strJoin " -> " (L.concat [["C.Client"], L.map (fn t -> _atomText t.type) takes, ["Result {_atomText answer} C.Failure"]]), " .\n",
+             name, " ", strJoin " " ("client" :: L.map (fn t -> t.as) takes), " =\n",
+             "  C.ask client scheme \"", method, "\" [", strJoin ", " (L.map (fn p -> "\"{S.replace "\}" "\\\}" (S.replace "\{" "\\\{" p)}\"") segments), "]\n",
+             "    [", part "path", "] [", part "query", "] [", part "body", "] ", _codecOf answer, ".\n"]]),
+            answer :: L.map (fn t -> t.type) takes))
+  | _ -> Err "an endpoint is not whole".
+_atomText : String -> String .
+_atomText ty = if S.contains " " ty and not (S.startsWith "(" ty) then "({ty})" else ty.
+# a path's segment: \{name\}, or letters, digits, - . _ ~
+_plain : String -> Bool .
+_plain p = L.all (fn c -> _letter c or _digit c or L.member c [45, 46, 95, 126])
+  (S.codes (if S.startsWith "\{" p and S.endsWith "\}" p then String.sub p 1 (String.len p - 2) else p)).
+
+# A module with one function per endpoint.  Its arguments have the API's own
+# types, so a value a refinement refuses is refused by the compiler where it can
+# prove it, before any request is made.
+client : J.Value -> Result String String .
+client v = case (_need "title" v, _need "base" v, _several "types" v, _several "endpoints" v) of
+    (Ok title, Ok root, Ok raw, Ok points) -> (case (_each _typeOf raw, _each _function points) of
+        (Ok declaredTypes, Ok functions) ->
+          used = L.unique (L.filter (fn t -> S.contains " " t) (L.concat (L.map (fn f -> case f of (_, ts) -> ts) functions)));
+          if not (L.all _plain (S.split "/" root)) then Err "the scheme's base is {_oneLine root}" else
+          Ok (strJoin "" (L.concat [
+            ["# ", _oneLine title, " v1: a client, made from the API's scheme by std/apischeme `client`.\n",
+             "# Make it again when the API changes; do not edit it.\n#\n",
+             "#   A = use \"std/apihttp\".\n",
+             "#   case A.client \"https://...\" keyFile of Ok client -> ... | Err why -> ...\n",
+             "C = use \"std/apiclient\".\n\n",
+             "scheme : C.Scheme .\nscheme = \{ base = \"", root, "\", audience = \"", _quoted (_audienceOf v), "\", hash = \"", hash v, "\" \}.\n\n"],
+            L.map (fn t -> case t of (name, how) -> "{name} = {how}.\n") declaredTypes,
+            (if L.isEmpty used then Nil else ["Unnamed = Record \{ ", strJoin ", " (L.map (fn t -> "{_plainName t} : {t}") used), " \}.\n"]),
+            L.map (fn f -> case f of (source, _) -> source) functions]))
+      | (Err why, _) -> Err why
+      | (_, Err why) -> Err why)
+  | _ -> Err "not an API's scheme".
+_audienceOf v = case J.field "audience" v of O.Some (J.Text a) -> a | _ -> "".
+# inside a string literal: nothing that ends it, escapes, or interpolates
+_quoted : String -> String .
+_quoted s = strJoin "" (L.map (fn c -> if c < 33 or c > 126 or L.member c [34, 92, 123, 125] then "" else String.fromCode c) (S.codes s)).

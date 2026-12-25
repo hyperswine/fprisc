@@ -112,13 +112,47 @@ main = do
     error "record layout and columns must follow the checked imported helper"
   unless (checkedMap (P.PErr "unsupported helper") == Nothing) $
     error "an erased record template cannot admit an unsupported checked owner"
-  unless (checkedMap (P.PLet (P.KFact "unused") division checkedRecord) == Nothing &&
+  -- A row's fields are worked out in order, so what comes before them all in
+  -- the callback comes first in the first field, named there or not.
+  let fieldsOf plan = maybe [] (map (VPlan.projectedBody . snd . snd) . VPlan.mvFields) (plan >>= VPlan.spMv . fst)
+      startsWith work body = case body of P.PLet _ first _ -> first == work; _ -> False
+  unless (map (startsWith division) (fieldsOf (checkedMap (P.PLet (P.KFact "unused") division checkedRecord))) == [True,False] &&
           checkedMap (P.PIf (P.PErr "strict test") checkedRecord checkedRecord) == Nothing) $
     error "record map projection must preserve discarded strict initializers and conditions"
   let temp = P.KFact "strict"
       conditionalUse = P.PIf (P.PEqInt (P.PProj 0 (P.PRef row)) 0) (P.PRef temp) (P.PInt 1)
-  unless (checkedMap (P.PLet temp division (P.PMk 99 0 [conditionalUse])) == Nothing) $
-    error "a strict division cannot be moved into a single conditional arm"
+  unless (map (startsWith division) (fieldsOf (checkedMap (P.PLet temp division (P.PMk 99 0 [P.PProj 0 (P.PRef row),conditionalUse])))) == [True,True]) $
+    error "a strict division cannot be moved into a single conditional arm, nor behind an earlier field"
+  -- What a callback works out once a kernel works out once: `b = a + a; c = b + b; ..`
+  -- was copied into its uses, twice as much with every line. The count stops early,
+  -- so that a kernel that has grown again fails here and not for lack of memory.
+  let local i = P.KFact ("d" ++ show (i :: Int))
+      doubling n = foldr (\i rest -> P.PLet (local (i+1)) (plus (P.PRef (local i)) (P.PRef (local i))) rest)
+                     (P.PMk 99 0 [P.PRef (local n),P.PProj 1 (P.PRef row)]) [0..n-1]
+      pieces e = e : P.foldPlanChildren (\x rest -> pieces x ++ rest) [] e
+      within n = all (null . drop n . pieces)
+      grown = fieldsOf (checkedMap (P.PLet (local 0) (P.PProj 0 (P.PRef row)) (doubling 40)))
+  unless (length grown == 2 && within 200 grown) $
+    error "a record map must work out a repeated local once"
+  -- a helper that answers a pair, given another's answer: both copies keep their own names
+  let half x y = P.PCall (P.PGlobal "helper") [x,y]
+      parts = [P.KFact "left",P.KFact "right"]
+      apart value inside = P.PLet (P.KFact "both") value (foldr (\(i,k) -> P.PLet k (P.PProj i (P.PRef (P.KFact "both")))) inside (zip [0..] parts))
+      [left,right] = map P.PRef parts
+      turning = Vector.checkedCallbacks (M.insert "helper" (["left","right"],CInt 0) recordTemplates) (M.fromList
+        [("update",Right ([row],apart (half (P.PProj 0 (P.PRef row)) (P.PProj 1 (P.PRef row)))
+                                   (P.PLet (P.KFact "both") (half right left) (P.PMk 99 0 [P.PProj 0 (P.PRef (P.KFact "both")),left])))),
+         ("helper",Right (parts,P.PMk 1 3 [plus left right,left]))])
+      turned = fieldsOf (Cache.evalState (Vector.vectorPlanner False M.empty columns turning (const False) (mapSite "update")) M.empty)
+      -- the row (3, 10): the helper gives (13, 3), then (3 + 13, 3)
+      worked env e = case e of
+        P.PRef k -> M.lookup (P.keyName k) env
+        P.PInt n -> Just n
+        P.PLet k a b -> worked env a >>= \n -> worked (M.insert (P.keyName k) n env) b
+        P.PApp "+" [a,b] -> (+) <$> worked env a <*> worked env b
+        _ -> Nothing
+  unless (map (worked (M.fromList [("$c0",3),("$c1",10)])) turned == [Just 16,Just 13]) $
+    error ("a helper used twice must not read the first copy's locals: " ++ show turned)
   let swapFields = (["r"],CMk 83 0 [CProj 1 (CVar "r"),CProj 0 (CVar "r")])
       floatColumns _ _ _ = M.fromList [(0,KD),(1,KD)]
       swapPlan = vecSpec False M.empty floatColumns (M.singleton "swap" swapFields)

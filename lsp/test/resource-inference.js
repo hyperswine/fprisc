@@ -54,10 +54,20 @@ try {
     assert.equal(identity.inferred.work.display, expected);
     assert(p.stdout.includes('identity  work  <= ' + expected));
   }
+  // A bound that holds only while an unbounded Int stays small is not shown as proved.
+  const products = path.join(dir, 'products.fpr');
+  fs.writeFileSync(products, 'square : Int -> Int | work square <= 3 .\nsquare n = n * n.\n'
+    + 'least : (n : Int | n >= 0 and n <= 9) -> Int | work least <= 3 .\nleast n = n * n.\n');
+  const small = name => check(products).r.resources.find(x => x.name === name).summary;
+  assert.equal(small('square').inferred.work.status, 'conditional');
+  assert.deepEqual(small('square').inferred.work.assumes, ['square *']);
+  assert.notEqual(small('least').inferred.work.status, 'conditional');
+  assert.deepEqual(small('least').inferred.work.assumes || [], []);
   const legacy = { ...r, editorVersion: 1 };
   const parse = report => readReport(JSON.stringify(report), { readText, readOpen: () => null, failed: false });
   assert.deepEqual(parse(legacy).report.resources, []); assert(parse(legacy).report.types.length);
   assert.deepEqual(parse({ ...r, resourceVersion: 99 }).report.resources, []);
+  assert.equal(parse({ ...r, resourceVersion: 1 }).report.resources.length, r.resources.length, 'a report of the version before still reads');
   const malformed = JSON.parse(JSON.stringify(r)); malformed.resources[0].summary.inferred.work.unit = 'cycles';
   assert.throws(() => parse(malformed), /resource summary/);
   assert(!fs.existsSync(path.join(dir, 'never.s')));

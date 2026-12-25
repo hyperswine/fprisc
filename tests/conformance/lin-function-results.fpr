@@ -4,7 +4,7 @@
 # once. A parameter can be given the value itself, and a name can have two different
 # uses in one statement.
 unsafe program.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 unbox w = case w of Box n -> n.
 app g x = g x.
 same x = x.

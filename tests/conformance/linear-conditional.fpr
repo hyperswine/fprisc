@@ -3,7 +3,7 @@
 # |>? the selected path owns the token carried by Ok or forwarded by Err.
 # The matching rejection cases are in tests/sol-checks/ownership.sol.
 profile base.
-Token 1 = Type (Token Int).
+Token = Type 1 (Token Int).
 consume t = case t of Token n -> n.
 check b t =
   _ = b or error "expected True";

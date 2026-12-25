@@ -28,8 +28,8 @@ TextListExpr = Type (Texts (List TextExpr) | TextSequence String |
 Env = Type (Env (String -> Int) (String -> String) (String -> List Int) |
   TextEnv (String -> Int) (String -> String) (String -> List Int) (String -> List String)).
 noNumber k = error "ClientCalc: missing number {k}".
-noString k = error "ClientCalc: missing text {k}".
-noSequence k = error "ClientCalc: missing sequence {k}".
+_noString k = error "ClientCalc: missing text {k}".
+_noSequence k = error "ClientCalc: missing sequence {k}".
 
 # Browser trim whitespace, represented as UTF-8 byte strings for native
 # evaluation. Non-whitespace Unicode and internal whitespace remain intact.
@@ -37,132 +37,132 @@ spaces = L.append [" ", "\t", "\n", "\r", String.fromCode 11, String.fromCode 12
   (L.map (fn escaped -> case J.parse ("\"{escaped}\"") of Ok (J.Text s) -> s | _ -> error "ClientCalc: whitespace literal")
     ["\\u00a0", "\\u1680", "\\u2000", "\\u2001", "\\u2002", "\\u2003", "\\u2004", "\\u2005",
      "\\u2006", "\\u2007", "\\u2008", "\\u2009", "\\u200a", "\\u2028", "\\u2029", "\\u202f", "\\u205f", "\\u3000", "\\ufeff"]).
-trim : String -> String .
-trim s = trimLeftGo (String.len s + 1) s 0 |> trimRightGo (String.len s + 1).
-spaceAt : String -> Int -> (ws : List String | measure ws) -> Int .
-spaceAt s at ws = case ws of Nil -> 0 | w :: r ->
-  if String.sub s at (String.len w) == w then String.len w else spaceAt s at r.
-trimLeftGo : (fuel : Int | measure fuel) -> String -> Int -> String .
-trimLeftGo fuel s at | fuel <= 0 = S.dropLeft at s.
-trimLeftGo fuel s at =
-  len = spaceAt s at spaces;
-  if len == 0 then S.dropLeft at s else trimLeftGo (fuel - 1) s (at + len).
-spaceEnd : String -> (ws : List String | measure ws) -> Int .
-spaceEnd s ws = case ws of Nil -> 0 | w :: r ->
-  if String.len s >= String.len w and S.right (String.len w) s == w then String.len w else spaceEnd s r.
-trimRightGo : (fuel : Int | measure fuel) -> String -> String .
-trimRightGo fuel s | fuel <= 0 = s.
-trimRightGo fuel s =
-  len = spaceEnd s spaces;
-  if len == 0 then s else trimRightGo (fuel - 1) (S.dropRight len s).
+_trim : String -> String .
+_trim s = _trimLeftGo (String.len s + 1) s 0 |> _trimRightGo (String.len s + 1).
+_spaceAt : String -> Int -> (ws : List String | measure ws) -> Int .
+_spaceAt s at ws = case ws of Nil -> 0 | w :: r ->
+  if String.sub s at (String.len w) == w then String.len w else _spaceAt s at r.
+_trimLeftGo : (fuel : Int | measure fuel) -> String -> Int -> String .
+_trimLeftGo fuel s at | fuel <= 0 = S.dropLeft at s.
+_trimLeftGo fuel s at =
+  len = _spaceAt s at spaces;
+  if len == 0 then S.dropLeft at s else _trimLeftGo (fuel - 1) s (at + len).
+_spaceEnd : String -> (ws : List String | measure ws) -> Int .
+_spaceEnd s ws = case ws of Nil -> 0 | w :: r ->
+  if String.len s >= String.len w and S.right (String.len w) s == w then String.len w else _spaceEnd s r.
+_trimRightGo : (fuel : Int | measure fuel) -> String -> String .
+_trimRightGo fuel s | fuel <= 0 = s.
+_trimRightGo fuel s =
+  len = _spaceEnd s spaces;
+  if len == 0 then s else _trimRightGo (fuel - 1) (S.dropRight len s).
 
 integer : (String -> Int) -> IntExpr -> Int .
-integer env e = intGo (Env env noString noSequence) e.
+integer env e = _intGo (Env env _noString _noSequence) e.
 evalInt : Env -> IntExpr -> Int .
-evalInt env e = intGo env e.
-intGo : Env -> (e : IntExpr | measure e) -> Int .
-intGo env e = case e of
+evalInt env e = _intGo env e.
+_intGo : Env -> (e : IntExpr | measure e) -> Int .
+_intGo env e = case e of
     Literal val -> val
   | Number k -> (case env of Env ns _ _ -> ns k | TextEnv ns _ _ _ -> ns k)
-  | Add a b -> intGo env a + intGo env b
-  | Sub a b -> intGo env a - intGo env b
-  | Mul a b -> intGo env a * intGo env b
-  | Quot a b -> M.quot (intGo env a) (intGo env b)
-  | Rem a b -> M.rem (intGo env a) (intGo env b)
-  | Mod a b -> intGo env a % intGo env b
-  | IfInt p a b -> if boolGo env p then intGo env a else intGo env b
-  | Length xs -> L.length (listGo env xs)
-  | Sum xs -> L.sum (listGo env xs)
-  | Maximum xs fallback -> (case L.maximum O.int (listGo env xs) of
-      Opt.Some v -> v | Opt.None -> intGo env fallback)
-  | At xs index -> (case L.get (intGo env index) (listGo env xs) of
+  | Add a b -> _intGo env a + _intGo env b
+  | Sub a b -> _intGo env a - _intGo env b
+  | Mul a b -> _intGo env a * _intGo env b
+  | Quot a b -> M.quot (_intGo env a) (_intGo env b)
+  | Rem a b -> M.rem (_intGo env a) (_intGo env b)
+  | Mod a b -> _intGo env a % _intGo env b
+  | IfInt p a b -> if _boolGo env p then _intGo env a else _intGo env b
+  | Length xs -> L.length (_listGo env xs)
+  | Sum xs -> L.sum (_listGo env xs)
+  | Maximum xs fallback -> (case L.maximum O.int (_listGo env xs) of
+      Opt.Some v -> v | Opt.None -> _intGo env fallback)
+  | At xs index -> (case L.get (_intGo env index) (_listGo env xs) of
       Opt.Some v -> v | Opt.None -> error "ClientCalc.At: index out of bounds")
-  | TextLength xs -> L.length (textListGo env xs).
-intsGo : Env -> (xs : List IntExpr | measure xs) -> List Int .
-intsGo env xs = L.map (intGo env) xs.
+  | TextLength xs -> L.length (_textListGo env xs).
+_intsGo : Env -> (xs : List IntExpr | measure xs) -> List Int .
+_intsGo env xs = L.map (_intGo env) xs.
 boolean : (String -> Int) -> BoolExpr -> Bool .
-boolean env e = boolGo (Env env noString noSequence) e.
+boolean env e = _boolGo (Env env _noString _noSequence) e.
 evalBool : Env -> BoolExpr -> Bool .
-evalBool env e = boolGo env e.
-boolGo : Env -> (e : BoolExpr | measure e) -> Bool .
-boolGo env e = case e of
-    Equal a b -> intGo env a == intGo env b
-  | Less a b -> intGo env a < intGo env b
-  | And a b -> if boolGo env a then boolGo env b else False
-  | Or a b -> if boolGo env a then True else boolGo env b
-  | Not a -> not (boolGo env a)
-  | TextEqual a b -> textGo env a == textGo env b.
+evalBool env e = _boolGo env e.
+_boolGo : Env -> (e : BoolExpr | measure e) -> Bool .
+_boolGo env e = case e of
+    Equal a b -> _intGo env a == _intGo env b
+  | Less a b -> _intGo env a < _intGo env b
+  | And a b -> if _boolGo env a then _boolGo env b else False
+  | Or a b -> if _boolGo env a then True else _boolGo env b
+  | Not a -> not (_boolGo env a)
+  | TextEqual a b -> _textGo env a == _textGo env b.
 text : (String -> Int) -> (String -> String) -> TextExpr -> String .
-text numbers strings e = textGo (Env numbers strings noSequence) e.
+text numbers strings e = _textGo (Env numbers strings _noSequence) e.
 evalText : Env -> TextExpr -> String .
-evalText env e = textGo env e.
-textGo : Env -> (e : TextExpr | measure e) -> String .
-textGo env e = case e of
+evalText env e = _textGo env e.
+_textGo : Env -> (e : TextExpr | measure e) -> String .
+_textGo env e = case e of
     Text s -> s
   | StringVar k -> (case env of Env _ ss _ -> ss k | TextEnv _ ss _ _ -> ss k)
-  | Decimal val -> str (intGo env val)
-  | Concat xs -> strJoin "" (textsGo env xs)
+  | Decimal val -> str (_intGo env val)
+  | Concat xs -> strJoin "" (_textsGo env xs)
   | PadZero width val -> if width < 0 then error "ClientCalc.PadZero: negative width"
-      else S.padLeft width "0" (str (intGo env val))
-  | IfText p a b -> if boolGo env p then textGo env a else textGo env b
-  | Trim sub -> trim (textGo env sub)
-  | TextAt xs index -> (case L.get (intGo env index) (textListGo env xs) of
+      else S.padLeft width "0" (str (_intGo env val))
+  | IfText p a b -> if _boolGo env p then _textGo env a else _textGo env b
+  | Trim sub -> _trim (_textGo env sub)
+  | TextAt xs index -> (case L.get (_intGo env index) (_textListGo env xs) of
       Opt.Some s -> s | Opt.None -> "").
-textsGo : Env -> (xs : List TextExpr | measure xs) -> List String .
-textsGo env xs = L.map (textGo env) xs.
+_textsGo : Env -> (xs : List TextExpr | measure xs) -> List String .
+_textsGo env xs = L.map (_textGo env) xs.
 evalList : Env -> IntListExpr -> List Int .
-evalList env e = listGo env e.
-listGo : Env -> (e : IntListExpr | measure e) -> List Int .
-listGo env e = case e of
-    Values xs -> intsGo env xs
+evalList env e = _listGo env e.
+_listGo : Env -> (e : IntListExpr | measure e) -> List Int .
+_listGo env e = case e of
+    Values xs -> _intsGo env xs
   | Sequence k -> (case env of Env _ _ ls -> ls k | TextEnv _ _ ls _ -> ls k)
-  | Snoc xs val -> L.append (listGo env xs) [intGo env val]
+  | Snoc xs val -> L.append (_listGo env xs) [_intGo env val]
   | TakeLast count xs -> if count < 0 then error "ClientCalc.TakeLast: negative count"
-      else L.reverse (L.take count (L.reverse (listGo env xs)))
-  | Sorted xs -> L.sortWith O.int (listGo env xs).
+      else L.reverse (L.take count (L.reverse (_listGo env xs)))
+  | Sorted xs -> L.sortWith O.int (_listGo env xs).
 evalTexts : Env -> TextListExpr -> List String .
-evalTexts env e = textListGo env e.
-textListGo : Env -> (e : TextListExpr | measure e) -> List String .
-textListGo env e = case e of
-    Texts xs -> textsGo env xs
+evalTexts env e = _textListGo env e.
+_textListGo : Env -> (e : TextListExpr | measure e) -> List String .
+_textListGo env e = case e of
+    Texts xs -> _textsGo env xs
   | TextSequence k -> (case env of TextEnv _ _ _ ts -> ts k | _ -> error "ClientCalc: missing text sequence {k}")
-  | TextSnoc xs val -> L.append (textListGo env xs) [textGo env val]
+  | TextSnoc xs val -> L.append (_textListGo env xs) [_textGo env val]
   | TextTakeLast count xs -> if count < 0 then error "ClientCalc.TextTakeLast: negative count"
-      else L.reverse (L.take count (L.reverse (textListGo env xs)))
-  | IfTexts p a b -> if boolGo env p then textListGo env a else textListGo env b.
+      else L.reverse (L.take count (L.reverse (_textListGo env xs)))
+  | IfTexts p a b -> if _boolGo env p then _textListGo env a else _textListGo env b.
 
 # Lower the same native expression values to structured browser syntax.
 JS = use "javascript".
 quote = JS.quote.
-n = JS.Name.
-t = JS.Text.
-call name args = JS.Call (n name) args.
-method target name args = JS.Call (JS.Field target name) args.
-checked expr = call "_int" [expr].
-arithmetic op lhs rhs = checked (JS.Binary op lhs rhs).
-last : (count : Int | count >= 0) -> JS.Expr -> JS.Expr .
-last count target = method target "slice" (if count == 0 then [JS.Number 0, JS.Number 0] else [JS.Number (0 - count)]).
+_n = JS.Name.
+_t = JS.Text.
+_call name args = JS.Call (_n name) args.
+_method target name args = JS.Call (JS.Field target name) args.
+_checked expr = _call "_int" [expr].
+_arithmetic op lhs rhs = _checked (JS.Binary op lhs rhs).
+_last : (count : Int | count >= 0) -> JS.Expr -> JS.Expr .
+_last count target = _method target "slice" (if count == 0 then [JS.Number 0, JS.Number 0] else [JS.Number (0 - count)]).
 
 jsInt e = JS.expr (astInt e).
 astInt : (e : IntExpr | measure e) -> JS.Expr .
 astInt e = case e of
     Literal value -> JS.BigInteger value
-  | Number key -> call "_number" [t key]
-  | Add a b -> arithmetic JS.Add (astInt a) (astInt b)
-  | Sub a b -> arithmetic JS.Subtract (astInt a) (astInt b)
-  | Mul a b -> arithmetic JS.Multiply (astInt a) (astInt b)
-  | Quot a b -> arithmetic JS.Divide (astInt a) (astInt b)
-  | Rem a b -> arithmetic JS.Modulo (astInt a) (astInt b)
-  | Mod a b -> JS.Call (JS.Function ["a", "b"] [JS.Return (checked (JS.Binary JS.Modulo (JS.Binary JS.Add (JS.Binary JS.Modulo (n "a") (n "b")) (n "b")) (n "b")))]) [astInt a, astInt b]
+  | Number key -> _call "_number" [_t key]
+  | Add a b -> _arithmetic JS.Add (astInt a) (astInt b)
+  | Sub a b -> _arithmetic JS.Subtract (astInt a) (astInt b)
+  | Mul a b -> _arithmetic JS.Multiply (astInt a) (astInt b)
+  | Quot a b -> _arithmetic JS.Divide (astInt a) (astInt b)
+  | Rem a b -> _arithmetic JS.Modulo (astInt a) (astInt b)
+  | Mod a b -> JS.Call (JS.Function ["a", "b"] [JS.Return (_checked (JS.Binary JS.Modulo (JS.Binary JS.Add (JS.Binary JS.Modulo (_n "a") (_n "b")) (_n "b")) (_n "b")))]) [astInt a, astInt b]
   | IfInt p a b -> JS.Choose (astBool p) (astInt a) (astInt b)
-  | Length xs -> checked (call "BigInt" [JS.Field (astList xs) "length"])
-  | TextLength xs -> checked (call "BigInt" [JS.Field (astTexts xs) "length"])
-  | Sum xs -> method (astList xs) "reduce" [JS.Function ["a", "b"] [JS.Return (checked (JS.Binary JS.Add (n "a") (n "b")))], JS.BigInteger 0]
-  | Maximum xs fallback -> JS.Call (JS.Function ["xs"] [JS.Return (JS.Choose (JS.Field (n "xs") "length")
-      (method (n "xs") "reduce" [JS.Function ["a", "b"] [JS.Return (JS.Choose (JS.Binary JS.Greater (n "a") (n "b")) (n "a") (n "b"))]]) (astInt fallback))]) [astList xs]
-  | At xs index -> call "_at" [astList xs, astInt index].
-astIntList : (xs : List IntExpr | measure xs) -> List JS.Expr .
-astIntList xs = L.map astInt xs.
+  | Length xs -> _checked (_call "BigInt" [JS.Field (astList xs) "length"])
+  | TextLength xs -> _checked (_call "BigInt" [JS.Field (astTexts xs) "length"])
+  | Sum xs -> _method (astList xs) "reduce" [JS.Function ["a", "b"] [JS.Return (_checked (JS.Binary JS.Add (_n "a") (_n "b")))], JS.BigInteger 0]
+  | Maximum xs fallback -> JS.Call (JS.Function ["xs"] [JS.Return (JS.Choose (JS.Field (_n "xs") "length")
+      (_method (_n "xs") "reduce" [JS.Function ["a", "b"] [JS.Return (JS.Choose (JS.Binary JS.Greater (_n "a") (_n "b")) (_n "a") (_n "b"))]]) (astInt fallback))]) [astList xs]
+  | At xs index -> _call "_at" [astList xs, astInt index].
+_astIntList : (xs : List IntExpr | measure xs) -> List JS.Expr .
+_astIntList xs = L.map astInt xs.
 jsBool e = JS.expr (astBool e).
 astBool : (e : BoolExpr | measure e) -> JS.Expr .
 astBool e = case e of
@@ -175,30 +175,30 @@ astBool e = case e of
 jsText e = JS.expr (astText e).
 astText : (e : TextExpr | measure e) -> JS.Expr .
 astText e = case e of
-    Text value -> t value
-  | StringVar key -> call "_string" [t key]
-  | Decimal value -> call "String" [astInt value]
-  | Concat values -> method (JS.Array (astTextList values)) "join" [t ""]
-  | PadZero width value -> if width < 0 then error "ClientCalc.PadZero: negative width" else method (call "String" [astInt value]) "padStart" [JS.Number width, t "0"]
+    Text value -> _t value
+  | StringVar key -> _call "_string" [_t key]
+  | Decimal value -> _call "String" [astInt value]
+  | Concat values -> _method (JS.Array (_astTextList values)) "join" [_t ""]
+  | PadZero width value -> if width < 0 then error "ClientCalc.PadZero: negative width" else _method (_call "String" [astInt value]) "padStart" [JS.Number width, _t "0"]
   | IfText p a b -> JS.Choose (astBool p) (astText a) (astText b)
-  | Trim value -> method (astText value) "trim" Nil
-  | TextAt xs index -> call "_textAt" [astTexts xs, astInt index].
-astTextList : (xs : List TextExpr | measure xs) -> List JS.Expr .
-astTextList xs = L.map astText xs.
+  | Trim value -> _method (astText value) "trim" Nil
+  | TextAt xs index -> _call "_textAt" [astTexts xs, astInt index].
+_astTextList : (xs : List TextExpr | measure xs) -> List JS.Expr .
+_astTextList xs = L.map astText xs.
 jsList e = JS.expr (astList e).
 astList : (e : IntListExpr | measure e) -> JS.Expr .
 astList e = case e of
-    Values xs -> JS.Array (astIntList xs)
-  | Sequence key -> call "_sequence" [t key]
-  | Snoc xs value -> method (astList xs) "concat" [JS.Array [astInt value]]
-  | TakeLast count xs -> if count < 0 then error "ClientCalc.TakeLast: negative count" else last count (astList xs)
-  | Sorted xs -> method (method (astList xs) "slice" Nil) "sort" [JS.Function ["a", "b"] [JS.Return
-      (JS.Choose (JS.Binary JS.Less (n "a") (n "b")) (JS.Number (0 - 1)) (JS.Choose (JS.Binary JS.Greater (n "a") (n "b")) (JS.Number 1) (JS.Number 0)))]] .
+    Values xs -> JS.Array (_astIntList xs)
+  | Sequence key -> _call "_sequence" [_t key]
+  | Snoc xs value -> _method (astList xs) "concat" [JS.Array [astInt value]]
+  | TakeLast count xs -> if count < 0 then error "ClientCalc.TakeLast: negative count" else _last count (astList xs)
+  | Sorted xs -> _method (_method (astList xs) "slice" Nil) "sort" [JS.Function ["a", "b"] [JS.Return
+      (JS.Choose (JS.Binary JS.Less (_n "a") (_n "b")) (JS.Number (0 - 1)) (JS.Choose (JS.Binary JS.Greater (_n "a") (_n "b")) (JS.Number 1) (JS.Number 0)))]] .
 jsTexts e = JS.expr (astTexts e).
 astTexts : (e : TextListExpr | measure e) -> JS.Expr .
 astTexts e = case e of
-    Texts xs -> JS.Array (astTextList xs)
-  | TextSequence key -> call "_textSequence" [t key]
-  | TextSnoc xs value -> method (astTexts xs) "concat" [JS.Array [astText value]]
-  | TextTakeLast count xs -> if count < 0 then error "ClientCalc.TextTakeLast: negative count" else last count (astTexts xs)
+    Texts xs -> JS.Array (_astTextList xs)
+  | TextSequence key -> _call "_textSequence" [_t key]
+  | TextSnoc xs value -> _method (astTexts xs) "concat" [JS.Array [astText value]]
+  | TextTakeLast count xs -> if count < 0 then error "ClientCalc.TextTakeLast: negative count" else _last count (astTexts xs)
   | IfTexts p a b -> JS.Choose (astBool p) (astTexts a) (astTexts b).

@@ -2,7 +2,8 @@
 # docs/2026-10-02-RESOURCE-BOUNDS.md): the work/alloc equations `fpr build --cost`
 # prints for measured, mutual and higher-order recursion; declared bounds checked
 # coefficient by coefficient; target manifests; live and loop costs; and the
-# examples/todo.fpr report within 60 s.
+# examples/todo.fpr report within 60 s. What a verdict assumes, and the prices
+# themselves, are cost-verdicts.sol's and cost-prices.sol's.
 H = use "helpers".
 must what ok detail = if ok then Unit else error "{what}\n{detail}".
 after i s = String.slice s i (String.len s).
@@ -25,6 +26,8 @@ allocLines fname ls = case ls of
 allocOf : unsafe String -> String -> String.
 allocOf report fname = case allocLines fname (String.lines report) of w :: _ -> w | [] -> error "no alloc line for {fname} in\n{report}".
 expect what got want = must "{what}: got {got}, want {want}" (got == want) "".
+# the verdict of a bound that computes on Ints of any size, by those operations
+small ops = "CONDITIONAL (holds while every Int stays small; unbounded Int: {ops})".
 has report needle = must "expected {needle} in the report" (String.contains needle report) report.
 outcome root work argv ok needles = ProcessResult code out err = H.call argv [("FPR_HOME",root),("XDG_CACHE_HOME","{work}/cache")] 300000;
   text = out + err;
@@ -63,30 +66,30 @@ main u = root = H.root Unit; work = tempDir "fpr-cost"; dir = "{root}/tests/case
   _ = build root work "bound_unproved.fpr" False ["UNPROVED (opaque: print)"];
   r4 = cost root work "{dir}/bound_caller.fpr";
   _ = expect "g work (inc's declared 10)" (workOf r4 "g") "12";
-  _ = has r4 "inc: declared work <= 10   derived 1   PROVEN";
-  _ = has (cost root work "{dir}/bound_ok.fpr") "count: declared work <= 5·max(0, n) + 5   derived 5·(max(0, n) + 1)   PROVEN";
-  _ = has (cost root work "{dir}/bound_pipeline.fpr") "total: declared work <= 23·len xs + 27   derived 9·len xs + 14·(len xs + 1) + 13   PROVEN";
+  _ = has r4 "inc: declared work <= 10   derived 1   {small "inc +"}";
+  _ = has (cost root work "{dir}/bound_ok.fpr") "count: declared work <= 5·max(0, n) + 5   derived 5·(max(0, n) + 1)   {small "count +, count -"}";
+  _ = has (cost root work "{dir}/bound_pipeline.fpr") "total: declared work <= 23·len xs + 27   derived 9·len xs + 14·(len xs + 1) + 13   {small "double *, sum +"}";
   old = "{work}/bound-pipeline-19.fpr";
   _ = H.writeFile old (unwrap (Utf8.encode (String.replace "23 * len xs + 27" "19 * len xs + 27" (readPath "{dir}/bound_pipeline.fpr"))));
   _ = outcome root work ["{root}/fpr","build",old,"-o","{work}/probe"] False ["OVER (len xs: derived 23, declared 19)"];
   r5 = cost root work "{dir}/bound_pipeline_direct.fpr";
   _ = expect "total work" (workOf r5 "total") "16·(len xs + 1) + 6";
   _ = expect "main work" (workOf r5 "main") "ω(print) + 257";
-  _ = has r5 "total: declared work <= 16·len xs + 22   derived 16·(len xs + 1) + 6   PROVEN";
-  _ = judged root work "bound_pipeline_direct.fpr" "host.fprt" True ["target host-test:", "1.3 ns/op", "main       work 2257 ops → 2.93 µs   PROVEN within budget 5 µs", "total      work <= 16·(len xs + 1) + 6   (parametric; × 1.3 ns)"];
+  _ = has r5 "total: declared work <= 16·len xs + 22   derived 16·(len xs + 1) + 6   {small "double *, sum +"}";
+  _ = judged root work "bound_pipeline_direct.fpr" "host.fprt" True ["target host-test:", "1.3 ns/op, a placeholder: times are estimates", "main       work 2257 ops → 2.93 µs   ESTIMATE (placeholder ns_per_op) within budget 5 µs, while every Int stays small (unbounded Int: double *, sum +)", "total      work <= 16·(len xs + 1) + 6   (parametric; × 1.3 ns)"];
   _ = judged root work "bound_pipeline_direct.fpr" "host-tight.fprt" False ["main       work 2257 ops → 2.93 µs   OVER budget 1 µs"];
   _ = build root work "bound_coef.fpr" False ["a named coefficient needs a target manifest"];
-  _ = judged root work "bound_coef.fpr" "host.fprt" True ["count: declared work <= 5·max(0, n) + 5   derived 5·(max(0, n) + 1)   PROVEN"];
+  _ = judged root work "bound_coef.fpr" "host.fprt" True ["count: declared work <= 5·max(0, n) + 5   derived 5·(max(0, n) + 1)   {small "count +, count -"}"];
   _ = judged root work "bound_coef.fpr" "host-omega4.fprt" False ["OVER (max(0, n): derived 5, declared 4)"];
   bad = "{work}/bad-manifest.fprt";
   _ = H.writeFile bad (unwrap (Utf8.encode "name x\nns_per_op fast\n"));
   _ = outcome root work ["{root}/fpr","build","{dir}/bound_ok.fpr","--manifest={bad}","-o","{work}/probe"] False ["not a number: fast"];
   r6 = cost root work "{dir}/live_bounds.fpr";
-  _ = has r6 "build: declared live <= 24·max(0, n) + 24   derived 24·(max(0, n) + 1)   PROVEN";
+  _ = has r6 "build: declared live <= 24·max(0, n) + 24   derived 24·(max(0, n) + 1)   {small "build -"}";
   _ = must "scratch work/alloc/live lines (two-argument closure reserves 48 bytes)" (scratchLines (String.lines r6)) r6;
   r7 = cost root work "{root}/tests/base/loopwith.fpr";
   _ = must "run work charges ω(loop:Sys.loopWith)" (String.contains "ω(loop:Sys.loopWith)" (workOf r7 "run")) r7;
-  _ = has r7 "per scoped step: work <= ω(diffc) + ω(draw) + ω(junk) + ω(lenL) + 23, alloc <= ω(diffc) + ω(draw) + ω(junk) + 96 bytes";
+  _ = has r7 "per scoped step: work <= ω(diffc) + ω(draw) + ω(junk) + ω(lenL) + 23, alloc <= ω(diffc) + ω(junk) + 96 bytes"; # draw writes its vector in place
   r8 = cost root work "{root}/tests/base/loopstate.fpr";
   _ = must "run work charges ω(loop:Sys.loop)" (String.contains "ω(loop:Sys.loop)" (workOf r8 "run")) r8;
   _ = has r8 "per scoped step: work <=";
@@ -98,7 +101,8 @@ main u = root = H.root Unit; work = tempDir "fpr-cost"; dir = "{root}/tests/case
   _ = must "view work keeps ω(?len)·(" (String.contains "ω(?len)·(" (workOf r9 "view")) r9;
   _ = must "view work has no varying-recursive-parameter term" (not (String.contains "varying-recursive-parameter:" (workOf r9 "view"))) r9;
   _ = expect "dropGo work" (workOf r9 "dropGo") "(max(0, k) + 1)·(len s + 15)";
-  _ = expect "dropLastChar work" (workOf r9 "dropLastChar") "(max(0, ω(?)) + 1)·(len s + 15) + 2";
+  # it calls dropGo at its own argument's length
+  _ = expect "dropLastChar work" (workOf r9 "dropLastChar") "(len s + 1)·(len s + 15) + 2";
   _ = must "todo report keeps ω(?len) and ω(str)" (String.contains "ω(?len)" r9 and String.contains "ω(str)" r9) r9;
   print "Cost: measured, mutual and higher-order recursion compose; declared bounds and manifest judgements (2.93 µs within 5 µs, over 1 µs), scoped live/loop costs and the Todo report ({ms / 1000} s) PASS".
 >! main Unit.

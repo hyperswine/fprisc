@@ -5,6 +5,7 @@ import Frontend.Desugar.Typed (SourceSelection)
 import qualified Core.Typed.Syntax as D
 import Core.Typed.Pipeline
 import Core.Typed.Close
+import Core.Typed.Callback (CallbackMode(..))
 import Core.Typed.Callback.Model (Target(..),Template(..),ClonePlan(..))
 import Core.Typed.Callback.Trim (trimCallbacks)
 import Core.Typed.Contract (codeContracts)
@@ -45,7 +46,7 @@ checkInlining compile=do
          "ping : unsafe Int -> Int.","ping n = if n == 0 then 0 else pong (n - 1).",
          "pong : unsafe Int -> Int.","pong n = if n == 0 then 0 else ping (n - 1).",
          "joined : unsafe (Int,Int) -> Int.","joined (0,0) = 0.","joined (n,x) = joined (n - 1,x).",
-         "Token 1 = Type Int.","linear n = identity (Token n).",
+         "Token = Type 1 Int.","linear n = identity (Token n).",
          "limit = 19.","derived = limit + 1.","capped n = if n == limit then 1 else derived."]
       names=S.fromList ["identity","first","twice","apply","staged","unused","shadow","factory","closure","poly","recursive","ping","pong","joined","linear","limit","derived","capped"]
       (_,raw)=compile "typed-inline" source names
@@ -214,6 +215,27 @@ checkInlining compile=do
   check "imported original closure contract is retained" (any (not . M.null . closedImports)
     (M.elems (closedDefinitions (Native.nativeClosed rootCore))))
   check "imported code has the original result" (E.ocResult (E.evalProgram (lower (projection changed)) "client" [E.RInt 7])==Right (E.RInt 31))
+  -- Unused private code (Pipeline.unusedCodePrograms): a function made for one callback
+  -- has the callback's code inside, and nobody calls the callback itself any more. That
+  -- code goes, and nothing that any unit still reaches.
+  let private p=S.fromList [k | artifact<-M.elems (Linked.linkedArtifacts p),f<-M.elems (closedDefinitions (Native.nativeClosed (Linked.artifactCore artifact))),k<-M.keys (closedCode f)]
+      tidy kept=right . Linked.unusedCodeLinked kept
+      (shared,noneThere)=tidy S.empty changed
+      passing="each : unsafe (Int -> Int) -> Int -> Int. each f n = if n <= 0 then 0 else f n + each f (n - 1). next n k = each (fn x -> x + k) n. later k = fn x -> x + k."
+      passes=S.fromList ["each","next","later"]
+      (_,passed)=compile "inline-unused" passing passes
+      alone=right (Linked.linkArtifacts [right (Linked.artifact Linked.RootArtifact (passes<>Native.nativeConstructors passed) S.empty passed)])
+      copied=right (Linked.inlineLinked 3 256 256 (right (Linked.specializeLinked SpecializeCallbacks alone)))
+      (tidied,dropped)=tidy S.empty copied
+      gone=private copied S.\\ private tidied
+      (keeping,fewer)=tidy (S.map (\(T.CodeId name)->name) gone) copied
+  check "a closure that only another unit uses is not unused" (noneThere==0 && private shared==private changed && not (S.null (private changed)))
+  check ("a callback whose calls are all inlined is dropped: "++show (S.toList (private copied))++" "++show (S.toList gone))
+    (dropped>0 && S.size gone==dropped && snd (tidy S.empty alone)==0)
+  check "what is left is reached" (snd (tidy S.empty tidied)==0)
+  check "a name that a later stage's plan refers to stays" (fewer==0 && private keeping==private copied)
+  check "a program answers the same without its unused code"
+    ([E.ocResult (E.evalProgram (lower (projection p)) "next" [E.RInt n,E.RInt 10]) | p<-[tidied,copied],n<-[2,5]]==map (Right . E.RInt) [23,65,23,65])
   putStrLn "Typed inlining: checked instantiation, strict arguments/traps, fuel, fresh identities, polymorphic captures, hygiene and imported code homes passed"
   where
     lower p=let (ir,refused)=Lower.lowerProgram m2Policy p p M.empty M.empty

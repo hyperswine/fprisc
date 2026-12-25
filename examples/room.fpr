@@ -1,0 +1,81 @@
+#!/usr/bin/env -S fpr run
+# room.fpr -- one shared room, an app that runs two ways.
+#
+#   fpr sol examples/room.fpr [PORT] [STORE]     from source, at once
+#   fpr run examples/room.fpr [PORT] [STORE]     compiled
+#
+# Everyone who opens the page is in the room: they share a count, see who came
+# and went, and can start a ticker.  The count is durable, and both servers
+# keep it in the same store, so a room left in one goes on in the other.
+#
+# Intent: the smallest app with each part of std/live in it -- sessions, a
+# delayed message, a subscription, a durable field, Quit -- and the program
+# tests/sol-checks/sol-live.sol runs both ways against one client.
+profile extbase.
+
+Mvu = use "std/mvu".
+Live = use "std/live".
+UI = use "std/ui".
+G = use "std/view".
+LJ = use "std/livejs".
+L = use "std/list".
+O = use "std/option".
+S = use "std/string".
+Program = use "std/program".
+
+Msg = Type (Bump Int | Later | Tick | Toggle | Stop).
+# `news` is newest first
+Model = Record { count : Int, online : Int, ticks : Int, ticking : Bool, news : List String }.
+# what one session is shown
+Page = Record { sid : Int, room : Model }.
+
+fresh : Model .
+fresh = { count = 0, online = 0, ticks = 0, ticking = False, news = Nil }.
+
+# what someone's coming or going leaves behind: the last five are kept
+told : String -> Int -> Model -> Model .
+told what by m = { m | online = m.online + by, news = L.take 5 (what :: m.news) }.
+
+update : Live.Ev Msg -> Model -> (Model, List (Live.Cmd Msg)) .
+update ev m = case ev of
+    Live.Joined sid -> (told "session {sid} came in" 1 m, Nil)
+  | Live.Left sid -> (told "session {sid} left" (-1) m, Nil)
+  | Live.Refused _ _ -> (m, Nil)
+  | Live.Msg _ msg -> (case msg of
+        Bump n -> ({ m | count = m.count + n }, Nil)
+        # a hundred, half a second later
+      | Later -> (m, [Live.After 500 (Bump 100)])
+      | Tick -> ({ m | ticks = m.ticks + 1 }, Nil)
+      | Toggle -> ({ m | ticking = not m.ticking }, Nil)
+      | Stop -> (m, [Live.Quit])).
+
+subs : Model -> List (Live.Sub Msg) .
+subs m = if m.ticking then [Live.Every 200 Tick] else Nil.
+
+codec = @Msg.
+
+tree : Page -> G.Node .
+tree p = UI.page UI.day { UI.stack | gap = 3, pad = 4 } [
+  UI.label { UI.txt | size = UI.Title } "Count {p.room.count}",
+  UI.text UI.txt "you are session {p.sid}; {p.room.online} online; {p.room.ticks} ticks",
+  UI.hstack { UI.stack | gap = 2 } [
+    UI.button UI.btn [G.send codec (Bump 1)] "+1",
+    UI.button UI.btn [G.send codec Later] "+100 later",
+    UI.button UI.btn [G.send codec Toggle] (if p.room.ticking then "stop ticking" else "tick"),
+    UI.button { UI.btn | kind = UI.Quiet } [G.send codec Stop] "quit" ],
+  UI.vstack { UI.stack | gap = 1 } (L.map (fn line -> UI.text UI.txt line) p.room.news) ].
+
+spec = { init = fresh, codec = codec, update = update, subs = subs,
+         fields = [Live.field Live.Always @Model.count],
+         project = (fn sid m -> { sid = sid, room = m }), same = (fn a b -> a == b),
+         view = (fn sid p cache -> (G.renderStyled (tree p), cache)), css = (fn p -> ""), cache = Unit }.
+
+argAt : Int -> String -> String .
+argAt i fallback = O.withDefault fallback (L.head (L.drop i (Program.args Unit))).
+
+main = case S.toInt (argAt 0 "8080") of
+    Err why -> Program.fail 2 "room: the port: {why}"
+  | Ok port ->
+      config = { Live.defaults | port = port, title = "Room", store = argAt 1 "room.kvlog", journal = False, script = LJ.src Unit };
+      _ = Mvu.run (Live.driver (Live.projected config UI.body (fn bound -> Unit) spec)) (Live.application spec);
+      0.

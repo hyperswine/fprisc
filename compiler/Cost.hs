@@ -27,11 +27,12 @@
 -- structurally is `len p`.  Arguments to callees substitute into the
 -- callee's equation when they are linear in the caller's parameters;
 -- anything else is the opaque `?`.
-module Cost (Cost (..), CostEq (..), Declared (..), Verdict (..), costProgram, costProgramFor, costProgramForWithSizes, costQueries, simplifyCost, substituteCost, rebindSizeBound, checkBoundsAssuming, declaredBounds, checkBounds, checkBoundsWith, checkBoundsUnderWith, renderVerdict, substCoefs, coefsIn, resolvePrims, evalConst, omegas, prettyCost, prettyIn, inSourceNames, renameC, renderReport, hasOmega, primAllocates, allocGrows) where
+module Cost (costModel, Cost (..), CostEq (..), Declared (..), Verdict (..), Prices (..), Numbers (..), numbersOn, assuming, costProgram, costProgramFor, costProgramForWithSizes, costQueries, simplifyCost, substituteCost, rebindSizeBound, checkBoundsAssuming, declaredBounds, checkBounds, checkBoundsWith, checkBoundsUnderWith, renderVerdict, substCoefs, coefsIn, resolvePrims, evalConst, omegas, prettyCost, inSourceNames, nameFields, renderReport, hasOmega, primAllocates, allocGrows) where
 
 import Core.Reachability (reachableFrom)
 import Data.Graph (SCC (..), stronglyConnComp)
-import Data.List (intercalate, nub, sort, isPrefixOf, stripPrefix)
+import Data.Char (isDigit)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort, sortOn, stripPrefix)
 import qualified Data.Map.Lazy as Lazy
 import qualified Data.Map.Strict as M
 import Data.Maybe (fromMaybe)
@@ -39,8 +40,22 @@ import qualified Data.Set as S
 import Data.Ratio (denominator, numerator)
 import Core.Syntax (Core(..), Name, Prog, definitionReferences, spineOf)
 import Core.Primitives (entryTickName)
+import Core.VectorRead (storeNames)
+import Resource.Operands (Comparison (..), Operands (..), Row (..), operands)
 import Frontend.Syntax (SExpr(..), STop(..))
 import Safety (Measure (..), MeasureKind (..))
+import Type.Syntax (Row (..), Type (..))
+
+-- | The version of what a PROVEN bound means: the prices in this file and the
+-- rules that judge them.  Raise it with any change that can make a bound stop
+-- holding.  `fpr commit` records it with a version and checks an older one
+-- again (docs/2026-12-12-WCET-TARGET-MANIFEST-INTENT.md, D7).
+--
+--   1  every Int operation and every comparison one step (to 0.24)
+--   2  an operation on an unbounded Int holds only while it stays small, and a
+--      comparison is priced by what it compares
+costModel :: Int
+costModel = 2
 
 data Cost
   = CN Integer -- a constant
@@ -53,6 +68,7 @@ data Cost
   | CAdd [Cost]
   | CMul [Cost]
   | CMax [Cost]
+  | CMin [Cost] -- bounds that all hold: the smallest does
   | CNat Cost -- exact positive part: max(0, a possibly signed value)
   | CDivC Cost Integer -- ceiling division by a positive constant
   | CV String -- an opaque signed value; never a nonnegative resource atom
@@ -80,6 +96,7 @@ simp = \case
   CAdd xs -> mkAdd (map simp xs)
   CMul xs -> mkMul (map simp xs)
   CMax xs -> mkMax (map simp xs)
+  CMin xs -> mkMin (map simp xs)
   CNat e -> mkNat (simp e)
   CDivC e k -> mkDiv (simp e) k
   c -> c
@@ -98,6 +115,7 @@ largerThan n c = go [c] n < 0
       CAdd xs -> go (xs ++ rest) (k - 1)
       CMul xs -> go (xs ++ rest) (k - 1)
       CMax xs -> go (xs ++ rest) (k - 1)
+      CMin xs -> go (xs ++ rest) (k - 1)
       CNat y -> go (y : rest) (k - 1)
       CDivC y _ -> go (y : rest) (k - 1)
       _ -> go rest (k - 1)
@@ -186,6 +204,22 @@ mkMax xs = case rest ++ kmax of
     unMax (CMax ys') = ys'
     unMax y = [y]
 
+-- An opaque bound says nothing, so it goes as soon as another one is known.
+mkMin :: [Cost] -> Cost
+mkMin xs = case [CN k | k <- constant] ++ rest of
+  [] -> CN 0
+  [x] -> x
+  arms -> CMin arms
+  where
+    arms0 = S.toAscList (S.fromList (concatMap unMin xs))
+    known = case filter (not . hasOmega) arms0 of
+      [] -> take 1 arms0
+      closed -> closed
+    constant = take 1 (sort [n | CN n <- known])
+    rest = [x | x <- known, not (isN x), not (any (\k -> maybe False (>= k) (lowerBound x)) constant)]
+    unMin (CMin ys) = ys
+    unMin y = [y]
+
 -- A lower bound independent of parameter values. Opaque costs/lengths are
 -- nonnegative; opaque value arguments (CV) remain signed.
 lowerBound :: Cost -> Maybe Integer
@@ -203,6 +237,9 @@ lowerBound = \case
   CMax xs -> case [n | Just n <- map lowerBound xs] of
     [] -> Nothing
     ns -> Just (maximum ns)
+  CMin xs -> case mapM lowerBound xs of
+    Just ns@(_ : _) -> Just (minimum ns)
+    _ -> Nothing
   CDivC e k | k > 0 -> (\n -> (n + k - 1) `div` k) <$> lowerBound e
   _ -> Nothing
 
@@ -224,6 +261,7 @@ hasOmega = \case
   CAdd xs -> any hasOmega xs
   CMul xs -> any hasOmega xs
   CMax xs -> any hasOmega xs
+  CMin xs -> any hasOmega xs
   CNat e -> hasOmega e
   CDivC e _ -> hasOmega e
   _ -> False
@@ -237,6 +275,7 @@ omegas = nub . go
       CAdd xs -> concatMap go xs
       CMul xs -> concatMap go xs
       CMax xs -> concatMap go xs
+      CMin xs -> concatMap go xs
       CNat e -> go e
       CDivC e _ -> go e
       _ -> []
@@ -250,6 +289,7 @@ signedUnknowns = \case
   CAdd xs -> concatMap signedUnknowns xs
   CMul xs -> concatMap signedUnknowns xs
   CMax xs -> concatMap signedUnknowns xs
+  CMin xs -> concatMap signedUnknowns xs
   CNat e -> signedUnknowns e
   CDivC e _ -> signedUnknowns e
   _ -> []
@@ -266,6 +306,7 @@ substC vals lens works allocs = go
       CAdd xs -> CAdd (map go xs)
       CMul xs -> CMul (map go xs)
       CMax xs -> CMax (map go xs)
+      CMin xs -> CMin (map go xs)
       CNat e -> CNat (go e)
       CDivC e k -> CDivC (go e) k
       c -> c
@@ -285,6 +326,7 @@ mentionsParams = \case
   CAdd xs -> any mentionsParams xs
   CMul xs -> any mentionsParams xs
   CMax xs -> any mentionsParams xs
+  CMin xs -> any mentionsParams xs
   CNat e -> mentionsParams e
   CDivC e _ -> mentionsParams e
   _ -> False
@@ -305,6 +347,7 @@ pp c = case c of
   CAdd xs -> intercalate " + " (map term xs)
   CMul xs -> intercalate "·" (map factor xs)
   CMax xs -> "max(" ++ intercalate ", " (map pp xs) ++ ")"
+  CMin xs -> "min(" ++ intercalate ", " (map pp xs) ++ ")"
   CNat e -> "max(0, " ++ pp e ++ ")"
   CDivC e k -> "⌈" ++ pp e ++ "/" ++ show k ++ "⌉"
   where
@@ -350,6 +393,7 @@ primCostOf g lens
   | g `elem` ["I64." ++ w | w <- ["+", "-", "*", "/", "mod", "quot", "rem", "divU", "remU", "<", ">", "<=", ">=", "==", "!=", "ltU", "gtU", "leU", "geU", "and", "or", "xor", "not", "neg", "shl", "shrU", "shr", "rotl", "rotr", "setBit", "clearBit", "testBit", "mask", "clz", "ctz", "popcnt", "truncN", "toInt"]] = unit
   | g `elem` ["error", "drop"] = unit
   | g == "keep" = Just (CN 0, CN 0)
+  | g `elem` ["Int.toField", "Int.ofField"] = Just (CN 0, CN 0) -- a raw field's word is the integer: a move
   | g `elem` ["String.len", "String.at"] = unit
   | g == "String.fromCode" = Just (CN 1, CN 17)
   -- a trie node by field number (std/map; runtime.c g_nodeGet): a read
@@ -366,10 +410,40 @@ primCostOf g lens
   where
     unit = Just (CN 1, CN 0)
 
+-- | Whose prices a query reads. The region planner's decide where regions go,
+-- so a new price there changes generated code. The report's only change what is
+-- printed and which declared bounds hold: they add to the planner's.
+data Prices
+  = ForPlacement
+  -- with what a number takes on the target, and the parameters of each
+  -- function that are Ints: as the key of a hash table, one is a single step long
+  | ForReport Numbers (M.Map Name (S.Set Name))
+  deriving (Eq, Show)
+
+-- | The bytes a number's own cell asks for, by type (runtime/numeric.inc and
+-- fpr.h): none where the value is the word itself.
+data Numbers = Numbers {i64Cell, i32Cell, f64Cell, f32Cell :: Integer} deriving (Eq, Show)
+
+-- | On a word of so many bytes; `raw` is the ABI of a Builtin image, which
+-- keeps an integer that fits the word in it. An I32 of a 32-bit target takes a
+-- cell only outside the tagged range, so its price is a bound.
+numbersOn :: Int -> Bool -> Numbers
+numbersOn wordBytes raw
+  | wordBytes == 8 = Numbers {i64Cell = if raw then 0 else 24, i32Cell = 0, f64Cell = 0, f32Cell = 0}
+  | otherwise = Numbers {i64Cell = 24, i32Cell = if raw then 0 else 16, f64Cell = 24, f32Cell = 16}
+
 -- the costing environment's slot for "the pair a MapLin read answered, over
 -- this parameter's map" (not a source name: '#' cannot start one)
 mapLinReadKey :: Name -> Name
 mapLinReadKey t = '#' : t
+
+-- the report's slots for the length of a let-bound value, and of the vector in
+-- the pair a read answered. A length may be an upper bound; where it is exact
+-- the same number stands in the last slot too.
+lengthKey, pairKey, exactKey :: Name -> Name
+lengthKey x = "#len:" ++ x
+pairKey x = "#pair:" ++ x
+exactKey x = "#exact:" ++ x
 
 -- the cell a constructor with n fields asks the allocator for (runtime/fpr.h)
 cellBytes :: Int -> Integer
@@ -395,17 +469,18 @@ costProgramFor = costProgramForWithSizes M.empty
 -- annotations alone are never evidence for a caller's resource equation.
 costProgramForWithSizes :: M.Map Name Cost -> S.Set Name -> M.Map Name Measure -> M.Map Name Declared -> Prog -> M.Map Name (CostEq, CostEq)
 costProgramForWithSizes verifiedSizes roots measures declared prog =
-  fst (costQueries verifiedSizes roots measures declared prog)
+  fst (costQueries ForPlacement verifiedSizes roots measures declared prog)
 
 -- The first query is closed over its dependencies. A subsequent report may
 -- request other roots and reuse every solved component of the first query.
 -- Keep the extra traversal lazy so an editor timeout cannot affect admission.
-costQueries :: M.Map Name Cost -> S.Set Name -> M.Map Name Measure -> M.Map Name Declared -> Prog ->
+costQueries :: Prices -> M.Map Name Cost -> S.Set Name -> M.Map Name Measure -> M.Map Name Declared -> Prog ->
   (M.Map Name (CostEq,CostEq), S.Set Name -> M.Map Name (CostEq,CostEq))
-costQueries verifiedSizes roots measures declared prog = (report initial, additional)
+costQueries prices verifiedSizes roots measures declared prog = (report initial, additional)
   where
     globals = M.keysSet prog
-    ctx = CostCtx verifiedSizes measures declared prog globals
+    ctx = CostCtx prices verifiedSizes measures declared prog globals
+      (case prices of ForReport _ _ -> stoppingFunctions prog; ForPlacement -> S.empty)
     report = M.mapWithKey (\n e -> (e, effectiveEq declared n e))
     dependencies = Lazy.map (\(ps, body) -> S.toList
       (definitionReferences (ps, body) `S.intersection` globals)) prog
@@ -428,6 +503,7 @@ monotoneLengths c = case c of
   CLen _ -> True
   CAdd xs -> all monotoneLengths xs
   CMax xs -> all monotoneLengths xs
+  CMin xs -> all monotoneLengths xs
   CNat e -> monotoneLengths e
   CDivC e k -> k > 0 && monotoneLengths e
   CMul xs -> all monotoneLengths xs && all (maybe False (>=0) . lowerBound) xs
@@ -439,6 +515,7 @@ hasLength = \case
   CAdd xs -> any hasLength xs
   CMul xs -> any hasLength xs
   CMax xs -> any hasLength xs
+  CMin xs -> any hasLength xs
   CNat e -> hasLength e
   CDivC e _ -> hasLength e
   _ -> False
@@ -446,18 +523,32 @@ hasLength = \case
 -- the four results of costing an expression
 data R = R Cost Cost Cost [(Cost, Cost, Cost)]
 
--- | A cost of function n, printed in n's surface parameter names.
-prettyIn :: M.Map Name [Name] -> Prog -> Name -> Cost -> String
-prettyIn surface prog n = prettyCost . inSourceNames surface prog n
-
+-- | A cost of function n in n's surface parameter names.
 inSourceNames :: M.Map Name [Name] -> Prog -> Name -> Cost -> Cost
-inSourceNames surface prog n = renameC (M.fromList (zip params (M.findWithDefault [] n surface)))
-  where params = maybe [] fst (M.lookup n prog)
+inSourceNames surface prog n = renameC (\p -> let (root, path) = break (== '.') p in M.findWithDefault root root ren ++ path)
+  where ren = M.fromList (zip (maybe [] fst (M.lookup n prog)) (M.findWithDefault [] n surface))
 
-renameC :: M.Map Name Name -> Cost -> Cost
-renameC ren = go
+-- | The fields of these parameters by their names, where a parameter is a
+-- record: the lowered program has them by position, in the order of the names.
+nameFields :: M.Map Name Type -> Cost -> Cost
+nameFields types = renameC (\p -> let (root, path) = break (== '.') p in root ++ maybe path (fields path) (M.lookup root types))
   where
-    r p = let (root, path) = break (== '.') p in M.findWithDefault root root ren ++ path
+    fields path ty = case path of
+      '.' : '#' : rest | (i@(_ : _), more) <- span isDigit rest -> case ty of
+        TRec row | (f, t) : _ <- drop (read i) (closed row) -> '.' : f ++ fields more t
+        TTupT ts | t : _ <- drop (read i) ts -> ".#" ++ i ++ fields more t
+        _ -> path
+      _ -> path
+    -- an open row does not say what else is in the record, so not the places
+    closed row = maybe [] (sortOn fst) (go row)
+    go = \case
+      RNil -> Just []
+      RExt f t rest -> ((f, t) :) <$> go rest
+      RV _ -> Nothing
+
+renameC :: (Name -> Name) -> Cost -> Cost
+renameC r = go
+  where
     go = \case
       CP p -> CP (r p)
       CLen p -> CLen (r p)
@@ -466,14 +557,16 @@ renameC ren = go
       CAdd xs -> CAdd (map go xs)
       CMul xs -> CMul (map go xs)
       CMax xs -> CMax (map go xs)
+      CMin xs -> CMin (map go xs)
       CNat e -> CNat (go e)
       CDivC e k -> CDivC (go e) k
       c -> c
 
--- | The report for a set of functions: equations rendered in surface
--- parameter names, with the opaque terms each depends on.
-renderReport :: M.Map Name [Name] -> Prog -> M.Map Name CostEq -> S.Set Name -> [Name] -> [String]
-renderReport surfaceNames prog eqs liveDeclared names =
+-- | The report for a set of functions: equations in the source's words
+-- (`sourced`), with the opaque terms each depends on and what `noteOf` it
+-- they assume.
+renderReport :: (Name -> Cost -> Cost) -> (Name -> [String]) -> M.Map Name CostEq -> S.Set Name -> [Name] -> [String]
+renderReport sourced noteOf eqs liveDeclared names =
   concat
     [ [ pad n ++ "  work  <= " ++ prettyCost (rename w),
         pad "" ++ "  alloc <= " ++ prettyCost (rename a) ++ " bytes"
@@ -481,9 +574,10 @@ renderReport surfaceNames prog eqs liveDeclared names =
         ++ [pad "" ++ "  live  <= " ++ prettyCost (rename l) ++ " bytes" | simp l /= simp a || S.member n liveDeclared]
         ++ [pad "" ++ "  per scoped step: work <= " ++ prettyCost (rename sw) ++ ", alloc <= " ++ prettyCost (rename sa) ++ " bytes" | (sw, sa, _) <- steps]
         ++ [pad "" ++ "  opaque: " ++ intercalate ", " os | let os = nub (omegas w ++ omegas a ++ omegas l), not (null os)]
+        ++ [pad "" ++ "  " ++ note | note <- noteOf n]
       | n <- names,
         Just (CostEq w a l steps) <- [M.lookup n eqs],
-        let rename = inSourceNames surfaceNames prog n
+        let rename = sourced n
     ]
   where
     width = maximum (8 : map length names)
@@ -542,9 +636,15 @@ toCost coefs fn ren = go
 
 data Verdict
   = Proven
+  | Conditional [String] -- proven of a run in which these operations meet only small Ints (Resource.SmallInt)
   | Over String -- the monomial whose derived coefficient exceeds the declared one
   | Unproved [String] -- the opaque terms the derived cost depends on
   deriving (Eq, Show)
+
+-- | A proof that rests on the named Int operations staying small.
+assuming :: [String] -> Verdict -> Verdict
+assuming (o : os) Proven = Conditional (o : os)
+assuming _ v = v
 
 -- | Integer values are signed unless an enforced input precondition proves
 -- otherwise. Lengths and callback resource costs are naturally nonnegative.
@@ -595,6 +695,7 @@ checkBoundsGiven nonnegative facts rename derived declared
       CO _ -> True
       CNat _ -> True
       CMax xs -> any (positive . polyOf) xs
+      CMin xs -> all (positive . polyOf) xs
       CDivC e k -> k > 0 && positive (polyOf e)
       _ -> False
     basicPositive p = all (\(m,c) -> c >= 0 && naturalMonomial m) (M.toList (clean p))
@@ -614,27 +715,28 @@ checkBoundsGiven nonnegative facts rename derived declared
                            Just a <- [M.lookup m p], a/b > 0])]
     prove p0
       | positive p = True
-      | otherwise = case expansions of
+      -- what must hold in every case first: a choice may depend on it
+      | otherwise = case filter fst expansions ++ filter (not . fst) expansions of
           [] -> False
-          (coefficient, candidates):_ ->
-            (if coefficient < 0 then all else any) prove candidates
+          (every, candidates):_ -> (if every then all else any) prove candidates
       where
         p = clean p0
         -- Removing an atom is sound only when its remaining multiplier is
         -- nonnegative. A signed multiplier keeps the exact opaque algebraic
         -- atom and causes a conservative refusal, never a sign guess.
         expansions =
-          [(c, [clean (M.unionWith (+) (M.delete m p)
+          [((c < 0) /= smallest atom, [clean (M.unionWith (+) (M.delete m p)
                   (mulP (M.singleton rest c) replacement)) | replacement <- replacements c atom])
-           | (m,c) <- sortOnSign (M.toList p),
+           | (m,c) <- M.toList p,
              (atom,rest) <- picks m, naturalMonomial rest,
              not (null (replacements c atom))]
-    sortOnSign xs = filter ((< 0) . snd) xs ++ filter ((> 0) . snd) xs
+    smallest = \case CMin _ -> True; _ -> False
     picks [] = []
     picks (x:xs) = (x,xs) : [(y,x:ys) | (y,ys) <- picks xs]
     replacements c = \case
       CNat e -> map polyOf [CN 0,e]
       CMax xs -> map polyOf xs
+      CMin xs -> map polyOf xs
       CDivC e k | k > 0 ->
         [M.insertWith (+) [] (if c < 0 then 1 else 0)
           (M.map (/ fromIntegral k) (polyOf e))]
@@ -644,6 +746,7 @@ checkBoundsGiven nonnegative facts rename derived declared
     renameAtom = \case
       CNat e -> CNat (renameAtom e)
       CMax xs -> CMax (map renameAtom xs)
+      CMin xs -> CMin (map renameAtom xs)
       CAdd xs -> CAdd (map renameAtom xs)
       CMul xs -> CMul (map renameAtom xs)
       CDivC e k -> CDivC (renameAtom e) k
@@ -667,6 +770,7 @@ mulP a b = M.fromListWith (+) [(sort (ma ++ mb), ca * cb) | (ma, ca) <- M.toList
 renderVerdict :: Verdict -> String
 renderVerdict = \case
   Proven -> "PROVEN"
+  Conditional os -> "CONDITIONAL (holds while every Int stays small; unbounded Int: " ++ intercalate ", " os ++ ")"
   Over m -> "OVER (" ++ m ++ ")"
   Unproved os -> "UNPROVED (opaque: " ++ intercalate ", " os ++ ")"
 
@@ -679,6 +783,7 @@ substCoefs ks = go
       CAdd xs -> CAdd (map go xs)
       CMul xs -> CMul (map go xs)
       CMax xs -> CMax (map go xs)
+      CMin xs -> CMin (map go xs)
       CNat e -> CNat (go e)
       CDivC e k -> CDivC (go e) k
       c -> c
@@ -691,6 +796,7 @@ coefsIn = nub . go
       CAdd xs -> concatMap go xs
       CMul xs -> concatMap go xs
       CMax xs -> concatMap go xs
+      CMin xs -> concatMap go xs
       CNat e -> go e
       CDivC e _ -> go e
       _ -> []
@@ -704,6 +810,7 @@ resolvePrims price = go
       CAdd xs -> CAdd (map go xs)
       CMul xs -> CMul (map go xs)
       CMax xs -> CMax (map go xs)
+      CMin xs -> CMin (map go xs)
       CNat e -> CNat (go e)
       CDivC e k -> CDivC (go e) k
       c -> c
@@ -719,11 +826,13 @@ evalConst c = case simp c of
 -- What costing reads. `ccVerifiedSizes` holds proven result bounds, over the
 -- corresponding Core parameter names.
 data CostCtx = CostCtx
-  { ccVerifiedSizes :: M.Map Name Cost,
+  { ccPrices :: Prices,
+    ccVerifiedSizes :: M.Map Name Cost,
     ccMeasures :: M.Map Name Measure,
     ccDeclared :: M.Map Name Declared,
     ccProg :: Prog,
-    ccGlobals :: S.Set Name
+    ccGlobals :: S.Set Name,
+    ccStopping :: S.Set Name -- functions no call of which returns; the report's
   }
 
 -- what a CALLER substitutes for a function: its declaration if it has one
@@ -753,7 +862,7 @@ boundedEq n (CostEq w a l steps) = CostEq (cap w) (cap a) (cap l) steps
 costPlain :: CostCtx -> M.Map Name CostEq -> S.Set Name -> Name -> CostEq
 costPlain ctx done grp n =
   let (ps, body) = ccProg ctx M.! n
-      sub = M.fromList [(p, CP p) | p <- ps]
+      sub = parameters ctx n ps
       R w a l steps = costExpr ctx done grp (M.fromList [(p, p) | p <- ps]) sub body
    in boundedEq n (CostEq (simp w) (simp a) (simp l) [(simp x, simp y, simp z) | (x, y, z) <- steps])
 
@@ -780,8 +889,9 @@ costRecursiveGroup ctx done ns =
                 -- a varying parameter left the per-call bound opaque; try
                 -- charging the exit path once, at its final arguments
                 (w', a', l') = case ns of
-                  [_] | any isVarying (triple whole), Just split <- exitSplit ctx done grp n edges,
-                        not (any isVarying (triple split)) -> split
+                  [_] | any isVarying (triple whole),
+                        split : _ <- [s | lengths <- False : [True | reporting ctx],
+                                          let s = exitSplit lengths ctx done grp n edges, not (any isVarying (triple s))] -> split
                   _ -> whole
              in (n, boundedEq n (CostEq w' a' l' (ceSteps (bodies M.! n))))
           triple (x, y, z) = [x, y, z]
@@ -822,6 +932,7 @@ stableCostWith grown stable = walk
       CAdd xs -> CAdd (map walk xs)
       CMul xs -> CMul (map walk xs)
       CMax xs -> CMax (map walk xs)
+      CMin xs -> CMin (map walk xs)
       CNat e -> CNat (walk e)
       CDivC e k -> CDivC (walk e) k
       c -> c
@@ -833,6 +944,7 @@ isVarying = \case
   CAdd xs -> any isVarying xs
   CMul xs -> any isVarying xs
   CMax xs -> any isVarying xs
+  CMin xs -> any isVarying xs
   CNat e -> isVarying e
   CDivC e _ -> isVarying e
   _ -> False
@@ -850,20 +962,26 @@ isVarying = \case
 -- final reverse once instead of an opaque amount on every call. Other
 -- varying parameters stay opaque, and the caller keeps the plain bound
 -- unless the split removes every varying term.
-exitSplit :: CostCtx -> M.Map Name CostEq -> S.Set Name -> Name -> Cost -> Maybe (Cost, Cost, Cost)
-exitSplit ctx done grp n edges =
+--
+-- With `lengths`, which only the report asks for, the recursive paths may
+-- depend on such a parameter's length too: no call sees a longer one than the
+-- last, so each is charged for that. A `Vector.set` loop copies the whole
+-- vector every time round, and this is what gives its total a name.
+exitSplit :: Bool -> CostCtx -> M.Map Name CostEq -> S.Set Name -> Name -> Cost -> (Cost, Cost, Cost)
+exitSplit lengths ctx done grp n edges =
   let (ps, body) = ccProg ctx M.! n
-      sub = M.fromList [(p, CP p) | p <- ps]
+      sub = parameters ctx n ps
       costOf b = let R w a l _ = costExpr ctx done grp (M.fromList [(p, p) | p <- ps]) sub b in (w, a, l)
       stable = stableArgs grp n (ps, body)
       grown = M.fromList [ (p, CAdd [CLen p, CMul [CN k, edges]])
-                         | (p, k) <- M.toList (lengthGrowth (ccProg ctx) grp n (ps, body)), S.notMember p stable ]
+                         | (p, k) <- M.toList (lengthGrowth ctx grp n (ps, body)), S.notMember p stable ]
       (rw, ra, rl) = costOf (recPaths grp S.empty body)
       (bw, ba, bl) = costOf (exitPaths grp S.empty body)
-      onRec = stableCost stable
+      onRec r | lengths, monotoneLengths (simp r) = onExit r
+              | otherwise = stableCost stable r
       onExit = stableCostWith grown stable
       total r b = simp (CAdd [CMul [edges, onRec r], onExit b])
-   in Just (total rw bw, total ra ba, total rl bl)
+   in (total rw bw, total ra ba, total rl bl)
 
 callsGroup :: S.Set Name -> S.Set Name -> Core -> Bool
 callsGroup grp = go
@@ -920,8 +1038,8 @@ mustCall grp = go
 -- per parameter, the most list cells any self-call conses in front of
 -- it (0: forwarded unchanged); absent when some self-call passes anything
 -- else in its position, or the function calls itself unsaturated
-lengthGrowth :: Prog -> S.Set Name -> Name -> ([Name], Core) -> M.Map Name Integer
-lengthGrowth prog grp owner (ps, body) =
+lengthGrowth :: CostCtx -> S.Set Name -> Name -> ([Name], Core) -> M.Map Name Integer
+lengthGrowth ctx grp owner (ps, body) =
   case edgesOf S.empty M.empty body of
     Nothing -> M.empty
     Just calls ->
@@ -934,7 +1052,7 @@ lengthGrowth prog grp owner (ps, body) =
     -- (parameter, cells) where known
     edgesOf bound al = \case
       CLet x a b -> (++) <$> edgesOf bound al a
-                         <*> edgesOf (S.insert x bound) (maybe (M.delete x al) (\g -> M.insert x g al) (shape bound al a)) b
+                         <*> edgesOf (S.insert x bound) (bind x (shape bound al a) (bind (pairKey x) (shape bound al =<< readBeside ctx a) al)) b
       CLam xs b -> edgesOf (bound <> S.fromList xs) (foldr M.delete al xs) b
       CIf c t f -> concat <$> mapM (edgesOf bound al) [c, t, f]
       CMk _ _ fs -> concat <$> mapM (edgesOf bound al) fs
@@ -954,12 +1072,15 @@ lengthGrowth prog grp owner (ps, body) =
     shape bound al = \case
       CVar x | Just g <- M.lookup x al -> Just g
              | x `elem` ps, S.notMember x bound -> Just (x, 0)
-      CMk 2 1 [_, rest] -> bump <$> shape bound al rest
-      e -> case spineOf e of
-        (CVar c, [_, rest]) | S.notMember c bound, isCons c -> bump <$> shape bound al rest
-        _ -> Nothing
-    bump (p, k) = (p, k + 1)
-    isCons c = case M.lookup c prog of
+      CMk 2 1 [_, rest] -> bump 1 <$> shape bound al rest
+      CProj 1 (CVar t) | Just g <- M.lookup (pairKey t) al -> Just g
+      e | Just (from, k) <- resized ctx e -> bump k <$> shape bound al from
+        | otherwise -> case spineOf e of
+            (CVar c, [_, rest]) | S.notMember c bound, isCons c -> bump 1 <$> shape bound al rest
+            _ -> Nothing
+    bind x = maybe (M.delete x) (M.insert x)
+    bump j (p, k) = (p, k + j)
+    isCons c = case M.lookup c (ccProg ctx) of
       Just (cps, CMk 2 1 fs) -> length cps == 2 && length fs == 2
       _ -> False
     growth p = \case
@@ -1068,18 +1189,33 @@ costExpr ctx done grp params sub = go
       CLam _ _ -> rAlloc (CO "unlifted-lambda") (CO "unlifted-lambda")
       CLet x a b ->
         let ra = go a
-            sub' = M.insert x (fromMaybe (CV "?") (symOfExpr params sub a)) sub
+            sub' = lengthsOf x a (M.insert x (fromMaybe (CV "?") (symOfExpr ctx params sub a)) sub)
             params' = case a of
               CVar v | Just p <- paramOf v -> M.insert x p params
               _ | Just p <- sameMapLin params a -> M.insert x p params
                 | Just p <- mapLinRead params a -> M.insert (mapLinReadKey x) p (M.delete x params)
               _ -> M.delete x params
          in rPlus ra (costExpr ctx done grp params' sub' b)
-      CIf c t f -> rPlus (rAlloc (CN 1) (CN 0)) (rPlus (go c) (rBranch (go t) (go f)))
+      CIf c t f -> rPlus (rAlloc (CN 1) (CN 0)) (rPlus (go c) (arms t f))
       CMk _ _ fs -> rPlus (rAlloc (CN 1) (CN (cellBytes (length fs)))) (sumR (map go fs))
       CTagEq _ _ x -> rPlus (rAlloc (CN 1) (CN 0)) (go x)
       CProj _ x -> rPlus (rAlloc (CN 1) (CN 0)) (go x)
       CApp {} -> costApp ctx done grp params sub go (spineOf e)
+    -- A bound is for a run that returns, so an arm that never does is no part
+    -- of the report's: a failed check costs its test, not the message
+    -- (docs/2026-12-12-WCET-TARGET-MANIFEST-INTENT.md, D5).
+    arms t f = case (stops (ccStopping ctx) shadowed t, stops (ccStopping ctx) shadowed f) of
+      (True, False) | reporting ctx -> go f
+      (False, True) | reporting ctx -> go t
+      _ -> rBranch (go t) (go f)
+    shadowed = M.keysSet sub
+    lengthsOf x a known
+      | reporting ctx = slot x (Just a) (slot (pairKey x) (readBeside ctx a) known)
+      | otherwise = known
+    slot x value known = case value of
+      Just v | l <- lenOfExpr ctx params sub v, not (hasOmega l) ->
+        M.insert (lengthKey x) l ((if exactLength ctx params sub v then M.insert (exactKey x) l else M.delete (exactKey x)) known)
+      _ -> M.delete (lengthKey x) (M.delete (exactKey x) known)
 
 costApp :: CostCtx -> M.Map Name CostEq -> S.Set Name -> M.Map Name Name -> M.Map Name Cost -> (Core -> R) -> (Core, [Core]) -> R
 costApp ctx done grp params sub go (h, args) =
@@ -1087,7 +1223,7 @@ costApp ctx done grp params sub go (h, args) =
       globals = ccGlobals ctx
       seen g = effectiveEq (ccDeclared ctx) g <$> M.lookup g done
       paramOf v = M.lookup v params
-      symOf = symOfExpr params sub
+      symOf = symOfExpr ctx params sub
       lenOf = lenOfExpr ctx params sub
       -- the per-application cost of a function-valued argument
       fnWork a = case spineOf a of
@@ -1098,6 +1234,10 @@ costApp ctx done grp params sub go (h, args) =
         (CVar g, []) | Just p <- paramOf g -> CA p
         (CVar g, _) | S.member g globals, M.notMember g sub -> opaqueParams (ceAlloc (fromMaybe (opaqueEq g) (seen g)))
         _ -> CO "?"
+      -- how many more arguments a function value takes
+      takes a = case spineOf a of
+        (CVar g, given) | M.notMember g sub, Just (ps, _) <- M.lookup g prog -> Just (length ps - length given)
+        _ -> Nothing
       rargs = foldr rPlus rZero (map go args)
    in case h of
         CVar g
@@ -1121,11 +1261,12 @@ costApp ctx done grp params sub go (h, args) =
                       then rPlus (R (CAdd [CN 1, CO ("over-application:" ++ g)])
                         (CO ("over-application:" ++ g)) (CO ("over-application:" ++ g)) []) rargs
                     else
-                      let vals = M.fromList [(p, fromMaybe (CV "?") (symOf a)) | (p, a) <- zip ps args]
-                          lens = M.fromList [(p, lenOf a) | (p, a) <- zip ps args]
+                      let given = zip ps args ++ fieldsGiven ctx (zip ps args) [gw, ga, gl]
+                          vals = M.fromList [(p, fromMaybe (CV "?") (symOf a)) | (p, a) <- given]
+                          lens = M.fromList [(p, lenOf a) | (p, a) <- given]
                           works = M.fromList [(p, fnWork a) | (p, a) <- zip ps args]
                           allocs = M.fromList [(p, fnAlloc a) | (p, a) <- zip ps args]
-                          inst bound = substC vals (admitLengths ctx params sub bound ps args lens) works allocs bound
+                          inst bound = substC vals (admitLengths ctx params sub bound (map fst given) (map snd given) lens) works allocs bound
                           extra = length args - ar -- over-application: one apply each
                        in rPlus (R (CAdd [CN (1 + fromIntegral extra), inst gw]) (inst ga) (inst gl) []) rargs
           -- Sys.arena g: g's allocations live only until the arena is
@@ -1158,26 +1299,28 @@ costApp ctx done grp params sub go (h, args) =
                   w = CAdd [CN 1, CMul [CN 3, n], CMul [cmps, CAdd [CN 1, fnWork f]]]
                   a = CAdd [CMul [CN 24, n], CMul [cmps, fnAlloc f]]
                in rPlus (R w a (CAdd [a, CMul [CN 24, n]]) []) rargs
+          | ForReport numbers _ <- ccPrices ctx, Just r <- reportCostOf numbers symOf lenOf fnWork fnAlloc takes (nullary prog sub) g args -> rPlus r rargs
           | Just r <- mapLinCost symOf lenOf fnWork fnAlloc g args -> rPlus r rargs
           | Just (pw, pa) <- primCostOf g (map lenOf args) -> rPlus (rAlloc pw pa) rargs
-          | otherwise -> rPlus (rAlloc (CAdd [CN 1, CO g]) (CO g)) rargs -- an undeclared primitive
+          | plain <- fst (operands g) -> rPlus (rAlloc (CAdd [CN 1, CO plain]) (CO plain)) rargs -- an undeclared primitive
         _ -> rPlus (go h) (rPlus (rAlloc (CAdd [CN 1, CO "?"]) (CO "?")) rargs)
 
 -- the Int-linear fragment of an argument, over the caller's parameters
-symOfExpr :: M.Map Name Name -> M.Map Name Cost -> Core -> Maybe Cost
-symOfExpr params sub = go
+symOfExpr :: CostCtx -> M.Map Name Name -> M.Map Name Cost -> Core -> Maybe Cost
+symOfExpr ctx params sub = go
   where
     go = \case
+      e | Just x <- lengthRead ctx e, exactLength ctx params sub x, l <- lenOfExpr ctx params sub x, not (hasOmega l) -> Just l
       CInt k -> Just (CN k)
       CVar v
         | Just p <- M.lookup v params -> Just (CP p)
         | Just c <- M.lookup v sub, not (hasOmega c) -> Just c
-      CProj i (CVar v) | Just p <- M.lookup v params -> Just (CP (p ++ ".#" ++ show i)) -- an Int field of a parameter
+      e@(CProj _ _) | Just p <- placeOf ctx params sub e -> Just (CP p) -- an Int field of a parameter
       CApp (CApp (CVar "+") a) b -> (\x y -> CAdd [x, y]) <$> go a <*> go b
       CApp (CApp (CVar "-") a) b -> (\x y -> CAdd [x, CMul [CN (-1), y]]) <$> go a <*> go b
       CApp (CApp (CVar "*") (CInt k)) b -> (\y -> CMul [CN k, y]) <$> go b
       CApp (CApp (CVar "*") a) (CInt k) -> (\x -> CMul [CN k, x]) <$> go a
-      _ -> Nothing
+      e -> go =<< readField ctx e
 
 -- the length of an argument where it is known: a parameter's own length, a
 -- literal's, a list's cells, a verified result size; else opaque
@@ -1185,14 +1328,22 @@ lenOfExpr :: CostCtx -> M.Map Name Name -> M.Map Name Cost -> Core -> Cost
 lenOfExpr ctx params sub = go
   where
     prog = ccProg ctx
+    report = reporting ctx
     go a = case a of
+      CVar v | Just l <- M.lookup (lengthKey v) sub -> l
       CVar v | Just p <- M.lookup v params -> CLen p
       CVar v | Just c <- M.lookup v sub, isSize c -> lenOfSym c -- a let-bound field of a parameter
-      CProj i (CVar v) | Just p <- M.lookup v params -> CLen (p ++ ".#" ++ show i) -- a field of a parameter: its length
+      CProj 1 (CVar t) | Just l <- M.lookup (lengthKey (pairKey t)) sub -> l
+      CInt _ | report -> CN 1 -- as a hash table's key
+      CProj _ _ | Just p <- placeOf ctx params sub a -> CLen p -- a field of a parameter: its length
       CStr str -> CN (fromIntegral (length str))
       CMk 2 0 [] -> CN 0 -- builtin Nil, not any nullary constructor
       CMk 2 1 [_, rest] -> CAdd [CN 1, go rest] -- a cons cell: a literal list
+      _ | Just (from, k) <- resized ctx a -> CAdd [CN k, go from]
+        | Just x <- readField ctx a -> go x
+        | report, isInt a -> CN 1
       _ -> case spineOf a of
+        (CVar g, [_]) | report, fst (operands g) `elem` ["Vector.Lin.new", "Vector.Lin.newAs"] -> CN 0
         -- constructors are globals whose body is the cell: a literal
         -- list is Cons applied to an element and the rest
         (CVar c, [_, rest]) | isListCon prog sub c 1 2 -> CAdd [CN 1, go rest]
@@ -1203,12 +1354,16 @@ lenOfExpr ctx params sub = go
             Just (ps, _) <- M.lookup g prog,
             length gargs == length ps ->
               substC
-                (M.fromList [(p, fromMaybe (CV "?") (symOfExpr params sub x)) | (p, x) <- zip ps gargs])
+                (M.fromList [(p, fromMaybe (CV "?") (symOfExpr ctx params sub x)) | (p, x) <- zip ps gargs])
                 (admitLengths ctx params sub sz ps gargs (M.fromList [(p, go x) | (p, x) <- zip ps gargs]))
                 M.empty
                 M.empty
                 sz
         _ -> CO "?len" -- the length of a computed value (a rendered string, a built list)
+    -- arithmetic the pass can read makes an Int, a table's key again
+    isInt a = case spineOf a of
+      (CVar op, _ : _) -> op `elem` ["+", "-", "*"] && symOfExpr ctx params sub a /= Nothing
+      _ -> False
     isSize = \case CP _ -> True; _ -> False
     lenOfSym = \case CP p -> CLen p; c -> c
 
@@ -1219,20 +1374,152 @@ admitLengths :: CostCtx -> M.Map Name Name -> M.Map Name Cost -> Cost -> [Name] 
 admitLengths ctx params sub bound ps args lengths
   | M.null (ccDeclared ctx) && M.null (ccVerifiedSizes ctx) = lengths
   | monotoneLengths bound = lengths
-  | otherwise = M.fromList [(p, if exactLength x then M.findWithDefault (CO "?len") p lengths
+  | otherwise = M.fromList [(p, if exactLength ctx params sub x then M.findWithDefault (CO "?len") p lengths
                         else CV ("?length:" ++ p)) | (p, x) <- zip ps args]
+
+exactLength :: CostCtx -> M.Map Name Name -> M.Map Name Cost -> Core -> Bool
+exactLength ctx params sub = go
   where
-    exactLength = \case
+    go = \case
       CVar v | Just _ <- M.lookup v params -> True
       CVar v | Just (CP _) <- M.lookup v sub -> True
-      CProj _ (CVar v) | Just _ <- M.lookup v params -> True
+      CVar v -> M.member (exactKey v) sub
+      CProj 1 (CVar t) | M.member (exactKey (pairKey t)) sub -> True
+      e@(CProj _ _) | Just _ <- placeOf ctx params sub e -> True
       CStr _ -> True
       CMk 2 0 [] -> True
-      CMk 2 1 [_, rest] -> exactLength rest
+      CMk 2 1 [_, rest] -> go rest
+      a | Just (from, _) <- resized ctx a -> go from
+        | Just x <- readField ctx a -> go x
       a -> case spineOf a of
         (CVar c, []) | isListCon (ccProg ctx) sub c 0 0 -> True
-        (CVar c, [_, rest]) | isListCon (ccProg ctx) sub c 1 2 -> exactLength rest
+        (CVar c, [_, rest]) | isListCon (ccProg ctx) sub c 1 2 -> go rest
+        (CVar g, [_]) | reporting ctx -> fst (operands g) `elem` ["Vector.Lin.new", "Vector.Lin.newAs"]
         _ -> False
+
+-- a field of a parameter, by the name the equations use for it.  For the
+-- report it may be a field of a field, or read through a let.
+placeOf :: CostCtx -> M.Map Name Name -> M.Map Name Cost -> Core -> Maybe Name
+placeOf ctx params sub = \case
+  CProj i x -> fieldName i <$> owner x
+  _ -> Nothing
+  where
+    owner = \case
+      CVar v | Just p <- M.lookup v params -> Just p
+             | reporting ctx, Just (CP p) <- M.lookup v sub -> Just p
+      CProj i x | reporting ctx -> fieldName i <$> owner x
+      _ -> Nothing
+    fieldName i p = p ++ ".#" ++ show i
+
+-- For the report: the fields of its parameters that a callee's equations name,
+-- each with that field of what the call gives.
+fieldsGiven :: CostCtx -> [(Name, Core)] -> [Cost] -> [(Name, Core)]
+fieldsGiven ctx given bounds =
+  [ (name, foldl (flip part) x is)
+  | reporting ctx, name <- S.toList (foldMap names bounds)
+  , (p, path@(_ : _)) <- [break (== '.') name], Just is <- [indexes path], Just x <- [lookup p given] ]
+  where
+    part i = \case
+      CMk _ _ fs | f : _ <- drop i fs -> f
+      x -> CProj i x
+    indexes = \case
+      "" -> Just []
+      '.' : '#' : rest | (i@(_ : _), more) <- span isDigit rest -> (read i :) <$> indexes more
+      _ -> Nothing
+    names = \case
+      CP p -> S.singleton p
+      CLen p -> S.singleton p
+      CAdd xs -> foldMap names xs
+      CMul xs -> foldMap names xs
+      CMax xs -> foldMap names xs
+      CMin xs -> foldMap names xs
+      CNat e -> names e
+      CDivC e _ -> names e
+      _ -> S.empty
+
+reporting :: CostCtx -> Bool
+reporting ctx = ccPrices ctx /= ForPlacement
+
+-- what a function knows of its own parameters: each stands for itself
+parameters :: CostCtx -> Name -> [Name] -> M.Map Name Cost
+parameters ctx n ps = M.fromList ([(p, CP p) | p <- ps] ++ case ccPrices ctx of
+  ForReport _ ints -> [(lengthKey p, CN 1) | p <- ps, S.member p (M.findWithDefault S.empty n ints)]
+  ForPlacement -> [])
+
+-- | For the report: what a call asks the length of.
+lengthRead :: CostCtx -> Core -> Maybe Core
+lengthRead ctx e = case spineOf e of
+  (CVar g, [x]) | reporting ctx, fst (operands g) `elem` ["String.len", "Vector.len", "$vec.len"] -> Just x
+  _ -> Nothing
+
+-- | For the report: a value exactly k longer than another one it names.
+resized :: CostCtx -> Core -> Maybe (Core, Integer)
+resized ctx e = case spineOf e of
+  (CVar g, args@(_ : _))
+    | reporting ctx, Just (arity, k) <- M.lookup (fst (operands g)) table, length args == arity -> Just (last args, k)
+  _ -> Nothing
+  where
+    table = M.fromList (
+      [ (vector ++ op, (arity, k)) | vector <- ["Vector.", "Vector.Lin."]
+        , (op, arity, k) <- [("set", 3, 0), ("push", 2, 1), ("map", 2, 0), ("fromList", 1, 0), ("toList", 1, 0)] ]
+      ++ [(op, (3, 0)) | op <- storeNames]
+      ++ [("Vector.Lin.freeze", (1, 0)), ("Vector.Lin.mapSame", (2, 0)), ("Vector.Lin.fromListAs", (2, 0)), ("Vector.Lin.mapAs", (3, 0))])
+
+-- | For the report: the linear vector a read answers beside its result.
+readBeside :: CostCtx -> Core -> Maybe Core
+readBeside ctx e = case spineOf e of
+  (CVar g, args@(_ : _))
+    | reporting ctx, fst (operands g) `elem` ["Vector.Lin.get", "Vector.Lin.len", "Vector.Lin.fold"] -> Just (last args)
+  _ -> Nothing
+
+-- | For the report: a call that only reads one field of its argument, such as
+-- the String of a Bytes, as that field.
+readField :: CostCtx -> Core -> Maybe Core
+readField ctx e = case spineOf e of
+  (CVar g, [a]) | reporting ctx, Just ([p], body) <- M.lookup g (ccProg ctx) -> (`CProj` a) <$> field (S.singleton p) body
+  _ -> Nothing
+  where
+    -- `whole` are the names of the argument itself
+    field whole = \case
+      CProj i (CVar v) | S.member v whole -> Just i
+      CLet x (CVar v) b | S.member v whole -> field (S.insert x whole) b
+      CLet x a (CVar y) | x == y -> field whole a
+      CIf (CTagEq _ _ (CVar v)) t (CErr _) | S.member v whole -> field whole t
+      _ -> Nothing
+
+-- | The functions that end in `error` whatever they are given.
+stoppingFunctions :: Prog -> S.Set Name
+stoppingFunctions prog = grow S.empty
+  where
+    grow known
+      | S.size next == S.size known = known
+      | otherwise = grow next
+      where next = M.keysSet (M.filter (\(ps, body) -> stops known (S.fromList ps) body) prog)
+
+-- | An expression that never returns: every way through it reaches `error`, or a
+-- call of one of `known`.  `shadowed` names are not the functions they spell.
+stops :: S.Set Name -> S.Set Name -> Core -> Bool
+stops known = go
+  where
+    go shadowed e = case e of
+      CErr _ -> True
+      CLet x a b -> go shadowed a || go (S.insert x shadowed) b
+      CIf c t f -> go shadowed c || (go shadowed t && go shadowed f)
+      CMk _ _ fs -> any (go shadowed) fs
+      CTagEq _ _ x -> go shadowed x
+      CProj _ x -> go shadowed x
+      CApp _ _ -> let (h, args) = spineOf e in any (go shadowed) args || case h of
+        CVar g -> S.notMember g shadowed && (g == "error" || S.member g known)
+        _ -> False
+      CVar g -> S.notMember g shadowed && S.member g known
+      _ -> False
+
+-- a constructor without fields, written out or by its global's name
+nullary :: Prog -> M.Map Name Cost -> Core -> Bool
+nullary prog sub = \case
+  CMk _ _ [] -> True
+  CVar c | M.notMember c sub, Just ([], CMk _ _ []) <- M.lookup c prog -> True
+  _ -> False
 
 isListCon :: Prog -> M.Map Name Cost -> Name -> Int -> Int -> Bool
 isListCon prog sub c variant ar = case if M.member c sub then Nothing else M.lookup c prog of
@@ -1327,3 +1614,138 @@ mapLinCost symOf lenOf fnWork fnAlloc g args = case (g, args) of
        in R (CAdd [probeW k m, CN 25, CMul [CN 7, c], CMul [CN 2, c, c]])
             (CAdd [CN 240, CMul [CN 48, c]])
             (CAdd [CN 240, CMul [CN 72, c]]) []
+
+-- | The report's own prices (work, alloc, live), arguments costed by the
+-- caller: `symOf` is an argument's value, `lenOf` its length, `takes` how many
+-- more arguments a function wants, and `constant` says whether a value is a
+-- constructor with no fields.
+reportCostOf :: Numbers -> (Core -> Maybe Cost) -> (Core -> Cost) -> (Core -> Cost) -> (Core -> Cost) -> (Core -> Maybe Int) -> (Core -> Bool) -> Name -> [Core] -> Maybe R
+reportCostOf numbers symOf lenOf fnWork fnAlloc takes constant labelled args = case (op, args) of
+  (_, [a, b])
+    -- the runtime compares headers first, so a value without fields settles it
+    | equality, any constant args -> step
+    | equality, s : _ <- [s | CStr s <- args] -> bytes (CN (fromIntegral (length s)))
+    | equality, or [True | CInt _ <- args] -> step
+    | Just (Compares comparison) <- works -> case comparison of
+        Parts n _ -> flat (CN n) (CN 0)
+        Text -> bytes (shorter a b)
+        Walk t -> flat (CO ("== on " ++ t)) (CN 0)
+    | op == "strCompare" -> bytes (shorter a b)
+  -- a list is walked to the place asked for
+  ("!", [xs, i]) -> flat (CAdd [CN 1, case i of CInt k -> CN (max 0 k + 1); _ -> lenOf xs]) (CN 0)
+  ("String.sub", [s, _, n]) ->
+    let copied = CMin (lenOf s : [mkNat k | Just k <- [symOf n]])
+     in flat (CAdd [CN 1, copied]) (CAdd [CN 16, copied])
+  -- a field that holds a number's own bits (Compiler.DataLayout): the read of
+  -- the field is counted where it is read, and an I64 is boxed again
+  _ | op == "I64.toField" -> flat (CN 0) (CN 0)
+    | op == "I64.ofField" -> flat (CN 0) (CN (i64Cell numbers))
+    | Just cell' <- lookup op answers -> flat (CN 1) (CN (cell' numbers))
+    | op `elem` oneStep -> step
+    | Just cell' <- lookup op optional -> flat (CN 1) (CN (cellBytes 1 + cell' numbers))
+    | Just IntKeys <- works -> keyed
+    | otherwise -> vector
+  where
+    (op, works) = operands labelled
+    equality = op `elem` ["==", "!="]
+    flat w a = Just (rAlloc w a)
+    step = flat (CN 1) (CN 0)
+    bytes n = flat (CAdd [CN 1, n]) (CN 0)
+    -- both lengths bound the bytes compared; take one the pass knows
+    shorter a b = case filter (not . hasOmega) [lenOf a, lenOf b] of
+      known@(_ : _) -> minimum known
+      [] -> lenOf a
+    -- an Int key hashes and compares in one step; the table keeps its length
+    keyed = mapLinCost symOf (\a -> if a == last args then lenOf a else CN 1) fnWork fnAlloc op args
+    each n parts = CMul [n, CAdd parts]
+    -- the partial application a fold builds for a step that takes more than its
+    -- two arguments, freed at once
+    partial f = CN (if takes f == Just 2 then 0 else 56)
+
+    -- runtime/vec.c on a 64-bit target.  An immutable vector is one cell of its
+    -- elements, so a changed one is a copy.
+    vector = case (op, args) of
+      ("Vector.len", [_]) -> step
+      ("Vector.get", [_, _]) -> step
+      ("Vector.set", [_, _, v]) -> copy (lenOf v)
+      ("Vector.push", [_, v]) -> copy (CAdd [CN 1, lenOf v])
+      ("Vector.fromList", [xs]) -> flat (CAdd [CN 1, CMul [CN 2, lenOf xs]]) (cell (lenOf xs))
+      ("Vector.toList", [v]) -> flat (CAdd [CN 1, lenOf v]) (CMul [CN 24, lenOf v])
+      ("Vector.map", [f, v]) -> flat (CAdd [CN 1, each (lenOf v) [CN 1, fnWork f]]) (CAdd [cell (lenOf v), each (lenOf v) [fnAlloc f]])
+      ("Vector.filter", [f, v]) -> flat (CAdd [CN 1, each (lenOf v) [CN 2, fnWork f]]) (CAdd [cell (lenOf v), each (lenOf v) [fnAlloc f]])
+      ("Vector.fold", [f, _, v]) -> flat (CAdd [CN 1, each (lenOf v) [CN 1, fnWork f]]) (each (lenOf v) [partial f, fnAlloc f])
+      ("Vector.Lin.len", [_]) -> flat (CN 1) (CN 24)
+      ("$vec.len", [_]) -> step
+      ("Vector.Lin.range", [from, to]) ->
+        let n = mkNat (maybe (CO "?n") (\(l, h) -> CAdd [h, CN 1, CMul [CN (-1), l]]) ((,) <$> symOf from <*> symOf to))
+         in flat (CAdd [CN 1, CMul [CN 3, n]]) (CAdd [CN empty, filled (Row 1 0) n])
+      _ -> rowed
+    copy n = flat (CAdd [CN 1, n]) (cell n)
+    cell n = CAdd [CN 8, CMul [CN 8, n]]
+
+    -- A linear vector is a header and a column of words per field of its rows;
+    -- reading a row of more than one field builds it again.
+    rowed = case rows of
+      Nothing -> Nothing
+      Just (row@(Row columns built), out) ->
+        let n = lenOf (last args)
+            -- the compiler's own forms take the layout first
+            (plain, rest) = case op of
+              "Vector.Lin.newAs" -> ("Vector.Lin.new", args)
+              "Vector.Lin.fromListAs" -> ("Vector.Lin.fromList", drop 1 args)
+              "Vector.Lin.mapAs" -> ("Vector.Lin.map", drop 1 args)
+              _ -> (op, args)
+            touch (Row c b) = CN (if b == 0 then 0 else c)
+            reading = CN (1 + (if built == 0 then 0 else columns))
+         in case (plain, rest) of
+              ("Vector.Lin.new", [_]) -> flat (CN 1) (CN empty)
+              (_, [_, _]) | op == "Vector.Lin.get" -> flat reading (CN (24 + built))
+                          | "$vec.get" `isPrefixOf` op -> flat reading (CN built)
+              (_, [_, _, _]) | op == "Vector.Lin.set" || "$vec.set" `isPrefixOf` op -> flat reading (CN 0)
+              -- a full column moves to one twice its size
+              ("Vector.Lin.push", [_, _]) -> flat (CAdd [reading, CMul [CN columns, n]]) (CAdd [CN (opened row), CMul [CN (16 * columns), n]])
+              ("Vector.Lin.fromList", [_]) -> flat (CAdd [CN 1, each n [reading, CN (2 * columns)]]) (CAdd [CN empty, filled row n])
+              ("Vector.Lin.toList", [_]) -> flat (CAdd [CN 1, each n [reading]]) (CMul [CN (24 + built), n])
+              ("Vector.Lin.freeze", [_]) -> flat (CAdd [CN 1, each n [reading]]) (CAdd [CN 8, CMul [CN (8 + built), n]])
+              ("Vector.Lin.free", [_]) -> flat (CN (1 + columns)) (CN 0)
+              ("Vector.Lin.fold", [f, _, _]) -> flat (CAdd [CN 1, each n [reading, fnWork f]]) (CAdd [CN 24, each n [CN built, partial f, fnAlloc f]])
+              ("Vector.Lin.filter", [f, _]) -> flat (CAdd [CN 1, each n [reading, CN columns, fnWork f]]) (each n [CN built, fnAlloc f])
+              ("Vector.Lin.map", [f, _]) -> flat (CAdd [CN 1, each n [reading, fnWork f, touch out, CN (2 * width out)]])
+                (CAdd [CN empty, filled out n, each n [CN built, fnAlloc f]])
+              ("Vector.Lin.split", [_, _]) -> flat (CAdd [CN 1, each n [reading, CN (3 * columns)]])
+                (CAdd [CN (24 + 2 * empty + opened row), filled row n, CMul [CN built, n]])
+              ("Vector.Lin.dup", [_]) -> flat (CAdd [CN 1, CMul [CN columns, n]]) (CAdd [CN (24 + empty + opened row), CMul [CN (16 * columns), n]])
+              _ -> Nothing
+    rows | Just (Rows from to) <- works = Just (from, to)
+         | any (`isSuffixOf` op) [".int", ".float"] = Just (Row 1 0, Row 1 0)
+         | otherwise = Nothing
+    width (Row c _) = c
+    empty = 72 :: Integer -- the header
+    -- the first row: the directory with a byte of kind per column, each column's
+    -- own header and first 16 words, and how to rebuild nested products
+    opened (Row c b) = 8 * c + max 8 c + 144 * c + (if b == 0 || b == 8 + 8 * c then 0 else 32 * (c + b `div` 16))
+    -- n rows one at a time: the doublings of a column add up to below 32 bytes a row
+    filled row n = CAdd [CN (opened row), CMul [CN (32 * width row), n]]
+
+-- Operations on machine words: one instruction or a few, and an answer in the
+-- word itself.  What an unbounded Int costs instead is Resource.SmallInt's to say.
+oneStep :: [Name]
+oneStep =
+  ["band", "bor", "bxor", "BITSHIFTL", "BITSHIFTR", "BITSET", "BITCLEAR", "BITTEST", "BITMASK", "intHash", "I32.toInt", "I32.toIntU", "I64.hi", "I64.lo"]
+  ++ [w ++ op | w <- ["F64.", "F32."], op <- ["<", ">", "<=", ">=", "==", "!="]]
+
+-- One step too, and the cell the number it answers takes on the target.
+answers :: [(Name, Numbers -> Integer)]
+answers =
+  [("I64." ++ op, i64Cell) | op <- integer ++ ["fromParts", "fromI32s", "ofF64Bits"]] ++ [("I32.toI64", i64Cell), ("I32.toI64U", i64Cell)]
+  ++ [("I32." ++ op, i32Cell) | op <- integer ++ ["truncNI64", "ofF32Bits"]] ++ [("I64.hi32", i32Cell), ("I64.lo32", i32Cell)]
+  ++ [("F64." ++ op, f64Cell) | op <- float ++ ["ofF32"]] ++ [(op, f64Cell) | op <- ["f64frombits", "I64.toF64", "I64.toF64U", "I64.toF64Bits", "I32.toF64", "I32.toF64U"]]
+  ++ [("F32." ++ op, f32Cell) | op <- float ++ ["ofF64"]] ++ [(op, f32Cell) | op <- ["f32frombits", "I32.toF32", "I32.toF32U", "I32.toF32Bits"]]
+  where
+    integer = ["+", "-", "*", "/", "mod", "quot", "rem", "divU", "remU", "and", "or", "xor", "not", "neg", "shl", "shrU", "shr", "rotl", "rotr", "setBit", "clearBit", "mask", "truncN"]
+    float = ["+", "-", "*", "/", "sqrt", "ofInt"]
+
+-- Conversions that may not fit: the number, in an Option.
+optional :: [(Name, Numbers -> Integer)]
+optional = [(w ++ op, cell) | (w, cell) <- [("I32.", i32Cell), ("I64.", i64Cell)], op <- ["ofInt", "ofIntU", "ofF32", "ofF32U", "ofF64", "ofF64U"]]
+  ++ [("F64.toInt", const 0), ("F32.toInt", const 0)]

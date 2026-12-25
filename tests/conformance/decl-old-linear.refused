@@ -1,0 +1,1 @@
+a linear type is marked after Type: write `Token = Type 1 ...` (the `Token 1 = Type ...` form was removed before 1.0)

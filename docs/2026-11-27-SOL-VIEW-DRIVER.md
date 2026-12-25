@@ -1,5 +1,9 @@
 # Sol serves std/view pages on std/live's wire (27 November)
 
+**Replaced 24 December 2026** by [One Live app, run by Sol or
+compiled](2026-12-24-ONE-LIVE-APP-SOL-AND-NATIVE.md): `Live.serve` and
+`View.live` are gone.
+
 Kind: delivery record. Branch `sol-view-driver`. The last part of item 5 of the
 [Sol review](2026-11-26-SOL-SCRIPTING-REVIEW.md): share the typed view, event
 and command types with FP-RISC, and keep separate drivers. The types became

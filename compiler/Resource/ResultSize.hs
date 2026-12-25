@@ -194,6 +194,7 @@ normal (Path _ equalities _) = simp . go
     go (C.CAdd xs)=C.CAdd (map go xs)
     go (C.CMul xs)=C.CMul (map go xs)
     go (C.CMax xs)=C.CMax (map go xs)
+    go (C.CMin xs)=C.CMin (map go xs)
     go (C.CNat x)=C.CNat (go x)
     go (C.CDivC x k)=C.CDivC (go x) k
     go c=c
@@ -209,6 +210,7 @@ monotone = \case
   C.CLen _ -> True
   C.CAdd xs -> all monotone xs
   C.CMax xs -> all monotone xs
+  C.CMin xs -> all monotone xs
   C.CNat e -> monotone e
   C.CDivC e k -> k>0 && monotone e
   C.CMul xs -> all monotone xs && all (\x->C.checkBounds (C.CN 0) x==C.Proven) xs

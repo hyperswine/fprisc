@@ -31,16 +31,16 @@ fd s = case s of Stream n -> n.
 # ---- reading ---------------------------------------------------------------------
 # up to `n` bytes, as soon as there are any; "" at the end of the stream
 read : Int -> Stream -> Result String String .
-read n s = readGo n (fd s) 100 0.
+read n s = _readGo n (fd s) 100 0.
 
 # the same, but give up after `ms`: Err "timed out"
 readWithin : Int -> Int -> Stream -> Result String String .
-readWithin ms n s = readGo n (fd s) 100 (Sys.timeUs Unit + ms * 1000).
+readWithin ms n s = _readGo n (fd s) 100 (Sys.timeUs Unit + ms * 1000).
 
 # deadline 0 = none.  First wait until there is something (no allocation),
 # then read it.
-readGo : Int -> Int -> Int -> Int -> Result String String .
-readGo n f wait0 deadline =
+_readGo : Int -> Int -> Int -> Int -> Result String String .
+_readGo n f wait0 deadline =
   (_, res) = Sys.loop (wait0, Err "again") (fn st ->
     (wait, _) = st;
     if OS.ready f then
@@ -48,11 +48,11 @@ readGo n f wait0 deadline =
           Ok bytes -> (False, (wait, Ok bytes))
         | Err why -> if why == "again" then (True, (wait, Err why)) else (False, (wait, Err why))
     else if deadline > 0 and Sys.timeUs Unit > deadline then (False, (wait, Err "timed out"))
-    else _ = Sys.sleepUs wait; (True, (backoff wait, Err "again")));
+    else _ = Sys.sleepUs wait; (True, (_backoff wait, Err "again")));
   res.
 
-backoff : Int -> Int .
-backoff wait = if wait >= 10000 then 10000 else wait * 2.
+_backoff : Int -> Int .
+_backoff wait = if wait >= 10000 then 10000 else wait * 2.
 
 # everything until the end
 readAll : Stream -> Result String String .
@@ -62,19 +62,19 @@ readAll s =
     case read 65536 s of
         Err why -> (False, (acc, Err why))
       | Ok bytes ->
-          if String.len bytes == 0 then (False, (Nil, Ok (strJoin "" (rev acc Nil))))
+          if String.len bytes == 0 then (False, (Nil, Ok (strJoin "" (_rev acc Nil))))
           else (True, (bytes :: acc, Ok "")));
   res.
 
-rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = ListCore.revOnto xs acc.
+_rev : (xs : List a | measure xs) -> List a -> List a .
+_rev xs acc = ListCore.revOnto xs acc.
 
 # ---- writing ---------------------------------------------------------------------
 # ALL of the bytes, however many writes that takes
 write : String -> Stream -> Result Unit String .
-write bytes s = writeGo bytes (fd s) 100.
-writeGo : String -> Int -> Int -> Result Unit String .
-writeGo bytes0 f wait0 =
+write bytes s = _writeGo bytes (fd s) 100.
+_writeGo : String -> Int -> Int -> Result Unit String .
+_writeGo bytes0 f wait0 =
   (_, _, res) = Sys.loop (bytes0, wait0, Ok Unit) (fn st ->
     (bytes, wait, _) = st;
     if String.len bytes == 0 then (False, ("", wait, Ok Unit))
@@ -82,7 +82,7 @@ writeGo bytes0 f wait0 =
         Ok took -> (True, (String.sub bytes took (String.len bytes - took), 100, Ok Unit))
       | Err why ->
           if why != "again" then (False, (bytes, wait, Err why))
-          else _ = Sys.sleepUs wait; (True, (bytes, backoff wait, Ok Unit)));
+          else _ = Sys.sleepUs wait; (True, (bytes, _backoff wait, Ok Unit)));
   res.
 
 close : Stream -> Result Unit String .
@@ -115,7 +115,7 @@ reader s = Reader s "" 0 Nil O.None.
 unread : String -> Reader -> Reader .
 unread text r = case r of Reader s head off pieces w ->
   if String.len text == 0 then r
-  else Reader s text 0 (rev (runOf head off (rev pieces Nil)) Nil) w.
+  else Reader s text 0 (_rev (_runOf head off (_rev pieces Nil)) Nil) w.
 
 # the same Reader, its waits now going through a Poller (see readerOn); what
 # it had buffered is kept
@@ -127,137 +127,137 @@ onPoller p r = case r of Reader s head off pieces w -> Reader s head off pieces 
 # sleeps in its mailbox until the poller says readable, and that sleep has
 # no deadline yet; the deadline then bounds nothing (stated, not hidden).
 fill : O.Option PL.Poller -> Stream -> Result String String .
-fill w s = fillBy 0 w s.
-fillBy : Int -> O.Option PL.Poller -> Stream -> Result String String .
-fillBy deadline w s = case w of O.None -> readGo 65536 (fd s) 100 deadline | O.Some p -> readOn p 65536 s.
+fill w s = _fillBy 0 w s.
+_fillBy : Int -> O.Option PL.Poller -> Stream -> Result String String .
+_fillBy deadline w s = case w of O.None -> _readGo 65536 (fd s) 100 deadline | O.Some p -> readOn p 65536 s.
 
 # up to and excluding `sep`; the Reader continues after it.
 # Err "closed" when the stream ends first (what was buffered is lost with it).
 readUntil : String -> Reader -> (Result String String, Reader) .
-readUntil sep r = untilGo sep r (buffered r) 0 0 0.
+readUntil sep r = _untilGo sep r (buffered r) 0 0 0.
 # the same, within `ms` milliseconds and with the separator inside the first
 # `max` bytes: Err "timed out", or Err "no separator within N bytes" (also
 # when the separator is there but what precedes it is longer than `max`).
 # Without a bound the buffer grows with whatever the peer sends and never ends.
 readUntilWithin : Int -> Int -> String -> Reader -> (Result String String, Reader) .
-readUntilWithin ms max sep r = untilGo sep r (buffered r) 0 max (Sys.timeUs Unit + ms * 1000).
+readUntilWithin ms max sep r = _untilGo sep r (buffered r) 0 max (Sys.timeUs Unit + ms * 1000).
 # `have`: the bytes buffered; `from`: where an occurrence could still start
 # (no rescanning what was searched)
-untilGo : String -> Reader -> Int -> Int -> Int -> Int -> (Result String String, Reader) .
-untilGo sep r0 have0 from0 max deadline =
+_untilGo : String -> Reader -> Int -> Int -> Int -> Int -> (Result String String, Reader) .
+_untilGo sep r0 have0 from0 max deadline =
   (rFinal, _, _, res) = Sys.loop (r0, have0, from0, Err "closed") (fn st ->
     (r, have, from, _) = st;
     case r of Reader s head off pieces w ->
-      at = findSep sep head off pieces have from;
+      at = _findSep sep head off pieces have from;
       if at < 0 or (max > 0 and at > max) then
         if max > 0 and (at > max or have >= max) then (False, (r, have, from, Err "no separator within {max} bytes"))
-        else case fillBy deadline w s of
+        else case _fillBy deadline w s of
             Err why -> (False, (r, have, from, Err why))
           | Ok more ->
               if String.len more == 0 then (False, (r, have, from, Err "closed"))
-              else (True, (Reader s head off (more :: pieces) w, have + String.len more, keep (have - String.len sep + 1), Err "closed"))
-      else case bufTake at head off pieces of (msg, head2, off2, pieces2) ->
-          (case tidy (bufDrop (String.len sep) head2 off2 pieces2) of (head3, off3, pieces3) ->
+              else (True, (Reader s head off (more :: pieces) w, have + String.len more, _keep (have - String.len sep + 1), Err "closed"))
+      else case _bufTake at head off pieces of (msg, head2, off2, pieces2) ->
+          (case _tidy (_bufDrop (String.len sep) head2 off2 pieces2) of (head3, off3, pieces3) ->
             (False, (Reader s head3 off3 pieces3 w, have, from, Ok msg))));
   (res, rFinal).
-keep : Int -> Int .
-keep n = if n < 0 then 0 else n.
+_keep : Int -> Int .
+_keep n = if n < 0 then 0 else n.
 
 # ---- the buffered pieces ---------------------------------------------------------
 buffered : Reader -> Int .
-buffered r = case r of Reader s head off pieces w -> String.len head - off + lensOf pieces 0.
-lensOf : (pieces : List String | measure pieces) -> Int -> Int .
-lensOf pieces n = case pieces of Nil -> n | p :: r -> lensOf r (n + String.len p).
+buffered r = case r of Reader s head off pieces w -> String.len head - off + _lensOf pieces 0.
+_lensOf : (pieces : List String | measure pieces) -> Int -> Int .
+_lensOf pieces n = case pieces of Nil -> n | p :: r -> _lensOf r (n + String.len p).
 
 # the first n buffered bytes as ONE string (n <= buffered), and what is left:
 # the piece the cut falls in stays whole behind its offset
-bufTake : Int -> String -> Int -> List String -> (String, String, Int, List String) .
-bufTake n head off pieces =
-  if String.len head - off >= n then (slice head off n, head, off + n, pieces)
-  else takeGo (n - (String.len head - off)) (rev pieces Nil) (runOf head off Nil).
-takeGo : Int -> (ps : List String | measure ps) -> List String -> (String, String, Int, List String) .
-takeGo need ps parts = case ps of
-    Nil -> (strJoin "" (rev parts Nil), "", 0, Nil)
+_bufTake : Int -> String -> Int -> List String -> (String, String, Int, List String) .
+_bufTake n head off pieces =
+  if String.len head - off >= n then (_slice head off n, head, off + n, pieces)
+  else _takeGo (n - (String.len head - off)) (_rev pieces Nil) (_runOf head off Nil).
+_takeGo : Int -> (ps : List String | measure ps) -> List String -> (String, String, Int, List String) .
+_takeGo need ps parts = case ps of
+    Nil -> (strJoin "" (_rev parts Nil), "", 0, Nil)
   | p :: more ->
-      if String.len p >= need then (strJoin "" (rev (slice p 0 need :: parts) Nil), p, need, rev more Nil)
-      else takeGo (need - String.len p) more (p :: parts).
-bufDrop : Int -> String -> Int -> List String -> (String, Int, List String) .
-bufDrop n head off pieces =
+      if String.len p >= need then (strJoin "" (_rev (_slice p 0 need :: parts) Nil), p, need, _rev more Nil)
+      else _takeGo (need - String.len p) more (p :: parts).
+_bufDrop : Int -> String -> Int -> List String -> (String, Int, List String) .
+_bufDrop n head off pieces =
   if String.len head - off >= n then (head, off + n, pieces)
-  else dropGo (n - (String.len head - off)) (rev pieces Nil).
-dropGo : Int -> (ps : List String | measure ps) -> (String, Int, List String) .
-dropGo need ps = case ps of
+  else _dropGo (n - (String.len head - off)) (_rev pieces Nil).
+_dropGo : Int -> (ps : List String | measure ps) -> (String, Int, List String) .
+_dropGo need ps = case ps of
     Nil -> ("", 0, Nil)
   | p :: more ->
-      if String.len p >= need then (p, need, rev more Nil)
-      else dropGo (need - String.len p) more.
+      if String.len p >= need then (p, need, _rev more Nil)
+      else _dropGo (need - String.len p) more.
 # a head consumed to its end, with nothing behind it, is let go
-tidy : (String, Int, List String) -> (String, Int, List String) .
-tidy b = case b of (head, off, pieces) ->
+_tidy : (String, Int, List String) -> (String, Int, List String) .
+_tidy b = case b of (head, off, pieces) ->
   if off >= String.len head then (case pieces of Nil -> ("", 0, Nil) | _ -> b)
   else b.
-slice : String -> Int -> Int -> String .
-slice s o n = if o == 0 and n == String.len s then s else String.sub s o n.
-runOf : String -> Int -> List String -> List String .
-runOf head off acc = if off >= String.len head then acc else String.sub head off (String.len head - off) :: acc.
+_slice : String -> Int -> Int -> String .
+_slice s o n = if o == 0 and n == String.len s then s else String.sub s o n.
+_runOf : String -> Int -> List String -> List String .
+_runOf head off acc = if off >= String.len head then acc else String.sub head off (String.len head - off) :: acc.
 
 # the index in the buffered bytes of the first `sep` starting at or after
 # `from`, or -1.  A piece is searched whole; an occurrence that straddles the
 # end of a piece is found in a window of its last String.len sep - 1 bytes and the
 # first String.len sep - 1 bytes after it.  Only the pieces that end past `from`
 # are visited: after a fill that is the fill and the tail of what preceded it.
-findSep : String -> String -> Int -> List String -> Int -> Int -> Int .
-findSep sep head off pieces have from =
+_findSep : String -> String -> Int -> List String -> Int -> Int -> Int .
+_findSep sep head off pieces have from =
   if String.len sep == 0 then from
-  else scanFrom sep (String.len sep) head off pieces have from Nil.
+  else _scanFrom sep (String.len sep) head off pieces have from Nil.
 # newest first through `pieces` collecting (oldest first) those that end past
 # `from`; `end` is the index past the piece at hand
-scanFrom : String -> Int -> String -> Int -> (pieces : List String | measure pieces) -> Int -> Int -> List String -> Int .
-scanFrom sep lp head off pieces end from acc = case pieces of
+_scanFrom : String -> Int -> String -> Int -> (pieces : List String | measure pieces) -> Int -> Int -> List String -> Int .
+_scanFrom sep lp head off pieces end from acc = case pieces of
     p :: more ->
-      if end <= from then findNext sep lp acc end from
-      else scanFrom sep lp head off more (end - String.len p) from (p :: acc)
+      if end <= from then _findNext sep lp acc end from
+      else _scanFrom sep lp head off more (end - String.len p) from (p :: acc)
   | Nil ->
-      if end <= from then findNext sep lp acc end from
-      else findHead sep lp head off acc 0 from.
+      if end <= from then _findNext sep lp acc end from
+      else _findHead sep lp head off acc 0 from.
 # search one piece (from `start` at buffered index `base`); return index >= 0 or -1
-findPiece : String -> Int -> String -> Int -> List String -> Int -> Int -> Int .
-findPiece sep lp p start rest base from =
+_findPiece : String -> Int -> String -> Int -> List String -> Int -> Int -> Int .
+_findPiece sep lp p start rest base from =
   lo = start + (if from > base then from - base else 0);
   i = strIndexFrom sep p lo;
   if i >= 0 then base + i - start
   else case rest of
       Nil -> 0 - 1
     | _ ->
-        at = straddle sep lp p lo rest;
+        at = _straddle sep lp p lo rest;
         if at >= 0 then base + at - start else 0 - 1.
-findHead : String -> Int -> String -> Int -> List String -> Int -> Int -> Int .
-findHead sep lp head off rest base from =
-  hit = findPiece sep lp head off rest base from;
-  if hit >= 0 then hit else findNext sep lp rest (base + String.len head - off) from.
-findNext : String -> Int -> (rest : List String | measure rest) -> Int -> Int -> Int .
-findNext sep lp rest base from = case rest of
+_findHead : String -> Int -> String -> Int -> List String -> Int -> Int -> Int .
+_findHead sep lp head off rest base from =
+  hit = _findPiece sep lp head off rest base from;
+  if hit >= 0 then hit else _findNext sep lp rest (base + String.len head - off) from.
+_findNext : String -> Int -> (rest : List String | measure rest) -> Int -> Int -> Int .
+_findNext sep lp rest base from = case rest of
     Nil -> 0 - 1
   | q :: more ->
-      hit = findPiece sep lp q 0 more base from;
-      if hit >= 0 then hit else findNext sep lp more (base + String.len q) from.
+      hit = _findPiece sep lp q 0 more base from;
+      if hit >= 0 then hit else _findNext sep lp more (base + String.len q) from.
 # an occurrence starting in p's last lp - 1 bytes (at or after `lo`) and
 # continuing into `rest`: its index in p, or -1
-straddle : String -> Int -> String -> Int -> List String -> Int .
-straddle sep lp p lo rest =
+_straddle : String -> Int -> String -> Int -> List String -> Int .
+_straddle sep lp p lo rest =
   g0 = if lo > String.len p - lp + 1 then lo else String.len p - lp + 1;
   tail = String.len p - g0;
   if tail <= 0 then 0 - 1
   else
-    j = strIndexOf sep (String.cat (String.sub p g0 tail) (prefixOf (lp - 1) rest Nil));
+    j = strIndexOf sep (String.cat (String.sub p g0 tail) (_prefixOf (lp - 1) rest Nil));
     if j >= 0 and j < tail then g0 + j else 0 - 1.
 # the first n bytes of the pieces (oldest first), or all of them
-prefixOf : Int -> (ps : List String | measure ps) -> List String -> String .
-prefixOf n ps acc = case ps of
-    Nil -> strJoin "" (rev acc Nil)
+_prefixOf : Int -> (ps : List String | measure ps) -> List String -> String .
+_prefixOf n ps acc = case ps of
+    Nil -> strJoin "" (_rev acc Nil)
   | q :: more ->
-      if String.len q >= n then strJoin "" (rev (String.sub q 0 n :: acc) Nil)
-      else prefixOf (n - String.len q) more (q :: acc).
+      if String.len q >= n then strJoin "" (_rev (String.sub q 0 n :: acc) Nil)
+      else _prefixOf (n - String.len q) more (q :: acc).
 
 # one line without its "\n" (or "\r\n")
 readLine : Reader -> (Result String String, Reader) .
@@ -268,19 +268,19 @@ readLine r = case readUntil "\n" r of (res, r2) ->
 
 # exactly `n` bytes
 readExactly : Int -> Reader -> (Result String String, Reader) .
-readExactly n r = exactGo (keep n) r (buffered r) 0.
+readExactly n r = _exactGo (_keep n) r (buffered r) 0.
 # the same within `ms` milliseconds (Err "timed out"; see fill for a Poller)
 readExactlyWithin : Int -> Int -> Reader -> (Result String String, Reader) .
-readExactlyWithin ms n r = exactGo (keep n) r (buffered r) (Sys.timeUs Unit + ms * 1000).
-exactGo : Int -> Reader -> Int -> Int -> (Result String String, Reader) .
-exactGo n r0 have0 deadline =
+readExactlyWithin ms n r = _exactGo (_keep n) r (buffered r) (Sys.timeUs Unit + ms * 1000).
+_exactGo : Int -> Reader -> Int -> Int -> (Result String String, Reader) .
+_exactGo n r0 have0 deadline =
   (rFinal, _, res) = Sys.loop (r0, have0, Err "closed") (fn st ->
     (r, have, _) = st;
     case r of Reader s head off pieces w ->
       if have >= n then
-        case bufTake n head off pieces of (msg, head2, off2, pieces2) ->
-          (case tidy (head2, off2, pieces2) of (head3, off3, pieces3) -> (False, (Reader s head3 off3 pieces3 w, have, Ok msg)))
-      else case fillBy deadline w s of
+        case _bufTake n head off pieces of (msg, head2, off2, pieces2) ->
+          (case _tidy (head2, off2, pieces2) of (head3, off3, pieces3) -> (False, (Reader s head3 off3 pieces3 w, have, Ok msg)))
+      else case _fillBy deadline w s of
           Err why -> (False, (r, have, Err why))
         | Ok more ->
             if String.len more == 0 then (False, (r, have, Err "closed"))
@@ -290,7 +290,7 @@ exactGo n r0 have0 deadline =
 # what is buffered plus everything until the end
 readRest : Reader -> Result String String .
 readRest r = case r of Reader s head off pieces _ ->
-  (case readAll s of Ok more -> Ok (strJoin "" (runOf head off (rev (more :: pieces) Nil))) | Err e -> Err e).
+  (case readAll s of Ok more -> Ok (strJoin "" (_runOf head off (_rev (more :: pieces) Nil))) | Err e -> Err e).
 
 # ---- waiting on a Poller instead of polling -----------------------------------------------------
 # The functions above wait by polling their own descriptor on a timer, which is
@@ -299,9 +299,9 @@ readRest r = case r of Reader s head off pieces _ ->
 # polls for everybody.
 
 readOn : PL.Poller -> Int -> Stream -> Result String String .
-readOn p n s = readOnGo p n (fd s).
-readOnGo : PL.Poller -> Int -> Int -> Result String String .
-readOnGo p n f = Sys.loop (Err "again") (fn _ ->
+readOn p n s = _readOnGo p n (fd s).
+_readOnGo : PL.Poller -> Int -> Int -> Result String String .
+_readOnGo p n f = Sys.loop (Err "again") (fn _ ->
   case PL.awaitResult f p of
     Err why -> (False, Err why)
   | Ok _ -> (case OS.read f n of

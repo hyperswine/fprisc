@@ -207,15 +207,23 @@ static V h_new(V unit) {
  * specialized map is the fast spelling of "generate n samples").
  * Empty range (hi < lo) leaves the layout UNSET, exactly like Vector.new. */
 static void fix_layout(vec_t *x, V v); /* fwd */
+static V h_push(V v, V vec);           /* fwd */
 static V h_range(V lov, V hiv) {
-  if (!ISINT(lov) || !ISINT(hiv)) fpr_cpanic("Vector.Lin.range: bounds must be Ints");
+  if (!ISINT(lov) || !ISINT(hiv)) { /* a bound past the small range: exact steps, as many as the bounds are apart */
+    V apart = fpr_prim_fn__x2d(hiv, lov);
+    if (fpr_int_negative(apart)) return h_new(V_UNIT);
+    if (!ISINT(apart) || (uw)UNTAG(apart) >= COL_CAP_MAX) fpr_trap("Vector.Lin.range: more elements than a vector holds");
+    V out = h_push(lov, h_new(V_UNIT)), at = lov;
+    for (sw i = 0; i < UNTAG(apart); i++) out = h_push(at = fpr_prim_fn__x2b(at, TAG(1)), out);
+    return out;
+  }
   sw lo = UNTAG(lov), hi = UNTAG(hiv);
   vec_t *x = (vec_t *)h_new(V_UNIT);
   if (hi < lo) return (V)x;
   fix_layout(x, lov); /* one raw Int column */
   col_t *c = x->cols[0];
   uw n = (uw)(hi - lo + 1);
-  if (n > COL_CAP_MAX) fpr_cpanic("Vector: capacity out of range");
+  if (n > COL_CAP_MAX) fpr_trap("Vector.Lin.range: more elements than a vector holds");
   while (c->cap < n) col_grow(c);
   sw v = lo;
   uw *slot = c->base;
@@ -477,20 +485,21 @@ static V h_len(V vec) {
   return mktup2(TAG((sw)x->len), (V)x);
 }
 
-/* 0-based, like `!` and every position (docs/2026-10-02-ZERO-BASED.md) */
+/* 0-based, like `!` and every position (docs/2026-10-02-ZERO-BASED.md).  An
+ * index that is not below len, or not even a small Int, is the caller's own
+ * mistake: a trap that names it, which ends the actor and not the program. */
+static inline uw vindex(V iv, uw len, const char *who) {
+  if (!ISINT(iv) || UNTAG(iv) < 0 || (uw)UNTAG(iv) >= len) fpr_trap_index(who, iv, len);
+  return (uw)UNTAG(iv);
+}
 static V h_get(V iv, V vec) {
   vec_t *x = vchk(vec, "Vector.Lin.get: not a Vector");
-  if (!ISINT(iv)) fpr_cpanic("Vector.Lin.get: index not an Int");
-  sw i = UNTAG(iv);
-  if (i < 0 || (uw)i >= x->len) fpr_trap_range("Vector.Lin.get: index out of range", i, x->len);
-  return mktup2(row_at(x, (uw)i), (V)x);
+  return mktup2(row_at(x, vindex(iv, x->len, "Vector.Lin.get: index out of range")), (V)x);
 }
 
 static V h_set(V iv, V v, V vec) {
   vec_t *x = vchk(vec, "Vector.Lin.set: not a Vector");
-  if (!ISINT(iv)) fpr_cpanic("Vector.Lin.set: index not an Int");
-  sw i = UNTAG(iv);
-  if (i < 0 || (uw)i >= x->len) fpr_trap_range("Vector.Lin.set: index out of range", i, x->len);
+  uw i = vindex(iv, x->len, "Vector.Lin.set: index out of range");
   switch (VREP(x)) {
     case VR_TREE: { uw cursor=0; tree_put(x,&cursor,(uw)i,v); break; }
     case VR_INT:
@@ -629,10 +638,8 @@ static V h_toList(V vec) {
  * (linearity: the caller no longer owns it). */
 static V h_split(V nv, V vec) {
   vec_t *x = vchk(vec, "Vector.Lin.split: not a Vector");
-  if (!ISINT(nv)) fpr_cpanic("Vector.Lin.split: count not an Int");
-  sw n = UNTAG(nv);
-  if (n < 0) n = 0;
-  if ((uw)n > x->len) n = (sw)x->len;
+  sw n = fpr_int_near(nv);
+  n = n < 0 ? 0 : (uw)n > x->len ? (sw)x->len : n;
   V lo = vhas_float(x) ? h_new_like(x) : h_new(V_UNIT);
   V hi = vhas_float(x) ? h_new_like(x) : h_new(V_UNIT);
   for (uw i = 0; i < (uw)n; i++) lo = h_push(row_at(x, i), lo);
@@ -647,54 +654,33 @@ FPR_FN(fpr_g_Vector_x2eLin_x2epush, h_push, 2);
 FPR_FN(fpr_g_Vector_x2eLin_x2elen, h_len, 1);
 FPR_FN(fpr_g_Vector_x2eLin_x2eget, h_get, 2);
 FPR_FN(fpr_g_Vector_x2eLin_x2eset, h_set, 3);
-/* at/put: the same operations as get/set under their other names.  They
- * were the 0-based pair while get/set were 1-based; since the whole system
- * went 0-based (docs/2026-10-02-ZERO-BASED.md) the two pairs are one. */
-static V h_at(V iv, V vec) {
-  if (!ISINT(iv)) fpr_cpanic("Vector.Lin.at: index not an Int");
-  return h_get(iv, vec);
-}
-/* The same three reads WITHOUT the (value, handle) pair.  The compiler
+/* get/set had second names, at/put: the 0-based pair while get/set were
+ * 1-based.  Since the whole system went 0-based (docs/2026-10-02-ZERO-BASED.md)
+ * the two pairs were one, and the second names were removed before the 1.0
+ * freeze (pre-1.0 audit N5): the compiler refuses them with the name to write. */
+/* The same two reads WITHOUT the (value, handle) pair.  The compiler
  * (Core.Typed.VectorRead) calls these where the pair is taken apart at once,
- * `(x, v2) = Vector.at i v`: the handle returned is always the one passed
+ * `(x, v2) = Vector.Lin.get i v`: the handle returned is always the one passed
  * in, so v2 is v and the 48-byte tuple was all that was allocated --
  * per element read, in every vector loop.  Same checks, same messages. */
 static V h_peek_get(V iv, V vec) {
   vec_t *x = vchk(vec, "Vector.Lin.get: not a Vector");
-  if (!ISINT(iv)) fpr_cpanic("Vector.Lin.get: index not an Int");
-  sw i = UNTAG(iv);
-  if (i < 0 || (uw)i >= x->len) fpr_trap_range("Vector.Lin.get: index out of range", i, x->len);
-  return row_at(x, (uw)i);
-}
-static V h_peek_at(V iv, V vec) {
-  if (!ISINT(iv)) fpr_cpanic("Vector.Lin.at: index not an Int");
-  return h_peek_get(iv, vec);
+  return row_at(x, vindex(iv, x->len, "Vector.Lin.get: index out of range"));
 }
 static V h_peek_len(V vec) {
   vec_t *x = vchk(vec, "Vector.Lin.len: not a Vector");
   return TAG((sw)x->len);
 }
-static V h_put(V iv, V v, V vec) {
-  if (!ISINT(iv)) fpr_cpanic("Vector.Lin.put: index not an Int");
-  return h_set(iv, v, vec);
-}
-FPR_FN(fpr_g_Vector_x2eLin_x2eat, h_at, 2);
 FPR_FN(fpr_g__x24vec_x2eget, h_peek_get, 2);
-FPR_FN(fpr_g__x24vec_x2eat, h_peek_at, 2);
 /* the same reads under the names the compiler uses where the element's type
  * is Int or a float (Core.VectorRead): one entry, the type only tells the
  * inline path which column kind to expect */
 FPR_FN(fpr_g__x24vec_x2eget_x2eint, h_peek_get, 2);
 FPR_FN(fpr_g__x24vec_x2eget_x2efloat, h_peek_get, 2);
-FPR_FN(fpr_g__x24vec_x2eat_x2eint, h_peek_at, 2);
-FPR_FN(fpr_g__x24vec_x2eat_x2efloat, h_peek_at, 2);
 FPR_FN(fpr_g__x24vec_x2elen, h_peek_len, 1);
-FPR_FN(fpr_g_Vector_x2eLin_x2eput, h_put, 3);
 // a store named for its vector's element type (Core.VectorRead.storeNameAs): the same entries
 FPR_FN(fpr_g__x24vec_x2eset_x2eint, h_set, 3);
 FPR_FN(fpr_g__x24vec_x2eset_x2efloat, h_set, 3);
-FPR_FN(fpr_g__x24vec_x2eput_x2eint, h_put, 3);
-FPR_FN(fpr_g__x24vec_x2eput_x2efloat, h_put, 3);
 /* Vector.pack from n vec: the n Ints at [from, from+n) as the bytes of one
  * String, and the handle back.  This is what makes a Vector Int a byte
  * buffer: written in place by Vector.set, packed once, where a String built a
@@ -703,7 +689,7 @@ FPR_FN(fpr_g__x24vec_x2eput_x2efloat, h_put, 3);
  * not one raw column any more and is read a cell at a time. */
 static V h_pack(V fromv, V nv, V vec) {
   vec_t *x = vchk(vec, "Vector.Lin.pack: not a Vector");
-  if (!ISINT(fromv) || !ISINT(nv)) fpr_cpanic("Vector.Lin.pack: the range is not two Ints");
+  if (!ISINT(fromv) || !ISINT(nv)) fpr_trap_index("Vector.Lin.pack: range outside the vector", ISINT(fromv) ? nv : fromv, x->len);
   sw from = UNTAG(fromv), n = UNTAG(nv);
   if (from < 0 || n < 0 || (uw)from > x->len || (uw)n > x->len - (uw)from)
     fpr_trap_range("Vector.Lin.pack: range outside the vector", from < 0 || n < 0 ? (from < 0 ? from : n) : from + n, x->len);
@@ -718,7 +704,7 @@ static V h_pack(V fromv, V nv, V vec) {
       V b = get_cell(x, 0, (uw)from + i);
       if (!ISINT(b)) {
         if (!ISPTR(b) || TID(b) != T_BIGINT) fpr_cpanic("Vector.Lin.pack: not a Vector of Int");
-        fpr_cpanic("Vector.Lin.pack: an Int outside the small range is not a byte (0..255)");
+        fpr_trap("Vector.Lin.pack: an Int outside the small range is not a byte (0..255)");
       }
       if ((uw)UNTAG(b) > 255) fpr_trap_num("Vector.Lin.pack: ", UNTAG(b), " is not a byte (0..255)");
       s->bytes[i] = (uint8_t)UNTAG(b);
@@ -788,17 +774,12 @@ static V p_toList(V v) {
 static V p_len(V v) { return TAG((sw)pvec_chk(v, "Vector.len: not a Vector")); }
 static V p_get(V iv, V v) {
   uw n = pvec_chk(v, "Vector.get: not a Vector");
-  if (!ISINT(iv)) fpr_cpanic("Vector.get: index not an Int");
-  sw i = UNTAG(iv);
-  if (i < 0 || (uw)i >= n) fpr_trap_range("Vector.get: index out of range", i, n);
-  return pvec_items(v)[i];
+  return pvec_items(v)[vindex(iv, n, "Vector.get: index out of range")];
 }
 /* a copy with element i replaced; the original is unchanged */
 static V p_set(V iv, V x, V v) {
   uw n = pvec_chk(v, "Vector.set: not a Vector");
-  if (!ISINT(iv)) fpr_cpanic("Vector.set: index not an Int");
-  sw i = UNTAG(iv);
-  if (i < 0 || (uw)i >= n) fpr_trap_range("Vector.set: index out of range", i, n);
+  uw i = vindex(iv, n, "Vector.set: index out of range");
   V out = pvec_alloc(n, "Vector.set: length out of range");
   if (n) __builtin_memcpy(pvec_items(out), pvec_items(v), n * sizeof(V));
   pvec_items(out)[i] = x;
@@ -952,8 +933,8 @@ static int gpu_axpb_exact(vec_t *x, sw a, sw b) {
  * renaming the source name renames it here and in the builtin table together;
  * a C-only alias would let the old spelling link without the compiler knowing. */
 static V h_iota(V nv) {
-  if (!ISINT(nv)) fpr_cpanic("Vector.Lin.Experimental.iota: not an Int");
-  sw n = UNTAG(nv);
+  if (!ISINT(nv) && !fpr_int_negative(nv)) fpr_trap("Vector.Lin.Experimental.iota: more elements than a vector holds");
+  sw n = ISINT(nv) ? UNTAG(nv) : 0;
   V v = h_new(V_UNIT);
   for (sw i = 0; i < n; i++) v = h_push(TAG(i), v);
   return v;
@@ -1459,7 +1440,7 @@ static uw mm_cap_for(uw n) {
     /* checked before doubling against the bound on the DOUBLED value: the
      * old `cap > (uw)-1 >> 3` let cap reach 2^61, whose column size
      * 2^61 * 8 wraps to 0 (withCapacity 2^60 was OOM-killed, not refused) */
-    if (cap > COL_CAP_MAX / 2) fpr_cpanic("Map 1: capacity out of range");
+    if (cap > COL_CAP_MAX / 2) fpr_trap("Map 1: capacity out of range");
     cap *= 2;
   }
   return cap;
@@ -1482,9 +1463,14 @@ static void mm_rehash(vec_t *x, uw ncap) {
   col_free(oh); col_free(ok); col_free(ov);
 }
 
+/* room asked for: none below 1, and an Int past the small range is refused as
+ * any other number of entries no memory holds */
+static sw mm_asked(V capv, const char *who) {
+  if (!ISINT(capv) && !fpr_int_negative(capv)) fpr_trap(who);
+  return ISINT(capv) && UNTAG(capv) > 0 ? UNTAG(capv) : 0;
+}
 static V mm_new(uw kind, V capv) {
-  if (!ISINT(capv)) fpr_cpanic("Map 1: the capacity is not an Int");
-  sw n = UNTAG(capv);
+  sw n = mm_asked(capv, "Map 1: capacity out of range");
   vec_t *x = (vec_t *)fpr_alloc_object_bulk(sizeof(vec_t));
   x->tid = T_VEC;
   x->var = VR_MAP;
@@ -1506,8 +1492,7 @@ static V g_mapLinInts(V capv) { return mm_new(MM_KINT, capv); }
 /* withCapacity: room for n entries with no further growth (never shrinks) */
 static V g_mapLinReserve(V nv, V m) {
   vec_t *x = gchk(m, "Map.Lin.withCapacity: not a Map 1");
-  if (!ISINT(nv)) fpr_cpanic("Map.Lin.withCapacity: the capacity is not an Int");
-  sw n = UNTAG(nv);
+  sw n = mm_asked(nv, "Map 1: capacity out of range");
   if (n > 0) {
     uw cap = mm_cap_for((uw)n);
     if (cap > x->len) mm_rehash(x, cap);
@@ -1661,10 +1646,8 @@ static V g_mapLinFree(V m) {
  * least a quarter are empty, so a probe passes at most n occupied slots
  * before it meets the key or an empty slot: n + 1 slots, and never C. */
 static V mm_new_fixed(uw kind, V capv) {
-  if (!ISINT(capv)) fpr_cpanic("FixedMap: the capacity is not an Int");
-  sw n = UNTAG(capv);
-  if (n < 0) n = 0;
-  if ((uw)n > ((uw)-1 >> 4)) fpr_cpanic("FixedMap: capacity out of range");
+  sw n = mm_asked(capv, "FixedMap: capacity out of range");
+  if ((uw)n > ((uw)-1 >> 4)) fpr_trap("FixedMap: capacity out of range");
   V m = mm_new(kind, TAG(n));
   ((vec_t *)m)->elvar = kind | MM_FIXED | ((uw)n << 3);
   return m;

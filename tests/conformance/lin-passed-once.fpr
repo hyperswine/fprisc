@@ -1,7 +1,7 @@
 # clause: v1.0 semantics §10 (linear values). Functions that hold a linear value,
 # and vectors of floats, handed from one function to another and used once.
 unsafe program.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 unbox w = case w of Box n -> n.
 app g x = g x.
 same x = x.

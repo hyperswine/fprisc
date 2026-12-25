@@ -3,7 +3,7 @@
 # cannot pass by failing to parse. keep_escape records the explicit opt-out.
 # See Frontend.Linearity and docs/2026-11-09-CALLABLE-OWNERSHIP.md.
 H = use "helpers".
-base = "profile base.\nToken 1 = Type (Token Int).\nconsume : Token -> Int.\nconsume owner = Token n = owner; u = print \"consume \{n\}\"; n.\n".
+base = "profile base.\nToken = Type 1 (Token Int).\nconsume : Token -> Int.\nconsume owner = Token n = owner; u = print \"consume \{n\}\"; n.\n".
 probes = [
   # Entry points and actor bodies have no caller to receive an owner.
   ("main_unit", "main u = Token 7."),
@@ -172,7 +172,7 @@ verdict argv env = ProcessResult code out err = H.call argv env 120000;
 probe root work env (name, body) =
   path = "{work}/{name}.fpr";
   _ = H.writeFile path (unwrap (Utf8.encode (base + body + "\n")));
-  native = verdict ["{root}/fprc","--system=posix","--check-only",path,"/dev/null"] env;
+  native = verdict ["{root}/fpr","compile","--system=posix","--check-only",path,"/dev/null"] env;
   sol = verdict ["{root}/fpr","sol",path] env;
   _ = print "{name}: native={native}, Sol={sol}";
   if name == "keep_escape" or (native == "refused" and sol == "refused") then [] else [name].

@@ -257,7 +257,7 @@ runChecks tmpDir = do
     Right lr -> do
       let dMod = effectDiagnostics (checkEffects impureViewPrimitives (lrTops lr))
       expect "only runWrongMod fails across distinct module Configs" (length dMod == 1)
-      expectMsgs "module-qualified coeffect identity" dMod ["in runWrongMod:", "missing coeffect 'Config@"]
+      expectMsgs "module-qualified coeffect identity" dMod ["in runWrongMod:", "missing coeffect 'Config' (required by 'work'); the 'Config' in scope here is another module's"]
 
   -- 9. Sol module renaming/qualification preserves coeffect/effect identities
   solModTops <- parseTops "Cfg = Coeffect Int.\neffect Log { write : Int -> Int }.\nf : Int -> Int | coeffect Cfg | effect Log.\nf x = x.\n"
@@ -1018,7 +1018,7 @@ runChecks tmpDir = do
   expect ("native specialization build succeeds: " ++ out34b ++ err34b) (ec34b == ExitSuccess)
   let remarks34 = out34b ++ err34b
   expect ("foldRange specialized in native build: " ++ remarks34) ("callback specialization attempt for `foldRange" `isInfixOf` remarks34 && ": applied" `isInfixOf` remarks34)
-  expect ("foldRangeGo specialized in native build: " ++ remarks34) ("callback specialization attempt for `foldRangeGo" `isInfixOf` remarks34)
+  expect ("_foldRangeGo specialized in native build: " ++ remarks34) ("callback specialization attempt for `_foldRangeGo" `isInfixOf` remarks34)
   expect ("effectful helper work inlined into main: " ++ remarks34) ("inline attempt for `work`: applied" `isInfixOf` remarks34)
   (ec34r, out34r, err34r) <- readProcessWithExitCode (tmpDir </> "spec_eff") [] ""
   expect ("native specialized binary runs: " ++ out34r ++ err34r) (ec34r == ExitSuccess)
@@ -1350,15 +1350,15 @@ runChecks tmpDir = do
   expect ("only the effect whose arm exits is exiting: " ++ show (S.toList (effectExitingEffects r40c))) (effectExitingEffects r40c == S.fromList ["Abort"])
   r40d <- checked [ "main = stage \"A\" { print \"a\" }; stage \"B\" { print \"b\" }." ]
   expectMsgs "two stages in one statement are refused" (effectDiagnostics r40d) ["one statement holds 2 stages"]
-  r40e <- checked [ "Tok 1 = Type (Tok Int).", "Key = Coeffect Tok.", "main = print \"x\"." ]
+  r40e <- checked [ "Tok = Type 1 (Tok Int).", "Key = Coeffect Tok.", "main = print \"x\"." ]
   expectMsgs "a linear coeffect is refused" (effectDiagnostics r40e) ["has the linear type 'Tok'"]
   -- so is one that only holds a linear value, or a request that is still to be
   -- answered; a function or a handle is not one because of what it takes or gives
   forM_ [("List Tok", "List Tok"), ("(Int, Tok)", "(Int, Tok)"), ("Kept", "Kept"), ("List (Reply Int)", "List (Reply Int)")] $ \(ty, named) -> do
-    held <- checked [ "Tok 1 = Type (Tok Int).", "Kept = Type (Kept Int Tok).", "Key = Coeffect (" ++ ty ++ ").", "main = print \"x\"." ]
+    held <- checked [ "Tok = Type 1 (Tok Int).", "Kept = Type (Kept Int Tok).", "Key = Coeffect (" ++ ty ++ ").", "main = print \"x\"." ]
     expectMsgs ("a coeffect that holds a linear value is refused: " ++ ty) (effectDiagnostics held) ["has the linear type '" ++ named ++ "'"]
   forM_ ["Int -> Tok", "Tok -> Int", "Actor Tok", "List Int"] $ \ty -> do
-    plain <- checked [ "Tok 1 = Type (Tok Int).", "Key = Coeffect (" ++ ty ++ ").", "main = print \"x\"." ]
+    plain <- checked [ "Tok = Type 1 (Tok Int).", "Key = Coeffect (" ++ ty ++ ").", "main = print \"x\"." ]
     expect ("a coeffect that holds none is accepted: " ++ ty ++ show (map diagnosticBody (effectDiagnostics plain))) (null (effectDiagnostics plain))
   r40f <- checked [ "Key = Type (Key | Other).", "get k = case k of Key -> 1 | Other -> 2.", "main = print \"{get Key}\"." ]
   expect ("a user function named get is called when its argument is not a coeffect: " ++ show (map diagnosticBody (effectDiagnostics r40f))) (null (effectDiagnostics r40f))
@@ -1376,6 +1376,30 @@ runChecks tmpDir = do
       "quiet x = x + 1.",
       "main = print \"{apply2 quiet 1} {apply2 (fn x -> x * 2) 3}\"." ]
   expect ("pure callbacks to a pure callback parameter are accepted: " ++ show (map diagnosticBody (effectDiagnostics r41b))) (null (effectDiagnostics r41b))
+  -- a callback is as pure as what it leaves to its caller: what it handles and
+  -- provides itself does not count, and everything else still does
+  let around body = checked
+        [ "Ask = Effect { ask : Int -> Int }.",
+          "Step = Coeffect Int.",
+          "apply2 : (a -> b | pure) -> a -> b.",
+          "apply2 f x = f x.",
+          "twice : Int -> Int | effect Ask.",
+          "twice n = perform Ask.ask n.",
+          "loud n = (_ = print \"asked\"; n).",
+          "main = (_ = apply2 (fn k -> " ++ body ++ ") 4; Unit)." ]
+  forM_
+    [ "handle Ask.ask n -> n in { perform Ask.ask k }",
+      "handle Ask.ask n -> n in { twice k }",
+      "handle Ask.ask n -> n in { apply2 (fn d -> d) (twice k) }",
+      "with 3 as Step in { k + (get Step) }" ] $ \body -> do
+    settled <- around body
+    expect ("a callback that settles its own effects is pure: " ++ body ++ show (map diagnosticBody (effectDiagnostics settled))) (null (effectDiagnostics settled))
+  forM_
+    [ ("(handle Ask.ask n -> n in { twice k }) + (twice k)", "effect Ask"),
+      ("(with 3 as Step in { get Step }) + (get Step)", "coeffect Step"),
+      ("handle Ask.ask n -> loud n in { twice k }", "it reaches the impure primitive 'print' via 'loud'") ] $ \(body, why) -> do
+    left <- around body
+    expectMsgs ("a callback that leaves something is not: " ++ body) (effectDiagnostics left) [why]
 
   -- 42. Q3 option A: trusted pure, IO, local callbacks
   let checkedTrusting trusted src = checkEffectsTrusting impureViewPrimitives (`elem` trusted) <$> parseTops (unlines src)
@@ -1628,7 +1652,7 @@ runChecks tmpDir = do
   (ecB2, outB2, errB2) <- compileCheck [] (gateDir </> "bad.fpr")
   let badOut = outB2 ++ errB2
   expect ("a plain file may not use names that need named effects: " ++ badOut)
-    (ecB2 /= ExitSuccess && all (`isInfixOf` badOut) ["'note@", "'onLog@", "'biased@", "this file needs the effects feature"])
+    (ecB2 /= ExitSuccess && all (`isInfixOf` badOut) ["'note'", "'onLog'", "'biased'", "this file needs the effects feature"])
   -- Sol opts in like every other profile (v1 goal amendment 8 Dec 2026 §1.2,
   -- reversing the 4 December "Sol has effects by default"): a script,
   -- `profile sol.` and `sol -e` have no named effects without the line
@@ -1925,7 +1949,7 @@ runChecks tmpDir = do
   (ecM9, outM9, _) <- sol ["--plan", mutDir </> "report.sol"]
   expect ("--plan lists mutations: " ++ outM9) (ecM9 == ExitSuccess && mutSection outM9 == wanted)
   -- Transaction hooks must not leak an owner or raise Fail from a live log.
-  forM_ ["txncore", "txnretry", "txnjournal", "refinedcodec"] $ \fixture ->
+  forM_ ["txncore", "txnretry", "txnjournal", "txndurable", "refinedcodec"] $ \fixture ->
     forM_ ["run", "sol"] $ \backend -> do
       (code, out, err) <- readProcessWithExitCode "./fpr" [backend, "tests/base/" ++ fixture ++ ".fpr"] ""
       expect (backend ++ " " ++ fixture ++ ": " ++ out ++ err)

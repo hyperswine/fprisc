@@ -5,7 +5,7 @@
 -- persistent form.  A module may declare both under one name:
 --
 --     Map k v = Type (...).          -- persistent
---     Map 1 k v = Type (...).        -- linear
+--     Map k v = Type 1 (...).        -- linear
 --
 -- Then plain `Map k v` is the persistent type and `Map 1 k v` the linear
 -- one: two distinct types (no subtyping; convert with functions).  When a
@@ -102,7 +102,7 @@ resolveWith look = go
           Just (_, (True, True)) -> pure (TCon m ts')
           Just (b, (False, True)) -> pure (TCon b ts')
           Just (b, _) ->
-            Left ("type " ++ shown b ++ " has no linear form: `" ++ shown b ++ " 1` names nothing (declare `" ++ shown b ++ " 1 ... = Type ...`, or write `" ++ shown b ++ "`)")
+            Left ("type " ++ shown b ++ " has no linear form: `" ++ shown b ++ " 1` names nothing (declare `" ++ shown b ++ " ... = Type 1 ...`, or write `" ++ shown b ++ "`)")
           Nothing -> pure (TCon m ts')
       TTup ts -> TTup <$> mapM go ts
       TArrT a b -> TArrT <$> go a <*> go b

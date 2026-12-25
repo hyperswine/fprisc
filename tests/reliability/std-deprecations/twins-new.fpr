@@ -1,0 +1,29 @@
+# Compile fixture: what the removed twins are written as now (twins-old.fpr).
+# It must compile: the advice the errors give has to be code that is accepted.
+profile extbase.
+T = use "std/typedactor".
+Store = use "std/kvlog".
+P = use "std/poller".
+MV = use "std/gameframe".
+J = use "std/json".
+Result = use "std/result".
+Query = Type (Count (Reply Int)).
+
+counter : Self Query -> Unit .
+counter self = case T.take self of Count r -> _ = T.reply r 1; Unit.
+adder : Self Int -> Unit .
+adder self = _ = T.take self; Unit.
+
+main =
+  me = T.current Unit;
+  a = T.start counter;
+  n = Result.unwrap (T.callSure me a Count);
+  b = T.start adder;
+  _ = Result.unwrap (T.tell b 1);
+  _ = Result.unwrap (send b 2);
+  _ = (case Store.open "twins.kvlog" of
+      Ok db -> _ = Result.unwrap (Store.tryPut "k" (J.Integer n) db); _ = Store.trySync db; Unit
+    | Err why -> Unit);
+  _ = P.awaitResult 0 (P.start Unit);
+  _ = Result.unwrap (MV.svcCallRes me a Count);
+  print n.

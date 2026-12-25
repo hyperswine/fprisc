@@ -1,8 +1,11 @@
 # FP-RISC 1.0 assurance suite and semantic transparency
 
-**24 December update.** The [semantic property suite](2026-12-24-SEMANTIC-PROPERTIES.md)
-implements the first A0–A1 checks for a bounded subset of shared expressions.
-The remaining stages below are proposals.
+**25 December update.** Stages A0 to A3 are built: A0 to A2 as the
+[semantic property suite](2026-12-24-SEMANTIC-PROPERTIES.md) with the
+[kernel costs](2026-12-25-KERNEL-COSTS.md), A3 as the
+[actor check](2026-12-25-ACTOR-SCENARIOS.md). A4 waits for the owner's answers to
+decisions 5 to 7 at the end of this page (whose voice and codes, which small models,
+local or a service, who calibrates). A5 is the recorded run at the release candidate.
 
 18 December 2026. Kind: **proposal**, not a decision or implementation record.
 Baseline: [fprisc main at b906359b](https://github.com/hyperswine/fprisc/commit/b906359bb456ae9d0b9e21217334fdfc344c4345). The existing facilities below were inspected at that baseline; examples, test budgets, file layouts and acceptance thresholds are proposed, not measured or approved.

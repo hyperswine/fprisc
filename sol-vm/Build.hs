@@ -10,10 +10,9 @@
 -- the shared core runtime (runtime) and the hosted HAL (machine/posix),
 -- both found beside the fpr binary (Home.hs).  No Makefile, no QOS: the
 -- same three parts a bare-metal image is made of, with libc as the board.
-module Build (buildMain, runMain, runMainIn, isDiagnostic, checkKey, onlineCores) where
+module Build (buildMain, runMain, runMainIn, checkKey, onlineCores) where
 
 import Data.List (isPrefixOf)
-import Data.List (isInfixOf)
 import Control.Monad (unless, when)
 import Data.Maybe (fromMaybe)
 import qualified Compile
@@ -36,7 +35,7 @@ import System.Environment (getExecutablePath, withArgs)
 import qualified System.Environment
 import System.Exit (ExitCode (..), exitFailure, exitWith)
 import System.FilePath (dropExtension, takeBaseName, takeDirectory, takeExtension, takeFileName, (</>))
-import System.IO (IOMode (..), hClose, hPutStrLn, openFile, stderr)
+import System.IO (IOMode (..), hPutStrLn, openFile, stderr)
 import qualified System.Info
 import System.Posix.Process (executeFile, getProcessID)
 import System.Process (CreateProcess (..), StdStream (..), createProcess, proc, rawSystem, readProcess, waitForProcess)
@@ -143,30 +142,17 @@ build configuration p = do
       asm = dir </> (takeBaseName (pSource p) ++ "-" ++ show pid ++ ".s")
       out = fromMaybe (dropExtension (pSource p) ++ if pEmbed p || pModule p then if tOS == "darwin" then ".dylib" else ".so" else "") (pOut p)
   createDirectoryIfMissing True dir
-  -- the compiler as a subprocess: its progress lines stay quiet unless
-  -- asked for, its diagnostics (stderr) and its exit status pass through
+  -- the compiler as a subprocess: its progress lines (stdout) and notes stay
+  -- quiet unless asked for; its refusals and warnings (stderr) and its exit
+  -- status pass through.  A refusal is never on stdout (tests/sol-checks/
+  -- refusal-streams.sol), so nothing is lost with that stream
   self <- getExecutablePath
-  -- quiet on success, but a REFUSAL must be heard: the compiler reports
-  -- type and safety errors on stdout, so that is kept and replayed when
-  -- it fails.  (It went to /dev/null, and `fpr run` of a program the
-  -- checker refused exited 1 having said nothing at all.)
-  let logf = asm ++ ".log"
-  logh <- openFile logf WriteMode
-  (_, _, _, ch) <- createProcess (proc self (["compile", "--system=posix", "--prelude=" ++ prelude] ++ ["--plugin" | pModule p] ++ crossTarget ++ ["--cost" | pCost p] ++ maybe [] pure (pManifest p) ++ maybe [] (\mode->["--remarks="++mode]) (pRemarks p) ++ [pSource p, asm]))
-                     {cwd = pCompileDir p, std_out = if pVerbose p || pCost p then Inherit else UseHandle logh}
+  let quiet = not (pVerbose p || pCost p)
+  progress <- if quiet then UseHandle <$> openFile "/dev/null" WriteMode else pure Inherit
+  (_, _, _, ch) <- createProcess (proc self (["compile", "--system=posix", "--prelude=" ++ prelude] ++ ["--quiet" | quiet] ++ ["--plugin" | pModule p] ++ crossTarget ++ ["--cost" | pCost p] ++ maybe [] pure (pManifest p) ++ maybe [] (\mode->["--remarks="++mode]) (pRemarks p) ++ [pSource p, asm]))
+                     {cwd = pCompileDir p, std_out = progress}
   cc0 <- waitForProcess ch
-  when (cc0 /= ExitSuccess) $ do
-    -- a complaint in a shape isDiagnostic does not know (a module's parse
-    -- error is megaparsec's own text) must still be heard: fall back to the
-    -- log's tail rather than exit 1 in silence
-    unless (pVerbose p || pCost p) $ do
-      hClose logh
-      ls <- lines <$> readFile logf
-      let said = dropWhile (not . isDiagnostic) ls
-      hPutStrLn stderr (unlines (if null said then drop (length ls - 12) ls else said))
-    removeFile logf
-    exitWith cc0
-  removeFile logf
+  when (cc0 /= ExitSuccess) $ exitWith cc0
   -- Compile writes one path per line; cache and installed SDK paths can contain spaces.
   units <- filter (not . null) . lines <$> readFile (asm ++ ".units")
   cc <- case pCC p of
@@ -204,8 +190,9 @@ build configuration p = do
         "aarch64" -> ["-ffixed-x27", "-ffixed-x28", "-DFPR_HART_X28"]
         "riscv64" -> ["-march=rv64gc", "-mabi=lp64d", "-mcmodel=medany", "-ffixed-x27"] -- s11: the fuel counter
         _ -> []
-      -- Scheduler probes instrument the cached runtime as well as the observer HAL.
-      schedProbeFlags = ["-DFPR_SCHED_PROBE" | "-DFPR_SCHED_PROBE" `elem` pCFlags p]
+      -- Scheduler probes instrument the cached runtime as well as the observer HAL, and
+      -- such a build may choose the scheduler's own sizes too (-DRQ_CAP=1).
+      schedProbeFlags = if "-DFPR_SCHED_PROBE" `elem` pCFlags p then filter ("-D" `isPrefixOf`) (pCFlags p) else []
       embedFlags = if pEmbed p then ["-fPIC", "-DFPR_POSIX_EMBED"] else []
       cflags = archFlags ++ embedFlags ++ ["-O2", "-w", "-DFPR_POSIX", "-DFPR_POSIX_CODEGEN_REV=" ++ show codegenRev, if pHarts p == 0 then "-DFPR_BOOT_HARTS" else "-DFPR_NHARTS=" ++ show (pHarts p), "-I" ++ runtime, "-I" ++ machine </> "posix", "-I" ++ machine </> "unix"] ++ fixed ++ schedProbeFlags ++ ["-DFPR_COST_PROBE" | costProbe] ++ ["-DFPR_LAYOUT_CHECK" | layoutCheck] ++ ["-DFPR_LAYOUT_FAULT" | layoutFault] ++ ["-DFPR_LAYOUT_REPORT" | layoutReport] ++ ["-DFPR_BUMP_CHECK" | bumpCheck] ++ ["-DFPR_REGION_PROFILE" | Options.driverRegionProfile driver] ++ ["-DFPR_LEGACY_CELLS" | not compactCells] ++ ["-DFPR_UNIT_TICKS" | not tickWeight]
       linux = if tOS == "linux" then ["-no-pie", "-Wl,-z,noexecstack"] else []
@@ -248,10 +235,6 @@ build configuration p = do
     then hPutStrLn stderr ("fpr build: kept " ++ asm)
     else mapM_ (\f -> doesFileExist f >>= \e -> when e (removeFile f)) ([asm, asm ++ ".units", asm ++ ".abirev"] ++ [shim | pModule p])
   pure out
-
--- where the compiler's progress lines end and its complaint begins
-isDiagnostic :: String -> Bool
-isDiagnostic l = take 4 l == "=== " || take 4 l == "  * " || "rror" `isInfixOf` l
 
 -- compile one runtime source into the cache unless its object is fresh
 headersIn :: FilePath -> IO [FilePath]

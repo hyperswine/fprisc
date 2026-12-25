@@ -16,6 +16,10 @@ main =
   _ = check "R.foldM ok" (R.foldM (fn acc x -> if x > 0 then Ok (acc + x) else Err "bad") 0 [1, 2, 3] == Ok 6);
   _ = check "R.foldM err" (R.foldM (fn acc x -> if x > 0 then Ok (acc + x) else Err "bad") 0 [1, 0, 3] == Err "bad");
   _ = check "R.firstErr" (R.firstErr [Ok Unit, Ok Unit] == Ok Unit and R.firstErr [Ok Unit, Err "a", Err "b"] == Err "a");
+  # the std error policy (25 Dec 2026): the one helper that stops, and its label.
+  # What a stop does to an actor is tests/conformance/std-result-unwrap*.fpr.
+  _ = check "R.unwrap of Ok" (R.unwrap (positive 2) == 4);
+  _ = check "R.context" (R.context "doubling" (positive 0) == Err "doubling: non-positive 0" and R.context "doubling" (positive 1) == Ok 2);
 
   # std/json typed field accessors
   v = case J.parse "\{\"name\":\"qos\",\"port\":6720,\"ok\":true,\"tags\":[\"a\",1,\"b\"],\"nested\":\{\"x\":42,\"s\":\"hi\"\}\}" of

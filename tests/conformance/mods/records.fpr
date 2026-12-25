@@ -1,0 +1,10 @@
+# Helper module for `module-record-fields`: a record that only this module's
+# other types name.
+Row = Record { count : Int, name : String }.
+Table = Type (Rows (List Row) | Empty).
+Held = Record { first : Row, rest : List Row }.
+Sheet = Type (Sheet Held).
+total : Table -> Int .
+total t = case t of
+    Rows rows -> List.fold (fn n row -> n + row.count) 0 rows
+  | Empty -> 0.

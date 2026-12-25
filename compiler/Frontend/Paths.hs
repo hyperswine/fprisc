@@ -2,24 +2,30 @@
 {-# LANGUAGE LambdaCase, TupleSections #-}
 
 -- Intent: Typed path/schema expansion as a source-to-source transformation:
--- `expandPathLits` replaces each `@Model.hp`, `@Msg` and `@Query.mailbox` by ordinary
--- code made from the declaration that it names (a lens, a wire codec, a mailbox
--- witness), and says why where it cannot. It runs before inference, which checks that
--- code like any other. The names in it may be a module's, `T.Model` in Sol and
+-- `expandPathLits` replaces each `@Model.hp`, `@Msg`, `@Msg.codec`,
+-- `@Query.mailbox` and `@f.cost` by ordinary code made from the declaration
+-- that it names (a lens, a wire codec, a codec with its type described, a
+-- mailbox witness, the function's cost as text), and says why where it cannot.
+-- It runs before inference, which checks that code like any other. The names in it may be a module's, `T.Model` in Sol and
 -- `Model@HASH` natively; `bareName` gives the name as the declaration writes it.
 module Frontend.Paths
   ( shapeTyTable,
     typeTyTable,
     expandPathLits,
     bareName,
+    Costs (..),
+    CostText (..),
+    notAnalysed,
+    costPath,
+    costsAsked,
   )
 where
 
-import Precond (codecPredicate, refinedTable)
+import Precond (codecPredicate, refinedRange, refinedTable)
 import Blake3 ( moduleHashHex )
-import Core.Syntax ( Name )
-import Data.Char ( isUpper )
+import Core.Syntax ( Name, isTypeName )
 import Data.List ( intercalate, nub )
+import Frontend.Parser ( utf8Bytes )
 import Frontend.Syntax
     ( Ty(..),
       STop(TStruct, TShape, TType, TBind, TEval),
@@ -32,8 +38,10 @@ import Frontend.Syntax
             SUnary, SProj, STup, SList, SRec, SUpd, SWith, SPerform, SHandle, SExit, SStage,
             SDelay, SForce),
       mapGuardE )
+import Data.Maybe ( isJust )
 import qualified Data.Map.Strict as M
-    ( (!), lookup, notMember, fromList, Map )
+    ( (!), lookup, member, notMember, fromList, Map )
+import qualified Data.Set as S
 
 shapeTyTable :: [STop] -> M.Map Name [(Name, Ty)]
 shapeTyTable tops = M.fromList [(n, fs) | TShape n fs <- tops]
@@ -44,15 +52,16 @@ type WireTypes = (M.Map Name [(Name, [Ty])], M.Map Name (Name, Ty, SExpr))
 typeTyTable :: [STop] -> WireTypes
 typeTyTable tops = (M.fromList [(n, cs) | TType n _ _ cs <- tops], refinedTable tops)
 
-expandPathLits :: M.Map Name [(Name, Ty)] -> WireTypes -> [STop] -> ([String], [STop])
-expandPathLits tbl (ttbl, refs) tops =
-  let env = PathEnv tbl ttbl refs
+expandPathLits :: Costs -> M.Map Name [(Name, Ty)] -> WireTypes -> [STop] -> ([String], [STop])
+expandPathLits costs tbl (ttbl, refs) tops =
+  let env = PathEnv tbl ttbl refs costs
    in (nub (concatMap (errsTop env) tops), map (expandTop env) tops)
 
 data PathEnv = PathEnv
   { peShapes :: M.Map Name [(Name, Ty)],
     peTypes :: M.Map Name [(Name, [Ty])],
-    peRefs :: M.Map Name (Name, Ty, SExpr)
+    peRefs :: M.Map Name (Name, Ty, SExpr),
+    peCosts :: Costs
   }
 
 expandTop :: PathEnv -> STop -> STop
@@ -61,6 +70,15 @@ expandTop env (TStruct n as fs) = TStruct n as [(f, expandExpr env e) | (f, e) <
 -- a script statement (`> ...`, Sol) holds expressions like any binding
 expandTop env (TEval e) = TEval (expandExpr env e)
 expandTop _ t = t
+
+-- every expression a declaration holds, itself and its parts
+expressions :: STop -> [SExpr]
+expressions = concatMap parts . \case
+  TBind _ _ gs b -> [case g of GBool e -> e; GPat _ e -> e | g <- gs] ++ [b]
+  TStruct _ _ fs -> map snd fs
+  TEval e -> [e]
+  _ -> []
+  where parts e = e : concatMap parts (exprChildren e)
 
 errsTop :: PathEnv -> STop -> [String]
 errsTop env (TBind _ _ gs b) = concatMap errsG gs ++ errsExpr env b
@@ -75,10 +93,6 @@ splitDots :: String -> [String]
 splitDots s = case break (== '.') s of
   (a, []) -> [a]
   (a, _ : r) -> a : splitDots r
-
-isTypeName :: String -> Bool
-isTypeName (c : _) = isUpper c
-isTypeName [] = False
 
 -- The literal's root is the longest dotted prefix that names a declared
 -- shape: a shape from a `use`d module is declared under its qualified
@@ -113,20 +127,24 @@ codecTarget env e = case e of
 
 expandExpr :: PathEnv -> SExpr -> SExpr
 expandExpr env e
+  | Just (p, t) <- describedTarget env e = either (const e) id (describedFor env p t)
   | Just (p, root, fields, fs) <- pathTarget env e =
       case rewriteLit env p root fields fs of
         Right e' -> e'
         Left _ -> e -- reported via errsExpr; keep the tree well-formed
   | Just (p, cs) <- codecTarget env e = either (const e) id (codecFor env p cs)
   | Just (p, cs) <- mailboxTarget env e = either (const e) id (mailboxFor env p cs)
+  | Just t <- costTarget env e = either (const e) id (costFor env t)
 expandExpr env e = descendExpr env e
 
 errsExpr :: PathEnv -> SExpr -> [String]
 errsExpr env e
+  | Just (p, t) <- describedTarget env e = either (: []) (const []) (describedFor env p t)
   | Just (p, root, fields, fs) <- pathTarget env e =
       either (: []) (const []) (rewriteLit env p root fields fs)
   | Just (p, cs) <- codecTarget env e = either (: []) (const []) (codecFor env p cs)
   | Just (p, cs) <- mailboxTarget env e = either (: []) (const []) (mailboxFor env p cs)
+  | Just t <- costTarget env e = either (: []) (const []) (costFor env t)
 errsExpr env e = concatMap (errsExpr env) (exprChildren e)
 
 -- THE CODEC.  A bare literal `@Msg` over a declared sum type is
@@ -143,6 +161,151 @@ codecFor :: PathEnv -> Name -> [(Name, [Ty])] -> Either String SExpr
 codecFor env p _ = case wireable env [] (TCon p []) of
   Left why -> Left ("codec literal @" ++ bareName p ++ ": " ++ why)
   Right () -> Right (SRec [("enc", encExpr env (TCon p [])), ("dec", decExpr env (TCon p []))])
+
+-- `@T.codec`: T is Int, String, Bool, a declared type, or a record's field
+-- (`@Answers.names.codec`, the way to name a List or a tuple). A record that has
+-- a field called `codec` keeps the ordinary path to it.
+describedTarget :: PathEnv -> SExpr -> Maybe (String, Ty)
+describedTarget env e = case e of
+  SApp (SVar "Path") (SStrI [SegStr p])
+    | (field, '.' : rest) <- break (== '.') (reverse p),
+      field == reverse "codec",
+      not (isField p),
+      root <- reverse rest,
+      Just t <- named root -> Just (root, t)
+  _ -> Nothing
+  where
+    literal p = SApp (SVar "Path") (SStrI [SegStr p])
+    isField p = case pathTarget env (literal p) of
+      Just (_, root, fields@(_ : _), fs) -> either (const False) (const True) (validatePath env p root fields fs)
+      _ -> False
+    named root
+      | root `elem` ["Int", "String", "Bool"] = Just (TCon root [])
+      | M.member root (peShapes env) || M.member root (peTypes env) || M.member root (peRefs env) = Just (TCon root [])
+      | Just (_, shape, fields@(_ : _), _) <- pathTarget env (literal root) = fieldTy env shape fields
+      | otherwise = Nothing
+
+-- THE COST of a top-level function f, `@f.cost` or `@M.f.cost`:
+--
+--   { function : String, work : String, alloc : String, status : String, assumes : String }
+--
+-- the bounds `--cost` derives, as text a program can publish (std/api `costs`).
+-- They are known only once the program is checked and lowered, so the compiler
+-- does that twice (Compile.compileWithReport): first with every cost saying
+-- "not analysed", then with what it found, which must come out the same.
+-- Sol derives no costs and keeps "not analysed", as `fpr check` does.
+data Costs = Costs
+  { costsOf :: Name -> Maybe CostText, -- ^ Nothing: the program has no such function
+    costsOrFile :: Bool -- ^ a lower-case path may be a file's name (Sol)
+  }
+
+data CostText = CostText {costWork, costAlloc, costStatus, costAssumes :: String}
+  deriving (Eq, Show)
+
+notAnalysed :: CostText
+notAnalysed = CostText "" "" "not analysed" ""
+
+-- | The function that a `@f.cost` literal's text names, and what follows it:
+-- `@M.f.cost.work` is the one field.
+costPath :: String -> Maybe (Name, [Name])
+costPath p = case span isTypeName (splitDots p) of
+  (modules, f : "cost" : fields) | not (null f) -> Just (intercalate "." (modules ++ [f]), fields)
+  _ -> Nothing
+
+-- | The functions whose cost a program asks for, as it names them.
+costsAsked :: [STop] -> S.Set Name
+costsAsked tops = S.fromList [f | t <- tops, SApp (SVar "Path") (SStrI [SegStr p]) <- expressions t, Just (f, _) <- [costPath p]]
+
+-- A name that is no function's may be a file's, or start with a record's type
+-- whose own field is called `cost`: those stay the paths they are.
+costTarget :: PathEnv -> SExpr -> Maybe (Name, [Name])
+costTarget env e = case e of
+  SApp (SVar "Path") (SStrI [SegStr p])
+    | Just (f, fields) <- costPath p,
+      if costsOrFile (peCosts env) then known f && all (`elem` map fst (costFields f notAnalysed)) fields
+        else known f || '.' `notElem` f -> Just (f, fields)
+  _ -> Nothing
+  where known = isJust . costsOf (peCosts env)
+
+costFields :: Name -> CostText -> [(Name, String)]
+costFields f c = [("function", bareName f), ("work", costWork c), ("alloc", costAlloc c), ("status", costStatus c), ("assumes", costAssumes c)]
+
+costFor :: PathEnv -> (Name, [Name]) -> Either String SExpr
+costFor env (f, fields) = case (costsOf (peCosts env) f, fields) of
+  (Nothing, _) -> bad ("this program has no top-level function " ++ f)
+  (Just c, []) -> Right (SRec [(k, text v) | (k, v) <- costFields f c])
+  (Just c, [k]) | Just v <- lookup k (costFields f c) -> Right (text v)
+  (Just c, _) -> bad ("the fields of a cost are " ++ intercalate ", " (map fst (costFields f c)))
+  where
+    bad why = Left ("cost literal @" ++ intercalate "." (f : "cost" : fields) ++ ": " ++ why)
+    text = strLit . utf8Bytes -- a bound is written with a "·"
+
+-- THE DESCRIBED CODEC:
+--
+--   { enc : T -> Wire, dec : Wire -> Result T String, type : Wire }
+--
+-- `type` is what T is, as a value (typeWire), so what publishes T to others
+-- (std/api) reads it from the declaration and cannot say something else.
+-- A literal of its own: a program that only sends `@Msg` carries no description.
+describedFor :: PathEnv -> String -> Ty -> Either String SExpr
+describedFor env p t = case wireable env [] t >> typeWire env t of
+  Left why -> Left ("codec literal @" ++ bareName p ++ ".codec: " ++ why)
+  Right described -> Right (SRec [("enc", encExpr env t), ("dec", decExpr env t), ("type", described)])
+
+-- A wireable type as a `Wire` value. A declared type carries its name, so a
+-- reader can tell two uses of one type from two types alike:
+--
+--   ["Int"]  ["String"]  ["Bool"]  ["List", t]  ["Tuple", t, ...]
+--   ["Record", name, {field: t}]
+--   ["Sum", name, [constructor, t, ...], ...]
+--   ["Refined", name, base, variable, predicate, {"min": n, "max": n}]
+--
+-- min and max are of the value, or of the length of a List or String (in
+-- bytes); the predicate is the whole rule, written one way for each predicate.
+typeWire :: PathEnv -> Ty -> Either String SExpr
+typeWire env t = case t of
+  TCon n [] | n `elem` ["Int", "String", "Bool"] -> Right (con n [])
+  TCon "List" [a] -> con "List" . (: []) <$> typeWire env a
+  TTup ts -> con "Tuple" <$> mapM (typeWire env) ts
+  TCon n []
+    | Just (v, base, predicate) <- M.lookup n (peRefs env) -> do
+        b <- typeWire env base
+        text <- maybe (Left ("the predicate of " ++ bareName n ++ " is not made of comparisons, `and`, `or`, `+`, `-`, `*`, `len` and literals, so it cannot be described")) Right (predText predicate)
+        let (lo, hi) = refinedRange v base predicate
+            ends = [STup [strLit k, SApp (SVar "WInt") (SInt x)] | (k, Just x) <- [("min", lo), ("max", hi)]]
+        Right (con "Refined" [text' n, b, SApp (SVar "WStr") (strLit v), SApp (SVar "WStr") (strLit text), SApp (SVar "WRec") (SList ends)])
+    | Just fs <- M.lookup n (peShapes env) -> do
+        ts <- mapM (\(f, ft) -> (\x -> STup [strLit f, x]) <$> typeWire env ft) fs
+        Right (con "Record" [text' n, SApp (SVar "WRec") (SList ts)])
+    | Just cs <- M.lookup n (peTypes env) -> do
+        cons <- mapM (\(c, tys) -> con (bareName c) <$> mapM (typeWire env) tys) cs
+        Right (con "Sum" (text' n : cons))
+  _ -> Left "a field's type cannot be described"
+  where
+    con c as = appVar "WCon" [strLit c, SList as]
+    text' n = SApp (SVar "WStr") (strLit (bareName n))
+
+-- a predicate as source text, bracketed only where it must be; Nothing for
+-- anything outside the forms a refined alias may use (Precond.validatePre)
+predText :: SExpr -> Maybe String
+predText = go (0 :: Int)
+  where
+    go outer e = case e of
+      SMark _ a -> go outer a
+      SVar v -> Just v
+      SInt n -> Just (if n < 0 then "(" ++ show n ++ ")" else show n)
+      SUnary "-" a -> (\x -> "(-" ++ x ++ ")") <$> go 6 a
+      SApp (SVar "len") a -> ("len " ++) <$> go 9 a
+      SApp (SApp (SVar c) a) b | Just op <- lookup c [("and2", "and"), ("or2", "or")] -> go outer (SBin op a b)
+      SBin op a b | Just (prec, l, r) <- lookup op table -> do
+        x <- go l a
+        y <- go r b
+        Just (if prec < outer then "(" ++ x ++ " " ++ op ++ " " ++ y ++ ")" else x ++ " " ++ op ++ " " ++ y)
+      _ -> Nothing
+    table =
+      [("or", (1, 1, 2)), ("and", (2, 2, 3))]
+        ++ [(op, (4, 5, 5)) | op <- ["==", "!=", "<", "<=", ">", ">="]]
+        ++ [("+", (5, 5, 6)), ("-", (5, 5, 6)), ("*", (6, 6, 7))]
 
 -- `@Query.mailbox` where Query is a declared sum type
 mailboxTarget :: PathEnv -> SExpr -> Maybe (Name, [(Name, [Ty])])
@@ -308,7 +471,7 @@ decExpr env t = case t of
   TCon n []
     | Just (v, base, predicate) <- M.lookup n (peRefs env) ->
         let accepted = SApp (SVar "Ok") (SVar v)
-            refused = SApp (SVar "Err") (strLit (bareName n ++ ": refinement failed"))
+            refused = SApp (SVar "Err") (strLit (bareName n ++ maybe ": refinement failed" (" needs " ++) (predText predicate)))
             check = SCase (codecPredicate v base predicate)
                       [(PCon "True" [], accepted), (PCon "False" [], refused)]
          in SLam ["$wire"] (appVar "wireAnd" [SApp (decExpr env base) (SVar "$wire"), SLam [v] check])

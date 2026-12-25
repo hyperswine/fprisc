@@ -48,6 +48,16 @@ typedHandles = M.fromList
     ("receiveFromRes", scheme [0, 1] (TFn (self 0) (TFn (actor 1) (result (sv 0))))),
     ("receiveFromNow", scheme [0, 1] (TFn (self 0) (TFn (actor 1) (result (sv 0))))),
     ("receiveFromUntil", scheme [0, 1] (TFn (self 0) (TFn (actor 1) (TFn tInt (result (sv 0)))))),
+    -- The answers to requests, under std/typedactor and the prelude's `ask`
+    -- (runtime/actors_api.inc): the answer to request `id` of an actor, or that
+    -- another actor has the request now; the wait for one, from the actor that has
+    -- it, with a deadline or without; and dropping those to requests before `id`,
+    -- which came too late. That an answer is an `r` is the caller's word
+    -- (Safety.assertedInverses).
+    ("Handle.answer", scheme [0, 1] (TFn (actor 0) (TFn tInt (TFn (sv 1) (result tUnit))))),
+    ("Handle.moved", scheme [0, 1] (TFn (actor 0) (TFn tInt (TFn (actor 1) (result tUnit))))),
+    ("Handle.await", scheme [0, 1] (TFn (tcon "Me" []) (TFn (actor 0) (TFn tInt (TFn (tcon "Option" [tInt]) (result (TTupT [tInt, sv 1]))))))),
+    ("Handle.dropLate", mono (TFn tInt tUnit)),
     ("myself", mono (TFn tUnit (tcon "Me" []))),
     ("yield", scheme [0, 1] (TFn (self 0) (sv 1))),
     ("kill", scheme [0] (TFn (actor 0) tUnit)),

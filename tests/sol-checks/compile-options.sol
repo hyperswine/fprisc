@@ -22,7 +22,15 @@ parseRefused root env name args =
   failed = if okCode == 0 then _ = print "PASS known-flags"; [] else _ = print "FAIL known-flags: exit {okCode}\n{okOut}{okErr}"; ["known-flags"];
   failed = List.append failed (refused root work e "leading" ["compile","--no-safty",src,out] "fpr compile: unknown option --no-safty");
   failed = List.append failed (refused root work e "trailing" ["compile",src,out,"--targt=x64"] "fpr compile: unknown option --targt=x64");
-  failed = List.append failed (refused root work e "bare" ["--profle=base",src,out] "fpr compile: unknown option --profle=base");
+  # options and files follow a subcommand, and the spellings that 1.0 dropped say
+  # what to write instead (audit N3)
+  failed = List.append failed (refused root work e "bare" ["--profle=base",src,out] "fpr: unknown option --profle=base: options follow a subcommand");
+  failed = List.append failed (refused root work e "bare-known" ["--system=posix",src,"{work}/bare.s"] "as in `fpr compile --system=posix`");
+  failed = List.append failed (refused root work e "bare-file" [src,"{work}/bare.s"] "which subcommand? `fpr run {src}`");
+  failed = if H.isFile "{work}/bare.s" then "a refused call compiled" :: failed else failed;
+  failed = List.append failed (refused root work e "old-system" ["compile","--profile=bare-metal",src,out] "unknown option --profile=bare-metal (write --system=bare-metal)");
+  failed = List.append failed (refused root work e "old-target" ["compile","--target=riscv32imc",src,out] "unknown option --target=riscv32imc (write --target=rv32)");
+  failed = List.append failed (refused root work e "two-words" ["compile","--target","riscv32imc",src,out] "unknown option --target (write --target=NAME)");
   failed = List.append failed (refused root work e "stdcheck-usage" ["stdcheck"] "usage: fpr stdcheck");
   broken = "{work}/broken.fpr";
   _ = H.writeFile broken (unwrap (Utf8.encode "main = print \"hi\"  # missing terminator\n"));

@@ -1,0 +1,28 @@
+# clause: V1-SEMANTICS §10. The reason an actor ended with is settled when it ends: one
+# that is stopped after it has returned or failed still ended the way it did, for
+# everybody who asks.
+T = use "std/typedactor".
+quiet : Self Int -> Unit .
+quiet self = Unit.
+fails : Self Int -> Unit .
+fails self = error "on its own".
+waits : Self Int -> Unit .
+waits self = _ = T.take self; Unit.
+end : Self Int -> Actor Int -> String .
+end self a = case T.takeFrom self a of
+    Ok _ -> "a message"
+  | Err why -> why.
+shown : Self Int -> String -> (Self Int -> Unit) -> Unit .
+shown self name body =
+  a = T.start body;
+  first = end self a;
+  _ = T.stop a;
+  print "{name}: {first}, and after a stop: {end self a}".
+main = T.withMailbox (fn self ->
+  _ = shown self "returned" quiet;
+  _ = shown self "failed" fails;
+  a = T.start waits;
+  _ = T.stop a;
+  first = end self a;
+  _ = T.stop a;
+  print "stopped: {first}, and after a stop: {end self a}").

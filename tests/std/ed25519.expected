@@ -13,3 +13,8 @@ a 63-byte signature: False
 valid key: True
 y = p (does not decode): False
 y = 2 (not on the curve): False
+the curve's constant: True
+public keys: True
+signatures: True
+a longer one verifies: True
+a 31-byte seed: True

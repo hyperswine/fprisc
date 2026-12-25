@@ -86,7 +86,7 @@ Ctx = Type (Ctx cur statics dyns).
 
 # ---- rendering: tree -> (statics, dynamics) --------------------------------
 
-render n = fin (goN (Ctx Nil Nil Nil) n).
+render n = _fin (_goN (Ctx Nil Nil Nil) n).
 # At the FINAL page render, carry the current local rules in the normal view
 # protocol. New conditional styles then travel with their elements. Component
 # caches still use render; their class lists retain these rule definitions.
@@ -96,38 +96,38 @@ renderStyled n =
   # Keep the style node even when empty: adding/removing the final utility
   # must not replace an unkeyed page root and lose its form state.
   start = "<style data-lv-local-css=\"\">{css}</style>";
-  fin (goN (Ctx (start :: Nil) Nil Nil) n).
-fin (Ctx cur ss ds) = (rev (static cur :: ss), rev ds).
+  _fin (_goN (Ctx (start :: Nil) Nil Nil) n).
+_fin (Ctx cur ss ds) = (_rev (static cur :: ss), _rev ds).
 
-goN : Ctx -> (node : Node | measure node) -> Ctx .
-goN c node = case node of
-    Fragment ss ds _ -> appendFragment c ss ds
-  | Txt s -> emit c (esc s)
-  | Dyn v -> slot c v
-  | LTxt n -> emit c "<span data-text=\"{n}\"></span>"
-  | Inp attrs -> emit c "<input{attrsOf attrs}>"
+_goN : Ctx -> (node : Node | measure node) -> Ctx .
+_goN c node = case node of
+    Fragment ss ds _ -> _appendFragment c ss ds
+  | Txt s -> _emit c (esc s)
+  | Dyn v -> _slot c v
+  | LTxt n -> _emit c "<span data-text=\"{n}\"></span>"
+  | Inp attrs -> _emit c "<input{attrsOf attrs}>"
   | El tag attrs kids ->
-      c1 = emit c "<{tag}{attrsOf attrs}>";
-      if voidElement tag then (case kids of Nil -> c1 | _ -> error "View: <{tag}> is a void element and has no children")
-      else emit (goKids c1 kids) "</{tag}>".
+      c1 = _emit c "<{tag}{attrsOf attrs}>";
+      if _voidElement tag then (case kids of Nil -> c1 | _ -> error "View: <{tag}> is a void element and has no children")
+      else _emit (_goKids c1 kids) "</{tag}>".
 
 # Cached fragments have LOCAL slots. Compose them into this render's context;
 # global slot indices are assigned only by the final interleaved arrays.
-appendFragment : Ctx -> (ss : List String | measure ss) -> List String -> Ctx .
-appendFragment c ss ds = case ss of
-    s :: Nil -> (case ds of Nil -> emit c s | _ -> error "View: invalid cached fragment shape")
-  | s :: rest -> (case ds of d :: more -> appendFragment (slot (emit c s) d) rest more | _ -> error "View: invalid cached fragment shape")
+_appendFragment : Ctx -> (ss : List String | measure ss) -> List String -> Ctx .
+_appendFragment c ss ds = case ss of
+    s :: Nil -> (case ds of Nil -> _emit c s | _ -> error "View: invalid cached fragment shape")
+  | s :: rest -> (case ds of d :: more -> _appendFragment (_slot (_emit c s) d) rest more | _ -> error "View: invalid cached fragment shape")
   | _ -> error "View: invalid cached fragment shape".
 
-goKids : Ctx -> (kids : List Node | measure kids) -> Ctx .
-goKids c kids = case kids of
+_goKids : Ctx -> (kids : List Node | measure kids) -> Ctx .
+_goKids c kids = case kids of
     Nil -> c
-  | k :: r -> goKids (goN c k) r.
+  | k :: r -> _goKids (_goN c k) r.
 
-emit (Ctx cur ss ds) s = Ctx (s :: cur) ss ds.
-slot (Ctx cur ss ds) v = Ctx Nil (static cur :: ss) (v :: ds).
+_emit (Ctx cur ss ds) s = Ctx (s :: cur) ss ds.
+_slot (Ctx cur ss ds) v = Ctx Nil (static cur :: ss) (v :: ds).
 static (s :: Nil) = s.
-static pieces = strJoin "" (rev pieces).
+static pieces = strJoin "" (_rev pieces).
 
 # ---- attributes ------------------------------------------------------------
 
@@ -138,18 +138,18 @@ static pieces = strJoin "" (rev pieces).
 # `vsA 3 [Cls "bg-surface ..."]`, a Cls from the layout and a Cls from the
 # caller on one element -- and with two class attributes the browser kept the
 # first, so no card ever had its surface.  One attribute, every class.
-attrsOf as = _ = once as; String.cat (xdata (localsOf as)) (String.cat (xjson (clientOf as)) (String.cat (classAttr (joinSp (classesOf as) (atomClasses (localAtoms as)))) (String.cat (localStyleAttribute as) (others as)))).
+attrsOf as = _ = _once as; String.cat (_xdata (_localsOf as)) (String.cat (_xjson (_clientOf as)) (String.cat (_classAttr (_joinSp (_classesOf as) (_atomClasses (localAtoms as)))) (String.cat (_localStyleAttribute as) (_others as)))).
 # An element carries each event and each condition once: of two `data-set`s
 # (two clicks' settings) or two `data-when`s (two conditions) the browser keeps
 # the first, and the second would be a silent no-op.  Say so instead.
-once : List Attr -> Unit .
-once as = onceGo (L.concatMap eventsOf as) Nil.
-onceGo : (names : List String | measure names) -> List String -> Unit .
-onceGo names seen = case names of
+_once : List Attr -> Unit .
+_once as = _onceGo (L.concatMap _eventsOf as) Nil.
+_onceGo : (names : List String | measure names) -> List String -> Unit .
+_onceGo names seen = case names of
     Nil -> Unit
-  | n :: r -> if memS n seen then error "View: an element carries two {n} attributes; the browser would keep only the first"
-      else onceGo r (n :: seen).
-eventsOf a = case a of
+  | n :: r -> if _memS n seen then error "View: an element carries two {n} attributes; the browser would keep only the first"
+      else _onceGo r (n :: seen).
+_eventsOf a = case a of
     OnSet _ _ -> ["data-set"] | ClientSet _ _ -> ["data-set"] | ClientStep _ _ _ _ -> ["data-set"] | ClientToggle _ -> ["data-set"]
   | OnBoth _ _ _ _ -> ["data-set", "data-click"]
   | ShowIf _ -> ["data-show"] | ClientWhen _ _ _ -> ["data-when"]
@@ -159,83 +159,83 @@ eventsOf a = case a of
   | ClientCommit _ _ -> ["data-commit"] | ClientMax _ -> ["data-max-local"] | Inline _ -> ["style"]
   | _ -> Nil.
 localStyle key value ds = LocalStyle key value ds.
-localStyleAttribute attrs = case localStyleValues attrs of Nil -> "" | values -> " data-local-style=\"{esc (J.render (J.Sequence values))}\"".
-localStyleValues : (attrs : List Attr | measure attrs) -> List J.Value .
-localStyleValues attrs = case attrs of
+_localStyleAttribute attrs = case _localStyleValues attrs of Nil -> "" | values -> " data-local-style=\"{esc (J.render (J.Sequence values))}\"".
+_localStyleValues : (attrs : List Attr | measure attrs) -> List J.Value .
+_localStyleValues attrs = case attrs of
     Nil -> Nil
-  | LocalStyle key value ds :: rest -> J.object [("key", J.Text key), ("value", J.Text value), ("classes", J.Text (atomClasses (lastAtoms (declarations 6 ds))))] :: localStyleValues rest
-  | _ :: rest -> localStyleValues rest.
-localStyleAtoms : (attrs : List Attr | measure attrs) -> List Atom .
-localStyleAtoms attrs = case attrs of
+  | LocalStyle key value ds :: rest -> J.object [("key", J.Text key), ("value", J.Text value), ("classes", J.Text (_atomClasses (_lastAtoms (_declarations 6 ds))))] :: _localStyleValues rest
+  | _ :: rest -> _localStyleValues rest.
+_localStyleAtoms : (attrs : List Attr | measure attrs) -> List Atom .
+_localStyleAtoms attrs = case attrs of
     Nil -> Nil
-  | LocalStyle _ _ ds :: rest -> append (lastAtoms (declarations 6 ds)) (localStyleAtoms rest)
-  | _ :: rest -> localStyleAtoms rest.
-localsOf : (attrs : List Attr | measure attrs) -> String .
-localsOf attrs = case attrs of
+  | LocalStyle _ _ ds :: rest -> _append (_lastAtoms (_declarations 6 ds)) (_localStyleAtoms rest)
+  | _ :: rest -> _localStyleAtoms rest.
+_localsOf : (attrs : List Attr | measure attrs) -> String .
+_localsOf attrs = case attrs of
     Nil -> ""
-  | Local n init :: r -> join2 (localsOf r) "{n}={init}"
-  | _ :: r -> localsOf r.
-xdata "" = "".
-xdata s = " x-data=\"{s}\"".
+  | Local n init :: r -> _join2 (_localsOf r) "{n}={init}"
+  | _ :: r -> _localsOf r.
+_xdata "" = "".
+_xdata s = " x-data=\"{s}\"".
 # typed client state (ClientInit, from `locals` and `hold`) merges into one
 # x-json object the same way: name -> the JSON the page starts with
-clientOf : (attrs : List Attr | measure attrs) -> String .
-clientOf attrs = case attrs of
+_clientOf : (attrs : List Attr | measure attrs) -> String .
+_clientOf attrs = case attrs of
     Nil -> ""
-  | ClientInit n v :: r -> joinComma "{J.quote n}:{v}" (clientOf r)
-  | _ :: r -> clientOf r.
-joinComma a "" = a.
-joinComma a b = String.cat a (String.cat "," b).
-xjson "" = "".
-xjson s = " x-json=\"{esc "\{{s}}"}\"".
-classesOf : (attrs : List Attr | measure attrs) -> String .
-classesOf attrs = case attrs of
+  | ClientInit n v :: r -> _joinComma "{J.quote n}:{v}" (_clientOf r)
+  | _ :: r -> _clientOf r.
+_joinComma a "" = a.
+_joinComma a b = String.cat a (String.cat "," b).
+_xjson "" = "".
+_xjson s = " x-json=\"{esc "\{{s}}"}\"".
+_classesOf : (attrs : List Attr | measure attrs) -> String .
+_classesOf attrs = case attrs of
     Nil -> ""
-  | Cls s :: r -> joinSp s (classesOf r)
-  | _ :: r -> classesOf r.
-joinSp "" b = b.
-joinSp a "" = a.
-joinSp a b = String.cat a (String.cat " " b).
-classAttr "" = "".
-classAttr s = " class=\"{s}\"".
-others : (attrs : List Attr | measure attrs) -> String .
-others attrs = case attrs of
+  | Cls s :: r -> _joinSp s (_classesOf r)
+  | _ :: r -> _classesOf r.
+_joinSp "" b = b.
+_joinSp a "" = a.
+_joinSp a b = String.cat a (String.cat " " b).
+_classAttr "" = "".
+_classAttr s = " class=\"{s}\"".
+_others : (attrs : List Attr | measure attrs) -> String .
+_others attrs = case attrs of
     Nil -> ""
-  | Local _ _ :: r -> others r
-  | ClientInit _ _ :: r -> others r
-  | Cls _ :: r -> others r
-  | Utilities _ :: r -> others r
-  | a :: r -> String.cat (attrOf a) (others r).
+  | Local _ _ :: r -> _others r
+  | ClientInit _ _ :: r -> _others r
+  | Cls _ :: r -> _others r
+  | Utilities _ :: r -> _others r
+  | a :: r -> String.cat (_attrOf a) (_others r).
 
-attrOf (Cls s) = " class=\"{s}\"".
-attrOf (Att k v) = " {k}=\"{esc v}\"".
-attrOf (ShowIf n) = " data-show=\"{n}\"".
-attrOf (OnSet n v) = " data-set=\"{n}\" data-val=\"{v}\"".
-attrOf (OnClick msg arg) = " data-click=\"{esc msg}\" data-arg=\"{arg}\"".
-attrOf (OnBoth msg arg n v) = " data-click=\"{esc msg}\" data-arg=\"{arg}\" data-set=\"{n}\" data-val=\"{v}\"".
-attrOf (OnSend msg lit) = " data-click=\"{esc msg}\" data-lit=\"{esc lit}\"".
-attrOf (Input n) = " data-input=\"{n}\"".
-attrOf (OnEnter msg arg) = " data-enter=\"{esc msg}\" data-arg=\"{arg}\"".
-attrOf (OnFile msg) = " type=\"file\" data-file=\"{esc msg}\"".
-attrOf (OnFilePieces msg most) = " type=\"file\" data-file=\"{esc msg}\" data-file-most=\"{most}\"".
-attrOf (ClientSet n v) = " data-set=\"{esc n}\" data-to=\"{esc v}\"".
-attrOf (ClientStep n by lo hi) = " data-set=\"{esc n}\" data-add=\"{by}\" data-min=\"{lo}\" data-max=\"{hi}\"".
-attrOf (ClientToggle n) = " data-set=\"{esc n}\" data-flip=\"\"".
-attrOf (ClientWhen n True vs) = " data-when=\"{esc n}\" data-is=\"{esc (texts vs)}\"".
-attrOf (ClientWhen n False vs) = " data-when=\"{esc n}\" data-is-not=\"{esc (texts vs)}\"".
-attrOf (ClientBind n kind) = " data-input=\"{esc n}\" data-kind=\"{kind}\"".
-attrOf (ClientSend msg names) = " data-click=\"{esc msg}\" data-args=\"{esc names}\"".
-attrOf (ClientEnter msg names) = " data-enter=\"{esc msg}\" data-args=\"{esc names}\"".
-attrOf (ClientCommit msg names) = " data-commit=\"{esc msg}\" data-args=\"{esc names}\"".
-attrOf (ClientMax n) = " data-max-local=\"{esc n}\"".
-attrOf (Inline ds) = " style=\"{esc (inlineCss ds)}\"".
+_attrOf (Cls s) = " class=\"{s}\"".
+_attrOf (Att k v) = " {k}=\"{esc v}\"".
+_attrOf (ShowIf n) = " data-show=\"{n}\"".
+_attrOf (OnSet n v) = " data-set=\"{n}\" data-val=\"{v}\"".
+_attrOf (OnClick msg arg) = " data-click=\"{esc msg}\" data-arg=\"{arg}\"".
+_attrOf (OnBoth msg arg n v) = " data-click=\"{esc msg}\" data-arg=\"{arg}\" data-set=\"{n}\" data-val=\"{v}\"".
+_attrOf (OnSend msg lit) = " data-click=\"{esc msg}\" data-lit=\"{esc lit}\"".
+_attrOf (Input n) = " data-input=\"{n}\"".
+_attrOf (OnEnter msg arg) = " data-enter=\"{esc msg}\" data-arg=\"{arg}\"".
+_attrOf (OnFile msg) = " type=\"file\" data-file=\"{esc msg}\"".
+_attrOf (OnFilePieces msg most) = " type=\"file\" data-file=\"{esc msg}\" data-file-most=\"{most}\"".
+_attrOf (ClientSet n v) = " data-set=\"{esc n}\" data-to=\"{esc v}\"".
+_attrOf (ClientStep n by lo hi) = " data-set=\"{esc n}\" data-add=\"{by}\" data-min=\"{lo}\" data-max=\"{hi}\"".
+_attrOf (ClientToggle n) = " data-set=\"{esc n}\" data-flip=\"\"".
+_attrOf (ClientWhen n True vs) = " data-when=\"{esc n}\" data-is=\"{esc (_texts vs)}\"".
+_attrOf (ClientWhen n False vs) = " data-when=\"{esc n}\" data-is-not=\"{esc (_texts vs)}\"".
+_attrOf (ClientBind n kind) = " data-input=\"{esc n}\" data-kind=\"{kind}\"".
+_attrOf (ClientSend msg names) = " data-click=\"{esc msg}\" data-args=\"{esc names}\"".
+_attrOf (ClientEnter msg names) = " data-enter=\"{esc msg}\" data-args=\"{esc names}\"".
+_attrOf (ClientCommit msg names) = " data-commit=\"{esc msg}\" data-args=\"{esc names}\"".
+_attrOf (ClientMax n) = " data-max-local=\"{esc n}\"".
+_attrOf (Inline ds) = " style=\"{esc (_inlineCss ds)}\"".
 # client state is not an attribute: it is collected into the element's
-# x-data (`xdata`) instead.  `others` already skips it, so this clause is
+# x-data (`_xdata`) instead.  `_others` already skips it, so this clause is
 # how the function stays total rather than depending on that one caller.
-attrOf (Local _ _) = "".
-attrOf (ClientInit _ _) = "".
-attrOf (Utilities _) = "".
-attrOf (LocalStyle _ _ _) = "".
+_attrOf (Local _ _) = "".
+_attrOf (ClientInit _ _) = "".
+_attrOf (Utilities _) = "".
+_attrOf (LocalStyle _ _ _) = "".
 
 # ---- CSS: only the classes this tree actually uses -------------------------
 #
@@ -370,69 +370,69 @@ cutMark = "<!--lv:cut-->".
 cut : Node .
 cut = Dyn cutMark.
 cutKids : List Node -> List Node .
-cutKids kids = cut :: append kids [cut].
+cutKids kids = cut :: _append kids [cut].
 
 Atom = Type (Atom Int String String).
 localAtoms : List Attr -> List Atom .
-localAtoms attrs = lastAtoms (collectAtoms attrs).
-collectAtoms : (attrs : List Attr | measure attrs) -> List Atom .
-collectAtoms attrs = case attrs of
+localAtoms attrs = _lastAtoms (_collectAtoms attrs).
+_collectAtoms : (attrs : List Attr | measure attrs) -> List Atom .
+_collectAtoms attrs = case attrs of
     Nil -> Nil
-  | Utilities us :: rest -> append (utilityAtoms us) (collectAtoms rest)
-  | _ :: rest -> collectAtoms rest.
-utilityAtoms : (us : List Utility | measure us) -> List Atom .
-utilityAtoms us = case us of
+  | Utilities us :: rest -> _append (_utilityAtoms us) (_collectAtoms rest)
+  | _ :: rest -> _collectAtoms rest.
+_utilityAtoms : (us : List Utility | measure us) -> List Atom .
+_utilityAtoms us = case us of
     Nil -> Nil
-  | u :: rest -> append (oneUtility u) (utilityAtoms rest).
-oneUtility (Base ds) = declarations 0 ds.
-oneUtility (Narrow ds) = declarations 1 ds.
-oneUtility (Wide ds) = declarations 2 ds.
-oneUtility (Hover ds) = declarations 3 ds.
-oneUtility (Focus ds) = declarations 4 ds.
-oneUtility (Disabled ds) = declarations 5 ds.
-declarations : Int -> (ds : List Decl | measure ds) -> List Atom .
-declarations scope ds = case ds of
+  | u :: rest -> _append (_oneUtility u) (_utilityAtoms rest).
+_oneUtility (Base ds) = _declarations 0 ds.
+_oneUtility (Narrow ds) = _declarations 1 ds.
+_oneUtility (Wide ds) = _declarations 2 ds.
+_oneUtility (Hover ds) = _declarations 3 ds.
+_oneUtility (Focus ds) = _declarations 4 ds.
+_oneUtility (Disabled ds) = _declarations 5 ds.
+_declarations : Int -> (ds : List Decl | measure ds) -> List Atom .
+_declarations scope ds = case ds of
     Nil -> Nil
-  | d :: rest -> append (declaration scope d) (declarations scope rest).
-singleAtom scope d =
+  | d :: rest -> _append (_declaration scope d) (_declarations scope rest).
+_singleAtom scope d =
   css = declCss d;
   Atom scope (String.sub css 0 (strIndexOf ":" css)) css.
-declaration : Int -> Decl -> List Atom .
-declaration scope d = case d of
-    Padding l -> [singleAtom scope (PaddingTop l), singleAtom scope (PaddingRight l), singleAtom scope (PaddingBottom l), singleAtom scope (PaddingLeft l)]
-  | PaddingX l -> [singleAtom scope (PaddingLeft l), singleAtom scope (PaddingRight l)]
-  | PaddingY l -> [singleAtom scope (PaddingTop l), singleAtom scope (PaddingBottom l)]
-  | Margin l -> [singleAtom scope (MarginTop l), singleAtom scope (MarginRight l), singleAtom scope (MarginBottom l), singleAtom scope (MarginLeft l)]
-  | MarginX l -> [singleAtom scope (MarginLeft l), singleAtom scope (MarginRight l)]
-  | MarginY l -> [singleAtom scope (MarginTop l), singleAtom scope (MarginBottom l)]
-  | Overflow mode -> [singleAtom scope (OverflowX mode), singleAtom scope (OverflowY mode)]
-  | Gap l -> [singleAtom scope (RowGap l), singleAtom scope (ColumnGap l)]
-  | BorderWidth l -> borderAtoms scope "width" (lenCss l)
-  | BorderColour colour -> borderAtoms scope "color" (colourCss colour)
-  | BorderStyle style -> borderAtoms scope "style" (case style of SolidBorder -> "solid" | DashedBorder -> "dashed" | NoBorder -> "none")
-  | BorderTop l colour -> [Atom scope "border-top-width" "border-top-width:{lenCss l}", Atom scope "border-top-style" "border-top-style:solid", Atom scope "border-top-color" "border-top-color:{colourCss colour}"]
-  | BorderBottom l colour -> [Atom scope "border-bottom-width" "border-bottom-width:{lenCss l}", Atom scope "border-bottom-style" "border-bottom-style:solid", Atom scope "border-bottom-color" "border-bottom-color:{colourCss colour}"]
-  | OutlineWidth l -> [Atom scope "outline-width" "outline-width:{lenCss l}", Atom scope "outline-style" "outline-style:solid"]
+_declaration : Int -> Decl -> List Atom .
+_declaration scope d = case d of
+    Padding l -> [_singleAtom scope (PaddingTop l), _singleAtom scope (PaddingRight l), _singleAtom scope (PaddingBottom l), _singleAtom scope (PaddingLeft l)]
+  | PaddingX l -> [_singleAtom scope (PaddingLeft l), _singleAtom scope (PaddingRight l)]
+  | PaddingY l -> [_singleAtom scope (PaddingTop l), _singleAtom scope (PaddingBottom l)]
+  | Margin l -> [_singleAtom scope (MarginTop l), _singleAtom scope (MarginRight l), _singleAtom scope (MarginBottom l), _singleAtom scope (MarginLeft l)]
+  | MarginX l -> [_singleAtom scope (MarginLeft l), _singleAtom scope (MarginRight l)]
+  | MarginY l -> [_singleAtom scope (MarginTop l), _singleAtom scope (MarginBottom l)]
+  | Overflow mode -> [_singleAtom scope (OverflowX mode), _singleAtom scope (OverflowY mode)]
+  | Gap l -> [_singleAtom scope (RowGap l), _singleAtom scope (ColumnGap l)]
+  | BorderWidth l -> _borderAtoms scope "width" (_lenCss l)
+  | BorderColour colour -> _borderAtoms scope "color" (colourCss colour)
+  | BorderStyle style -> _borderAtoms scope "style" (case style of SolidBorder -> "solid" | DashedBorder -> "dashed" | NoBorder -> "none")
+  | BorderTop l colour -> [Atom scope "border-top-width" "border-top-width:{_lenCss l}", Atom scope "border-top-style" "border-top-style:solid", Atom scope "border-top-color" "border-top-color:{colourCss colour}"]
+  | BorderBottom l colour -> [Atom scope "border-bottom-width" "border-bottom-width:{_lenCss l}", Atom scope "border-bottom-style" "border-bottom-style:solid", Atom scope "border-bottom-color" "border-bottom-color:{colourCss colour}"]
+  | OutlineWidth l -> [Atom scope "outline-width" "outline-width:{_lenCss l}", Atom scope "outline-style" "outline-style:solid"]
   | Prop _ _ -> error "View.utilities: Prop is a legacy escape hatch; use typed declarations"
-  | other -> [singleAtom scope other].
-borderAtoms scope property value = L.map (fn side ->
+  | other -> [_singleAtom scope other].
+_borderAtoms scope property value = L.map (fn side ->
   key = "border-{side}-{property}"; Atom scope key "{key}:{value}") ["top", "right", "bottom", "left"].
-lastAtoms : (atoms : List Atom | measure atoms) -> List Atom .
-lastAtoms atoms = case atoms of
+_lastAtoms : (atoms : List Atom | measure atoms) -> List Atom .
+_lastAtoms atoms = case atoms of
     Nil -> Nil
   | Atom scope property css :: rest ->
-      if hasAtom scope property rest then lastAtoms rest
-      else Atom scope property css :: lastAtoms rest.
-hasAtom : Int -> String -> (atoms : List Atom | measure atoms) -> Bool .
-hasAtom scope property atoms = case atoms of
+      if _hasAtom scope property rest then _lastAtoms rest
+      else Atom scope property css :: _lastAtoms rest.
+_hasAtom : Int -> String -> (atoms : List Atom | measure atoms) -> Bool .
+_hasAtom scope property atoms = case atoms of
     Nil -> False
-  | Atom s p _ :: rest -> (scope == s and property == p) or hasAtom scope property rest.
+  | Atom s p _ :: rest -> (scope == s and property == p) or _hasAtom scope property rest.
 # Encoding the declaration is collision-free, deterministic and CSS-safe. The
 # class carries enough information for cached Fragment classes to emit CSS too.
 atomClass (Atom scope _ css) = "fpr-u-{scope}-{Encoding.hex css}".
-atomClasses : List Atom -> String .
-atomClasses Nil = "".
-atomClasses atoms = strJoin " " (atomNames atoms).
+_atomClasses : List Atom -> String .
+_atomClasses Nil = "".
+_atomClasses atoms = strJoin " " (atomNames atoms).
 atomNames : (atoms : List Atom | measure atoms) -> List String .
 atomNames atoms = case atoms of
     Nil -> Nil
@@ -440,220 +440,220 @@ atomNames atoms = case atoms of
 
 # Fixed precedence: base, viewport, hover, focus, disabled. State rules share
 # specificity, so disabled wins even when focus and hover are also active.
-localCss cs = localStages 0 cs.
-localStages : (scope : Int | measure (7 - scope)) -> List String -> String .
-localStages scope cs | scope > 6 = "".
-localStages scope cs = String.cat (localStage scope cs) (localStages (scope + 1) cs).
-localStage : Int -> List String -> String .
+localCss cs = _localStages 0 cs.
+_localStages : (scope : Int | measure (7 - scope)) -> List String -> String .
+_localStages scope cs | scope > 6 = "".
+_localStages scope cs = String.cat (_localStage scope cs) (_localStages (scope + 1) cs).
+_localStage : Int -> List String -> String .
 # Join once: concatenating each rule with the remaining stylesheet copies
 # that suffix again, even for a class belonging to another scope.
-localStage scope Nil = "".
-localStage scope cs = strJoin "" (localRules scope "fpr-u-{scope}-" cs).
-localRules : Int -> String -> (cs : List String | measure cs) -> List String .
-localRules scope prefix cs = case cs of
+_localStage scope Nil = "".
+_localStage scope cs = strJoin "" (_localRules scope "fpr-u-{scope}-" cs).
+_localRules : Int -> String -> (cs : List String | measure cs) -> List String .
+_localRules scope prefix cs = case cs of
     Nil -> Nil
   | c :: rest ->
-      rule = localRuleFor scope prefix c;
-      if rule == "" then localRules scope prefix rest else rule :: localRules scope prefix rest.
-localRule scope c = localRuleFor scope "fpr-u-{scope}-" c.
+      rule = _localRuleFor scope prefix c;
+      if rule == "" then _localRules scope prefix rest else rule :: _localRules scope prefix rest.
+localRule scope c = _localRuleFor scope "fpr-u-{scope}-" c.
 # A normal scope occupies byte 6. Reject other scopes before comparing the
 # prefix, and construct that prefix once per stage instead of once per class.
 # Preserve the general localRule behavior for callers with wider scope names.
-localMatches scope prefix c = if scope >= 0 and scope <= 9 then
-    if String.len c > 8 then String.at c 6 == scope + 48 and hasPrefix prefix c else False
-  else hasPrefix prefix c.
-localRuleFor scope prefix c = if localMatches scope prefix c then
+_localMatches scope prefix c = if scope >= 0 and scope <= 9 then
+    if String.len c > 8 then String.at c 6 == scope + 48 and _hasPrefix prefix c else False
+  else _hasPrefix prefix c.
+_localRuleFor scope prefix c = if _localMatches scope prefix c then
     case Encoding.fromHex (String.sub c 8 (String.len c)) of
         Err _ -> ""
-      | Ok css -> localDeclRule scope c css
+      | Ok css -> _localDeclRule scope c css
   else "".
-localDeclRule scope c css = case scope of
-          0 -> rule1 ".{c}" css
-        | 1 -> wrapMedia "(max-width:760px)" (rule1 ".{c}" css)
-        | 2 -> wrapMedia "(min-width:761px)" (rule1 ".{c}" css)
-        | 3 -> rule1 ".{c}:hover" css
-        | 4 -> rule1 ".{c}:focus-visible" css
-        | 5 -> rule1 ".{c}:disabled" css
-        | _ -> rule1 ".{c}" css.
+_localDeclRule scope c css = case scope of
+          0 -> _rule1 ".{c}" css
+        | 1 -> _wrapMedia "(max-width:760px)" (_rule1 ".{c}" css)
+        | 2 -> _wrapMedia "(min-width:761px)" (_rule1 ".{c}" css)
+        | 3 -> _rule1 ".{c}:hover" css
+        | 4 -> _rule1 ".{c}:focus-visible" css
+        | 5 -> _rule1 ".{c}:disabled" css
+        | _ -> _rule1 ".{c}" css.
 
 # A typed declaration already carries its CSS. Retain it until stylesheet
 # emission instead of recovering it from the hexadecimal class name through
 # per-byte decoding lists. Names remain the deduplication identity, including
 # explicit Cls values and the encoded classes carried by cached Fragments.
 CssEntry = Type (CssAtom String Int String | CssName String).
-cssFor tree = entryStages 0 (nubEntries (allCssEntries tree Nil)).
-entryStages : (scope : Int | measure (7 - scope)) -> List CssEntry -> String .
-entryStages scope entries | scope > 6 = "".
-entryStages scope entries = case entries of
+cssFor tree = _entryStages 0 (_nubEntries (_allCssEntries tree Nil)).
+_entryStages : (scope : Int | measure (7 - scope)) -> List CssEntry -> String .
+_entryStages scope entries | scope > 6 = "".
+_entryStages scope entries = case entries of
     Nil -> ""
-  | _ -> String.cat (strJoin "" (entryRules scope "fpr-u-{scope}-" entries)) (entryStages (scope + 1) entries).
-entryRules : Int -> String -> (entries : List CssEntry | measure entries) -> List String .
-entryRules scope prefix entries = case entries of
+  | _ -> String.cat (strJoin "" (_entryRules scope "fpr-u-{scope}-" entries)) (_entryStages (scope + 1) entries).
+_entryRules : Int -> String -> (entries : List CssEntry | measure entries) -> List String .
+_entryRules scope prefix entries = case entries of
     Nil -> Nil
   | entry :: rest ->
-      rule = entryRule scope prefix entry;
-      if rule == "" then entryRules scope prefix rest else rule :: entryRules scope prefix rest.
-entryRule scope prefix (CssAtom name own css) = if scope == own then localDeclRule scope name css else "".
-entryRule scope prefix (CssName name) = localRuleFor scope prefix name.
-entryName (CssAtom name _ _) = name.
-entryName (CssName name) = name.
+      rule = _entryRule scope prefix entry;
+      if rule == "" then _entryRules scope prefix rest else rule :: _entryRules scope prefix rest.
+_entryRule scope prefix (CssAtom name own css) = if scope == own then _localDeclRule scope name css else "".
+_entryRule scope prefix (CssName name) = _localRuleFor scope prefix name.
+_entryName (CssAtom name _ _) = name.
+_entryName (CssName name) = name.
 # Each name once, at the place of its LAST occurrence. A page names a few
 # hundred distinct classes thousands of times, so "is it in the rest of the
 # list" per entry was most of a render; the names seen go in a set instead.
 # Walking the list backwards makes the first sighting the last occurrence,
 # and consing onto the answer puts the kept entries back in their order.
-nubEntries : List CssEntry -> List CssEntry .
-nubEntries entries = keepUnseen (rev entries) M.strings Nil.
-keepUnseen : (entries : List CssEntry | measure entries) -> M.SortedMap String Unit -> List CssEntry -> List CssEntry .
-keepUnseen entries seen acc = case entries of
+_nubEntries : List CssEntry -> List CssEntry .
+_nubEntries entries = _keepUnseen (_rev entries) M.strings Nil.
+_keepUnseen : (entries : List CssEntry | measure entries) -> M.SortedMap String Unit -> List CssEntry -> List CssEntry .
+_keepUnseen entries seen acc = case entries of
     Nil -> acc
   | entry :: rest ->
-      name = entryName entry;
-      if M.member name seen then keepUnseen rest seen acc
-      else keepUnseen rest (M.insert name Unit seen) (entry :: acc).
-atomEntries : (atoms : List Atom | measure atoms) -> List CssEntry .
-atomEntries atoms = case atoms of
+      name = _entryName entry;
+      if M.member name seen then _keepUnseen rest seen acc
+      else _keepUnseen rest (M.insert name Unit seen) (entry :: acc).
+_atomEntries : (atoms : List Atom | measure atoms) -> List CssEntry .
+_atomEntries atoms = case atoms of
     Nil -> Nil
-  | a :: rest -> (case a of Atom scope _ css -> CssAtom (atomClass a) scope css :: atomEntries rest).
-namedEntries : (names : List String | measure names) -> List CssEntry .
-namedEntries names = case names of
+  | a :: rest -> (case a of Atom scope _ css -> CssAtom (atomClass a) scope css :: _atomEntries rest).
+_namedEntries : (names : List String | measure names) -> List CssEntry .
+_namedEntries names = case names of
     Nil -> Nil
-  | name :: rest -> CssName name :: namedEntries rest.
-allCssEntries : (node : Node | measure node) -> List CssEntry -> List CssEntry .
-allCssEntries node acc = case node of
-    El _ attrs kids -> cssKids kids (cssAttrs attrs acc)
-  | Inp attrs -> cssAttrs attrs acc
-  | Fragment _ _ classes -> append (namedEntries classes) acc
+  | name :: rest -> CssName name :: _namedEntries rest.
+_allCssEntries : (node : Node | measure node) -> List CssEntry -> List CssEntry .
+_allCssEntries node acc = case node of
+    El _ attrs kids -> _cssKids kids (_cssAttrs attrs acc)
+  | Inp attrs -> _cssAttrs attrs acc
+  | Fragment _ _ classes -> _append (_namedEntries classes) acc
   | _ -> acc.
-cssKids : (kids : List Node | measure kids) -> List CssEntry -> List CssEntry .
-cssKids kids acc = case kids of
+_cssKids : (kids : List Node | measure kids) -> List CssEntry -> List CssEntry .
+_cssKids kids acc = case kids of
     Nil -> acc
-  | kid :: rest -> cssKids rest (allCssEntries kid acc).
-cssAttrs attrs acc = append (atomEntries (localStyleAtoms attrs))
-  (append (atomEntries (localAtoms attrs)) (classEntries attrs acc)).
-classEntries : (attrs : List Attr | measure attrs) -> List CssEntry -> List CssEntry .
-classEntries attrs acc = case attrs of
+  | kid :: rest -> _cssKids rest (_allCssEntries kid acc).
+_cssAttrs attrs acc = _append (_atomEntries (_localStyleAtoms attrs))
+  (_append (_atomEntries (localAtoms attrs)) (_classEntries attrs acc)).
+_classEntries : (attrs : List Attr | measure attrs) -> List CssEntry -> List CssEntry .
+_classEntries attrs acc = case attrs of
     Nil -> acc
-  | Cls names :: rest -> classEntries rest (append (namedEntries (splitSp names)) acc)
-  | _ :: rest -> classEntries rest acc.
+  | Cls names :: rest -> _classEntries rest (_append (_namedEntries (_splitSp names)) acc)
+  | _ :: rest -> _classEntries rest acc.
 
 cssWith : List Style -> Node -> String .
 cssWith styles tree =
   cs = nub (allClasses tree Nil);
-  String.cat cssBase (String.cat (rules styles cs)
+  String.cat _cssBase (String.cat (_rules styles cs)
     (String.cat (media styles "narrow" "(max-width:760px)" cs)
       (String.cat (media styles "wide" "(min-width:761px)" cs) (localCss cs)))).
 
-rules : List Style -> List String -> String .
-rules styles cs = strJoin "" (rev (rulesGo styles cs Nil)).
-rulesGo : List Style -> (cs : List String | measure cs) -> List String -> List String .
-rulesGo styles cs acc = case cs of
+_rules : List Style -> List String -> String .
+_rules styles cs = strJoin "" (_rev (_rulesGo styles cs Nil)).
+_rulesGo : List Style -> (cs : List String | measure cs) -> List String -> List String .
+_rulesGo styles cs acc = case cs of
     Nil -> acc
-  | c :: r -> rulesGo styles r (cssExtra c :: rule1 ".{c}" (declsOf styles c) :: acc).
-rule1 sel "" = "".
-rule1 sel d = "{sel}\{{d}}\n".
+  | c :: r -> _rulesGo styles r (_cssExtra c :: _rule1 ".{c}" (_declsOf styles c) :: acc).
+_rule1 sel "" = "".
+_rule1 sel d = "{sel}\{{d}}\n".
 
 # the breakpoint's rules: every `name:` class in the tree, as its base class
 media : List Style -> String -> String -> List String -> String .
-media styles name query cs = wrapMedia query (strJoin "" (rev (mediaGo styles name cs Nil))).
-wrapMedia q "" = "".
-wrapMedia q body = "@media {q}\{\n{body}}\n".
-mediaGo : List Style -> String -> (cs : List String | measure cs) -> List String -> List String .
-mediaGo styles name cs acc = case cs of
+media styles name query cs = _wrapMedia query (strJoin "" (_rev (_mediaGo styles name cs Nil))).
+_wrapMedia q "" = "".
+_wrapMedia q body = "@media {q}\{\n{body}}\n".
+_mediaGo : List Style -> String -> (cs : List String | measure cs) -> List String -> List String .
+_mediaGo styles name cs acc = case cs of
     Nil -> acc
   | c :: r ->
-      if hasPrefix "{name}:" c then
-        mediaGo styles name r (mediaRule styles name (dropPrefix (String.len name + 1) c) :: acc)
-      else mediaGo styles name r acc.
-mediaRule styles name base = rule1 ".{name}\\:{base}" (declsOf styles base).
-hasPrefix : String -> String -> Bool .
+      if _hasPrefix "{name}:" c then
+        _mediaGo styles name r (_mediaRule styles name (_dropPrefix (String.len name + 1) c) :: acc)
+      else _mediaGo styles name r acc.
+_mediaRule styles name base = _rule1 ".{name}\\:{base}" (_declsOf styles base).
+_hasPrefix : String -> String -> Bool .
 # Keep the strict-length convention (an exact match is not a prefix here),
 # but compare bytes without allocating a temporary substring.
-hasPrefix pre s = if String.len s > String.len pre then prefixAt pre s 0 (String.len pre) else False.
-prefixAt : String -> String -> (i : Int | measure (n - i)) -> (n : Int) -> Bool .
-prefixAt pre s i n | i >= n = True.
-prefixAt pre s i n =
-  if String.at pre i == String.at s i then prefixAt pre s (i + 1) n else False.
-dropPrefix : Int -> String -> String .
-dropPrefix n s = String.sub s n (String.len s - n).
+_hasPrefix pre s = if String.len s > String.len pre then _prefixAt pre s 0 (String.len pre) else False.
+_prefixAt : String -> String -> (i : Int | measure (n - i)) -> (n : Int) -> Bool .
+_prefixAt pre s i n | i >= n = True.
+_prefixAt pre s i n =
+  if String.at pre i == String.at s i then _prefixAt pre s (i + 1) n else False.
+_dropPrefix : Int -> String -> String .
+_dropPrefix n s = String.sub s n (String.len s - n).
 
 # a class's declarations: the app's style of that name, else the utility's
-declsOf : (styles : List Style | measure styles) -> String -> String .
-declsOf styles c = case styles of
-    Nil -> cssRule c
-  | Style n ds :: r -> if strEq n c then declsCss ds else declsOf r c.
+_declsOf : (styles : List Style | measure styles) -> String -> String .
+_declsOf styles c = case styles of
+    Nil -> _cssRule c
+  | Style n ds :: r -> if strEq n c then _declsCss ds else _declsOf r c.
 
-declsCss : (ds : List Decl | measure ds) -> String .
-declsCss ds = case ds of
+_declsCss : (ds : List Decl | measure ds) -> String .
+_declsCss ds = case ds of
     Nil -> ""
   | d :: Nil -> declCss d
-  | d :: r -> "{declCss d};{declsCss r}".
+  | d :: r -> "{declCss d};{_declsCss r}".
 declCss : Decl -> String .
-declCss (Width l) = "width:{lenCss l}".
+declCss (Width l) = "width:{_lenCss l}".
 declCss (BorderCollapse mode) = "border-collapse:{(case mode of CollapseBorders -> "collapse" | SeparateBorders -> "separate")}".
 declCss (UserSelect mode) = "user-select:{(case mode of SelectText -> "text" | SelectNone -> "none")}".
 declCss BackgroundClipText = "background-clip:text".
-declCss (BackdropBlur amount) = "backdrop-filter:blur({lenCss amount})".
+declCss (BackdropBlur amount) = "backdrop-filter:blur({_lenCss amount})".
 declCss (Brightness amount) = if amount < 0 then error "View.brightness: negative percentage" else "filter:brightness({amount}%)".
-declCss (Height l) = "height:{lenCss l}".
-declCss (MinWidth l) = "min-width:{lenCss l}".
-declCss (MinHeight l) = "min-height:{lenCss l}".
-declCss (MaxWidth l) = "max-width:{lenCss l}".
-declCss (MaxHeight l) = "max-height:{lenCss l}".
-declCss (Basis l) = "flex-basis:{lenCss l}".
+declCss (Height l) = "height:{_lenCss l}".
+declCss (MinWidth l) = "min-width:{_lenCss l}".
+declCss (MinHeight l) = "min-height:{_lenCss l}".
+declCss (MaxWidth l) = "max-width:{_lenCss l}".
+declCss (MaxHeight l) = "max-height:{_lenCss l}".
+declCss (Basis l) = "flex-basis:{_lenCss l}".
 declCss (Display mode) = "display:{displayCss mode}".
-declCss (Direction direction) = "flex-direction:{directionCss direction}".
-declCss (Gap l) = "gap:{lenCss l}".
-declCss (Padding l) = "padding:{lenCss l}".
-declCss (PaddingX l) = "padding-left:{lenCss l};padding-right:{lenCss l}".
-declCss (PaddingY l) = "padding-top:{lenCss l};padding-bottom:{lenCss l}".
-declCss (PaddingTop l) = "padding-top:{lenCss l}".
-declCss (PaddingRight l) = "padding-right:{lenCss l}".
-declCss (PaddingBottom l) = "padding-bottom:{lenCss l}".
-declCss (PaddingLeft l) = "padding-left:{lenCss l}".
-declCss (Radius l) = "border-radius:{lenCss l}".
-declCss (FontSize l) = "font-size:{lenCss l}".
+declCss (Direction direction) = "flex-direction:{_directionCss direction}".
+declCss (Gap l) = "gap:{_lenCss l}".
+declCss (Padding l) = "padding:{_lenCss l}".
+declCss (PaddingX l) = "padding-left:{_lenCss l};padding-right:{_lenCss l}".
+declCss (PaddingY l) = "padding-top:{_lenCss l};padding-bottom:{_lenCss l}".
+declCss (PaddingTop l) = "padding-top:{_lenCss l}".
+declCss (PaddingRight l) = "padding-right:{_lenCss l}".
+declCss (PaddingBottom l) = "padding-bottom:{_lenCss l}".
+declCss (PaddingLeft l) = "padding-left:{_lenCss l}".
+declCss (Radius l) = "border-radius:{_lenCss l}".
+declCss (FontSize l) = "font-size:{_lenCss l}".
 declCss (Foreground colour) = "color:{colourCss colour}".
 declCss (Background colour) = "background-color:{colourCss colour}".
-declCss (Margin l) = "margin:{lenCss l}".
-declCss (MarginX l) = "margin-left:{lenCss l};margin-right:{lenCss l}".
-declCss (MarginY l) = "margin-top:{lenCss l};margin-bottom:{lenCss l}".
-declCss (MarginTop l) = "margin-top:{lenCss l}".
-declCss (MarginRight l) = "margin-right:{lenCss l}".
-declCss (MarginBottom l) = "margin-bottom:{lenCss l}".
-declCss (MarginLeft l) = "margin-left:{lenCss l}".
-declCss (AlignItems value) = "align-items:{alignmentCss value}".
-declCss (AlignSelf value) = "align-self:{alignmentCss value}".
-declCss (JustifyContent value) = "justify-content:{justificationCss value}".
-declCss (FlexWrap value) = "flex-wrap:{wrapCss value}".
-declCss (Overflow value) = "overflow:{overflowCss value}".
-declCss (OverflowX value) = "overflow-x:{overflowCss value}".
-declCss (OverflowY value) = "overflow-y:{overflowCss value}".
-declCss (WhiteSpace value) = "white-space:{whiteSpaceCss value}".
+declCss (Margin l) = "margin:{_lenCss l}".
+declCss (MarginX l) = "margin-left:{_lenCss l};margin-right:{_lenCss l}".
+declCss (MarginY l) = "margin-top:{_lenCss l};margin-bottom:{_lenCss l}".
+declCss (MarginTop l) = "margin-top:{_lenCss l}".
+declCss (MarginRight l) = "margin-right:{_lenCss l}".
+declCss (MarginBottom l) = "margin-bottom:{_lenCss l}".
+declCss (MarginLeft l) = "margin-left:{_lenCss l}".
+declCss (AlignItems value) = "align-items:{_alignmentCss value}".
+declCss (AlignSelf value) = "align-self:{_alignmentCss value}".
+declCss (JustifyContent value) = "justify-content:{_justificationCss value}".
+declCss (FlexWrap value) = "flex-wrap:{_wrapCss value}".
+declCss (Overflow value) = "overflow:{_overflowCss value}".
+declCss (OverflowX value) = "overflow-x:{_overflowCss value}".
+declCss (OverflowY value) = "overflow-y:{_overflowCss value}".
+declCss (WhiteSpace value) = "white-space:{_whiteSpaceCss value}".
 declCss (PointerEvents PointerAuto) = "pointer-events:auto".
 declCss (PointerEvents PointerNone) = "pointer-events:none".
 declCss (ScrollbarWidth ScrollbarAuto) = "scrollbar-width:auto".
 declCss (ScrollbarWidth ScrollbarThin) = "scrollbar-width:thin".
 declCss (ScrollbarWidth ScrollbarNone) = "scrollbar-width:none".
-declCss (Position value) = "position:{positionCss value}".
-declCss (Top l) = "top:{lenCss l}".
-declCss (Right l) = "right:{lenCss l}".
-declCss (Bottom l) = "bottom:{lenCss l}".
-declCss (Left l) = "left:{lenCss l}".
+declCss (Position value) = "position:{_positionCss value}".
+declCss (Top l) = "top:{_lenCss l}".
+declCss (Right l) = "right:{_lenCss l}".
+declCss (Bottom l) = "bottom:{_lenCss l}".
+declCss (Left l) = "left:{_lenCss l}".
 declCss (ZIndex n) = "z-index:{n}".
 declCss (Transform ops) = "transform:{transformCss ops}".
-declCss (Shadow x y blur spread colour) = "box-shadow:{lenCss x} {lenCss y} {lenCss blur} {lenCss spread} {colourCss colour}".
-declCss (Shadows parts) = "box-shadow:{shadowsCss parts}".
-declCss (DefineShadows token parts) = "--{themeName token}:{shadowsCss parts}".
-declCss (BackgroundImages images) = "background-image:{imagesCss images}".
-declCss (DefineImage token image) = "--{themeName token}:{imageCss image}".
+declCss (Shadow x y blur spread colour) = "box-shadow:{_lenCss x} {_lenCss y} {_lenCss blur} {_lenCss spread} {colourCss colour}".
+declCss (Shadows parts) = "box-shadow:{_shadowsCss parts}".
+declCss (DefineShadows token parts) = "--{_themeName token}:{_shadowsCss parts}".
+declCss (BackgroundImages images) = "background-image:{_imagesCss images}".
+declCss (DefineImage token image) = "--{_themeName token}:{_imageCss image}".
 declCss (BackgroundAttachment FixedBackground) = "background-attachment:fixed".
 declCss (BackgroundAttachment ScrollBackground) = "background-attachment:scroll".
 declCss (BackgroundRepeat NoRepeat) = "background-repeat:no-repeat".
 declCss (BackgroundRepeat Repeat) = "background-repeat:repeat".
-declCss (BackgroundPosition x y) = "background-position:{lenCss x} {lenCss y}".
-declCss (BackgroundSize w h) = "background-size:{lenCss w} {lenCss h}".
-declCss (BorderWidth l) = "border-width:{lenCss l}".
+declCss (BackgroundPosition x y) = "background-position:{_lenCss x} {_lenCss y}".
+declCss (BackgroundSize w h) = "background-size:{_lenCss w} {_lenCss h}".
+declCss (BorderWidth l) = "border-width:{_lenCss l}".
 declCss (BorderColour colour) = "border-color:{colourCss colour}".
 declCss (BorderStyle SolidBorder) = "border-style:solid".
 declCss (BorderStyle DashedBorder) = "border-style:dashed".
@@ -664,9 +664,9 @@ declCss (Cursor ForbiddenCursor) = "cursor:not-allowed".
 declCss (BoxSizing BorderBox) = "box-sizing:border-box".
 declCss (BoxSizing ContentBox) = "box-sizing:content-box".
 declCss (GridColumns n) = if n >= 1 and n <= 64 then "grid-template-columns:repeat({n},minmax(0,1fr))" else error "View.GridColumns: expected 1..64".
-declCss (RowGap l) = "row-gap:{lenCss l}".
-declCss (ColumnGap l) = "column-gap:{lenCss l}".
-declCss (LetterSpacing l) = "letter-spacing:{lenCss l}".
+declCss (RowGap l) = "row-gap:{_lenCss l}".
+declCss (ColumnGap l) = "column-gap:{_lenCss l}".
+declCss (LetterSpacing l) = "letter-spacing:{_lenCss l}".
 declCss (TextCase NormalCase) = "text-transform:none".
 declCss (TextCase UpperCase) = "text-transform:uppercase".
 declCss (TextDecoration NoDecoration) = "text-decoration:none".
@@ -681,18 +681,18 @@ declCss (Numerals TabularNumerals) = "font-variant-numeric:tabular-nums".
 declCss (AspectRatio w h) = if w > 0 and h > 0 then "aspect-ratio:{w}/{h}" else error "View.AspectRatio: expected positive dimensions".
 declCss (ObjectFit Contain) = "object-fit:contain".
 declCss (ObjectFit Cover) = "object-fit:cover".
-declCss (OutlineWidth l) = "outline-width:{lenCss l};outline-style:solid".
+declCss (OutlineWidth l) = "outline-width:{_lenCss l};outline-style:solid".
 declCss (OutlineColour colour) = "outline-color:{colourCss colour}".
-declCss (OutlineOffset l) = "outline-offset:{lenCss l}".
-declCss (BorderTop l colour) = "border-top:{lenCss l} solid {colourCss colour}".
+declCss (OutlineOffset l) = "outline-offset:{_lenCss l}".
+declCss (BorderTop l colour) = "border-top:{_lenCss l} solid {colourCss colour}".
 declCss (TransitionOpacity ms) = if ms >= 0 and ms <= 60000 then "transition:opacity {ms}ms" else error "View.TransitionOpacity: expected 0..60000 ms".
 declCss (TransitionAll ms) = if ms >= 0 and ms <= 60000 then "transition:all {ms}ms" else error "View.TransitionAll: expected 0..60000 ms".
 declCss (FlexGrow n) = "flex-grow:{n}".
 declCss (FlexShrink n) = "flex-shrink:{n}".
-declCss (AlignContent value) = "align-content:{alignmentCss value}".
-declCss (LineHeightLength l) = "line-height:{lenCss l}".
-declCss (BorderBottom l colour) = "border-bottom:{lenCss l} solid {colourCss colour}".
-declCss (ShadowToken token) = "box-shadow:var(--{themeName token})".
+declCss (AlignContent value) = "align-content:{_alignmentCss value}".
+declCss (LineHeightLength l) = "line-height:{_lenCss l}".
+declCss (BorderBottom l colour) = "border-bottom:{_lenCss l} solid {colourCss colour}".
+declCss (ShadowToken token) = "box-shadow:var(--{_themeName token})".
 declCss (Resize VerticalResize) = "resize:vertical".
 declCss (Resize NoResize) = "resize:none".
 declCss (TextSecurity PlainText) = "-webkit-text-security:none".
@@ -707,7 +707,7 @@ declCss (FontWeight n) = if n >= 1 and n <= 1000 then "font-weight:{n}" else err
 declCss (LineHeight n) = if n >= 0 then "line-height:{n}%" else error "View.LineHeight: expected a nonnegative percentage".
 declCss (WordWrap WrapNormal) = "overflow-wrap:normal".
 declCss (WordWrap WrapAnywhere) = "overflow-wrap:anywhere".
-declCss (DefineColour token colour) = "--{themeName token}:{colourCss colour}".
+declCss (DefineColour token colour) = "--{_themeName token}:{colourCss colour}".
 declCss (Opacity n) = if n >= 0 and n <= 100 then "opacity:{n}%" else error "View.Opacity: expected 0..100".
 declCss (Prop p v) = "{p}:{v}".
 displayCss Block = "block".
@@ -715,145 +715,145 @@ displayCss InlineBlock = "inline-block".
 displayCss Flex = "flex".
 displayCss Grid = "grid".
 displayCss Hidden = "none".
-directionCss Row = "row".
-directionCss Column = "column".
+_directionCss Row = "row".
+_directionCss Column = "column".
 colourCss (Rgb r g b) = if r >= 0 and r <= 255 and g >= 0 and g <= 255 and b >= 0 and b <= 255 then "rgb({r},{g},{b})" else error "View.Rgb: expected channels 0..255".
 colourCss (Rgba r g b a) = if r >= 0 and r <= 255 and g >= 0 and g <= 255 and b >= 0 and b <= 255 and a >= 0 and a <= 255 then "#{Encoding.hexInt 2 r}{Encoding.hexInt 2 g}{Encoding.hexInt 2 b}{Encoding.hexInt 2 a}" else error "View.Rgba: expected channels 0..255".
 colourCss (RgbaPercent r g b a) = if r >= 0 and r <= 255 and g >= 0 and g <= 255 and b >= 0 and b <= 255 and a >= 0 and a <= 100 then "rgba({r},{g},{b},{a}%)" else error "View.RgbaPercent: expected RGB 0..255 and alpha 0..100".
 colourCss Transparent = "transparent".
 colourCss CurrentColour = "currentColor".
-colourCss (ThemeColour token) = "var(--{themeName token})".
-themeName Bg = "bg".
-themeName Ink = "ink".
-themeName Dim = "dim".
-themeName Card = "card".
-themeName Panel = "panel".
-themeName Line = "line".
-themeName (NamedToken name) = if validToken name then name else error "View.NamedToken: expected a lowercase letter followed by lowercase letters, digits or hyphens".
-validToken name = if String.len name == 0 then False else String.at name 0 >= 97 and String.at name 0 <= 122 and tokenTail name 1 (String.len name).
-tokenTail : String -> (i : Int | measure (n - i)) -> (n : Int) -> Bool .
-tokenTail name i n | i >= n = True.
-tokenTail name i n =
+colourCss (ThemeColour token) = "var(--{_themeName token})".
+_themeName Bg = "bg".
+_themeName Ink = "ink".
+_themeName Dim = "dim".
+_themeName Card = "card".
+_themeName Panel = "panel".
+_themeName Line = "line".
+_themeName (NamedToken name) = if _validToken name then name else error "View.NamedToken: expected a lowercase letter followed by lowercase letters, digits or hyphens".
+_validToken name = if String.len name == 0 then False else String.at name 0 >= 97 and String.at name 0 <= 122 and _tokenTail name 1 (String.len name).
+_tokenTail : String -> (i : Int | measure (n - i)) -> (n : Int) -> Bool .
+_tokenTail name i n | i >= n = True.
+_tokenTail name i n =
   c = String.at name i;
-  ((c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 45) and tokenTail name (i + 1) n.
-shadowsCss Nil = "none".
-shadowsCss parts = strJoin "," (shadowParts parts).
-shadowParts : (parts : List ShadowPart | measure parts) -> List String .
-shadowParts parts = case parts of
+  ((c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 45) and _tokenTail name (i + 1) n.
+_shadowsCss Nil = "none".
+_shadowsCss parts = strJoin "," (_shadowParts parts).
+_shadowParts : (parts : List ShadowPart | measure parts) -> List String .
+_shadowParts parts = case parts of
     Nil -> Nil
   | ShadowPart x y blur spread colour :: rest ->
-      "{lenCss x} {lenCss y} {lenCss blur} {lenCss spread} {colourCss colour}" :: shadowParts rest.
-imagesCss Nil = "none".
-imagesCss images = strJoin "," (imageParts images).
-imageParts : (images : List BackgroundImage | measure images) -> List String .
-imageParts images = case images of
+      "{_lenCss x} {_lenCss y} {_lenCss blur} {_lenCss spread} {colourCss colour}" :: _shadowParts rest.
+_imagesCss Nil = "none".
+_imagesCss images = strJoin "," (_imageParts images).
+_imageParts : (images : List BackgroundImage | measure images) -> List String .
+_imageParts images = case images of
     Nil -> Nil
-  | image :: rest -> imageCss image :: imageParts rest.
-imageCss (LinearGradient degrees stops) = "linear-gradient({degrees}deg,{stopsCss stops})".
-imageCss (RadialGradient x y atX atY stops) = "radial-gradient({lenCss x} {lenCss y} at {lenCss atX} {lenCss atY},{stopsCss stops})".
-imageCss (TokenImage token) = "var(--{themeName token})".
+  | image :: rest -> _imageCss image :: _imageParts rest.
+_imageCss (LinearGradient degrees stops) = "linear-gradient({degrees}deg,{_stopsCss stops})".
+_imageCss (RadialGradient x y atX atY stops) = "radial-gradient({_lenCss x} {_lenCss y} at {_lenCss atX} {_lenCss atY},{_stopsCss stops})".
+_imageCss (TokenImage token) = "var(--{_themeName token})".
 # a picture by its address, as a CSS string: what would end the string or the
 # declaration is escaped, so the address is always one value
-imageCss (ImageUrl u) = "url(\"{cssString u}\")".
-cssString : String -> String .
-cssString u = u |> S.replace "\\" "\\5c " |> S.replace "\"" "\\22 " |> S.replace "\n" "\\a " |> S.replace "\r" "\\d ".
-stopsCss stops = case stops of
-    _ :: _ :: _ -> strJoin "," (stopParts stops)
+_imageCss (ImageUrl u) = "url(\"{_cssString u}\")".
+_cssString : String -> String .
+_cssString u = u |> S.replace "\\" "\\5c " |> S.replace "\"" "\\22 " |> S.replace "\n" "\\a " |> S.replace "\r" "\\d ".
+_stopsCss stops = case stops of
+    _ :: _ :: _ -> strJoin "," (_stopParts stops)
   | _ -> error "View.gradient: expected at least two stops".
-stopParts : (stops : List GradientStop | measure stops) -> List String .
-stopParts stops = case stops of
+_stopParts : (stops : List GradientStop | measure stops) -> List String .
+_stopParts stops = case stops of
     Nil -> Nil
-  | Stop colour at :: rest -> "{colourCss colour} {lenCss at}" :: stopParts rest.
-alignmentCss AlignStart = "flex-start".
-alignmentCss AlignCenter = "center".
-alignmentCss AlignEnd = "flex-end".
-alignmentCss AlignStretch = "stretch".
-alignmentCss AlignBaseline = "baseline".
-justificationCss JustifyStart = "flex-start".
-justificationCss JustifyCenter = "center".
-justificationCss JustifyEnd = "flex-end".
-justificationCss SpaceBetween = "space-between".
-justificationCss SpaceAround = "space-around".
-justificationCss SpaceEvenly = "space-evenly".
-wrapCss NoWrap = "nowrap".
-wrapCss Wrap = "wrap".
-wrapCss WrapReverse = "wrap-reverse".
-overflowCss OverflowAuto = "auto".
-overflowCss OverflowHidden = "hidden".
-overflowCss OverflowScroll = "scroll".
-overflowCss OverflowVisible = "visible".
-whiteSpaceCss NormalSpace = "normal".
-whiteSpaceCss NoWrapSpace = "nowrap".
-whiteSpaceCss PreSpace = "pre".
-whiteSpaceCss PreWrapSpace = "pre-wrap".
-positionCss Static = "static".
-positionCss Relative = "relative".
-positionCss Absolute = "absolute".
-positionCss Fixed = "fixed".
-positionCss Sticky = "sticky".
+  | Stop colour at :: rest -> "{colourCss colour} {_lenCss at}" :: _stopParts rest.
+_alignmentCss AlignStart = "flex-start".
+_alignmentCss AlignCenter = "center".
+_alignmentCss AlignEnd = "flex-end".
+_alignmentCss AlignStretch = "stretch".
+_alignmentCss AlignBaseline = "baseline".
+_justificationCss JustifyStart = "flex-start".
+_justificationCss JustifyCenter = "center".
+_justificationCss JustifyEnd = "flex-end".
+_justificationCss SpaceBetween = "space-between".
+_justificationCss SpaceAround = "space-around".
+_justificationCss SpaceEvenly = "space-evenly".
+_wrapCss NoWrap = "nowrap".
+_wrapCss Wrap = "wrap".
+_wrapCss WrapReverse = "wrap-reverse".
+_overflowCss OverflowAuto = "auto".
+_overflowCss OverflowHidden = "hidden".
+_overflowCss OverflowScroll = "scroll".
+_overflowCss OverflowVisible = "visible".
+_whiteSpaceCss NormalSpace = "normal".
+_whiteSpaceCss NoWrapSpace = "nowrap".
+_whiteSpaceCss PreSpace = "pre".
+_whiteSpaceCss PreWrapSpace = "pre-wrap".
+_positionCss Static = "static".
+_positionCss Relative = "relative".
+_positionCss Absolute = "absolute".
+_positionCss Fixed = "fixed".
+_positionCss Sticky = "sticky".
 transformCss Nil = "none".
-transformCss ops = transformOps ops.
-transformOps : (ops : List TransformOp | measure ops) -> String .
-transformOps ops = case ops of
+transformCss ops = _transformOps ops.
+_transformOps : (ops : List TransformOp | measure ops) -> String .
+_transformOps ops = case ops of
     Nil -> ""
-  | TranslateX l :: rest -> joinSp "translateX({lenCss l})" (transformOps rest)
-  | TranslateY l :: rest -> joinSp "translateY({lenCss l})" (transformOps rest)
+  | TranslateX l :: rest -> _joinSp "translateX({_lenCss l})" (_transformOps rest)
+  | TranslateY l :: rest -> _joinSp "translateY({_lenCss l})" (_transformOps rest)
   | Scale percent :: rest ->
       if percent < 0 or percent > 1000 then error "View.Scale: expected 0..1000 percent" else
-        joinSp "scale({percent / 100}.{(if percent % 100 < 10 then "0" else "") + str (percent % 100)})" (transformOps rest).
-lenCss : (len : Len | measure len) -> String .
-lenCss len = case len of
+        _joinSp "scale({percent / 100}.{(if percent % 100 < 10 then "0" else "") + str (percent % 100)})" (_transformOps rest).
+_lenCss : (len : Len | measure len) -> String .
+_lenCss len = case len of
     Px n -> "{n}px"
-  | MilliPx n -> scaledLength n "px"
-  | Em n -> scaledLength n "em"
+  | MilliPx n -> _scaledLength n "px"
+  | Em n -> _scaledLength n "em"
   | Pct n -> "{n}%"
   | Vh n -> "{n}vh"
   | Dvh n -> "{n}dvh"
   | Vw n -> "{n}vw"
-  | Less a b -> "calc({lenCss a} - {lenCss b})"
+  | Less a b -> "calc({_lenCss a} - {_lenCss b})"
   | Auto -> "auto"
   | Inherit -> "inherit".
-scaledLength n suffix =
+_scaledLength n suffix =
   value = if n < 0 then 0 - n else n;
   "{(if n < 0 then "-" else "")}{value / 1000}.{(if value % 1000 < 100 then "0" else "")}{(if value % 1000 < 10 then "0" else "")}{value % 1000}{suffix}".
 
 # what a utility needs beyond its own rule (the page around it, a state)
-cssExtra c = "".
+_cssExtra c = "".
 
 # Collect the class names a stylesheet needs. atomClass hex-encodes a
 # declaration; the same (scope, css) pair appears on many elements, so the
 # hex lives in a map for the rest of this walk and is not computed again.
 allClasses : (node : Node | measure node) -> List String -> List String .
-allClasses node acc = case classWalk node acc (M.empty S.compare) of (names, _) -> names.
-classWalk : (node : Node | measure node) -> List String -> M.SortedMap String String -> (List String, M.SortedMap String String) .
-classWalk node acc seen = case node of
+allClasses node acc = case _classWalk node acc (M.empty S.compare) of (names, _) -> names.
+_classWalk : (node : Node | measure node) -> List String -> M.SortedMap String String -> (List String, M.SortedMap String String) .
+_classWalk node acc seen = case node of
     El _ attrs kids ->
       # Same order as the old walk: class-attribute names, then localAtoms,
-      # then localStyleAtoms, then children. namedAtoms prepends names in
+      # then _localStyleAtoms, then children. _namedAtoms prepends names in
       # atom-list order so the stylesheet bytes stay identical.
-      (acc1, s1) = namedAtoms (localAtoms attrs) (attrCls attrs acc) seen;
-      (acc2, s2) = namedAtoms (localStyleAtoms attrs) acc1 s1;
-      kidsWalk kids acc2 s2
-  | Fragment _ _ classes -> (append classes acc, seen)
+      (acc1, s1) = _namedAtoms (localAtoms attrs) (_attrCls attrs acc) seen;
+      (acc2, s2) = _namedAtoms (_localStyleAtoms attrs) acc1 s1;
+      _kidsWalk kids acc2 s2
+  | Fragment _ _ classes -> (_append classes acc, seen)
   | Inp attrs ->
-      (acc1, s1) = namedAtoms (localAtoms attrs) (attrCls attrs acc) seen;
-      namedAtoms (localStyleAtoms attrs) acc1 s1
+      (acc1, s1) = _namedAtoms (localAtoms attrs) (_attrCls attrs acc) seen;
+      _namedAtoms (_localStyleAtoms attrs) acc1 s1
   | _ -> (acc, seen).
-kidsWalk : (kids : List Node | measure kids) -> List String -> M.SortedMap String String -> (List String, M.SortedMap String String) .
-kidsWalk kids acc seen = case kids of
+_kidsWalk : (kids : List Node | measure kids) -> List String -> M.SortedMap String String -> (List String, M.SortedMap String String) .
+_kidsWalk kids acc seen = case kids of
     Nil -> (acc, seen)
-  | k :: r -> (case classWalk k acc seen of (acc2, s2) -> kidsWalk r acc2 s2).
+  | k :: r -> (case _classWalk k acc seen of (acc2, s2) -> _kidsWalk r acc2 s2).
 # One interned class name per atom, reusing Encoding.hex when the same
 # declaration was already named on this walk.
-namedAtoms : (atoms : List Atom | measure atoms) -> List String -> M.SortedMap String String -> (List String, M.SortedMap String String) .
-namedAtoms atoms acc seen = case atoms of
+_namedAtoms : (atoms : List Atom | measure atoms) -> List String -> M.SortedMap String String -> (List String, M.SortedMap String String) .
+_namedAtoms atoms acc seen = case atoms of
     Nil -> (acc, seen)
   | a :: rest ->
-      (name, s2) = internAtom a seen;
-      (restAcc, s3) = namedAtoms rest acc s2;
+      (name, s2) = _internAtom a seen;
+      (restAcc, s3) = _namedAtoms rest acc s2;
       (name :: restAcc, s3).
-internAtom : Atom -> M.SortedMap String String -> (String, M.SortedMap String String) .
-internAtom a seen = case a of
+_internAtom : Atom -> M.SortedMap String String -> (String, M.SortedMap String String) .
+_internAtom a seen = case a of
     Atom scope _ css ->
       key = "{scope}:{css}";
       case M.get key seen of
@@ -861,109 +861,109 @@ internAtom a seen = case a of
       | O.None ->
           name = atomClass a;
           (name, M.insert key name seen).
-attrCls : (attrs : List Attr | measure attrs) -> List String -> List String .
-attrCls attrs acc = case attrs of
+_attrCls : (attrs : List Attr | measure attrs) -> List String -> List String .
+_attrCls attrs acc = case attrs of
     Nil -> acc
-  | Cls s :: r -> attrCls r (append (splitSp s) acc)
-  | _ :: r -> attrCls r acc.
+  | Cls s :: r -> _attrCls r (_append (_splitSp s) acc)
+  | _ :: r -> _attrCls r acc.
 
 # the utility table. Adding a rule here makes a class available to the
 # whole app; using one anywhere in the tree is what emits it.
-cssRule "row" = declsCss [Display Flex, Direction Row].
-cssRule "col" = declsCss [Display Flex, Direction Column].
-cssRule "wrap" = declsCss [FlexWrap Wrap].
-cssRule "center" = declsCss [AlignItems AlignCenter].
-cssRule "between" = declsCss [JustifyContent SpaceBetween].
-cssRule "grow" = declsCss [FlexGrow 1, FlexShrink 1, Basis (Pct 0)].
-cssRule "gap-1" = declsCss [Gap (Px 4)].
-cssRule "gap-2" = declsCss [Gap (Px 8)].
-cssRule "gap-3" = declsCss [Gap (Px 12)].
-cssRule "gap-4" = declsCss [Gap (Px 18)].
-cssRule "gap-6" = declsCss [Gap (Px 28)].
-cssRule "p-2" = declsCss [Padding (Px 8)].
-cssRule "p-3" = declsCss [Padding (Px 12)].
-cssRule "p-4" = declsCss [Padding (Px 18)].
-cssRule "p-6" = declsCss [Padding (Px 26)].
-cssRule "px-3" = declsCss [PaddingLeft (Px 12), PaddingRight (Px 12)].
-cssRule "py-2" = declsCss [PaddingTop (Px 8), PaddingBottom (Px 8)].
-cssRule "mt-2" = declsCss [MarginTop (Px 8)].
-cssRule "mt-4" = declsCss [MarginTop (Px 18)].
-cssRule "mb-2" = declsCss [MarginBottom (Px 8)].
-cssRule "mb-4" = declsCss [MarginBottom (Px 18)].
-cssRule "text-xs" = declsCss [FontSize (Px 11)].
-cssRule "text-sm" = declsCss [FontSize (Px 13)].
-cssRule "text-lg" = declsCss [FontSize (Px 18)].
-cssRule "text-2xl" = declsCss [FontSize (Px 30)].
-cssRule "text-4xl" = declsCss [FontSize (Px 46)].
-cssRule "bold" = declsCss [FontWeight 700].
-cssRule "mono" = declsCss [FontFamily MonoFont].
-cssRule "upper" = declsCss [TextCase UpperCase, LetterSpacing (Em 180)].
-cssRule "dim" = declsCss [Foreground (ThemeColour (Dim))].
-cssRule "ink" = declsCss [Foreground (ThemeColour (Ink))].
-cssRule "acc" = declsCss [Foreground (Rgb 87 226 210)].
-cssRule "warm" = declsCss [Foreground (Rgb 255 138 92)].
-cssRule "panel" = declsCss [BackgroundImages [TokenImage Panel], BorderWidth (Px 1), BorderStyle SolidBorder, BorderColour (ThemeColour (Line))].
-cssRule "card" = declsCss [Background (ThemeColour (Card)), BorderWidth (Px 1), BorderStyle SolidBorder, BorderColour (ThemeColour (Line))].
-cssRule "round" = declsCss [Radius (Px 14)].
-cssRule "pill" = declsCss [Radius (Px 999)].
-cssRule "btn" = declsCss [Cursor PointerCursor, BorderWidth (Px 1), BorderStyle SolidBorder, BorderColour (ThemeColour (Line)), Background (ThemeColour (Card)), Foreground (ThemeColour (Dim)), TransitionAll 150].
-cssRule "glow" = declsCss [Shadow (Px 0) (Px 0) (Px 24) (Px 0) (RgbaPercent 87 226 210 22)].
-cssRule "rule" = declsCss [BorderTop (Px 1) (ThemeColour (Line))].
-cssRule "big" = declsCss [FontSize (Px 64), LineHeight 100].
-cssRule "tabular" = declsCss [Numerals TabularNumerals].
-cssRule "field" = declsCss [Background (ThemeColour (Card)), BorderWidth (Px 1), BorderStyle SolidBorder, BorderColour (ThemeColour (Line)), Foreground (ThemeColour (Ink)), PaddingY (Px 8), PaddingX (Px 12), Radius (Px 10), FontFamily InheritFont, FontSize Inherit, OutlineWidth (Px 0)].
-cssRule "w-full" = declsCss [Width (Pct 100)].
-cssRule "pre" = declsCss [WhiteSpace PreWrapSpace].
+_cssRule "row" = _declsCss [Display Flex, Direction Row].
+_cssRule "col" = _declsCss [Display Flex, Direction Column].
+_cssRule "wrap" = _declsCss [FlexWrap Wrap].
+_cssRule "center" = _declsCss [AlignItems AlignCenter].
+_cssRule "between" = _declsCss [JustifyContent SpaceBetween].
+_cssRule "grow" = _declsCss [FlexGrow 1, FlexShrink 1, Basis (Pct 0)].
+_cssRule "gap-1" = _declsCss [Gap (Px 4)].
+_cssRule "gap-2" = _declsCss [Gap (Px 8)].
+_cssRule "gap-3" = _declsCss [Gap (Px 12)].
+_cssRule "gap-4" = _declsCss [Gap (Px 18)].
+_cssRule "gap-6" = _declsCss [Gap (Px 28)].
+_cssRule "p-2" = _declsCss [Padding (Px 8)].
+_cssRule "p-3" = _declsCss [Padding (Px 12)].
+_cssRule "p-4" = _declsCss [Padding (Px 18)].
+_cssRule "p-6" = _declsCss [Padding (Px 26)].
+_cssRule "px-3" = _declsCss [PaddingLeft (Px 12), PaddingRight (Px 12)].
+_cssRule "py-2" = _declsCss [PaddingTop (Px 8), PaddingBottom (Px 8)].
+_cssRule "mt-2" = _declsCss [MarginTop (Px 8)].
+_cssRule "mt-4" = _declsCss [MarginTop (Px 18)].
+_cssRule "mb-2" = _declsCss [MarginBottom (Px 8)].
+_cssRule "mb-4" = _declsCss [MarginBottom (Px 18)].
+_cssRule "text-xs" = _declsCss [FontSize (Px 11)].
+_cssRule "text-sm" = _declsCss [FontSize (Px 13)].
+_cssRule "text-lg" = _declsCss [FontSize (Px 18)].
+_cssRule "text-2xl" = _declsCss [FontSize (Px 30)].
+_cssRule "text-4xl" = _declsCss [FontSize (Px 46)].
+_cssRule "bold" = _declsCss [FontWeight 700].
+_cssRule "mono" = _declsCss [FontFamily MonoFont].
+_cssRule "upper" = _declsCss [TextCase UpperCase, LetterSpacing (Em 180)].
+_cssRule "dim" = _declsCss [Foreground (ThemeColour (Dim))].
+_cssRule "ink" = _declsCss [Foreground (ThemeColour (Ink))].
+_cssRule "acc" = _declsCss [Foreground (Rgb 87 226 210)].
+_cssRule "warm" = _declsCss [Foreground (Rgb 255 138 92)].
+_cssRule "panel" = _declsCss [BackgroundImages [TokenImage Panel], BorderWidth (Px 1), BorderStyle SolidBorder, BorderColour (ThemeColour (Line))].
+_cssRule "card" = _declsCss [Background (ThemeColour (Card)), BorderWidth (Px 1), BorderStyle SolidBorder, BorderColour (ThemeColour (Line))].
+_cssRule "round" = _declsCss [Radius (Px 14)].
+_cssRule "pill" = _declsCss [Radius (Px 999)].
+_cssRule "btn" = _declsCss [Cursor PointerCursor, BorderWidth (Px 1), BorderStyle SolidBorder, BorderColour (ThemeColour (Line)), Background (ThemeColour (Card)), Foreground (ThemeColour (Dim)), TransitionAll 150].
+_cssRule "glow" = _declsCss [Shadow (Px 0) (Px 0) (Px 24) (Px 0) (RgbaPercent 87 226 210 22)].
+_cssRule "rule" = _declsCss [BorderTop (Px 1) (ThemeColour (Line))].
+_cssRule "big" = _declsCss [FontSize (Px 64), LineHeight 100].
+_cssRule "tabular" = _declsCss [Numerals TabularNumerals].
+_cssRule "field" = _declsCss [Background (ThemeColour (Card)), BorderWidth (Px 1), BorderStyle SolidBorder, BorderColour (ThemeColour (Line)), Foreground (ThemeColour (Ink)), PaddingY (Px 8), PaddingX (Px 12), Radius (Px 10), FontFamily InheritFont, FontSize Inherit, OutlineWidth (Px 0)].
+_cssRule "w-full" = _declsCss [Width (Pct 100)].
+_cssRule "pre" = _declsCss [WhiteSpace PreWrapSpace].
 # roles: a badge takes a role, never a colour (red / amber / green carry
 # meaning only); palette tokens are inherited from an explicit page scope
-cssRule "badge" = declsCss [Display InlineBlock, PaddingY (Px 2), PaddingX (Px 9), Radius (Px 999), FontSize (Px 11), FontWeight 700, LetterSpacing (Em 60), TextCase UpperCase, BorderWidth (Px 1), BorderStyle SolidBorder, BorderColour (ThemeColour (Line)), Foreground (ThemeColour (Dim))].
-cssRule "bad" = declsCss [Background (Rgb 58 18 32), BorderColour (Rgb 122 34 56), Foreground (Rgb 255 125 149)].
-cssRule "warn" = declsCss [Background (Rgb 58 42 16), BorderColour (Rgb 122 90 24), Foreground (Rgb 255 198 92)].
-cssRule "ok" = declsCss [Background (Rgb 15 51 40), BorderColour (Rgb 31 107 80), Foreground (Rgb 87 226 166)].
-cssRule "celebrate" = declsCss [Background (Rgb 42 26 58), BorderColour (Rgb 107 63 154), Foreground (Rgb 217 166 255)].
-cssRule "toast" = declsCss [PaddingY (Px 10), PaddingX (Px 14), Radius (Px 12), BorderWidth (Px 1), BorderStyle SolidBorder, BorderColour (ThemeColour (Line)), BackgroundImages [TokenImage Panel]].
-cssRule "scroll" = declsCss [MaxHeight (Vh 52), Overflow OverflowAuto].
-cssRule "w-cart" = declsCss [Width (Px 400), FlexGrow 0, FlexShrink 0, Basis (Auto)].
-cssRule "w-40" = declsCss [Width (Px 40)].
-cssRule "w-24" = declsCss [Width (Px 96)].
-cssRule "right" = declsCss [TextAlign TextEnd].
-cssRule "tr" = declsCss [BorderBottom (Px 1) (ThemeColour (Line)), PaddingY (Px 6), PaddingX (Px 0)].
-cssRule "page" = declsCss [MaxWidth (Px 1120), MarginY (Px 0), MarginX (Auto), Width (Pct 100)].
-cssRule "mx-auto" = declsCss [MarginLeft (Auto), MarginRight (Auto)].
-cssRule "gap-5" = declsCss [Gap (Px 22)].
-cssRule "p-5" = declsCss [Padding (Px 22)].
+_cssRule "badge" = _declsCss [Display InlineBlock, PaddingY (Px 2), PaddingX (Px 9), Radius (Px 999), FontSize (Px 11), FontWeight 700, LetterSpacing (Em 60), TextCase UpperCase, BorderWidth (Px 1), BorderStyle SolidBorder, BorderColour (ThemeColour (Line)), Foreground (ThemeColour (Dim))].
+_cssRule "bad" = _declsCss [Background (Rgb 58 18 32), BorderColour (Rgb 122 34 56), Foreground (Rgb 255 125 149)].
+_cssRule "warn" = _declsCss [Background (Rgb 58 42 16), BorderColour (Rgb 122 90 24), Foreground (Rgb 255 198 92)].
+_cssRule "ok" = _declsCss [Background (Rgb 15 51 40), BorderColour (Rgb 31 107 80), Foreground (Rgb 87 226 166)].
+_cssRule "celebrate" = _declsCss [Background (Rgb 42 26 58), BorderColour (Rgb 107 63 154), Foreground (Rgb 217 166 255)].
+_cssRule "toast" = _declsCss [PaddingY (Px 10), PaddingX (Px 14), Radius (Px 12), BorderWidth (Px 1), BorderStyle SolidBorder, BorderColour (ThemeColour (Line)), BackgroundImages [TokenImage Panel]].
+_cssRule "scroll" = _declsCss [MaxHeight (Vh 52), Overflow OverflowAuto].
+_cssRule "w-cart" = _declsCss [Width (Px 400), FlexGrow 0, FlexShrink 0, Basis (Auto)].
+_cssRule "w-40" = _declsCss [Width (Px 40)].
+_cssRule "w-24" = _declsCss [Width (Px 96)].
+_cssRule "right" = _declsCss [TextAlign TextEnd].
+_cssRule "tr" = _declsCss [BorderBottom (Px 1) (ThemeColour (Line)), PaddingY (Px 6), PaddingX (Px 0)].
+_cssRule "page" = _declsCss [MaxWidth (Px 1120), MarginY (Px 0), MarginX (Auto), Width (Pct 100)].
+_cssRule "mx-auto" = _declsCss [MarginLeft (Auto), MarginRight (Auto)].
+_cssRule "gap-5" = _declsCss [Gap (Px 22)].
+_cssRule "p-5" = _declsCss [Padding (Px 22)].
 # layout: regions sized by the viewport, content scrolling inside them
-cssRule "screen" = declsCss [Height (Vh 100), Height (Dvh 100), Width (Vw 100), MaxWidth (Vw 100), Overflow OverflowHidden].
-cssRule "flex-auto" = declsCss [FlexGrow 1, FlexShrink 1, Basis (Auto)].
-cssRule "flex-none" = declsCss [FlexGrow 0, FlexShrink 0, Basis (Auto)].
-cssRule "min-h-0" = declsCss [MinHeight (Px 0)].
-cssRule "min-w-0" = declsCss [MinWidth (Px 0)].
-cssRule "overflow-auto" = declsCss [Overflow OverflowAuto].
-cssRule "overflow-hidden" = declsCss [Overflow OverflowHidden].
-cssRule "content-start" = declsCss [AlignContent AlignStart].
-cssRule "justify-end" = declsCss [JustifyContent JustifyEnd].
-cssRule "text-center" = declsCss [TextAlign TextCenter].
-cssRule "truncate" = declsCss [WhiteSpace NoWrapSpace, Overflow OverflowHidden, TextOverflow Ellipsis].
+_cssRule "screen" = _declsCss [Height (Vh 100), Height (Dvh 100), Width (Vw 100), MaxWidth (Vw 100), Overflow OverflowHidden].
+_cssRule "flex-auto" = _declsCss [FlexGrow 1, FlexShrink 1, Basis (Auto)].
+_cssRule "flex-none" = _declsCss [FlexGrow 0, FlexShrink 0, Basis (Auto)].
+_cssRule "min-h-0" = _declsCss [MinHeight (Px 0)].
+_cssRule "min-w-0" = _declsCss [MinWidth (Px 0)].
+_cssRule "overflow-auto" = _declsCss [Overflow OverflowAuto].
+_cssRule "overflow-hidden" = _declsCss [Overflow OverflowHidden].
+_cssRule "content-start" = _declsCss [AlignContent AlignStart].
+_cssRule "justify-end" = _declsCss [JustifyContent JustifyEnd].
+_cssRule "text-center" = _declsCss [TextAlign TextCenter].
+_cssRule "truncate" = _declsCss [WhiteSpace NoWrapSpace, Overflow OverflowHidden, TextOverflow Ellipsis].
 # Legacy class hooks carry no global visibility policy. A node opts into the
 # generated client's local empty-slot behavior with data-hide-empty instead.
-cssRule "show-empty" = declsCss [].
-cssRule "hide-empty" = declsCss [].
-cssRule c = "".
+_cssRule "show-empty" = _declsCss [].
+_cssRule "hide-empty" = _declsCss [].
+_cssRule c = "".
 
-cssBase = "".
+_cssBase = "".
 
 # ---- delta: which dynamic slots changed ------------------------------------
 # The whole point of the split, in five clauses.
 
 deltaJson : List String -> List String -> String .
-deltaJson old new = String.cat "\{" (String.cat (dGo old new 0 "") "}").
-dGo : (os : List String | measure os) -> List String -> Int -> String -> String .
-dGo os ns i acc = case os of
+deltaJson old new = String.cat "\{" (String.cat (_dGo old new 0 "") "}").
+_dGo : (os : List String | measure os) -> List String -> Int -> String -> String .
+_dGo os ns i acc = case os of
     Nil -> acc
   | o :: orest -> (case ns of
         Nil -> acc
-      | n :: nrest -> if strEq o n then dGo orest nrest (i + 1) acc
-          else dGo orest nrest (i + 1) (join acc "\"{i}\":\"{jesc n}\"")).
+      | n :: nrest -> if strEq o n then _dGo orest nrest (i + 1) acc
+          else _dGo orest nrest (i + 1) (_join acc "\"{i}\":\"{_jesc n}\"")).
 
 sameStatics : (xs : List String | measure xs) -> List String -> Bool .
 sameStatics xs ys = case xs of
@@ -972,90 +972,90 @@ sameStatics xs ys = case xs of
 
 # statics + dynamics as JSON arrays (the first paint, and any reshape)
 jarr : List String -> String .
-jarr xs = String.cat "[" (String.cat (jaGo xs "") "]").
-jaGo : (xs : List String | measure xs) -> String -> String .
-jaGo xs acc = case xs of
+jarr xs = String.cat "[" (String.cat (_jaGo xs "") "]").
+_jaGo : (xs : List String | measure xs) -> String -> String .
+_jaGo xs acc = case xs of
     Nil -> acc
-  | s :: r -> jaGo r (join acc "\"{jesc s}\"").
-join "" x = x.
-join acc x = String.cat acc (String.cat "," x).
-join2 "" x = x.
-join2 acc x = String.cat acc (String.cat ";" x).
+  | s :: r -> _jaGo r (_join acc "\"{_jesc s}\"").
+_join "" x = x.
+_join acc x = String.cat acc (String.cat "," x).
+_join2 "" x = x.
+_join2 acc x = String.cat acc (String.cat ";" x).
 
 # ---- string helpers --------------------------------------------------------
 
 # runs of plain bytes are copied whole (String.sub) and the pieces joined once, as
 # jesc does below; a text with nothing to escape is answered as it is
 esc : String -> String .
-esc s = escGo s 0 0 (String.len s) Nil.
-escGo : String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> String .
-escGo s st i n acc | i >= n = escDone s st i acc.
-escGo s st i n acc | escPlain (String.at s i) = escGo s st (i + 1) n acc.
-escGo s st i n acc = escGo s (i + 1) (i + 1) n (escCh (String.at s i) :: escRun s st i acc).
-escDone s st i Nil = s.
-escDone s st i acc = strJoin "" (rev (escRun s st i acc)).
-escRun s st i acc | i > st = String.sub s st (i - st) :: acc.
-escRun s st i acc = acc.
-escPlain 38 = False.
-escPlain 60 = False.
-escPlain 62 = False.
-escPlain 34 = False.
-escPlain c = True.
-escCh 38 = "&amp;".
-escCh 60 = "&lt;".
-escCh 62 = "&gt;".
-escCh 34 = "&quot;".
-escCh c = String.fromCode c.
+esc s = _escGo s 0 0 (String.len s) Nil.
+_escGo : String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> String .
+_escGo s st i n acc | i >= n = _escDone s st i acc.
+_escGo s st i n acc | _escPlain (String.at s i) = _escGo s st (i + 1) n acc.
+_escGo s st i n acc = _escGo s (i + 1) (i + 1) n (_escCh (String.at s i) :: _escRun s st i acc).
+_escDone s st i Nil = s.
+_escDone s st i acc = strJoin "" (_rev (_escRun s st i acc)).
+_escRun s st i acc | i > st = String.sub s st (i - st) :: acc.
+_escRun s st i acc = acc.
+_escPlain 38 = False.
+_escPlain 60 = False.
+_escPlain 62 = False.
+_escPlain 34 = False.
+_escPlain c = True.
+_escCh 38 = "&amp;".
+_escCh 60 = "&lt;".
+_escCh 62 = "&gt;".
+_escCh 34 = "&quot;".
+_escCh c = String.fromCode c.
 
 # runs of plain bytes are copied whole (String.sub), so a long dynamic -- a
 # receipt log -- costs garbage proportional to its escapes, not its length
-jesc : String -> String .
-jesc s = strJoin "" (rev (jGo s 0 0 (String.len s) Nil)).
-jGo : String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> List String .
-jGo s st i n acc | i >= n = jRunTo s st i acc.
-jGo s st i n acc | jPlain (String.at s i) = jGo s st (i + 1) n acc.
-jGo s st i n acc = jGo s (i + 1) (i + 1) n (jCh (String.at s i) :: jRunTo s st i acc).
-jRunTo s st i acc | i > st = String.sub s st (i - st) :: acc.
-jRunTo s st i acc = acc.
-jPlain c = and2 (c >= 32) (and2 (c != 34) (c != 92)).
-jCh 34 = "\\\"".
-jCh 92 = "\\\\".
-jCh 10 = "\\n".
-jCh 13 = "".
-jCh c = " ".
+_jesc : String -> String .
+_jesc s = strJoin "" (_rev (_jGo s 0 0 (String.len s) Nil)).
+_jGo : String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> List String .
+_jGo s st i n acc | i >= n = _jRunTo s st i acc.
+_jGo s st i n acc | _jPlain (String.at s i) = _jGo s st (i + 1) n acc.
+_jGo s st i n acc = _jGo s (i + 1) (i + 1) n (_jCh (String.at s i) :: _jRunTo s st i acc).
+_jRunTo s st i acc | i > st = String.sub s st (i - st) :: acc.
+_jRunTo s st i acc = acc.
+_jPlain c = _and2 (c >= 32) (_and2 (c != 34) (c != 92)).
+_jCh 34 = "\\\"".
+_jCh 92 = "\\\\".
+_jCh 10 = "\\n".
+_jCh 13 = "".
+_jCh c = " ".
 
 strEq a b = a == b.
-and2 a b = a and b.
+_and2 a b = a and b.
 
 # the words of s, LAST FIRST; each word is one String.sub of its run
-splitSp : String -> List String .
-splitSp s = spGo s 0 0 (String.len s) Nil.
-spGo : String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> List String .
-spGo s st i n acc | i >= n = spAdd s st i acc.
-spGo s st i n acc | String.at s i == 32 = spGo s (i + 1) (i + 1) n (spAdd s st i acc).
-spGo s st i n acc = spGo s st (i + 1) n acc.
-spAdd s st i acc | i > st = String.sub s st (i - st) :: acc.
-spAdd s st i acc = acc.
+_splitSp : String -> List String .
+_splitSp s = _spGo s 0 0 (String.len s) Nil.
+_spGo : String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> List String .
+_spGo s st i n acc | i >= n = _spAdd s st i acc.
+_spGo s st i n acc | String.at s i == 32 = _spGo s (i + 1) (i + 1) n (_spAdd s st i acc).
+_spGo s st i n acc = _spGo s st (i + 1) n acc.
+_spAdd s st i acc | i > st = String.sub s st (i - st) :: acc.
+_spAdd s st i acc = acc.
 
 # Each name once, at the place of its LAST occurrence — the same order as
 # the historical "if it is in the rest of the list, skip it" walk, and as
-# nubEntries. A page names a few hundred distinct classes thousands of
+# _nubEntries. A page names a few hundred distinct classes thousands of
 # times, so membership in a set replaces a scan of the tail at every step.
 nub : (xs : List String | measure xs) -> List String .
-nub xs = keepUnseenNames (rev xs) M.strings Nil.
-keepUnseenNames : (xs : List String | measure xs) -> M.SortedMap String Unit -> List String -> List String .
-keepUnseenNames xs seen acc = case xs of
+nub xs = _keepUnseenNames (_rev xs) M.strings Nil.
+_keepUnseenNames : (xs : List String | measure xs) -> M.SortedMap String Unit -> List String -> List String .
+_keepUnseenNames xs seen acc = case xs of
     Nil -> acc
   | x :: rest ->
-      if M.member x seen then keepUnseenNames rest seen acc
-      else keepUnseenNames rest (M.insert x Unit seen) (x :: acc).
-memS : String -> List String -> Bool .
-memS x xs = L.member x xs.
+      if M.member x seen then _keepUnseenNames rest seen acc
+      else _keepUnseenNames rest (M.insert x Unit seen) (x :: acc).
+_memS : String -> List String -> Bool .
+_memS x xs = L.member x xs.
 
-append : List a -> List a -> List a .
-append xs ys = L.append xs ys.
-rev : List a -> List a .
-rev xs = L.reverse xs.
+_append : List a -> List a -> List a .
+_append xs ys = L.append xs ys.
+_rev : List a -> List a .
+_rev xs = L.reverse xs.
 
 # ---- TYPED events and client state: no names in strings ----------------------------------------
 # The attributes above take a message NAME and a local's NAME, as text; a typo
@@ -1107,10 +1107,10 @@ wire codec msg = String.cat "=" (J.render (J.fromWire (codec.enc msg))).
 
 # the message without its last k fields, which the page will supply
 openWire : Int -> String -> { enc : m -> Wire | r } -> m -> String .
-openWire k kind codec msg = String.cat kind (J.render (J.fromWire (case codec.enc msg of WCon n as -> WCon n (dropLast k as) | w -> w))).
+openWire k kind codec msg = String.cat kind (J.render (J.fromWire (case codec.enc msg of WCon n as -> WCon n (_dropLast k as) | w -> w))).
 
-dropLast : Int -> List a -> List a .
-dropLast k xs = L.take (L.length xs - k) xs.
+_dropLast : Int -> List a -> List a .
+_dropLast k xs = L.take (L.length xs - k) xs.
 
 # the local's name a path stands for: @Client.ui.tab -> "ui_tab"
 localName : { segs : List String | r } -> String .
@@ -1120,8 +1120,8 @@ localName path = strJoin "_" path.segs.
 textOf : { enc : a -> Wire | r } -> a -> String .
 textOf path value = J.wireText (path.enc value).
 
-texts : List String -> String .
-texts vs = J.render (J.Sequence (L.map J.Text vs)).
+_texts : List String -> String .
+_texts vs = J.render (J.Sequence (L.map J.Text vs)).
 
 send : { enc : m -> Wire | r } -> m -> Attr .
 send codec msg = OnSend (wire codec msg) "".
@@ -1224,35 +1224,35 @@ text path = LTxt (localName path).
 # every leaf of the client-state record, declared with its initial value: the
 # bare literal `@Client` is its schema (docs/2026-08-27-PATHS.md)
 locals : List { path : String, wire : c -> Wire | r } -> c -> List Attr .
-locals schema init = localsGo schema init.
-localsGo : (schema : List { path : String, wire : c -> Wire | r } | measure schema) -> c -> List Attr .
-localsGo schema init = case schema of
+locals schema init = _localsGo schema init.
+_localsGo : (schema : List { path : String, wire : c -> Wire | r } | measure schema) -> c -> List Attr .
+_localsGo schema init = case schema of
     Nil -> Nil
-  | e :: rest -> ClientInit (dots e.path 0 (String.len e.path) Nil) (held (e.wire init)) :: localsGo rest init.
+  | e :: rest -> ClientInit (_dots e.path 0 (String.len e.path) Nil) (_held (e.wire init)) :: _localsGo rest init.
 # a value as the page starts with it: a scalar as its text, a family as the list
 # of [key, text] pairs, anything else as its JSON
-held : Wire -> String .
-held w = case w of
-    WList xs -> (if L.all pairLike xs then J.render (J.Sequence (L.map pairText xs)) else J.render (J.fromWire w))
+_held : Wire -> String .
+_held w = case w of
+    WList xs -> (if L.all _pairLike xs then J.render (J.Sequence (L.map _pairText xs)) else J.render (J.fromWire w))
   | WRec _ -> J.render (J.fromWire w)
   | WCon _ (x :: r) -> J.render (J.fromWire w)
   | other -> J.quote (J.wireText other).
-pairLike w = case w of WList (WStr _ :: v :: Nil) -> scalar v | _ -> False.
-scalar w = case w of WList _ -> False | WRec _ -> False | WCon _ (x :: r) -> False | _ -> True.
-pairText w = case w of
+_pairLike w = case w of WList (WStr _ :: v :: Nil) -> _scalar v | _ -> False.
+_scalar w = case w of WList _ -> False | WRec _ -> False | WCon _ (x :: r) -> False | _ -> True.
+_pairText w = case w of
     WList (WStr k :: v :: Nil) -> J.Sequence [J.Text k, J.Text (J.wireText v)]
   | other -> J.fromWire other.
 # "ui.tab" -> "ui_tab", the spelling localName gives
-dots : String -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> String .
-dots p i n acc | i >= n = strJoin "" (rev acc).
-dots p i n acc =
+_dots : String -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> String .
+_dots p i n acc | i >= n = strJoin "" (_rev acc).
+_dots p i n acc =
   c = String.at p i;
-  dots p (i + 1) n ((if c == 46 then "_" else String.fromCode c) :: acc).
+  _dots p (i + 1) n ((if c == 46 then "_" else String.fromCode c) :: acc).
 
 # one value of a family: the page holds it as `cart[FW]`
 entry : { segs : List String, enc : List (String, a) -> Wire | r } -> String -> { segs : List String, enc : a -> Wire } .
-entry path key = { segs = ["{localName path}[{key}]"], enc = fn v -> entryWire (path.enc ((key, v) :: Nil)) }.
-entryWire w = case w of WList (WList (_ :: x :: Nil) :: Nil) -> x | other -> other.
+entry path key = { segs = ["{localName path}[{key}]"], enc = fn v -> _entryWire (path.enc ((key, v) :: Nil)) }.
+_entryWire w = case w of WList (WList (_ :: x :: Nil) :: Nil) -> x | other -> other.
 
 # a family's entry as a page script names it from a key it computes: the text
 # before the key and after it (`cart[` and `]`)
@@ -1280,16 +1280,16 @@ nav : String -> List Attr .
 nav url = [Att "href" url, Att "data-lv-nav" ""].
 
 # elements HTML gives no children and no end tag (an <img>, a <track>)
-voidElement : String -> Bool .
-voidElement tag = memS tag ["img", "track", "source", "br", "hr", "wbr", "meta", "link", "area", "col", "embed", "input"].
+_voidElement : String -> Bool .
+_voidElement tag = _memS tag ["img", "track", "source", "br", "hr", "wbr", "meta", "link", "area", "col", "embed", "input"].
 
 # an element's own style, for values that are DATA rather than design (a
 # picture's crop in a sprite sheet: one per thumbnail, so not a class each).
 # The same typed declarations as utilities, written on the element.
 inline : List Decl -> Attr .
 inline ds = Inline ds.
-inlineCss : List Decl -> String .
-inlineCss ds = strJoin ";" (L.map (fn d -> case d of
+_inlineCss : List Decl -> String .
+_inlineCss ds = strJoin ";" (L.map (fn d -> case d of
     Prop _ _ -> error "View.inline: Prop is a legacy escape hatch; use typed declarations"
   | other -> declCss other) ds).
 
@@ -1369,7 +1369,7 @@ cacheMany : (a -> String) -> (a -> Node) -> List a -> Frame a -> (List Node, Fra
 cacheMany key render inputs frame = cacheManyGo key render inputs frame Nil.
 cacheManyGo : (a -> String) -> (a -> Node) -> (inputs : List a | measure inputs) -> Frame a -> List Node -> (List Node, Frame a) .
 cacheManyGo key render inputs frame acc = case inputs of
-    Nil -> (rev acc, frame)
+    Nil -> (_rev acc, frame)
   | input :: rest -> (case cacheItem (key input) input render frame of (node, next) -> cacheManyGo key render rest next (node :: acc)).
 
 # Only this render's entries survive. Removed/off-page items are evicted.

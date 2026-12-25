@@ -43,6 +43,8 @@ dumpFn fn =
       OCharAt s n -> "charAt " ++ value s ++ ", " ++ value n
       OTag v -> "tag " ++ value v
       OUntag v -> "untag " ++ value v
+      OWordOfInt v -> "word " ++ value v
+      OIntOfWord lo hi v -> "unword " ++ show lo ++ ".." ++ show hi ++ " " ++ value v
       OBoolOf v -> "boolof " ++ value v
       OTruth v -> "truth " ++ value v
       ONot v -> "not " ++ value v

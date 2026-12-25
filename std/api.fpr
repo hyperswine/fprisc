@@ -1,90 +1,453 @@
-# Typed read endpoints. Decode before acquiring a snapshot. Endpoint-specific
-# types disappear only inside get, after the function and codecs agree.
+# std/api.fpr -- typed HTTP endpoints beside a std/live app's pages (ExtBase).
+#
+#   Api = use "std/api".
+#   routes = [
+#     Api.read "notes" "The notes, a page at a time."
+#       (Api.query "page" "the page" (O.Some 1) @Page.codec) @Notes.codec notesOn,
+#     Api.limit 30 60 (Api.write "notes" "Add a note."
+#       (Api.body "text" "what it says" O.None @Title.codec) @Note.codec addNote)].
+#   site = Api.site "Notes" "https://notes.example" (fn key model -> M.get key model.accounts).
+#   reads = Live.WithReads (Api.handlers routes)                        # reads only
+#   both = Live.WithWrites Api.ledger (Api.serving site routes)         # and writes
+#   app = Live.options both server spec (O.Some spec.route) (O.Some spec.title) O.None
+#
+# Intent: an endpoint is a typed function and a little text.  Decoding, the
+# status of a bad argument, the reference page, the scheme, OpenAPI and a client
+# all come from the types (`@T.codec`, std/apischeme), so none can drift from what
+# the function takes.  Types that differ from route to route disappear only
+# inside `read` and `write`, after the function and its codecs agree.
+#
+#   GET /api/v1/              the reference (std/apischeme)
+#   GET /api/v1/scheme.json   openapi.json   client.fpr
+#   every answer has fpr-api: v1 sha256:<the hash of the scheme but its costs>
+#
+# AN INPUT is one argument, or two joined by `pair` (which nests):
+#   query name text default codec     ?name=...
+#   capture name text codec           ":name" in the path
+#   body name text default codec      a member of the JSON object a write is sent
+#   none                              no argument
+# A name is used once in a route.  What a codec refuses is a 400 that says which
+# argument and why; so is an argument the route does not have.
+#
+# A READ is `action : args -> view -> Option answer`: a pure function of the
+# app's projection for session 0.  None is a 404.
+#
+# A WRITE is `action : args -> by -> view -> Write msg view answer`, pure too:
+#   Done msgs answer     apply the messages, in this order; then `answer after`
+#                        is made from the projection they leave
+#   Refuse status why    400 to 499: nothing changes
+# `by` is { key, at, who }: the caller's public key, the server's time, and what the
+# site's `who` found for the key.  The messages are ordinary ones (std/live
+# journals them, saves what they change and shows every page), so an API cannot
+# do what the app has no message for.  The whole decision is made in one turn of
+# the model's owner: two requests cannot both pass a check on the same old model.
+#
+# WHO MAY WRITE.  Every write is signed with the caller's Ed25519 key
+# (std/apiclient `signedText`: the audience, method, path and query, body, time,
+# nonce and idempotency key).  The checks, in order; the first that fails answers:
+#   400  a header is missing or malformed
+#   401  signed for another time, not by that key, or by a key `who` does not know
+#   400  an argument its type refuses
+#   422  the idempotency key was used for another request (for this one, the
+#        first answer again, and nothing is done)
+#   409  the nonce was used before
+#   429  the route's `limit` for this key; retry-after says when
+# A request that reaches the action uses its nonce and counts for the limit,
+# whether the action applies it or refuses it.
+#
+# THE LEDGER of those requests is this module's, not the app's: std/live keeps it
+# beside the model, with a note in the store for each request (std/live `notes`),
+# written as ONE record with what the request changed.  So a crash cannot keep a
+# change and forget the request that made it.  503 says a change may stand but is
+# not saved: asking again with the same idempotency key is answered once it is.
 profile extbase.
 J = use "json".
 L = use "list".
+M = use "sortedmap".
+O = use "option".
+Ord = use "order".
 S = use "string".
 E = use "encoding".
 H = use "http".
 ST = use "stream".
-G = use "view".
+T = use "typedactor".
+CL = use "clock".
+C = use "apiclient".
+AS = use "apischeme".
+Ed = use "ed25519".
+Sha = use "sha".
 base = "/api/v1/".
-problem status why got = H.json status (J.render (J.fromWire (WRec [("error", WStr why), ("got", WStr got)]))).
-param where name kind rule fallback decode =
-  info = {place = where, name = name, kind = kind, rule = rule, fallback = fallback};
+_problem status why got = H.json status (J.render (J.fromWire (WRec [("error", WStr why), ("got", WStr got)]))).
+_notAllowed methods = _withHeader "allow" (strJoin ", " methods) (_problem 405 (strJoin ", " methods + " only") "").
+_withHeader name value response = {response | headers = (name, value) :: response.headers}.
+
+# ---- inputs ----------------------------------------------------------------------
+
+# one argument: how it is described, and how it is found among a request's
+_argument info missing decode =
   {info = [info], parse = fn pairs ->
-    hits = L.filter (fn pair -> (k, _) = pair; k == name) pairs;
+    hits = L.filter (fn pair -> (k, _) = pair; k == info.name) pairs;
     case hits of
-      [] -> (case fallback of None -> Err (name + ": required", "") | Some s -> decode s)
+      [] -> missing Unit
     | [(_, s)] -> decode s
-    | _ -> Err (name + ": repeated", "")}.
+    | _ -> Err (info.name + ": repeated", "")}.
+# an argument described by hand: `kind` is a JSON Schema type and `rule` is text
+_param place name kind rule fallback decode =
+  _argument {place = place, name = name, kind = kind, rule = rule, fallback = fallback, type = O.None}
+    (fn u -> case fallback of O.None -> Err (name + ": required", "") | O.Some s -> decode s) decode.
 field place name kind rule fallback codec =
-  param place name kind rule fallback (fn raw -> case codec.dec (WStr raw) of
+  _param place name kind rule fallback (fn raw -> case codec.dec (WStr raw) of
       Ok x -> Ok x | Err _ -> Err ("{name}: {rule}", raw)).
+# an argument described by its type
+_typed place name text fallback codec =
+  _argument {place = place, name = name, kind = "", rule = text, fallback = O.map (_shown name codec) fallback, type = O.Some codec.type}
+    (fn u -> O.toResult (name + ": required", "") fallback)
+    (fn raw -> case (if place == "body" then _fromJson codec raw else _fromText codec raw) of
+        Ok x -> Ok x | Err why -> Err ("{name}: {why}", S.left 200 raw)).
+# a default as text. One its own type refuses is a mistake in the program, found
+# when the routes are made
+_shown name codec x = made = codec.enc x; (case codec.dec made of
+    Ok _ -> J.wireText made | Err why -> error "api: the default of {name}: {why}").
+_fromJson codec raw = case J.parse raw of Err why -> Err "not JSON: {why}" | Ok v -> codec.dec (J.toWire v).
+# a value in a path or a query is what J.wireText writes: one word, or JSON
+_fromText codec raw =
+  kind = AS.basis codec.type;
+  if L.member kind ["Int", "String", "Bool"] or (kind == "Sum" and not (S.startsWith "[" raw)) then codec.dec (WStr raw) else _fromJson codec raw.
+
+query name text fallback codec = _typed "query" name text fallback codec.
+capture name text codec = _typed "path" name text O.None codec.
+body name text fallback codec = _typed "body" name text fallback codec.
+none = {info = Nil, parse = fn pairs -> Ok Unit}.
 pair a b = {info = L.append a.info b.info, parse = fn args ->
   case a.parse args of
     Err e -> Err e
   | Ok x -> case b.parse args of Err e -> Err e | Ok y -> Ok (x,y)}.
+
+# ---- routes ----------------------------------------------------------------------
+
+Status = Refine (s : Int | s >= 400 and s <= 499).
+Write m v b = Type (Done (List m) (v -> b) | Refuse Status String).
+Cost = Record { function : String, work : String, alloc : String, status : String, assumes : String }.
+
 # A route accepts just the decoded arguments and a read-only projection.
 # The request adapter is responsible for I/O, including obtaining the view.
 get : String -> String -> {info : List p, parse : List (String,String) -> Result a (String,String) | i}
   -> String -> {enc : b -> Wire | j} -> (a -> v -> Option b | pure)
-  -> {path : String, title : String, params : List p, answer : String,
+  -> {method : String, path : String, title : String, params : List p, answer : String, result : Option Wire, brake : Option (Int, Int), cost : Option Cost,
+      act : List (String,String) -> Result ({key : String, at : Int, who : c} -> v -> Write m v String) (String,String),
       call : List (String,String) -> (Unit -> Result v String) -> {status : Int, headers : List (String,String), body : String}} .
 get path title input answer codec action =
-  {path = path, title = title, params = input.info, answer = answer,
+  {method = "GET", path = path, title = title, params = input.info, answer = answer, result = O.None, brake = O.None, cost = O.None,
+   act = fn args -> Err ("not a write", ""),
    call = fn args snapshot -> case input.parse args of
-      Err (why, got) -> problem 400 why got
+      Err (why, got) -> _problem 400 why got
     | Ok x -> case snapshot Unit of
-        Err _ -> problem 503 "snapshot unavailable" ""
+        Err _ -> _problem 503 "snapshot unavailable" ""
       | Ok view -> case action x view of
-          None -> problem 404 "not found" ""
+          None -> _problem 404 "not found" ""
         | Some result -> H.json 200 (J.encode codec result)}.
+# `get` with an answer described by its type
+read : String -> String -> {info : List p, parse : List (String,String) -> Result a (String,String) | i}
+  -> {enc : b -> Wire, type : Wire | j} -> (a -> v -> Option b | pure)
+  -> {method : String, path : String, title : String, params : List p, answer : String, result : Option Wire, brake : Option (Int, Int), cost : Option Cost,
+      act : List (String,String) -> Result ({key : String, at : Int, who : c} -> v -> Write m v String) (String,String),
+      call : List (String,String) -> (Unit -> Result v String) -> {status : Int, headers : List (String,String), body : String}} .
+read path title input codec action = {(get path title input (AS.typeText codec.type) codec action) | result = O.Some codec.type}.
+write : String -> String -> {info : List p, parse : List (String,String) -> Result a (String,String) | i}
+  -> {enc : b -> Wire, type : Wire | j} -> (a -> {key : String, at : Int, who : c} -> v -> Write m v b | pure)
+  -> {method : String, path : String, title : String, params : List p, answer : String, result : Option Wire, brake : Option (Int, Int), cost : Option Cost,
+      act : List (String,String) -> Result ({key : String, at : Int, who : c} -> v -> Write m v String) (String,String),
+      call : List (String,String) -> (Unit -> Result v String) -> {status : Int, headers : List (String,String), body : String}} .
+write path title input codec action =
+  {method = "POST", path = path, title = title, params = input.info, answer = AS.typeText codec.type, result = O.Some codec.type, brake = O.None, cost = O.None,
+   call = fn args snapshot -> _notAllowed ["POST"],
+   act = fn args -> case input.parse args of
+      Err e -> Err e
+    | Ok x -> Ok (fn by view -> case action x by view of
+          Refuse status why -> Refuse status why
+        | Done msgs answer -> Done msgs (fn after -> J.encode codec (answer after)))}.
+
+# at most `times` requests in any `seconds` seconds from one key
+limit : (times : Int | times >= 1) -> (seconds : Int | seconds >= 1) -> {brake : Option (Int, Int) | r} -> {brake : Option (Int, Int) | r} .
+limit times seconds route = {route | brake = O.Some (times, seconds)}.
+# `Api.costs @notesOn.cost (Api.read ...)`: what the compiler proves one call of
+# the function costs, for the reference and the scheme.  It is the function's
+# cost alone: reading the request, `update` and writing the answer are not in it.
+costs : Cost -> {cost : Option Cost | r} -> {cost : Option Cost | r} .
+costs cost route = {route | cost = O.Some cost}.
 
 # Path captures cannot be supplied or overwritten through the query.
-matchPath template actual =
+_matchPath template actual =
   expected = S.split "/" template;
   parts = S.split "/" actual;
   both = L.zip expected parts;
   if L.length expected != L.length parts or L.any (fn entry ->
     (t, s) = entry; if S.startsWith ":" t then s == "" else t != s) both then None else
-  Some (L.filterMap (fn entry -> (t,s) = entry; if S.startsWith ":" t then Some (S.dropLeft 1 t, s) else None) both).
-bind path route = case matchPath route.path path of None -> None | Some fields -> Some (route,fields).
+  Some (L.filterMap (fn entry -> (t,s) = entry; if S.startsWith ":" t then Some (S.dropLeft 1 t, _inPath s) else None) both).
+# a path is escaped as a query is, but its "+" is a plus
+_inPath s = E.orRaw (S.replace "+" "%2B" s).
+_bind path route = case _matchPath route.path path of None -> None | Some fields -> Some (route,fields).
+# a query's pairs, once each of them is one of the route's
+_queryOf route raw =
+  given = E.query raw;
+  case L.find (fn entry -> (k,_) = entry; not (_declares "query" k route)) given of
+    Some (k, _) -> Err ("unknown parameter", k)
+  | None -> Ok given.
+_declares place name route = L.any (fn p -> p.place == place and p.name == name) route.params.
 serveRead routes snapshot path raw =
-  case L.filterMap (bind path) routes of
-    [] -> problem 404 "unknown route" path
-  | (route,fields) :: rest ->
-      query = E.query raw;
-      unknown = L.find (fn entry -> (k,_) = entry; not (L.any (fn p -> p.place == "query" and p.name == k) route.params)) query;
-      case unknown of
-        Some (k,v) -> problem 400 "unknown parameter" k
-      | None -> route.call (L.append fields query) snapshot.
+  case L.filterMap (_bind path) (L.filter (fn r -> r.method == "GET") routes) of
+    [] -> _problem 404 "unknown route" path
+  | (route,fields) :: rest -> _readRoute route fields snapshot raw.
+_readRoute route fields snapshot raw = case _queryOf route raw of
+    Err (why, got) -> _problem 400 why got
+  | Ok given -> route.call (L.append fields given) snapshot.
 
-template path = base + strJoin "/" (L.map (fn p -> if S.startsWith ":" p then "\{" + S.dropLeft 1 p + "\}" else p) (S.split "/" path)).
-parameter p = WRec ([("name", WStr p.name), ("in", WStr p.place), ("required", WBool (p.fallback == None)),
-  ("schema", WRec (L.append [("type", WStr p.kind), ("x-fpr-refine", WStr p.rule)]
-    (case p.fallback of None -> Nil | Some s -> [("default", if p.kind == "integer" then WInt (case S.toInt s of Ok n -> n | _ -> 0) else WStr s)])))]).
-operation route = WRec [("summary", WStr route.title), ("parameters", WList (L.map parameter route.params)),
-  ("responses", WRec [("200", WRec [("description", WStr route.answer)]), ("400", WRec [("description", WStr "Invalid input")]),
-    ("404", WRec [("description", WStr "Not found")]), ("503", WRec [("description", WStr "Snapshot unavailable")])])].
-scheme routes = WList (L.map (fn r -> WRec [("method", WStr "GET"), ("path", WStr (template r.path)), ("result", WStr r.answer), ("operation", operation r)]) routes).
-openapi routes = WRec [("openapi", WStr "3.1.0"), ("info", WRec [("title", WStr "Read API"), ("version", WStr "1")]),
-  ("paths", WRec (L.map (fn r -> (template r.path, WRec [("get", operation r)])) routes))].
-describe p = "<li>" + G.esc ("{p.place} {p.name} ({p.kind}) {p.rule}" + (case p.fallback of None -> " required" | Some s -> " default {s}")) + "</li>".
-reference routes = "<!doctype html><meta charset=utf-8><title>Read API v1</title><h1>Read API v1</h1><a href='scheme.json'>Scheme</a> · <a href='openapi.json'>OpenAPI</a>" +
-  strJoin "" (L.map (fn r -> "<h2>GET " + G.esc (template r.path) + "</h2><p>" + G.esc r.title + "</p><ul>" + strJoin "" (L.map describe r.params) + "</ul><p>Returns " + G.esc r.answer + "</p>") routes).
-dispatch routes snapshot req =
-  if req.method != "GET" then {(problem 405 "GET only" "") | headers = [("allow","GET"),("content-type","application/json")]} else
-  if req.body != "" or String.len req.query > 4096 then problem 400 "unexpected body or oversized query" "" else
-  if not (S.startsWith base req.path) then problem 404 "unknown route" "" else
-  path = S.dropLeft (String.len base) req.path;
-  case path of
-    "" -> H.html 200 (reference routes)
-  | "scheme.json" -> H.json 200 (J.render (J.fromWire (scheme routes)))
-  | "openapi.json" -> H.json 200 (J.render (J.fromWire (openapi routes)))
-  | _ -> case E.fromUrl req.query of Err why -> problem 400 why "" | Ok _ -> serveRead routes snapshot path req.query.
-handlers routes snapshot = [(base, fn reader conn peer ->
-  (req, _) = H.nextRequest {H.limits | body = 0} reader;
-  response = case req of Err why -> problem 400 why "" | Ok r -> dispatch routes snapshot r;
-  _ = ST.write (H.renderResponse response) conn;
-  None)].
+# ---- what an API says of itself --------------------------------------------------
+
+template path = base + S.dropLeft 1 (AS.template path).
+endpoint r = {method = r.method, path = r.path, title = r.title, takes = r.params, answer = r.answer,
+  result = r.result, limit = r.brake, cost = r.cost}.
+# std/apischeme's description of these routes; a mistake in them ends the program
+_about title audience window remember routes =
+  made = {title = title, base = S.dropRight 1 base, audience = audience, window = window, remember = remember, endpoints = L.map endpoint routes};
+  case mistakes made of Nil -> made | wrong -> error "api: {strJoin "; " wrong}".
+_readable routes = _about "Read API" "" 0 0 routes.
+mistakes made = L.concat [
+  L.concat (L.map _routeMistakes made.endpoints),
+  L.map (fn e -> "two routes answer {e.method} {e.path}") (_again (fn e ->
+    (e.method, L.map (fn p -> if S.startsWith ":" p then ":" else p) (S.split "/" e.path))) made.endpoints),
+  L.map (fn e -> "two routes are {AS.endpointName e.method e.path} in a client") (_again (fn e -> AS.endpointName e.method e.path) made.endpoints),
+  L.map (fn t -> case t of (name, _) -> "two types are called {name}") (_again (fn t -> case t of (name, _) -> name) (L.unique (AS.allNames made)))].
+# the entries whose key an earlier one has
+_again key xs = L.filterMap (fn entry -> case entry of (i, x) ->
+  if L.any (fn y -> key y == key x) (L.take i xs) then O.Some x else O.None) (L.indexed xs).
+_routeMistakes e =
+  inPath = L.filterMap (fn p -> if S.startsWith ":" p then O.Some (S.dropLeft 1 p) else O.None) (S.split "/" e.path);
+  captured = L.filterMap (fn t -> if t.place == "path" then O.Some t.name else O.None) e.takes;
+  L.concat [
+    L.map (fn n -> "{e.path} has :{n}, and no argument is called that") (L.filter (fn n -> not (L.member n captured)) inPath),
+    L.map (fn n -> "{e.path} has no :{n}") (L.filter (fn n -> not (L.member n inPath)) captured),
+    L.map (fn t -> "{e.path} has two arguments called {t.name}") (_again (fn t -> t.name) e.takes),
+    (if e.method == "GET" and L.any (fn t -> t.place == "body") e.takes then ["{e.path} is a read, and takes a body"] else Nil)].
+
+parameter p = J.toWire (AS.parameter p).
+operation route = J.toWire (AS.operation (endpoint route)).
+scheme routes = J.toWire (AS.scheme (_readable routes)).
+openapi routes = J.toWire (AS.openapi (_readable routes)).
+describe p = AS.taken p.
+reference routes = AS.reference Nil (_readable routes).
+
+# ---- answering a request ---------------------------------------------------------
+
+# an API with what is the same for every request made once
+_published made = scheme = AS.scheme made; {api = made, scheme = scheme, stamp = "v1 " + AS.hash scheme}.
+
+# `write` answers a write, and `measured Unit` is what the reference shows of the
+# endpoints' times.  Everything else is a pure function of the request.
+_respond known routes snapshot write measured req =
+  response = if not (S.startsWith base req.path) then _problem 404 "unknown route" req.path
+    else (
+      path = S.dropLeft (String.len base) req.path;
+      if L.member path ["", "scheme.json", "openapi.json", "client.fpr"] then
+        (if req.method != "GET" then _notAllowed ["GET"] else _document known measured path)
+      else case L.filterMap (_bind path) routes of
+        [] -> _problem 404 "unknown route" path
+      | hits -> (case L.find (fn hit -> (r, _) = hit; r.method == req.method) hits of
+          O.None -> _notAllowed (L.unique (L.map (fn hit -> (r, _) = hit; r.method) hits))
+        | O.Some (route, fields) -> (case E.fromUrl req.query of
+            Err why -> _problem 400 why ""
+          | Ok _ -> if route.method != "GET" then write route fields req
+              else if req.body != "" then _problem 400 "a read takes no body" ""
+              else _readRoute route fields snapshot req.query)));
+  _withHeader "fpr-api" known.stamp response.
+_document known measured path = case path of
+    "" -> H.html 200 (AS.reference (measured Unit) known.api)
+  | "scheme.json" -> H.json 200 (J.render known.scheme)
+  | "openapi.json" -> H.json 200 (J.render (AS.openapi known.api))
+  | _ -> (case AS.client known.scheme of Ok source -> H.text 200 source | Err why -> _problem 404 "no client can be made: {why}" "").
+
+_readsOnly route fields req = _notAllowed ["GET"].
+dispatch routes snapshot req = _respond (_published (_readable routes)) routes snapshot _readsOnly (fn u -> Nil) req.
+handlers routes snapshot = _served (_published (_readable routes)) 0 routes snapshot _readsOnly.
+
+# the route handler for std/live: one request a connection
+_served known longest routes snapshot write =
+  meter = T.start (fn me -> T.serveEach me _metered (M.empty S.compare));
+  [(base, fn reader conn peer ->
+    (req, _) = H.nextRequest {H.limits | body = longest} reader;
+    response = case req of
+        Err why -> _problem (H.refusedStatus why) why ""
+      | Ok r ->
+          began = Sys.timeUs Unit;
+          answered = _respond known routes snapshot write (fn u -> _measuredBy meter) r;
+          _ = (case _nameOf routes r of O.None -> Ok Unit | O.Some name -> T.tell meter (Took name (Sys.timeUs Unit - began)));
+          answered;
+    _ = ST.write (H.renderResponse response) conn;
+    None)].
+_nameOf routes req = O.map (fn r -> AS.endpointName r.method r.path)
+  (L.find (fn r -> r.method == req.method and O.isSome (_matchPath r.path (S.dropLeft (String.len base) req.path))) routes).
+
+# ---- measured time ---------------------------------------------------------------
+# How long each endpoint took, as counts by size: four sizes to a doubling, so a
+# figure is at most a quarter too high, and a map of a few dozen counts however
+# many requests there are.  It includes waiting for the model's owner.
+Meter = Type (Took String Int | Times (Reply (List (String, Int, Int, Int)))).
+_metered sizes q = case q of
+    Took name us ->
+      size = sizeOf us;
+      M.alter name (fn old -> O.Some (M.alter size (fn n -> O.Some (O.withDefault 0 n + 1)) (O.withDefault (M.empty Ord.int) old))) sizes
+  | Times rt -> _ = T.reply rt (L.map (fn e -> case e of (name, counts) ->
+        total = M.fold (fn n _ c -> n + c) 0 counts;
+        (name, total, _under 50 total counts, _under 99 total counts)) (M.entries sizes)); sizes.
+_measuredBy meter = case T.callWithin 1000 (T.current Unit) meter Times of Ok times -> times | Err _ -> Nil.
+# sizes 0 to 7 are themselves; then 8-9 10-11 12-13 14-15 16-19 20-23 ...
+sizeOf us = if us < 0 then 0 else (case L.foldRange (fn (n, k) _ -> if n < 8 then (n, k) else (n / 2, k + 1)) (us, 0) 1 60 of (n, k) -> k * 4 + n).
+# the longest time of a size
+top : Int -> Int .
+top size = if size < 8 then size else (k = size / 4 - 1; _doubled (size - k * 4 + 1) k - 1).
+_doubled : Int -> (k : Int | measure k) -> Int .
+_doubled n k = if k <= 0 then n else _doubled (n * 2) (k - 1).
+# what `part` in 100 of the requests stayed under
+_under : Int -> Int -> M.SortedMap Int Int -> Int .
+_under part total counts = case M.fold (fn acc size c -> case acc of (seen, answer) ->
+    (seen + c, if seen * 100 < part * total then top size else answer)) (0, 0) counts of (_, answer) -> answer.
+
+# ---- writes ----------------------------------------------------------------------
+
+# Whom an API lets write.  `audience` is its public address, which every request
+# is signed for; `who key view` is what the app knows of a key, None for a
+# stranger.  The rest may be changed ({(Api.site ...) | window = 60}):
+#   window     seconds a request is good for, either side of when it was signed
+#   remember   seconds an idempotency key is answered from the ledger
+#   longest    bytes a request's body may have
+site title audience who = {title = title, audience = audience, who = who, window = 300, remember = 86400, longest = 65536}.
+
+# `serving site routes` is std/live's `WithWrites` handlers, with `ledger`
+serving site routes snapshot change =
+  _served (_published (_about site.title site.audience site.window site.remember routes)) site.longest routes snapshot
+    (fn route fields req -> _written site route fields change (CL.now Unit) req).
+
+_written site route fields change now req = case asked site now req of
+    Err (status, why) -> _problem status why ""
+  | Ok ask -> (case _arguments route fields req of
+      Err (why, got) -> _problem 400 why got
+    | Ok pairs -> (case route.act pairs of
+        Err (why, got) -> _problem 400 why got
+      | Ok act -> (case change (judged site route ask act) of
+          Ok response -> response
+        | Err why -> _problem 503 why ""))).
+
+# what the headers say, once the signature holds
+Ask = Record { key : String, at : Int, nonce : String, once : String, request : String }.
+asked site now req =
+  said = fn name -> O.withDefault "" (H.header name req);
+  key = said "fpr-key";
+  nonce = said "fpr-nonce";
+  signature = said "fpr-signature";
+  once = said "idempotency-key";
+  target = if req.query == "" then req.path else "{req.path}?{req.query}";
+  if key == "" and signature == "" then Err (401, "a write is signed: the reference says how")
+  else if not (_hexOf 64 key) then Err (400, "fpr-key: 64 hex digits, in small letters")
+  else if not (_hexOf 128 signature) then Err (400, "fpr-signature: 128 hex digits, in small letters")
+  else if String.len nonce < 16 or String.len nonce > 128 or not (S.allChars (fn c -> S.isDigit c or S.isAlpha c or c == 45 or c == 95) nonce) then
+    Err (400, "fpr-nonce: 16 to 128 letters, digits, - or _")
+  else if String.len once > 128 or not (S.allChars (fn c -> c > 32 and c < 127) once) then Err (400, "idempotency-key: 1 to 128 visible characters")
+  else case S.toInt (said "fpr-time") of
+    Err _ -> Err (400, "fpr-time: seconds since 1970")
+  | Ok at ->
+      if _late site at now then Err (401, _lateness site at now)
+      else if not (Ed.verify (_bytes key) (C.prefix + C.signedText site.audience req.method target req.body at nonce once) (_bytes signature)) then
+        Err (401, "the signature is not of this request, by this key, for {site.audience}")
+      else Ok {key = key, at = at, nonce = nonce, once = once, request = Sha.sha256 "{req.method} {target}\n{req.body}"}.
+_late site at now = now - at > site.window or at - now > site.window.
+_lateness site at now = "fpr-time is {at} and the time here is {now}: a request is good for {site.window} s".
+_hexOf : Int -> String -> Bool .
+_hexOf n s = String.len s == n and S.allChars (fn c -> S.isDigit c or (c >= 97 and c <= 102)) s.
+_bytes : String -> String .
+_bytes hex = case E.fromHex hex of Ok b -> b | Err _ -> "".
+
+# the path's, the query's and the body's arguments, each once it is the route's
+_arguments route fields req = case _queryOf route req.query of
+    Err e -> Err e
+  | Ok given -> (case _membersOf req.body of
+      Err why -> Err (why, S.left 200 req.body)
+    | Ok members -> (case L.find (fn m -> (k, _) = m; not (_declares "body" k route)) members of
+        Some (k, _) -> Err ("unknown member of the body", k)
+      | None -> Ok (L.concat [fields, given, members]))).
+_membersOf : String -> Result (List (String, String)) String .
+_membersOf text = if text == "" then Ok Nil else case J.parse text of
+    Ok (J.Object m) -> Ok (L.map (fn e -> case e of (k, v) -> (k, J.render v)) (M.entries m))
+  | Ok _ -> Err "the body is not a JSON object"
+  | Err why -> Err "the body is not JSON: {why}".
+
+# THE DECISION, inside the turn of the model's owner (std/live `decided`): the
+# messages to apply, and then the ledger, its notes and the answer
+judged site route ask act now view ledger0 =
+  ledger = swept now ledger0;
+  said = fn response -> (Nil, fn after -> (ledger, Nil, response));
+  first = if ask.once == "" then O.None else O.filter (fn a -> a.until >= now) (M.get "{ask.key} {ask.once}" ledger.answers);
+  case (site.who ask.key view, first) of
+    (O.None, _) -> said (_problem 401 "this API does not know the key" ask.key)
+  | (_, O.Some kept) -> said (if kept.request == ask.request then H.json 200 kept.body
+      else _problem 422 "the idempotency key was used for another request" ask.once)
+  | (O.Some who, O.None) ->
+      # it was in time when it arrived, but a turn may have waited
+      if _late site ask.at now then said (_problem 401 (_lateness site ask.at now) "")
+      else if M.member "{ask.key} {ask.nonce}" ledger.seen then said (_problem 409 "the nonce was used before" ask.nonce)
+      else (case _braked now route ask ledger of
+        O.Some wait -> said (_withHeader "retry-after" (str wait) (_problem 429 "too many of these with one key: again in {wait} s" ""))
+      | O.None ->
+          note = [("k", J.Text ask.key), ("n", J.Text ask.nonce), ("e", J.Integer (ask.at + site.window)), ("a", J.Integer now),
+            ("r", J.Text (AS.endpointName route.method route.path)), ("w", J.Integer (case route.brake of O.Some (_, seconds) -> seconds | O.None -> 0))];
+          (case act {key = ask.key, at = now, who = who} view of
+            Refuse status why -> (Nil, fn after -> _noted note ledger (_problem status why ""))
+          | Done msgs answer -> (msgs, fn after ->
+              made = answer after;
+              _noted (if ask.once == "" then note else L.append note [("i", J.Text ask.once), ("h", J.Text ask.request),
+                ("u", J.Integer (now + site.remember)), ("b", J.Text made)]) ledger (H.json 200 made)))).
+_noted note ledger response = value = J.object note; (_entered value ledger, [value], response).
+
+# seconds until a key may use the route again; None now
+_braked now route ask ledger = case route.brake of
+    O.None -> O.None
+  | O.Some (times, seconds) -> (case M.get "{ask.key} {AS.endpointName route.method route.path}" ledger.recent of
+      O.None -> O.None
+    | O.Some (_, at) -> O.map (fn t -> t + seconds - now) (L.get (times - 1) (L.takeWhile (fn t -> t > now - seconds) at))).
+
+# ---- the ledger ------------------------------------------------------------------
+#   seen      "key nonce" -> when the request it signed is no longer good
+#   answers   "key idempotency-key" -> the first answer, and what it answered
+#   recent    "key endpoint" -> its limit's seconds, and when it was used, newest first
+Kept = Record { until : Int, request : String, body : String }.
+Ledger = Record { seen : M.SortedMap String Int, answers : M.SortedMap String Kept,
+  recent : M.SortedMap String (Int, List Int), swept : Int }.
+
+# from the notes of an earlier run, oldest first: the same steps that made them,
+# so a restart forgets nothing it should remember
+ledger : List (Int, J.Value) -> Ledger .
+ledger notes = L.fold (fn led entry -> case entry of (_, note) -> _entered note led)
+  {seen = M.empty S.compare, answers = M.empty S.compare, recent = M.empty S.compare, swept = 0} notes.
+
+_entered : J.Value -> Ledger -> Ledger .
+_entered note led0 =
+  now = _numberIn "a" note;
+  led = swept now led0;
+  key = _textIn "k" note;
+  seconds = _numberIn "w" note;
+  led1 = {led | seen = M.insert "{key} {_textIn "n" note}" (_numberIn "e" note) led.seen};
+  led2 = (if seconds == 0 then led1 else {led1 | recent = M.alter "{key} {_textIn "r" note}" (fn old -> O.Some
+    (seconds, now :: (case old of O.Some (_, at) -> L.takeWhile (fn t -> t > now - seconds) at | O.None -> Nil))) led1.recent});
+  if _textIn "i" note == "" then led2
+  else {led2 | answers = M.insert "{key} {_textIn "i" note}" {until = _numberIn "u" note, request = _textIn "h" note, body = _textIn "b" note} led2.answers}.
+_textIn : String -> J.Value -> String .
+_textIn k v = case J.field k v of O.Some (J.Text s) -> s | _ -> "".
+_numberIn : String -> J.Value -> Int .
+_numberIn k v = case J.field k v of O.Some (J.Integer n) -> n | _ -> 0.
+
+# without what is too old to matter, looked for once a minute
+swept : Int -> Ledger -> Ledger .
+swept now led = if now >= led.swept and now - led.swept < 60 then led
+  else {led | seen = M.filter (fn _ until -> until >= now) led.seen,
+    answers = M.filter (fn _ kept -> kept.until >= now) led.answers,
+    recent = M.filter (fn _ used -> case used of (seconds, at) -> L.any (fn t -> t > now - seconds) (L.take 1 at)) led.recent,
+    swept = now}.

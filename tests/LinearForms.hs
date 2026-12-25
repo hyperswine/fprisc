@@ -36,7 +36,7 @@ sigOf :: String -> [STop] -> ([Ty], Ty)
 sigOf n ts = head ([s | TSig m s _ <- ts, m == n] ++ error ("no sig " ++ n))
 
 both :: String
-both = unlines ["Box = Type (Pb Int).", "Box 1 = Type (Lb Int)."]
+both = unlines ["Box = Type (Pb Int).", "Box = Type 1 (Lb Int)."]
 
 main :: IO ()
 main = do
@@ -50,6 +50,36 @@ main = do
   check "a numeric argument is not a type: T 12 stays a parse error" $
     either (const True) (const False) (parse program "x.fpr" "f : Map 12 Int -> Int.\n")
 
+  -- where the declaration's mark stands (decision 4 of the declaration formers
+  -- page, built 25 Dec 2026): after the former. Catches a parser that takes the
+  -- old place again, that reads a number other than 1 as "not linear" (as it
+  -- did until then), or whose refusal stops naming the rewrite.
+  let declared src = [(n, l, ps) | TType n l ps _ <- tops src]
+      refusal src = either errorBundlePretty (const "accepted") (parse program "decl.fpr" src)
+      says part src = part `isInfixOf` refusal src
+  check "the mark follows Type, with constructors" $
+    declared "Tok = Type 1 (Tk Int | Nil).\n" == [("Tok", True, [])]
+  check "the mark follows Type, with a parameter and a newtype" $
+    declared "Vector a = Type 1 Int.\n" == [("Vector", True, ["a"])]
+  check "no mark is an ordinary type" $
+    declared "Vector a = Type Int.\n" == [("Vector", False, ["a"])]
+  check "the old place is refused, and the refusal prints the rewrite" $
+    says "write `Tok = Type 1 ...` (the `Tok 1 = Type ...` form was removed before 1.0)" "Tok 1 = Type (Tk Int).\n"
+  check "the rewrite keeps the parameters in their order" $
+    says "write `Map k v = Type 1 ...` (the `Map 1 k v = Type ...` form" "Map 1 k v = Type Int.\n"
+  check "a multiplicity other than 1 is refused after Type" $
+    says "the only multiplicity is 1 (linear)" "Tok = Type 2 (Tk Int).\n"
+  check "and in the old place" $
+    says "the only multiplicity is 1 (linear)" "Tok 2 = Type (Tk Int).\n"
+  check "zero is not a way to say ordinary" $
+    says "the only multiplicity is 1 (linear)" "Tok = Type 0 (Tk Int).\n"
+  check "a linear CoType is refused in the new place" $
+    says "linear CoType `Stream` is not supported" "Stream a = CoType 1 (Cons a (Stream a)).\n"
+  check "and in the old place" $
+    says "linear CoType `Stream` is not supported" "Stream 1 a = CoType (Cons a (Stream a)).\n"
+  check "the alias of a linear form keeps its spelling" $
+    [(a, b) | TAlias a b <- tops "Map 1 = MapLin.\n"] == [("Map 1", "MapLin")]
+
   -- both forms under one name: two distinct types
   let bt = ok (both ++ "f : Box 1 -> Box.\nf b = 0.\n")
   check "both forms are declared" $ [(n, l) | TType n l _ _ <- bt] == [("Box", False), ("Box 1", True)]
@@ -61,17 +91,17 @@ main = do
     any ("used 2 time" `isInfixOf`) (linErrors (both ++ "d : Box 1 -> (Box 1, Box 1).\nd b = (b, b).\n"))
 
   -- one form only: plain T means it; T 1 is the same type when it is linear
-  let lt = ok "Tok 1 = Type (Tk Int).\nf : Tok 1 -> Tok.\nf t = t.\n"
+  let lt = ok "Tok = Type 1 (Tk Int).\nf : Tok 1 -> Tok.\nf t = t.\n"
   check "a linear-only name keeps its name" $ [(n, l) | TType n l _ _ <- lt] == [("Tok", True)]
   check "T 1 on a linear-only name is T" $ sigOf "f" lt `same` ([TCon "Tok" []], TCon "Tok" [])
   check "plain T on a linear-only name is still linear" $
-    any ("used 2 time" `isInfixOf`) (linErrors "Tok 1 = Type (Tk Int).\nd : Tok -> (Tok, Tok).\nd t = (t, t).\n")
+    any ("used 2 time" `isInfixOf`) (linErrors "Tok = Type 1 (Tk Int).\nd : Tok -> (Tok, Tok).\nd t = (t, t).\n")
   check "the prelude's Vector: Vector 1 a is Vector a" $
-    case resolveForms M.empty (tops "Vector 1 a = Type Int.\n") (tops "f : Vector 1 Int -> Int.\n") of
+    case resolveForms M.empty (tops "Vector a = Type 1 Int.\n") (tops "f : Vector 1 Int -> Int.\n") of
       Right ts -> sigOf "f" ts `same` ([TCon "Vector" [TCon "Int" []]], TCon "Int" [])
       Left e -> error e
   let vlin = M.fromList [("Vector 1", "VectorLin")]
-      vctx = tops "VectorLin 1 a = Type Int.\n"
+      vctx = tops "VectorLin a = Type 1 Int.\n"
   check "an aliased linear form: Vector 1 a is the alias target" $
     case resolveForms vlin vctx (tops "f : Vector 1 Int -> Int.\n") of
       Right ts -> sigOf "f" ts `same` ([TCon "VectorLin" [TCon "Int" []]], TCon "Int" [])

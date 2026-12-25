@@ -14,18 +14,18 @@ localShadow n = make = 7; make + n.
 explicit u = Vector.Lin.newAs "d".
 main =
   (a,b) = two 2.5 8;
-  (x,a) = Vector.Lin.at 0 a; (y,b) = Vector.Lin.at 0 b;
+  (x,a) = Vector.Lin.get 0 a; (y,b) = Vector.Lin.get 0 b;
   _ = Vector.Lin.free a; _ = Vector.Lin.free b;
   (a,b) = pair 3.5 9;
-  (p,a) = Vector.Lin.at 0 a; (q,b) = Vector.Lin.at 0 b;
+  (p,a) = Vector.Lin.get 0 a; (q,b) = Vector.Lin.get 0 b;
   _ = Vector.Lin.free a; _ = Vector.Lin.free b;
-  f = capture 4.5; (z,v) = Vector.Lin.at 0 (f Unit); _ = Vector.Lin.free v;
+  f = capture 4.5; (z,v) = Vector.Lin.get 0 (f Unit); _ = Vector.Lin.free v;
   (va,vb) = capturePair 8.5;
-  ((na,ia),va) = Vector.Lin.at 0 va; ((nb,ib),vb) = Vector.Lin.at 0 vb;
+  ((na,ia),va) = Vector.Lin.get 0 va; ((nb,ib),vb) = Vector.Lin.get 0 vb;
   _ = Vector.Lin.free va; _ = Vector.Lin.free vb;
-  (l,v) = Vector.Lin.at 0 (local "ok"); _ = Vector.Lin.free v;
-  (c,v) = Vector.Lin.at 2 (copies 5.5 3); _ = Vector.Lin.free v;
-  (s,v) = Vector.Lin.at 0 (from [6.5]); _ = Vector.Lin.free v;
-  (m,v) = Vector.Lin.at 0 (convert (fn n -> F64.ofInt n) (Vector.Lin.Experimental.iota 2)); _ = Vector.Lin.free v;
-  v = Vector.Lin.push 7.5 (explicit Unit); (e,v) = Vector.Lin.at 0 v; _ = Vector.Lin.free v;
+  (l,v) = Vector.Lin.get 0 (local "ok"); _ = Vector.Lin.free v;
+  (c,v) = Vector.Lin.get 2 (copies 5.5 3); _ = Vector.Lin.free v;
+  (s,v) = Vector.Lin.get 0 (from [6.5]); _ = Vector.Lin.free v;
+  (m,v) = Vector.Lin.get 0 (convert (fn n -> F64.ofInt n) (Vector.Lin.Experimental.iota 2)); _ = Vector.Lin.free v;
+  v = Vector.Lin.push 7.5 (explicit Unit); (e,v) = Vector.Lin.get 0 v; _ = Vector.Lin.free v;
   print "typed-layouts {x} {y} {p} {q} {z} {l} {c} {s} {m} {e} {shadow 10} {localShadow 2} {na} {ia} {nb} {ib}".

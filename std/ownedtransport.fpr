@@ -4,8 +4,8 @@
 T = use "transport".
 TLS = use "tls".
 IO = use "os".
-Connection 1 s = Type (Connection (T.Connection s)).
-Opened 1 s = Type (Opened (Connection s) | OpenFailed T.Failure).
+Connection s = Type 1 (Connection (T.Connection s)).
+Opened s = Type 1 (Opened (Connection s) | OpenFailed T.Failure).
 open : (chunk : Int | chunk > 0) -> T.Backend s -> s -> Opened s .
 open chunk backend state = case T.open chunk backend state of
     Err why -> OpenFailed why | Ok raw -> Opened (Connection raw).

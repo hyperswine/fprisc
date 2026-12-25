@@ -1,0 +1,26 @@
+# Intent: `@f.cost` is what `fpr compile --cost` reports of f, as text the program
+# can publish (std/api `costs`). tests/sol-checks/type-literals.sol compares the two.
+# One function for each thing a cost can be: none, a constant, a record's field, a
+# function that is given, small Ints assumed, a run that stops itself, and no bound.
+Lib = use "./published_costs_lib".
+Shelf = Record { books : List String, label : String, read : List String }.
+same : String -> String .
+same x = x.
+newest : Shelf -> String -> String .
+newest s other = List.fold (fn _ book -> book) other s.books.
+twice : (Int -> Int) -> Int -> Int .
+twice f x = f (f x).
+square : Int -> Int .
+square n = n * n.
+share : Int -> Int -> Int .
+share a b = a / b.
+told : Int -> String .
+told n = str n + "!".
+row c = print "{c.function}|{c.work}|{c.alloc}|{c.status}|{c.assumes}|end".
+main =
+  _ = row @same.cost; _ = row @newest.cost; _ = row @twice.cost; _ = row @square.cost; _ = row @share.cost; _ = row @told.cost;
+  _ = row @Lib.last.cost;
+  # from inside its module, and one field alone
+  _ = row Lib.ownCost;
+  _ = print (@newest.cost.work);
+  0.

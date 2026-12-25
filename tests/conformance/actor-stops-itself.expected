@@ -1,0 +1,2 @@
+(3, [(Ok fails, Err dead actor: on purpose, Err dead actor: on purpose), (Ok stops itself, Err dead actor: killed, Err dead actor: killed), (Ok returns, Err dead actor, Err dead actor)])
+Err dead actor: killed

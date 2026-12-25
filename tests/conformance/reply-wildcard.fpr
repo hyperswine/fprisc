@@ -1,5 +1,5 @@
 # Core spec Q4, phase T4: a request dropped by a wildcard is refused.
-T = use "std/typedactor".
+T = use "std/typedactor". Result = use "std/result".
 Q = Type (Ask Int (Reply Int) | Add Int).
 step st q = case q of Add n -> st + n | _ -> st.
-main = a = T.start (fn self -> T.serveEach self step 0); print (T.callOrDie (T.current Unit) a (Ask 1)).
+main = a = T.start (fn self -> T.serveEach self step 0); print (Result.unwrap (T.callSure (T.current Unit) a (Ask 1))).

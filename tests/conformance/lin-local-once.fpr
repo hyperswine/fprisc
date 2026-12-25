@@ -2,7 +2,7 @@
 # each linear parameter exactly once. Native and Sol give the same answers.
 unsafe program.
 L = use "std/list".
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 unbox w = case w of Box n -> n.
 main =
   put w n = unbox w + n;

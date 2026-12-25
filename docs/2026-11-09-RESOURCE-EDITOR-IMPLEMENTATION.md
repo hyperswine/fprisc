@@ -33,8 +33,11 @@ functions merely because they have types. Required contract checks finish before
 optional inference and cannot be skipped by its budget. No assembly/link step or
 hover-time compilation is introduced.
 
-The editor envelope is version 2, with resource schema 1 and model
-`native-source-v1`. Each resource entry carries its resolved declaration name,
+The editor envelope is version 2, with resource schema 2 and model
+`native-source-v1`. Schema 2 (24 December) adds the status `conditional`, a list
+`assumes` of the operations a bound takes to be on small `Int`s, and the operator
+`min` ([cost verdicts](2026-12-24-COST-VERDICTS.md)); the language server still
+reads schema 1. Each resource entry carries its resolved declaration name,
 source file and definition/signature anchor, parameter names, input predicates,
 provenance, inferred/effective/declared work and allocation bounds. Bounds include
 units, a structured expression, display text, proof/unknown status and unknown
@@ -49,7 +52,8 @@ inferred and target time is unavailable. These are not final-code timing receipt
 physical allocator capacities, Sol VM costs or QOS scheduling guarantees.
 
 The LSP appends these facts to native declaration hovers, including imported
-references and declarations with signatures. Unknown dependencies stay visible;
+references and declarations with signatures. Unknown dependencies stay visible,
+and so do the operations a conditional bound rests on;
 declared promises appear separately from inferred implementation bounds. Sol and
 builtin profiles do not publish this native resource analysis.
 

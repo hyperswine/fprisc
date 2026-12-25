@@ -30,8 +30,9 @@
 -- the local half of FPRLive remote calling: `Mod.fn MyMod "f"` resolves
 -- the same (hash, name) pair a remote node would ship over the wire.
 module Modules
-  ( loadProgram, loadProgramReporting,
+  ( loadProgram, loadProgramReporting, Watch (..),
     LoadResult (..),
+    coreNames,
     ModExport (..),
     ModUnit (..),
     GraphNode (..),
@@ -48,7 +49,7 @@ where
 
 import Control.Monad (foldM, forM, when)
 import Data.Bits (xor)
-import Data.Char (isUpper, ord)
+import Data.Char (ord)
 import Data.IORef
 import Data.List (foldl', intercalate, isInfixOf, isPrefixOf, isSuffixOf)
 import Data.Maybe (isNothing)
@@ -56,10 +57,12 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Word (Word64)
 import Blake3 (PinForm (..), moduleHashHex, pinForm, showModuleHash, storeBlobName)
-import Core.Syntax (Name)
+import Core.Syntax (Name, isTypeName)
+import Diagnostic.Syntax (Called (..))
 import Frontend.Syntax
 import Frontend.LinearForms (localForms, resolveForms, unmarkLinear)
 import Frontend.Normalize (solSource)
+import Frontend.Paths (costPath)
 import Frontend.ProjectProfile (programFor)
 import System.IO.Unsafe (unsafePerformIO)
 import Frontend.Traverse (bindingScope, identityTops, stripBodyPosTops)
@@ -69,6 +72,7 @@ import Home (beyondImporter, underHome)
 import StdDeprecations
 import System.Directory (canonicalizePath, doesFileExist)
 import System.FilePath (takeDirectory, (</>))
+import System.IO (hPutStrLn, stderr)
 import Text.Megaparsec (parse)
 import Frontend.Diagnostics (renderParseFailure)
 
@@ -98,6 +102,7 @@ data LoadResult = LoadResult
                           -- every spliced unit (spans step 1: the error
                           -- sinks anchor "in NAME:" messages with this)
     lrRootAliases :: [(Name, String)], -- checked library identity, not a diagnostic
+    lrCalled :: Called, -- how a diagnostic names what other modules define
     lrSources :: Sources, -- unit file -> source (spans steps 2-3: the
                           -- locator scans ranges / resolves offsets)
     -- the RESOLVED import graph: the root first, then every loaded file.
@@ -217,22 +222,26 @@ specFile baseDir name =
 -- Load the transitive closure below a root file's tops.  State:
 --   cache  : canonical path -> ModUnit (parse/hash once)
 --   stack  : in-progress canonical paths (cycle detection)
--- The editor needs the selected path per import, even on a failed check.
--- Cache membership is insufficient: we also parse rejected working copies.
-type ObserveImport = FilePath -> String -> Maybe (FilePath, String, FilePath) -> IO ()
+-- What the loader tells its caller while it runs.
+data Watch = Watch
+  { -- The editor needs the selected path per import, even on a failed check.
+    -- Cache membership is insufficient: we also parse rejected working copies.
+    onImport :: FilePath -> String -> Maybe (FilePath, String, FilePath) -> IO (),
+    onNote :: String -> IO () -- one line for the person running the tool
+  }
 
-ignoreImport :: ObserveImport
-ignoreImport _ _ _ = pure ()
+noImports :: (String -> IO ()) -> Watch
+noImports = Watch (\_ _ _ -> pure ())
 
 loadDeps ::
-  ObserveImport ->
+  Watch ->
   FilePath ->
   IORef (M.Map FilePath ModUnit) ->
   [FilePath] ->
   FilePath ->
   [STop] ->
   IO (Either String ([(Name, String)], [String]))
-loadDeps observe importer cache stack dir tops = do
+loadDeps watch importer cache stack dir tops = do
   let uses = [(a, s) | TUse a s <- tops]
   r <- foldM step (Right ([], [])) uses
   pure (fmap (\(as, ns) -> (reverse as, reverse ns)) r)
@@ -240,7 +249,7 @@ loadDeps observe importer cache stack dir tops = do
     step (Left e) _ = pure (Left e)
     step (Right acc) pair@(_, spec) = do
       result <- resolve acc pair
-      observe importer spec (case result of
+      onImport watch importer spec (case result of
         Left _ -> Nothing
         Right ((mu, candidate), _) -> Just (fst (muSrc mu), showModuleHash (muHash mu), candidate))
       pure (snd <$> result)
@@ -266,7 +275,7 @@ loadDeps observe importer cache stack dir tops = do
           here <- doesFileExist path0
           hit <- if here then pure Nothing else beyondImporter dir nm
           let path = maybe path0 id hit
-          r00 <- loadObserved observe cache stack path
+          r00 <- loadObserved watch cache stack path
           let r0 = case (r00, hit, here) of
                 (Left _, Nothing, False) ->
                   Left ("use: no such module file: " ++ path0 ++ "  (nor in .fpr/deps, nor " ++ specFile "$FPR_HOME" nm ++ ")")
@@ -288,10 +297,10 @@ loadDeps observe importer cache stack dir tops = do
               if not inStore
                 then pure r0
                 else do
-                  rs <- loadObserved observe cache stack sp
+                  rs <- loadObserved watch cache stack sp
                   case rs of
                     Right ms | muHash ms == wantHash -> do
-                      putStrLn ("use: " ++ nm ++ "#b3:" ++ take 8 wantHash ++ "… resolved from .fpr store (committed version)")
+                      onNote watch ("use: " ++ nm ++ "#b3:" ++ take 8 wantHash ++ "… resolved from .fpr store (committed version)")
                       pure rs
                     -- only the stored copy is there, under a name that is
                     -- no longer its hash: say so, not "no such module file"
@@ -336,10 +345,10 @@ loadModule ::
   [FilePath] ->
   FilePath ->
   IO (Either String ModUnit)
-loadModule = loadObserved ignoreImport
+loadModule = loadObserved (noImports (hPutStrLn stderr))
 
-loadObserved :: ObserveImport -> IORef (M.Map FilePath ModUnit) -> [FilePath] -> FilePath -> IO (Either String ModUnit)
-loadObserved observe cache stack path0 = do
+loadObserved :: Watch -> IORef (M.Map FilePath ModUnit) -> [FilePath] -> FilePath -> IO (Either String ModUnit)
+loadObserved watch cache stack path0 = do
   ok <- doesFileExist path0
   if not ok
     then pure (Left ("use: no such module file: " ++ path0))
@@ -357,7 +366,7 @@ loadObserved observe cache stack path0 = do
               case parse grammar path src of
                 Left e -> pure (Left ("use: module " ++ path ++ " does not parse:\n" ++ renderParseFailure path src e))
                 Right tops -> do
-                  r <- loadDeps observe path cache (path : stack) (takeDirectory path) tops
+                  r <- loadDeps watch path cache (path : stack) (takeDirectory path) tops
                   case r of
                     Left e -> pure (Left e)
                     Right (aliases, notes) -> do
@@ -427,7 +436,7 @@ refName env conPos bound nm0
             _ | a == "String", rest `elem` ["len","at","sub","fromCode","cat","parse"],
                 S.notMember rest (M.findWithDefault S.empty a (reDepSelfNames env)) ->
                   Left nm
-              | rest `elem` ["Option", "None", "Some", "Result", "Ok", "Err"],
+              | rest `elem` coreNames,
                 S.notMember rest (M.findWithDefault S.empty a (reDepSelfNames env)) ->
                   Left rest
               | otherwise -> Left (qualify h rest)
@@ -439,6 +448,11 @@ refName env conPos bound nm0
         Just qs <- reSelf env s =
           Left (qs ++ "." ++ fld)
       | otherwise = Left nm
+
+-- Core's own, which a program may also write behind a module's name (`O.Some`): they
+-- were std/option's and std/result's once.
+coreNames :: [Name]
+coreNames = ["Option", "None", "Some", "Result", "Ok", "Err"]
 
 refVar :: REnv -> S.Set Name -> Name -> SExpr
 refVar env bound nm = case refName env False bound nm of
@@ -529,7 +543,7 @@ renameTops env qh tops = concatMap top tops
     expr bound = \case
       SMark o e -> SMark o (expr bound e)
       SVar n
-        | isUpper (head' n) -> refVar env bound n
+        | isTypeName n -> refVar env bound n
         | otherwise -> if S.member n bound then SVar n else refVar env bound n
       SInt i -> SInt i
       SStrI segs -> SStrI (map seg segs)
@@ -538,16 +552,19 @@ renameTops env qh tops = concatMap top tops
       -- before expandPathLits looks it up; preserve ordinary path strings.
       SApp (SVar "Path") (SStrI [SegStr p])
         | (root, fields) <- break (== '.') p,
-          isUpper (head' root),
+          isTypeName root,
           Just qualified <- reSelf env root ->
             SApp (SVar "Path") (SStrI [SegStr (qualified ++ fields)])
         -- `@Store.Query.mailbox`, `@Store.Model.field`: the type of a `use`d module
         | (alias, '.' : rest) <- break (== '.') p,
           (named, fields) <- break (== '.') rest,
-          isUpper (head' named),
+          isTypeName named,
           M.member alias (reAliases env),
           qualified <- refCon env S.empty (alias ++ "." ++ named) ->
             SApp (SVar "Path") (SStrI [SegStr (qualified ++ fields)])
+        -- `@f.cost`, `@M.f.cost`: a top-level function, whatever a local is called
+        | Just (f, fields) <- costPath p, SVar named <- refVar env S.empty f ->
+            SApp (SVar "Path") (SStrI [SegStr (intercalate "." (named : "cost" : fields))])
       SApp f a -> SApp (expr bound f) (expr bound a)
       SLam ps b -> SLam ps (expr (foldr S.insert bound ps) b)
       SBlock ss e ->
@@ -593,9 +610,6 @@ renameTops env qh tops = concatMap top tops
           (rest', bound') = stmts bound rest
        in (SUnit e' : rest', bound')
 
-    head' [] = ' '
-    head' (c : _) = c
-
 --------------------------------------------------------------------------------
 -- The whole program
 --------------------------------------------------------------------------------
@@ -606,12 +620,12 @@ renameTops env qh tops = concatMap top tops
 --     (prelude + modules + root) into one flat [STop],
 --   * returns module-table exports and unpinned-use notes.
 loadProgram :: [STop] -> FilePath -> [STop] -> IO (Either String LoadResult)
-loadProgram = loadProgramReporting ignoreImport (const (pure ()))
+loadProgram = loadProgramReporting (noImports (const (pure ()))) (const (pure ()))
 
-loadProgramReporting :: ObserveImport -> ((GraphNode, [GraphNode]) -> IO ()) -> [STop] -> FilePath -> [STop] -> IO (Either String LoadResult)
-loadProgramReporting observe checkGraph preludeTops0 rootPath rootTops0 = do
+loadProgramReporting :: Watch -> ((GraphNode, [GraphNode]) -> IO ()) -> [STop] -> FilePath -> [STop] -> IO (Either String LoadResult)
+loadProgramReporting watch checkGraph preludeTops0 rootPath rootTops0 = do
   cache <- newIORef M.empty
-  r <- loadDeps observe rootPath cache [] (takeDirectory rootPath) rootTops0
+  r <- loadDeps watch rootPath cache [] (takeDirectory rootPath) rootTops0
   case r of
     Left e -> pure (Left e)
     Right (rootAliases, notes) -> do
@@ -672,6 +686,10 @@ loadProgramReporting observe checkGraph preludeTops0 rootPath rootTops0 = do
       let unitAnchors =
             M.unions [M.mapKeys (qualify (muHash mu)) (muAnchors mu) | mu <- units]
           unitSources = M.fromList [muSrc mu | mu <- units]
+          called = Called
+            { calledIn = M.fromList [((importer, h), a) | (importer, as) <- ("", rootAliases) : [(muHash mu, muAliases mu) | mu <- units], (a, h) <- as],
+              usedAs = M.fromList [(h, fst (specParts spec)) | node <- uncurry (:) graph, (_, spec, h) <- gnUses node]
+            }
       -- use-site linearity: `T 1` naming another module's (or the prelude's) type
       let resolved = do
             let linAliases =
@@ -690,7 +708,7 @@ loadProgramReporting observe checkGraph preludeTops0 rootPath rootTops0 = do
       pure $ case resolved of
         Left e -> Left e
         Right (merged', unitPairs', root'') ->
-          Right (LoadResult merged' exports notes unitPairs' root'' rootHash unitAnchors rootAliases unitSources graph)
+          Right (LoadResult merged' exports notes unitPairs' root'' rootHash unitAnchors rootAliases called unitSources graph)
     pinRoot aliases (TUse a spec) =
       let (nm, _) = specParts spec
           hs = maybe "?" id (lookup a aliases)

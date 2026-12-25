@@ -1,0 +1,93 @@
+# Intent: what every generated program shares (tests/assurance/Batch.hs): the
+# declared types, functions in ANOTHER module, so the compiler cannot see through
+# a call by reading the same file, and `see`, which prints one line for each case
+# and input. A case runs in an actor of its own: one that stops does not end the
+# others, and what stopped it is told in a word that both hosts share.
+T = use "std/typedactor".
+S = use "std/string".
+L = use "std/list".
+Hm = use "std/map".
+Ord = use "std/order".
+W = use "std/wire".
+J = use "std/json".
+
+Shape = Type (Dot | Bar Int | Box Int (List Int) | Tag String Bool).
+Row = Record { count : Int, name : String }.
+# what the codecs carry whole
+Parcel = Type (Whole Int | Ints (List Int) | Texts (List String) | Pairs (List (Int, String)) | Shapes (List Shape) | Rows (List Row)).
+
+# the argument, about which a caller's checker knows nothing
+same : a -> a .
+same v = v.
+twice : (a -> a) -> a -> a .
+twice f v = f (f v).
+compose : (b -> c) -> (a -> b) -> a -> c .
+compose f g v = f (g v).
+again : (n : Int | measure n) -> (a -> a) -> a -> a .
+again n f v = if n <= 0 then v else again (n - 1) f (f v).
+scaled : Int -> Int -> Int .
+scaled k n = k * n + 1.
+# a precondition the caller proves, or has checked
+share : (n : Int | n > 0) -> Int .
+share n = 1000 / n.
+area : Shape -> Int .
+area Dot = 0.
+area (Bar n) | n > 0 = n.
+area (Bar n) = 0 - n.
+area (Box n ns) = List.fold (fn a b -> a + b) n ns.
+area (Tag s b) = if b then String.len s else 1.
+named : Row -> Int .
+named r = r.count + String.len r.name.
+# a value with one owner: what is made has to be taken apart, once
+Token = Type 1 (Token Int).
+mark : Int -> Token .
+mark n = Token n.
+unmark : Token -> Int .
+unmark t = Token n = t; n.
+# ends, though nothing says why
+climb : unsafe Int -> Int .
+climb n = if n > 3 then n else climb (n + 1).
+
+# hash functions: spread, crowded, all alike, and alike in their low 64 bits
+plain : Int -> Int .
+plain k = k.
+low : Int -> Int .
+low k = k % 3.
+flat : Int -> Int .
+flat k = 7.
+wide : Int -> Int .
+wide k = (k - 1) * 18446744073709551616 + 5.
+# a hash map's entries in an order it does promise
+listed m = L.sortWith (fn a b -> Ord.int (first a) (first b)) (Hm.entries m).
+first : (a, b) -> a .
+first p = case p of (a, _) -> a.
+
+# there and back through each codec: the type's own, made by the compiler. Every
+# place that names `@T.codec` has a copy of it made, so it is named in one.
+parcel = @Parcel.codec.
+back : Result Parcel String -> Parcel .
+back r = case r of Ok p -> p | Err why -> error "trap:1000;".
+wired : Parcel -> Parcel .
+wired p = back (W.unpickle parcel (W.pickle W.Small parcel p)).
+quickly : Parcel -> Parcel .
+quickly p = back (W.unpickle parcel (W.pickle W.Fast parcel p)).
+jsoned : Parcel -> Parcel .
+jsoned p = back (J.decode parcel (J.encode parcel p)).
+
+# there and back through an actor's mailbox
+mail : a -> a .
+mail v = case T.aside (T.current Unit) (fn self -> v) of Ok r -> r | Err why -> error why.
+
+see : Int -> Int -> (Unit -> String) -> Unit .
+see k x f = print "{k} {x} {case T.aside (T.current Unit) (fn self -> f Unit) of Ok s -> String.cat "= " (S.replace "\n" "\\n" s) | Err why -> String.cat "trap " (stopped why)}".
+# Every case on every input, and single runs whose input the compiler can see.
+# They come as lists: a call for each would make a copy of `see` for each.
+runs : List (Int, Int -> String) -> List Int -> Unit .
+runs cases xs = L.each (fn x -> L.each (fn c -> case c of (k, f) -> see k x (fn u -> f x)) cases) xs.
+fixed : List (Int, Int, Unit -> String) -> Unit .
+fixed cases = L.each (fn c -> case c of (k, x, f) -> see k x f) cases.
+# `error "trap:N;"` by its number, a failed check by its kind
+stopped : String -> String .
+stopped why = case S.split "trap:" why of
+    _ :: rest :: _ -> (case S.split ";" rest of n :: _ -> n | [] -> why)
+  | _ -> if S.contains "division by zero" why then "zero" else if S.contains "out of range" why then "index" else if S.contains "recondition" why then "need" else S.replace "\n" "\\n" why.

@@ -179,7 +179,7 @@ function server(initializationOptions, env) {
     fs.writeFileSync(file, text);
     return file;
   };
-  const entry = put('.fpr/deps/chip/src/index.fpr', 'pins : Int -> Int .\npins x = x.\n');
+  const entry = put('.fpr/deps/chip/src/index.fpr', 'pins : Int -> Int .\npins x = _wire x.\n_wire x = x.\n');
   const marker = put('.fpr/deps/chip/.fpr-entry', 'src/index.fpr\n');
   const sub = put('.fpr/deps/chip/parts/alu.fpr', 'add x = x + 1.\n');
   const fallback = put('.fpr/deps/spare/spare.fpr', 'run x = x.\n');
@@ -199,6 +199,13 @@ function server(initializationOptions, env) {
   ok(JSON.stringify(hover.result || {}).includes('Int'), 'hover reads package signature');
   const completion = await pkg.request('textDocument/completion', { textDocument, position: { line: 3, character: 16 } });
   ok((completion.result.items || completion.result).some(item => item.label === 'pins'), 'package completion');
+  // A module's marked helper (`_wire`, v1.0 N4) is not suggested after `C.`;
+  // it is once the user has typed the `_`.
+  ok(!(completion.result.items || completion.result).some(item => item.label === '_wire'), 'a marked helper is not suggested');
+  const markedUser = put('app/marked.fpr', 'C = use "chip".\nmain = print (C._wire 1).\n');
+  const markedDocument = { uri: pkg.open(markedUser) };
+  const asked = await pkg.request('textDocument/completion', { textDocument: markedDocument, position: { line: 1, character: 'main = print (C._'.length } });
+  ok((asked.result.items || asked.result).some(item => item.label === '_wire'), 'a marked helper is suggested once `_` is typed');
   const { snapshot, includes } = require('../server/check-inputs');
   const snap = () => snapshot({ file: user, cwd: proj, home: FPRISC, compiler: FPR, args: [], env });
   const before = snap();

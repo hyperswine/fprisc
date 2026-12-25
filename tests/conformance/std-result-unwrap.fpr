@@ -1,0 +1,18 @@
+# clause: std error policy (25 Dec 2026): Result.unwrap answers the value or stops the actor that called it, and that actor alone; whoever waits on it hears an Err. Result.context puts a label in front of the reason.
+T = use "std/typedactor". R = use "std/result".
+Query = Type (Half Int (Reply Int)).
+half : Int -> Result Int String .
+half n = if n % 2 == 0 then Ok (n / 2) else Err "{n} is odd".
+server : Self Query -> Unit .
+server self = _ = Sys.loop Unit (fn u -> case T.take self of Half n r -> _ = T.reply r (R.unwrap (R.context "halving" (half n))); (True, u)); Unit.
+heard : Result Int String -> String .
+heard r = case r of Ok n -> "Ok {n}" | Err why -> "Err, the server ended".
+main =
+  me = T.current Unit;
+  a = T.start server;
+  _ = print (heard (T.callSure me a (Half 8)));
+  _ = print (heard (T.callSure me a (Half 3)));
+  _ = print (heard (T.callSure me a (Half 4)));
+  _ = print (R.context "outer" (half 5));
+  _ = print (R.context "outer" (half 6));
+  print (R.unwrap (half 10)).

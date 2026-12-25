@@ -1,0 +1,48 @@
+# clause: semantics §10: a call finds its answer behind any number of the service's other messages, which stay queued in order
+#
+# The caller looks past them without taking one, also while its mailbox grows and
+# whether the service has a ring of its own there or shares one.
+profile base.
+T = use "std/typedactor".
+AC = use "std/actor".
+L = use "std/list".
+
+Query = Type (Count Int (Actor Int) (Reply Int) | Halt).
+
+# tells `to` the numbers up to n, answers their sum, and tells two more
+counter : Self Query -> Unit .
+counter self = Sys.loop Unit (fn u -> case T.take self of
+    Halt -> (False, u)
+  | Count n to r ->
+      sum = L.fold (fn acc k -> _ = T.tellSure (T.me self) to k; acc + k) 0 (L.range 1 n);
+      _ = T.reply r sum;
+      _ = T.tellSure (T.me self) to (n + 1);
+      _ = T.tellSure (T.me self) to (n + 2);
+      (True, u)).
+
+# how many of `n` numbers from `a` did not come in their order
+astray : Self Int -> Actor Query -> Int -> Int .
+astray self a n = L.fold (fn bad k -> case T.takeFrom self a of
+    Ok m -> if m == k then bad else bad + 1
+  | Err why -> bad + 1) 0 (L.range 1 n).
+
+caller : Actor Int -> Self Int -> Unit .
+caller home self =
+  me = T.me self;
+  a = T.start counter;
+  _ = print (T.call me a (Count 1000 (T.address self)));
+  _ = print (T.callUntil (AC.nowMs Unit + 20000) me a (Count 10 (T.address self)));
+  _ = print "{astray self a 1002} astray, {T.takeFrom self a}";
+  _ = L.fold (fn u k -> _ = T.takeFrom self a; u) Unit (L.range 1 11);
+  # eight more senders: the last share a ring
+  more = L.map (fn n -> T.start counter) (L.range 1 9);
+  sums = L.map (fn b -> T.call me b (Count 100 (T.address self))) more;
+  _ = print sums;
+  _ = print "{L.sum (L.map (fn b -> astray self b 102) more)} astray";
+  _ = L.map (fn b -> T.tell b Halt) (a :: more);
+  _ = T.tell home 0;
+  Unit.
+
+main = T.withMailbox (fn self ->
+  _ = T.startWith (AC.Dynamic 8) (caller (T.address self));
+  T.take self).

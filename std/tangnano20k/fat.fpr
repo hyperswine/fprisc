@@ -16,18 +16,20 @@ Volume = Record {card : Sd.Card, wide : Bool, start : Int, total : Int, fat : In
   fsInfo : Int, backupInfo : Int}.
 Location = Type (Existing Int Int Int Int Int | Vacant Int Int).
 Scan = Type (Hit Location | Next Int Int).
-bind f r = case r of Ok value -> f value | Err why -> Err why.
-minimum a b = if a < b then a else b.
-signature text = String.len text == 512 and String.at text 510 == 85 and String.at text 511 == 170.
-fatType kind = kind == 4 or kind == 6 or kind == 14 or kind == 11 or kind == 12.
-isPower2 n = n >= 1 and n <= 128 and band n (n - 1) == 0.
+_bind f r = case r of Ok value -> f value | Err why -> Err why.
+_minimum a b = if a < b then a else b.
+_signature text = String.len text == 512 and String.at text 510 == 85 and String.at text 511 == 170.
+_fatType kind = kind == 4 or kind == 6 or kind == 14 or kind == 11 or kind == 12.
+_isPower2 n = n >= 1 and n <= 128 and band n (n - 1) == 0.
 
-bootTotal text = if Sd.u16 19 text != 0 then Ok (Sd.u16 19 text) else Sd.int32 32 text.
-bootFat text = if Sd.u16 22 text != 0 then Ok (Sd.u16 22 text) else Sd.int32 36 text.
-geometry card start limit text total fatSectors =
+_bootTotal text = if Sd.u16 19 text != 0 then Ok (Sd.u16 19 text) else Sd.int32 32 text.
+_bootFat text = if Sd.u16 22 text != 0 then Ok (Sd.u16 22 text) else Sd.int32 36 text.
+# spc < 1 is among what _isPower2 refuses; said here, it proves the division by
+# spc below, which the Builtin profile does not check at run time
+_geometry card start limit text total fatSectors =
   spc = String.at text 13; reserved = Sd.u16 14 text; copies = String.at text 16;
   rootEntries = Sd.u16 17 text;
-  if signature text == False or Sd.u16 11 text != 512 or isPower2 spc == False or reserved <= 0 or copies < 1 or copies > 2 or fatSectors <= 0 or total <= 0 or total > limit then Err "FAT invalid or unsupported BPB" else
+  if _signature text == False or Sd.u16 11 text != 512 or spc < 1 or _isPower2 spc == False or reserved <= 0 or copies < 1 or copies > 2 or fatSectors <= 0 or total <= 0 or total > limit then Err "FAT invalid or unsupported BPB" else
   if reserved >= total or fatSectors > (total - reserved) / copies then Err "FAT metadata exceeds partition" else
   rootSectors = (rootEntries * 32 + 511) / 512;
   overhead = reserved + copies * fatSectors;
@@ -41,7 +43,7 @@ geometry card start limit text total fatSectors =
   if wide == False and (Sd.u16 22 text == 0 or rootEntries == 0 or rootEntries % 16 != 0) then Err "FAT16 root directory layout unsupported" else
   if (clusters + 1) / (if wide then 128 else 256) + 1 > fatSectors then Err "FAT table too short for data clusters" else
   rootResult = if wide then Sd.int32 44 text else Ok (start + overhead);
-  bind (fn root ->
+  _bind (fn root ->
     if wide and (root < 2 or root >= clusters + 2) then Err "FAT32 root cluster out of range" else
     info = if wide then Sd.u16 48 text else 0;
     backup = if wide then Sd.u16 50 text else 0;
@@ -50,162 +52,164 @@ geometry card start limit text total fatSectors =
     Ok {card = card, wide = wide, start = start, total = total, fat = start + reserved,
       fatSectors = fatSectors, copies = copies, root = root, rootSectors = rootSectors,
       data = start + data, spc = spc, clusters = clusters, fsInfo = infoSector, backupInfo = backupSector}) rootResult.
-boot card start limit = bind (fn text -> bind (fn total -> bind (geometry card start limit text total) (bootFat text)) (bootTotal text)) (Sd.read card start).
-partitionBounds card text index =
+_boot card start limit = _bind (fn text -> _bind (fn total -> _bind (_geometry card start limit text total) (_bootFat text)) (_bootTotal text)) (Sd.read card start).
+_partitionBounds card text index =
   at = 446 + index * 16;
   kind = String.at text (at + 4);
-  bind (fn start -> bind (fn count ->
+  _bind (fn start -> _bind (fn count ->
     if kind == 0 and start == 0 and count == 0 then Ok (0, 0) else
     if kind == 0 or start <= 0 or start >= Sd.blocks card or count <= 0 or count > Sd.blocks card - start then Err "MBR partition bounds invalid; writes refused" else Ok (start, count)) (Sd.int32 (at + 12) text)) (Sd.int32 (at + 8) text).
-disjoint : Sd.Card -> String -> Int -> Int -> (index : Int | measure (4 - index)) -> Result Unit String .
-disjoint card text start count index = if index >= 4 then Ok Unit else
-  bind (fn pair ->
+_disjoint : Sd.Card -> String -> Int -> Int -> (index : Int | measure (4 - index)) -> Result Unit String .
+_disjoint card text start count index = if index >= 4 then Ok Unit else
+  _bind (fn pair ->
     (other, span) = pair;
     overlap = count > 0 and span > 0 and (if start <= other then count > other - start else span > start - other);
-    if overlap then Err "MBR partitions overlap; writes refused" else disjoint card text start count (index + 1)) (partitionBounds card text index).
-checkTable : Sd.Card -> String -> (index : Int | measure (4 - index)) -> Result Unit String .
-checkTable card text index = if index >= 4 then Ok Unit else
-  bind (fn pair -> (start, count) = pair; bind (fn checked -> checkTable card text (index + 1)) (disjoint card text start count (index + 1))) (partitionBounds card text index).
-emptyTable : String -> (at : Int | measure (510 - at)) -> Bool .
-emptyTable text at = if at >= 510 then True else String.at text at == 0 and emptyTable text (at + 1).
-partition : (index : Int | measure (4 - index)) -> Sd.Card -> String -> Result Volume String .
-partition index card text = if index >= 4 then Err "SD filesystem unsupported: no FAT16/FAT32 partition; writes refused" else
+    if overlap then Err "MBR partitions overlap; writes refused" else _disjoint card text start count (index + 1)) (_partitionBounds card text index).
+_checkTable : Sd.Card -> String -> (index : Int | measure (4 - index)) -> Result Unit String .
+_checkTable card text index = if index >= 4 then Ok Unit else
+  _bind (fn pair -> (start, count) = pair; _bind (fn checked -> _checkTable card text (index + 1)) (_disjoint card text start count (index + 1))) (_partitionBounds card text index).
+_emptyTable : String -> (at : Int | measure (510 - at)) -> Bool .
+_emptyTable text at = if at >= 510 then True else String.at text at == 0 and _emptyTable text (at + 1).
+_partition : (index : Int | measure (4 - index)) -> Sd.Card -> String -> Result Volume String .
+_partition index card text = if index >= 4 then Err "SD filesystem unsupported: no FAT16/FAT32 partition; writes refused" else
   at = 446 + index * 16;
   kind = String.at text (at + 4);
-  if fatType kind == False then partition (index + 1) card text else
-  bind (fn start -> bind (fn count ->
-    if start <= 0 or start >= Sd.blocks card or count <= 0 or count > Sd.blocks card - start then Err "FAT partition bounds invalid" else boot card start count) (Sd.int32 (at + 12) text)) (Sd.int32 (at + 8) text).
+  if _fatType kind == False then _partition (index + 1) card text else
+  _bind (fn start -> _bind (fn count ->
+    if start <= 0 or start >= Sd.blocks card or count <= 0 or count > Sd.blocks card - start then Err "FAT partition bounds invalid" else _boot card start count) (Sd.int32 (at + 12) text)) (Sd.int32 (at + 8) text).
 mount : Sd.Card -> Result Volume String .
-mount card = bind (fn text ->
-  if signature text == False then Err "SD filesystem unsupported: no boot signature; writes refused" else
-  if Sd.u16 11 text == 512 and isPower2 (String.at text 13) and emptyTable text 446 then boot card 0 (Sd.blocks card)
-  else bind (fn checked -> partition 0 card text) (checkTable card text 0)) (Sd.read card 0).
+mount card = _bind (fn text ->
+  if _signature text == False then Err "SD filesystem unsupported: no boot signature; writes refused" else
+  if Sd.u16 11 text == 512 and _isPower2 (String.at text 13) and _emptyTable text 446 then _boot card 0 (Sd.blocks card)
+  else _bind (fn checked -> _partition 0 card text) (_checkTable card text 0)) (Sd.read card 0).
 
-validCluster volume cluster = cluster >= 2 and cluster < volume.clusters + 2.
-eoc volume value = value >= (if volume.wide then 268435448 else 65528).
-entryWidth volume = if volume.wide then 4 else 2.
-entrySector volume cluster = volume.fat + cluster / (512 / entryWidth volume).
-entryOffset volume cluster = cluster % (512 / entryWidth volume) * entryWidth volume.
-entryValue volume at text = if volume.wide then
+_validCluster volume cluster = cluster >= 2 and cluster < volume.clusters + 2.
+_eoc volume value = value >= (if volume.wide then 268435448 else 65528).
+_entryWidth volume = if volume.wide then 4 else 2.
+# a sector holds 512 / _entryWidth entries, written out so that both divisors are
+# constants
+_entrySector volume cluster = volume.fat + cluster / (if volume.wide then 128 else 256).
+_entryOffset volume cluster = cluster % (if volume.wide then 128 else 256) * _entryWidth volume.
+_entryValue volume at text = if volume.wide then
   I32.toIntU (I32.and (Sd.u32 at text) (I32.truncN 268435455))
 else Sd.u16 at text.
-fatGet volume cluster = if validCluster volume cluster == False then Err "FAT cluster out of range" else
-  bind (fn text -> Ok (entryValue volume (entryOffset volume cluster) text)) (Sd.read volume.card (entrySector volume cluster)).
-clusterSector volume cluster = volume.data + (cluster - 2) * volume.spc.
-seenCluster : Int -> (visited : List Int | measure visited) -> Bool .
-seenCluster cluster visited = case visited of Nil -> False | first :: rest -> first == cluster or seenCluster cluster rest.
-rootCopies : Volume -> Int -> Int -> (copy : Int | measure (2 - copy)) -> Result Unit String .
-rootCopies volume cluster wanted copy = if copy >= 2 then Ok Unit else if copy >= volume.copies then Ok Unit else
-  bind (fn text -> if entryValue volume (entryOffset volume cluster) text != wanted then Err "FAT root-chain mirrors disagree; writes refused" else rootCopies volume cluster wanted (copy + 1)) (Sd.read volume.card (entrySector volume cluster + copy * volume.fatSectors)).
-rootChain : Volume -> Int -> List Int -> (fuel : Int | measure fuel) -> Result Unit String .
-rootChain volume cluster visited fuel = if fuel <= 0 then Err "FAT root chain exceeds 4096 clusters; writes refused" else
-  if validCluster volume cluster == False then Err "FAT root chain points outside data clusters; writes refused" else
-  if seenCluster cluster visited then Err "FAT root chain has a cycle; writes refused" else
-  bind (fn next ->
-    if eoc volume next == False and validCluster volume next == False then Err "FAT root chain is free, bad, or reserved; writes refused" else
-    bind (fn mirrored -> if eoc volume next then Ok Unit else rootChain volume next (cluster :: visited) (fuel - 1)) (rootCopies volume cluster next 1)) (fatGet volume cluster).
-checkRoot volume = if volume.wide then rootChain volume volume.root Nil 4096 else Ok Unit.
+_fatGet volume cluster = if _validCluster volume cluster == False then Err "FAT cluster out of range" else
+  _bind (fn text -> Ok (_entryValue volume (_entryOffset volume cluster) text)) (Sd.read volume.card (_entrySector volume cluster)).
+_clusterSector volume cluster = volume.data + (cluster - 2) * volume.spc.
+_seenCluster : Int -> (visited : List Int | measure visited) -> Bool .
+_seenCluster cluster visited = case visited of Nil -> False | first :: rest -> first == cluster or _seenCluster cluster rest.
+_rootCopies : Volume -> Int -> Int -> (copy : Int | measure (2 - copy)) -> Result Unit String .
+_rootCopies volume cluster wanted copy = if copy >= 2 then Ok Unit else if copy >= volume.copies then Ok Unit else
+  _bind (fn text -> if _entryValue volume (_entryOffset volume cluster) text != wanted then Err "FAT root-chain mirrors disagree; writes refused" else _rootCopies volume cluster wanted (copy + 1)) (Sd.read volume.card (_entrySector volume cluster + copy * volume.fatSectors)).
+_rootChain : Volume -> Int -> List Int -> (fuel : Int | measure fuel) -> Result Unit String .
+_rootChain volume cluster visited fuel = if fuel <= 0 then Err "FAT root chain exceeds 4096 clusters; writes refused" else
+  if _validCluster volume cluster == False then Err "FAT root chain points outside data clusters; writes refused" else
+  if _seenCluster cluster visited then Err "FAT root chain has a cycle; writes refused" else
+  _bind (fn next ->
+    if _eoc volume next == False and _validCluster volume next == False then Err "FAT root chain is free, bad, or reserved; writes refused" else
+    _bind (fn mirrored -> if _eoc volume next then Ok Unit else _rootChain volume next (cluster :: visited) (fuel - 1)) (_rootCopies volume cluster next 1)) (_fatGet volume cluster).
+_checkRoot volume = if volume.wide then _rootChain volume volume.root Nil 4096 else Ok Unit.
 
 # An intentionally narrow, portable 8.3 alphabet; no path separators or LFN.
-nameChars : String -> (at : Int | measure (11 - at)) -> Bool .
-nameChars text at = if at >= 11 then at == String.len text else if at >= String.len text then True else
+_nameChars : String -> (at : Int | measure (11 - at)) -> Bool .
+_nameChars text at = if at >= 11 then at == String.len text else if at >= String.len text then True else
   c = String.at text at;
   good = (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95 or c == 45;
-  good and nameChars text (at + 1).
-shortName name =
+  good and _nameChars text (at + 1).
+_shortName name =
   parts = S.split "." name;
   case parts of
-    stem :: Nil -> if String.len stem < 1 or String.len stem > 8 or nameChars stem 0 == False then Err "FAT requires an uppercase 8.3 name" else Ok (String.cat (S.padRight 8 " " stem) "   ")
-  | stem :: extension :: Nil -> if String.len stem < 1 or String.len stem > 8 or String.len extension < 1 or String.len extension > 3 or nameChars stem 0 == False or nameChars extension 0 == False then Err "FAT requires an uppercase 8.3 name" else Ok (String.cat (S.padRight 8 " " stem) (S.padRight 3 " " extension))
+    stem :: Nil -> if String.len stem < 1 or String.len stem > 8 or _nameChars stem 0 == False then Err "FAT requires an uppercase 8.3 name" else Ok (String.cat (S.padRight 8 " " stem) "   ")
+  | stem :: extension :: Nil -> if String.len stem < 1 or String.len stem > 8 or String.len extension < 1 or String.len extension > 3 or _nameChars stem 0 == False or _nameChars extension 0 == False then Err "FAT requires an uppercase 8.3 name" else Ok (String.cat (S.padRight 8 " " stem) (S.padRight 3 " " extension))
   | _ -> Err "FAT requires one root-directory 8.3 name".
 
-existing volume sector at text =
+_existing volume sector at text =
   low = Sd.u16 (at + 26) text;
   upper = Sd.u16 (at + 20) text;
   if volume.wide and upper >= 4096 then Err "FAT file cluster has reserved high bits" else
   cluster = if volume.wide then upper * 65536 + low else low;
-  bind (fn size -> Ok (Existing sector at cluster size (String.at text (at + 11)))) (Sd.int32 (at + 28) text).
-scan : Volume -> String -> Int -> String -> (at : Int | measure (512 - at)) -> Int -> Int -> Result Scan String .
-scan volume name sector text at freeSector freeAt = if at >= 512 then Ok (Next freeSector freeAt) else
+  _bind (fn size -> Ok (Existing sector at cluster size (String.at text (at + 11)))) (Sd.int32 (at + 28) text).
+_scan : Volume -> String -> Int -> String -> (at : Int | measure (512 - at)) -> Int -> Int -> Result Scan String .
+_scan volume name sector text at freeSector freeAt = if at >= 512 then Ok (Next freeSector freeAt) else
   first = String.at text at;
   if first == 0 then Ok (Hit (if freeSector >= 0 then Vacant freeSector freeAt else Vacant sector at)) else
   attr = String.at text (at + 11);
   if first != 229 and attr == 15 then Err "FAT long-filename directory entries unsupported by this small driver" else
-  if first != 229 and attr != 15 and String.sub text at 11 == name then bind (fn found -> Ok (Hit found)) (existing volume sector at text) else
-  scan volume name sector text (at + 32) freeSector freeAt.
-noMore freeSector freeAt = if freeSector >= 0 then Ok (Vacant freeSector freeAt) else Err "FAT root directory full; growth unsupported".
-walk : Volume -> String -> Int -> Int -> (fuel : Int | measure fuel) -> Int -> Int -> Result Location String .
-walk volume name cluster within fuel freeSector freeAt = if fuel <= 0 then Err "FAT root scan limit/cycle reached" else
+  if first != 229 and attr != 15 and String.sub text at 11 == name then _bind (fn found -> Ok (Hit found)) (_existing volume sector at text) else
+  _scan volume name sector text (at + 32) freeSector freeAt.
+_noMore freeSector freeAt = if freeSector >= 0 then Ok (Vacant freeSector freeAt) else Err "FAT root directory full; growth unsupported".
+_walk : Volume -> String -> Int -> Int -> (fuel : Int | measure fuel) -> Int -> Int -> Result Location String .
+_walk volume name cluster within fuel freeSector freeAt = if fuel <= 0 then Err "FAT root scan limit/cycle reached" else
   span = if volume.wide then volume.spc else volume.rootSectors;
   if within >= span then
-    if volume.wide == False then noMore freeSector freeAt else
-    bind (fn next -> if eoc volume next then noMore freeSector freeAt else if validCluster volume next == False then Err "FAT root chain invalid" else walk volume name next 0 (fuel - 1) freeSector freeAt) (fatGet volume cluster)
+    if volume.wide == False then _noMore freeSector freeAt else
+    _bind (fn next -> if _eoc volume next then _noMore freeSector freeAt else if _validCluster volume next == False then Err "FAT root chain invalid" else _walk volume name next 0 (fuel - 1) freeSector freeAt) (_fatGet volume cluster)
   else
-    sector = (if volume.wide then clusterSector volume cluster else volume.root) + within;
-    bind (fn text -> bind (fn found -> case found of
+    sector = (if volume.wide then _clusterSector volume cluster else volume.root) + within;
+    _bind (fn text -> _bind (fn found -> case found of
       Hit location -> Ok location
-    | Next fs fa -> walk volume name cluster (within + 1) (fuel - 1) fs fa) (scan volume name sector text 0 freeSector freeAt)) (Sd.read volume.card sector).
-locate volume name = walk volume name volume.root 0 4096 -1 -1.
+    | Next fs fa -> _walk volume name cluster (within + 1) (fuel - 1) fs fa) (_scan volume name sector text 0 freeSector freeAt)) (Sd.read volume.card sector).
+_locate volume name = _walk volume name volume.root 0 4096 -1 -1.
 read : Volume -> String -> Result String String .
-read volume name = bind (fn encoded -> bind (fn found -> case found of
+read volume name = _bind (fn encoded -> _bind (fn found -> case found of
     Vacant _ _ -> Err "FAT file does not exist"
   | Existing _ _ cluster size attr ->
       if band attr 24 != 0 then Err "FAT entry is not a regular file" else
       if size > 512 then Err "FAT first-version read limit is 512 bytes" else
       if size == 0 then Ok "" else
-      if validCluster volume cluster == False then Err "FAT file cluster invalid" else
-      bind (fn text -> Ok (String.sub text 0 size)) (Sd.read volume.card (clusterSector volume cluster))) (locate volume encoded)) (shortName name).
+      if _validCluster volume cluster == False then Err "FAT file cluster invalid" else
+      _bind (fn text -> Ok (String.sub text 0 size)) (Sd.read volume.card (_clusterSector volume cluster))) (_locate volume encoded)) (_shortName name).
 
-put16 value = String.cat (String.fromCode (band value 255)) (String.fromCode (band (value / 256) 255)).
-put32 value = String.cat (put16 (value % 65536)) (put16 (value / 65536)).
-replace at bytes text = strJoin "" [String.sub text 0 at, bytes, String.sub text (at + String.len bytes) (String.len text - at - String.len bytes)].
+_put16 value = String.cat (String.fromCode (band value 255)) (String.fromCode (band (value / 256) 255)).
+_put32 value = String.cat (_put16 (value % 65536)) (_put16 (value / 65536)).
+_replace at bytes text = strJoin "" [String.sub text 0 at, bytes, String.sub text (at + String.len bytes) (String.len text - at - String.len bytes)].
 
-freeIn : Volume -> String -> (cluster : Int | measure (limit - cluster)) -> (limit : Int) -> Result Int String .
-freeIn volume text cluster limit = if cluster >= limit then Ok -1 else
-  if entryValue volume (entryOffset volume cluster) text == 0 then Ok cluster else freeIn volume text (cluster + 1) limit.
-findFree : Volume -> Int -> Int -> (fuel : Int | measure fuel) -> Result Int String .
-findFree volume cluster limit fuel = if fuel <= 0 then Err "FAT free-cluster scan limit reached" else if cluster >= limit then Err "FAT no free cluster in bounded 4096-cluster scan" else
-  per = 512 / entryWidth volume;
-  end = minimum limit ((cluster / per + 1) * per);
-  bind (fn text -> bind (fn found -> if found >= 0 then Ok found else findFree volume end limit (fuel - 1)) (freeIn volume text cluster end)) (Sd.read volume.card (entrySector volume cluster)).
-checkCopies : Volume -> Int -> (copy : Int | measure (2 - copy)) -> Result Unit String .
-checkCopies volume cluster copy = if copy >= 2 then Ok Unit else if copy >= volume.copies then Ok Unit else
-  bind (fn text -> if entryValue volume (entryOffset volume cluster) text != 0 then Err "FAT mirrors disagree about free cluster" else checkCopies volume cluster (copy + 1)) (Sd.read volume.card (entrySector volume cluster + copy * volume.fatSectors)).
-checkClean : Volume -> (copy : Int | measure (2 - copy)) -> Result Unit String .
-checkClean volume copy = if copy >= 2 then Ok Unit else if copy >= volume.copies then Ok Unit else
-  bind (fn text ->
-    flags = entryValue volume (entryWidth volume) text;
+_freeIn : Volume -> String -> (cluster : Int | measure (limit - cluster)) -> (limit : Int) -> Result Int String .
+_freeIn volume text cluster limit = if cluster >= limit then Ok -1 else
+  if _entryValue volume (_entryOffset volume cluster) text == 0 then Ok cluster else _freeIn volume text (cluster + 1) limit.
+_findFree : Volume -> Int -> Int -> (fuel : Int | measure fuel) -> Result Int String .
+_findFree volume cluster limit fuel = if fuel <= 0 then Err "FAT free-cluster scan limit reached" else if cluster >= limit then Err "FAT no free cluster in bounded 4096-cluster scan" else
+  per = if volume.wide then 128 else 256;
+  end = _minimum limit ((cluster / per + 1) * per);
+  _bind (fn text -> _bind (fn found -> if found >= 0 then Ok found else _findFree volume end limit (fuel - 1)) (_freeIn volume text cluster end)) (Sd.read volume.card (_entrySector volume cluster)).
+_checkCopies : Volume -> Int -> (copy : Int | measure (2 - copy)) -> Result Unit String .
+_checkCopies volume cluster copy = if copy >= 2 then Ok Unit else if copy >= volume.copies then Ok Unit else
+  _bind (fn text -> if _entryValue volume (_entryOffset volume cluster) text != 0 then Err "FAT mirrors disagree about free cluster" else _checkCopies volume cluster (copy + 1)) (Sd.read volume.card (_entrySector volume cluster + copy * volume.fatSectors)).
+_checkClean : Volume -> (copy : Int | measure (2 - copy)) -> Result Unit String .
+_checkClean volume copy = if copy >= 2 then Ok Unit else if copy >= volume.copies then Ok Unit else
+  _bind (fn text ->
+    flags = _entryValue volume (_entryWidth volume) text;
     mask = if volume.wide then 201326592 else 49152;
-    if band flags mask != mask then Err "FAT volume is unclean or reports an I/O error; writes refused" else checkClean volume (copy + 1)) (Sd.read volume.card (volume.fat + copy * volume.fatSectors)).
-metadata r = case r of Ok unit -> Ok unit | Err why -> Err "FAT metadata update failed; file/allocation outcome uncertain: {why}".
-markCopies : Volume -> Int -> (copy : Int | measure (2 - copy)) -> Result Unit String .
-markCopies volume cluster copy = if copy >= 2 then Ok Unit else if copy >= volume.copies then Ok Unit else
-  sector = entrySector volume cluster + copy * volume.fatSectors;
-  at = entryOffset volume cluster;
-  bind (fn text ->
-    if entryValue volume at text != 0 then Err "FAT allocation changed during create" else
-    bytes = if volume.wide then String.cat (put16 65535) (String.cat (String.fromCode 255) (String.fromCode (bor (band (String.at text (at + 3)) 240) 15))) else put16 65535;
-    bind (fn unit -> markCopies volume cluster (copy + 1)) (Sd.write volume.card sector (replace at bytes text))) (Sd.read volume.card sector).
-infoValid text = Sd.u32 0 text == I32.or (I32.truncN 21074) (I32.shl (I32.truncN 16737) 16) and Sd.u32 484 text == I32.or (I32.truncN 29298) (I32.shl (I32.truncN 24897) 16) and Sd.u32 508 text == I32.shl (I32.truncN 43605) 16.
-invalidateInfo volume sector = if sector < 0 then Ok Unit else
-  bind (fn text -> if infoValid text == False then Ok Unit else
+    if band flags mask != mask then Err "FAT volume is unclean or reports an I/O error; writes refused" else _checkClean volume (copy + 1)) (Sd.read volume.card (volume.fat + copy * volume.fatSectors)).
+_metadata r = case r of Ok unit -> Ok unit | Err why -> Err "FAT metadata update failed; file/allocation outcome uncertain: {why}".
+_markCopies : Volume -> Int -> (copy : Int | measure (2 - copy)) -> Result Unit String .
+_markCopies volume cluster copy = if copy >= 2 then Ok Unit else if copy >= volume.copies then Ok Unit else
+  sector = _entrySector volume cluster + copy * volume.fatSectors;
+  at = _entryOffset volume cluster;
+  _bind (fn text ->
+    if _entryValue volume at text != 0 then Err "FAT allocation changed during create" else
+    bytes = if volume.wide then String.cat (_put16 65535) (String.cat (String.fromCode 255) (String.fromCode (bor (band (String.at text (at + 3)) 240) 15))) else _put16 65535;
+    _bind (fn unit -> _markCopies volume cluster (copy + 1)) (Sd.write volume.card sector (_replace at bytes text))) (Sd.read volume.card sector).
+_infoValid text = Sd.u32 0 text == I32.or (I32.truncN 21074) (I32.shl (I32.truncN 16737) 16) and Sd.u32 484 text == I32.or (I32.truncN 29298) (I32.shl (I32.truncN 24897) 16) and Sd.u32 508 text == I32.shl (I32.truncN 43605) 16.
+_invalidateInfo volume sector = if sector < 0 then Ok Unit else
+  _bind (fn text -> if _infoValid text == False then Ok Unit else
     unknown = S.repeat 4 (String.fromCode 255);
-    Sd.write volume.card sector (replace 492 unknown (replace 488 unknown text))) (Sd.read volume.card sector).
-publish volume name sector at cluster size =
-  bind (fn text ->
+    Sd.write volume.card sector (_replace 492 unknown (_replace 488 unknown text))) (Sd.read volume.card sector).
+_publish volume name sector at cluster size =
+  _bind (fn text ->
     first = String.at text at;
     if first != 0 then Err "FAT directory slot changed during create" else
-    stamp = strJoin "" [name, String.fromCode 32, S.repeat 8 (String.fromCode 0), put16 (if volume.wide then cluster / 65536 else 0), S.repeat 4 (String.fromCode 0), put16 (cluster % 65536), put32 size];
-    Sd.write volume.card sector (replace (at + 32) (String.fromCode 0) (replace at stamp text))) (Sd.read volume.card sector).
+    stamp = strJoin "" [name, String.fromCode 32, S.repeat 8 (String.fromCode 0), _put16 (if volume.wide then cluster / 65536 else 0), S.repeat 4 (String.fromCode 0), _put16 (cluster % 65536), _put32 size];
+    Sd.write volume.card sector (_replace (at + 32) (String.fromCode 0) (_replace at stamp text))) (Sd.read volume.card sector).
 create : Volume -> String -> String -> Result Unit String .
 create volume name text = if String.len text < 1 or String.len text > 512 then Err "FAT create accepts 1..512 bytes" else
-  bind (fn encoded -> bind (fn rootChecked -> bind (fn found -> case found of
+  _bind (fn encoded -> _bind (fn rootChecked -> _bind (fn found -> case found of
     Existing _ _ _ _ _ -> Err "FAT file already exists; overwrite refused"
   | Vacant sector at ->
       if at >= 480 then Err "FAT create would need a directory end marker in the next sector; unsupported" else
-      bind (fn clean -> bind (fn cluster -> bind (fn checked ->
+      _bind (fn clean -> _bind (fn cluster -> _bind (fn checked ->
         padded = S.padRight 512 (String.fromCode 0) text;
-        bind (fn dataWritten -> bind (fn allocated ->
-          bind (fn primaryInfo -> bind (fn backupInfo -> metadata (publish volume encoded sector at cluster (String.len text))) (metadata (invalidateInfo volume volume.backupInfo))) (metadata (invalidateInfo volume volume.fsInfo))) (metadata (markCopies volume cluster 0)))
-          (Sd.write volume.card (clusterSector volume cluster) padded)) (checkCopies volume cluster 0))
-        (findFree volume 2 (minimum (volume.clusters + 2) 4098) 64)) (checkClean volume 0)) (locate volume encoded)) (checkRoot volume)) (shortName name).
+        _bind (fn dataWritten -> _bind (fn allocated ->
+          _bind (fn primaryInfo -> _bind (fn backupInfo -> _metadata (_publish volume encoded sector at cluster (String.len text))) (_metadata (_invalidateInfo volume volume.backupInfo))) (_metadata (_invalidateInfo volume volume.fsInfo))) (_metadata (_markCopies volume cluster 0)))
+          (Sd.write volume.card (_clusterSector volume cluster) padded)) (_checkCopies volume cluster 0))
+        (_findFree volume 2 (_minimum (volume.clusters + 2) 4098) 64)) (_checkClean volume 0)) (_locate volume encoded)) (_checkRoot volume)) (_shortName name).

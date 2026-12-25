@@ -16,8 +16,8 @@ bump2 r = { r | f0 = r.f0 + 1000 }.
 keep2 r = r.f1 > 5.
 run2 = T.withMailbox (fn self ->
   v = fill2 (Vector.Lin.new Unit) 0 10;
-  (r3, v2) = Vector.Lin.at 3 v;
-  v3 = Vector.Lin.put 0 (mk2 7) v2;
+  (r3, v2) = Vector.Lin.get 3 v;
+  v3 = Vector.Lin.set 0 (mk2 7) v2;
   v4 = Vector.Lin.map bump2 v3;
   v5 = Vector.Lin.filter keep2 v4;
   (n, v6) = Vector.Lin.len v5;
@@ -40,8 +40,8 @@ bump4 r = { r | f0 = r.f0 + 1000 }.
 keep4 r = r.f1 > 5.
 run4 = T.withMailbox (fn self ->
   v = fill4 (Vector.Lin.new Unit) 0 10;
-  (r3, v2) = Vector.Lin.at 3 v;
-  v3 = Vector.Lin.put 0 (mk4 7) v2;
+  (r3, v2) = Vector.Lin.get 3 v;
+  v3 = Vector.Lin.set 0 (mk4 7) v2;
   v4 = Vector.Lin.map bump4 v3;
   v5 = Vector.Lin.filter keep4 v4;
   (n, v6) = Vector.Lin.len v5;
@@ -64,8 +64,8 @@ bump8 r = { r | f0 = r.f0 + 1000 }.
 keep8 r = r.f1 > 5.
 run8 = T.withMailbox (fn self ->
   v = fill8 (Vector.Lin.new Unit) 0 10;
-  (r3, v2) = Vector.Lin.at 3 v;
-  v3 = Vector.Lin.put 0 (mk8 7) v2;
+  (r3, v2) = Vector.Lin.get 3 v;
+  v3 = Vector.Lin.set 0 (mk8 7) v2;
   v4 = Vector.Lin.map bump8 v3;
   v5 = Vector.Lin.filter keep8 v4;
   (n, v6) = Vector.Lin.len v5;
@@ -88,8 +88,8 @@ bump9 r = { r | f0 = r.f0 + 1000 }.
 keep9 r = r.f1 > 5.
 run9 = T.withMailbox (fn self ->
   v = fill9 (Vector.Lin.new Unit) 0 10;
-  (r3, v2) = Vector.Lin.at 3 v;
-  v3 = Vector.Lin.put 0 (mk9 7) v2;
+  (r3, v2) = Vector.Lin.get 3 v;
+  v3 = Vector.Lin.set 0 (mk9 7) v2;
   v4 = Vector.Lin.map bump9 v3;
   v5 = Vector.Lin.filter keep9 v4;
   (n, v6) = Vector.Lin.len v5;
@@ -112,8 +112,8 @@ bump32 r = { r | f0 = r.f0 + 1000 }.
 keep32 r = r.f1 > 5.
 run32 = T.withMailbox (fn self ->
   v = fill32 (Vector.Lin.new Unit) 0 10;
-  (r3, v2) = Vector.Lin.at 3 v;
-  v3 = Vector.Lin.put 0 (mk32 7) v2;
+  (r3, v2) = Vector.Lin.get 3 v;
+  v3 = Vector.Lin.set 0 (mk32 7) v2;
   v4 = Vector.Lin.map bump32 v3;
   v5 = Vector.Lin.filter keep32 v4;
   (n, v6) = Vector.Lin.len v5;
@@ -136,8 +136,8 @@ bump65 r = { r | f0 = r.f0 + 1000 }.
 keep65 r = r.f1 > 5.
 run65 = T.withMailbox (fn self ->
   v = fill65 (Vector.Lin.new Unit) 0 10;
-  (r3, v2) = Vector.Lin.at 3 v;
-  v3 = Vector.Lin.put 0 (mk65 7) v2;
+  (r3, v2) = Vector.Lin.get 3 v;
+  v3 = Vector.Lin.set 0 (mk65 7) v2;
   v4 = Vector.Lin.map bump65 v3;
   v5 = Vector.Lin.filter keep65 v4;
   (n, v6) = Vector.Lin.len v5;
@@ -160,8 +160,8 @@ bump128 r = { r | f0 = r.f0 + 1000 }.
 keep128 r = r.f1 > 5.
 run128 = T.withMailbox (fn self ->
   v = fill128 (Vector.Lin.new Unit) 0 10;
-  (r3, v2) = Vector.Lin.at 3 v;
-  v3 = Vector.Lin.put 0 (mk128 7) v2;
+  (r3, v2) = Vector.Lin.get 3 v;
+  v3 = Vector.Lin.set 0 (mk128 7) v2;
   v4 = Vector.Lin.map bump128 v3;
   v5 = Vector.Lin.filter keep128 v4;
   (n, v6) = Vector.Lin.len v5;
@@ -180,7 +180,7 @@ fillP v i n | i >= n = v.
 fillP v i n = fillP (Vector.Lin.push { x = 1.5, y = 2.25, k = i } v) (i + 1) n.
 runP =
   v = fillP (Vector.Lin.new Unit) 0 4;
-  (p, v2) = Vector.Lin.at 2 v;
+  (p, v2) = Vector.Lin.get 2 v;
   (n, v3) = Vector.Lin.len v2;
   _ = Vector.Lin.free v3;
   print "float record: n={n} x={p.x} y={p.y} k={p.k}".

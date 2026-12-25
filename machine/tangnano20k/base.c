@@ -55,25 +55,13 @@ static uint64_t cycles(void){
 /* Sys.mtime's shared contract is 10 MHz ticks, not microseconds. Divide
  * before multiplying so a long-running cycle counter cannot wrap silently. */
 static V h_mtime(V u){
- (void)u;uint64_t c=cycles(),whole=c/FPR_CPU_MHZ,limit=UINTPTR_MAX>>2;
-#if UINTPTR_MAX > UINT32_MAX
- if(whole>limit/10)fpr_cpanic("Sys.mtime exceeds Int range");
-#endif
- uint64_t ticks=whole*10+(c%FPR_CPU_MHZ)*10/FPR_CPU_MHZ;
-#if UINTPTR_MAX == UINT32_MAX
- /* Match the RV32 host contract: positive ticks modulo 2^30. */
- return TAG((uw)ticks & (uw)limit);
-#else
- if(ticks>limit)fpr_cpanic("Sys.mtime exceeds Int range");
- return TAG(ticks);
-#endif
+ (void)u;uint64_t c=cycles();
+ return fpr_int_of_count(c/FPR_CPU_MHZ*10+(c%FPR_CPU_MHZ)*10/FPR_CPU_MHZ);
 }
 FPR_FN(fpr_g_Sys_x2emtime,h_mtime,1);
 /* Sys.uptimeMs: milliseconds of the cycle counter, the deadline clock. */
 static V h_uptime_ms(V u){
- (void)u;uint64_t ms=cycles()/((uint64_t)FPR_CPU_MHZ*1000);
- if(ms>(uint64_t)(UINTPTR_MAX>>2))fpr_cpanic("Sys.uptimeMs exceeds Int range");
- return TAG((uw)ms);
+ (void)u;return fpr_int_of_count(cycles()/((uint64_t)FPR_CPU_MHZ*1000));
 }
 FPR_FN(fpr_g_Sys_x2euptimeMs,h_uptime_ms,1);
 static uint64_t deadline;
@@ -124,12 +112,7 @@ static V h_time(V u){
   if(d>9 || n>(UINT64_MAX-d)/10)fpr_cpanic("virtual clock invalid");
   n=n*10+d;
  }
-#if UINTPTR_MAX == UINT32_MAX
- return TAG((uw)n & (UINTPTR_MAX>>2));
-#else
- if(n>(UINTPTR_MAX>>2))fpr_cpanic("Sys.timeUs exceeds Int range");
- return TAG(n);
-#endif
+ return fpr_int_of_count(n);
 }
 /* Operation 9: LE u32 count, then (LE u32 byte length, UTF-8 bytes).
  * Validate the entire bounded frame before allocating any list nodes. Length
@@ -180,7 +163,7 @@ FPR_FN(fpr_g_Sys_x2ereadLine,h_line,1);
 
 static V h_osread(V p){const str_t *s=string(p);unsigned e;V v=rpc(1,s->bytes,s->len,0,0,&e);return result(e,v);}
 FPR_FN(fpr_g_Os_x2ereadFile,h_osread,1);
-static V h_sleep(V us){if(!ISINT(us)||UNTAG(us)<0)fpr_cpanic("Sys.sleepUs expected nonnegative Int");uint64_t end=cycles()+(uint64_t)UNTAG(us)*FPR_CPU_MHZ;while(cycles()<end){}return V_UNIT;}
+static V h_sleep(V us){if(fpr_int_negative(us))fpr_cpanic("Sys.sleepUs expected nonnegative Int");uint64_t n=fpr_count_of_int(us),now=cycles(),end=n>(UINT64_MAX-now)/FPR_CPU_MHZ?UINT64_MAX:now+n*FPR_CPU_MHZ;while(cycles()<end){}return V_UNIT;}
 FPR_FN(fpr_g_Sys_x2esleepUs,h_sleep,1);
 static V h_next(V u){(void)u;static sw id;return TAG(++id);}
 FPR_FN(fpr_g_Sys_x2enextId,h_next,1);

@@ -1,12 +1,13 @@
 -- Versioned editor output from the ordinary checking pipeline. This owns no
 -- inference rules. Types are published only after every checking gate passes.
 module Compiler.Editor
-  (Report, disabled, run, context, source, resolvedImport, builtins, diagnostics, refuse, legacy, problem, types, inferredTypes, resources) where
+  (Report, disabled, run, context, source, resolvedImport, builtins, diagnostics, say, refuse, refusal, titled, legacy, problem, types, inferredTypes, resources) where
 import Control.Exception (try, catch, IOException, displayException, evaluate)
 import Control.Monad (forM)
 import Infer.Pretty (renderType)
 import Type.Syntax (Scheme(..))
 import qualified Resource.Analysis as Resource
+import qualified Resource.SmallInt as SmallInt
 import qualified Cost as C
 import Core.Syntax (Prog, Name)
 import qualified Precond
@@ -28,19 +29,33 @@ import Diagnostic.Syntax
 import Source.Span
 import System.Directory (makeAbsolute)
 import System.Exit (ExitCode(..),exitWith)
-import System.IO (hPutStr,hPutStrLn,stderr,stdout)
+import System.IO (hPutStrLn,stderr,stdout)
 
 data State = State D.Sources D.Anchors [(String,Diagnostic)] [(String,String)] String [(String,String)] [String] String
 type Report = Maybe (IORef State)
 disabled :: Report
 disabled = Nothing
 
--- Ordinary refusals use stderr. In editor mode that stream is reserved
--- for the versioned JSON report, and the human rendering goes to stdout.
+-- What the checker says to a person goes to stderr (v1.0 semantics §7), so a
+-- refused compile leaves stdout empty: that stream carries only a finished
+-- compile's log and the reports a flag asked for. In editor mode stderr is
+-- reserved for the versioned JSON report, and the human text goes to stdout.
+--
+-- The text is written in one piece. stderr is unbuffered, so hPutStr would
+-- write it a character at a time and two compilers under `make -j` would
+-- interleave inside a word. A name is said as its module writes it.
+say :: Report -> String -> IO ()
+say report = BS.hPut (maybe stderr (const stdout) report) . TE.encodeUtf8 . T.pack . unhashed
+
 refuse :: Report -> String -> IO a
-refuse report msg = do
-  hPutStr (maybe stderr (const stdout) report) msg
-  exitWith (ExitFailure 1)
+refuse report msg = say report msg >> exitWith (ExitFailure 1)
+
+-- one phase's refusal: its title, then a line for each problem
+refusal :: Report -> String -> [String] -> IO a
+refusal report title msgs = refuse report (unlines (titled title msgs))
+
+titled :: String -> [String] -> [String]
+titled title msgs = ("=== " ++ title ++ " ===") : map ("  * " ++) msgs
 
 run :: Bool -> FilePath -> (Report -> IO ()) -> IO ()
 run False _ action = action Nothing
@@ -65,12 +80,18 @@ run True root action = do
         Nothing -> [("file",string absRoot),("start",pos 1 1),("precision",string "file")]
       diagnosticJSON (code,d)=object ([("code",string code),("kind",string (show (diagnosticCode d))),
         ("severity",show (case diagnosticSeverity d of Error->1::Int; Warning->2; Note->3)),
-        ("message",string (diagnosticBody d))] ++ location d ++ details (diagnosticFact d))
-      details (Just (UnknownName n guess)) = ("name",string n) : [("suggestion",string x) | Just x <- [guess]]
-      details (Just (ArgumentMismatch ctx a b)) = [("context",string ctx),("expected",string a),("actual",string b)]
-      details (Just (ConflictingTypes ctx a b)) = [("context",string ctx),("types",array [string a,string b])]
+        ("message",string (unhashed (diagnosticBody d)))] ++ location d ++ details (diagnosticFact d))
+      details (Just (UnknownName n guess)) = ("name",text n) : [("suggestion",text x) | Just x <- [guess]]
+      details (Just (ArgumentMismatch ctx a b)) = [("context",text ctx),("expected",text a),("actual",text b)]
+      details (Just (ConflictingTypes ctx a b)) = [("context",text ctx),("types",array [text a,text b])]
       details Nothing = []
-      errors=if not ok && null ds then [("check-failed",diagnostic InferenceError Nothing "Compiler check failed; see compiler output for details.")] else ds
+      text = string . unhashed
+      -- A failed check with no error among its diagnostics (none at all, or
+      -- only warnings such as a reserved name) still says that it failed:
+      -- the editor then reads the compiler's own words, and a warning cannot
+      -- stand in front of a refusal that has no structured form yet.
+      silent=not ok && not (any (\(_,d) -> diagnosticSeverity d==Error) ds)
+      errors=if silent then ds++[("check-failed",diagnostic InferenceError Nothing "Compiler check failed; see compiler output for details.")] else ds
       typeJSON (n,t)=case M.lookup n anchors of
         Just (f,l) | M.member f sources -> Just (object [("file",string (file f)),("name",string (takeWhile (/='@') n)),("type",string t),("start",pos l 1)])
         _ -> Nothing
@@ -88,7 +109,7 @@ run True root action = do
         -- error elsewhere must not hide every other definition's type on hover
         -- (inferredTypes drops the definitions that own a type error)
         ("types",array [v | nt<-ts, Just v<-[typeJSON nt]]),
-        ("resourceVersion","1"),("resourceModel",string "native-source-v1"),
+        ("resourceVersion","2"),("resourceModel",string "native-source-v1"),
         ("resourceStatus",string (if ok then resourceStatus else "check-failed")),
         ("resources",array [v | ok, r<-rs, Just v<-[resourceJSON r]])]
   hPutStrLn stderr payload
@@ -152,13 +173,19 @@ resources (Just ref) prog predicates analysis = do
   let surface = Resource.parameters analysis
       budget = maybe 1000 (max 0 . min 10000) (configured >>= readMaybe)
       rows = [(n, summary n derived effective) | (n,(derived,effective)) <- M.toAscList (Resource.equations analysis)]
+      relied = Resource.assumptions analysis (M.keysSet (Resource.equations analysis))
       force = sum [sum (map ord (n ++ json)) | (n,json) <- rows]
       summary n derived effective =
-        let rename = C.inSourceNames surface prog n
-            bound unit cost = let c = rename cost in object
-              [("unit",string unit),("status",string (if null (C.omegas c) && null (C.coefsIn c) then "proved" else "unknown")),
+        let rename = Resource.sourced analysis n
+            assumed unit = SmallInt.named ((if unit == "abstract-operations" then SmallInt.workAssumes else SmallInt.allocAssumes)
+              (M.findWithDefault mempty n relied))
+            -- "conditional": it holds while the Ints of these operations stay small
+            bound unit cost = let c = rename cost; smalls = assumed unit in object
+              [("unit",string unit),
+               ("status",string (if not (null (C.omegas c) && null (C.coefsIn c)) then "unknown" else if null smalls then "proved" else "conditional")),
                ("display",string (C.prettyCost c)),("expression",costJSON c),
-               ("unknowns",array (map string (C.omegas c ++ map ("coefficient " ++) (C.coefsIn c))))]
+               ("unknowns",array (map string (C.omegas c ++ map ("coefficient " ++) (C.coefsIn c)))),
+               ("assumes",array (map string smalls))]
             equation e = object [("work",bound "abstract-operations" (C.ceWork e)),
                               ("allocation",bound "requested-cell-bytes" (C.ceAlloc e))]
             declared = case M.lookup n (Resource.declarations analysis) of
@@ -189,6 +216,7 @@ costJSON c = case c of
   C.CAdd xs -> branch "add" xs
   C.CMul xs -> branch "multiply" xs
   C.CMax xs -> branch "max" xs
+  C.CMin xs -> branch "min" xs
   C.CNat x -> branch "nonnegative" [x]
   C.CDivC x k -> object [("op",string "ceil-divide"),("argument",costJSON x),("divisor",string (show k))]
   where

@@ -2,7 +2,7 @@
 # nullary definition is evaluated at every reference, so one that holds a linear
 # value makes a new one each time. No use sees what another did to its own.
 unsafe program.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 free w = case w of Box n -> n.
 box = Box 7.
 row = Vector.Lin.fromList [1, 2, 3].

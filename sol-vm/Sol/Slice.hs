@@ -112,8 +112,14 @@ sliceIndices seeds fixed ptops = kept
     close seen (i : rest)
       | S.member i seen = close seen rest
       | otherwise = close (S.insert i seen) (refsOf i ++ rest)
-    refsOf i | isType (topAt M.! i) = []
-             | otherwise = [j | n <- S.toList (mentions (topAt M.! i)), wordLike n, j <- M.findWithDefault [] n byName]
+    -- a kept type's fields, or an alias, can name a record: without its
+    -- declaration the name is a type of its own that no record matches, and
+    -- the program was refused as if the mistake were in it
+    refsOf i | isType (topAt M.! i) = filter (isRecord . (topAt M.!)) (named i)
+             | otherwise = named i
+    named i = [j | n <- S.toList (mentions (topAt M.! i)), wordLike n, j <- M.findWithDefault [] n byName]
+    isRecord TShape {} = True
+    isRecord _ = False
 
 -- Record shape ids are numbered by first appearance over the compiled
 -- program (Sol.Lang.collectShapes). The prelude's only records are its

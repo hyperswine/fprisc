@@ -18,8 +18,8 @@
 
 OS = use "os".
 
-resultOf : (Int, String, String) -> { status : Int, out : String, err : String } .
-resultOf t = case t of (status, out, err) -> { status = status, out = out, err = err }.
+_resultOf : (Int, String, String) -> { status : Int, out : String, err : String } .
+_resultOf t = case t of (status, out, err) -> { status = status, out = out, err = err }.
 
 # a full description: argv, the directory to run in ("" = this one), stdin,
 # environment entries ADDED to this process's ("NAME=value"), and a time limit
@@ -29,7 +29,7 @@ describe : List String -> { argv : List String, dir : String, input : String, en
 describe argv = { argv = argv, dir = "", input = "", env = Nil, limitMs = 0 }.
 
 spawn : { argv : List String, dir : String, input : String, env : List String, limitMs : Int } -> Result { status : Int, out : String, err : String } String .
-spawn d = case OS.run d.argv d.dir d.input d.env d.limitMs of Ok t -> Ok (resultOf t) | Err e -> Err e.
+spawn d = case OS.run d.argv d.dir d.input d.env d.limitMs of Ok t -> Ok (_resultOf t) | Err e -> Err e.
 
 run : List String -> Result { status : Int, out : String, err : String } String .
 run argv = spawn (describe argv).

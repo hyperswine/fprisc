@@ -1,0 +1,32 @@
+nothing yet: 0: 
+ada adds: 1 a "quoted" {note}
+of two lines by ada, plain
+bob adds: 2 héllo & 100% + 1 by bob, mixed 3 -4
+newest first: 2: 2 héllo & 100% + 1 by bob, mixed 3 -4; 1 a "quoted" {note}
+of two lines by ada, plain
+oldest first: 2: 1 a "quoted" {note}
+of two lines by ada, plain; 2 héllo & 100% + 1 by bob, mixed 3 -4
+page two: 2: 
+one: 2 héllo & 100% + 1 by bob, mixed 3 -4
+none such: failed, not found (404)
+once: 3 only once by ada, red
+again: 3 only once by ada, red
+the key for another change: failed, the idempotency key was used for another request (422)
+bob's own monday: 4 only once by bob, red
+bob removes ada's: failed, the note is ada's (403)
+ada removes hers: 3 left
+and again: failed, no such note (404)
+a stranger: failed, this API does not know the key (401)
+without a key: failed, a write needs a key
+caught: 5 caught by ada, plain
+sent again: failed, the nonce was used before (409)
+an hour late: failed, out of time (401)
+an hour early: failed, out of time (401)
+changed on the way: failed, the signature is not of this request, by this key, for https://notes.example (401)
+fourth: 6 four by ada, plain
+fifth: 7 five by ada, plain
+sixth: failed, too many (429)
+another endpoint: 5 left
+bob still can: 8 mine by bob, plain
+at the end: 6: 2 héllo & 100% + 1 by bob, mixed 3 -4; 3 only once by ada, red; 4 only once by bob, red; 6 four by ada, plain; 7 five by ada, plain; 8 mine by bob, plain
+nobody there: failed, no answer: as it should be

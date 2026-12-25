@@ -209,7 +209,7 @@ makeFrame seq code payload =
   bytesOf "@FPR1 {hex8 seq} {hex2 code} {hex8 (Bytes.len payload)} {String.lower (Hex.encode payload)} {hex2 (xorAll payload)}\n".
 
 # ---- the link: a board's UART or QEMU's console, the same operations -----------------
-Link 1 = Type (OnBoard Serial | InQemu Child).
+Link = Type 1 (OnBoard Serial | InQemu Child).
 linkWrite b l = case l of
     OnBoard s -> (r, s2) = Serial.write b s; (r, OnBoard s2)
   | InQemu c -> (r, c2) = Child.write b c; (r, InQemu c2).
@@ -241,8 +241,8 @@ Serve = Record { pending : String, sequence : Int, served : Int, exits : Int }.
 
 # Serve the guest until the ROM's DONE (board) or end of stream (qemu): 0
 # for a pass, 1 for a failure, 3 for a timeout.
-serve : unsafe Bool -> Int -> Serve -> Link -> (Int, Option Link) .
-serve board deadline st l =
+answering : unsafe Bool -> Int -> Serve -> Link -> (Int, Option Link) .
+answering board deadline st l =
   nl = String.indexOf "\n" st.pending;
   if nl >= 0 then
     line = String.slice st.pending 0 nl;
@@ -254,10 +254,10 @@ serve board deadline st l =
       l2 = (if op < 0 then fail l 1 (textOf payload)
             else if seq != st.sequence + 1 then fail l 1 "guest sequence out of order"
             else respond (makeFrame seq status reply) l);
-      serve board deadline { st | pending = rest, sequence = seq, served = served } l2
+      answering board deadline { st | pending = rest, sequence = seq, served = served } l2
     else
       _ = print line;
-      serve board deadline { st | pending = rest, exits = st.exits + (if line == "FPR EXIT 0" then 1 else 0) } l)
+      answering board deadline { st | pending = rest, exits = st.exits + (if line == "FPR EXIT 0" then 1 else 0) } l)
   else if board and String.endsWith "DONE" st.pending then
     _ = print st.pending;
     _ = closeLink (st.exits == 0) l;
@@ -270,7 +270,7 @@ serve board deadline st l =
   else
     (r, l2) = linkRead 4096 50 l;
     case r of
-      Ok chunk -> serve board deadline { st | pending = st.pending + textOf chunk } l2
+      Ok chunk -> answering board deadline { st | pending = st.pending + textOf chunk } l2
     | Err why -> if board then fail l2 1 "serial port: {why}" else
         _ = (if st.pending != "" then print st.pending else Unit);
         # qemu: end of stream; the caller checks the exit
@@ -375,7 +375,7 @@ cmdBoard argv =
         (first, l5) = linkRead 256 20 l4;
         start = (case first of Ok b -> textOf b | Err why -> "");
         l6 = (if String.startsWith "ERR NOIMG" start then fail l5 1 "ROM refused guarded execution ('G'): ERR NOIMG" else l5);
-        (code, rest) = serve True (nowUs Unit + o.timeout * 1000000) { pending = start, sequence = 0, served = 0, exits = 0 } l6;
+        (code, rest) = answering True (nowUs Unit + o.timeout * 1000000) { pending = start, sequence = 0, served = 0, exits = 0 } l6;
         case rest of None -> code | Some l -> _ = closeLink False l; code
       }.
 
@@ -389,7 +389,7 @@ cmdQemu argv =
         exe = "qemu-system-riscv{o.xlen}";
         child = (case Child.open [exe,"-machine","virt","-m","8M","-bios","none","-kernel",o.image,
                                   "-display","none","-monitor","none","-serial","stdio"] of Ok c -> c | Err why -> die 1 why);
-        (code, rest) = serve False (nowUs Unit + o.timeout * 1000000) { pending = "", sequence = 0, served = 0, exits = 0 } (InQemu child);
+        (code, rest) = answering False (nowUs Unit + o.timeout * 1000000) { pending = "", sequence = 0, served = 0, exits = 0 } (InQemu child);
         case rest of
           None -> code
         | Some (InQemu c) -> (case Child.wait 5000 c of

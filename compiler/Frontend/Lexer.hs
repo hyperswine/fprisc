@@ -13,10 +13,13 @@ module Frontend.Lexer
     symbol,
     identChar,
     reserved,
+    nameSegment,
+    wildcard,
     dottedIdent,
     lowerName,
     pName,
     lowerNameRaw,
+    lowerSegment,
     upperName,
     integer,
     integerN,
@@ -34,8 +37,8 @@ where
 
 import Control.Monad ( when, void )
 import Control.Monad.State.Strict ( State, gets, lift, modify' )
-import Core.Syntax ( Name )
-import Data.Char ( isAlphaNum, isLetter, isLower, isUpper )
+import Core.Syntax ( Name, isTypeName, isValueName )
+import Data.Char ( isAlphaNum, isDigit, isLetter )
 import Data.List ( intercalate )
 import Data.List.NonEmpty ( NonEmpty(..) )
 import qualified Data.Set as Set
@@ -43,6 +46,7 @@ import Data.Void ( Void )
 import Text.Megaparsec
     ( (<|>),
       empty,
+      option,
       optional,
       oneOf,
       satisfy,
@@ -98,21 +102,40 @@ identChar c = isAlphaNum c || c == '_' || c == '\''
 reserved :: [String]
 reserved = ["fn", "case", "of", "if", "then", "else", "Type", "Sig", "Struct", "use"]
 
+-- One part of a dotted name: a letter, then letters, digits, `_` and `'`. One `_`
+-- may stand in front, which marks the name as not for use outside its module
+-- (docs/2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md N4).
+nameSegment :: P String
+nameSegment = segmentFrom isLetter
+
+-- the same for a value's name in ASCII, with no word reserved
+lowerSegment :: P String
+lowerSegment = segmentFrom (\c -> c >= 'a' && c <= 'z')
+
+segmentFrom :: (Char -> Bool) -> P String
+segmentFrom start = do
+  mark <- option "" (try ("_" <$ char '_' <* lookAhead (satisfy (\c -> start c || isDigit c))))
+  c <- satisfy (\c -> start c || not (null mark))
+  rest <- takeWhileP Nothing identChar
+  pure (mark ++ c : rest)
+
+-- `_` alone: the pattern that binds nothing
+wildcard :: P ()
+wildcard = lexeme . try $ void (char '_' <* notFollowedBy (satisfy identChar))
+
 dottedIdent :: P [String]
 dottedIdent = lexeme $ do
-  first <- rawSeg
-  rest <- many (try (char '.' *> rawSeg))
+  first <- nameSegment
+  rest <- many (try (char '.' *> nameSegment))
   let n = first : rest
   when (first `elem` reserved) $ fail ("reserved word: " ++ first)
   pure n
-  where
-    rawSeg = (:) <$> satisfy isLetter <*> takeWhileP Nothing identChar
 
 lowerName :: P Name
 lowerName = try $ do
   segs <- dottedIdent
   case segs of
-    [s@(c : _)] | isLower c -> pure s
+    [s] | isValueName s -> pure s
     _ -> fail "expected simple lowercase identifier"
 
 pName :: P Name
@@ -124,16 +147,13 @@ pName = try (parens operatorName) <|> lowerName
 -- that are syntactically unambiguous (signature names, use aliases),
 -- where `use : String -> Module.` must be admissible as a name.
 lowerNameRaw :: P Name
-lowerNameRaw = try . lexeme $ do
-  c <- satisfy (\ch -> ch >= 'a' && ch <= 'z')
-  rest <- many (satisfy identChar)
-  pure (c : rest)
+lowerNameRaw = try (lexeme lowerSegment)
 
 upperName :: P Name
 upperName = try $ do
   segs <- dottedIdent
   case segs of
-    (s@(c : _) : _) | isUpper c -> pure (intercalate "." segs)
+    s : _ | isTypeName s -> pure (intercalate "." segs)
     _ -> fail "expected uppercase identifier"
 
 integer :: P Integer
@@ -147,6 +167,10 @@ integerN _ = lexeme $ do
   hex <- optional (lookAhead (try (oneOf ("xX" :: String) *> hexDigitChar)))
   when (n == 0 && hex /= Nothing) $
     fail "0x...: FP-RISC has no hexadecimal literal; write the number in decimal"
+  -- `1_000` would otherwise be the number 1 beside the name `_000`
+  grouped <- optional (lookAhead (try (char '_' *> satisfy isDigit)))
+  when (grouped /= Nothing) $
+    fail "a number is written without `_` between its digits"
   pure n
 
 -- 1.5 / 2.0e-3 : an F64 literal.  `try` in term backtracks cleanly on
@@ -180,7 +204,7 @@ brackets :: P a -> P a
 brackets = between (symbol "[") (symbol "]")
 
 dotTerm :: P ()
-dotTerm = lexeme . try $ void (char '.' <* notFollowedBy (satisfy isLetter))
+dotTerm = lexeme . try $ void (char '.' <* notFollowedBy nameSegment)
 
 -- A dot elsewhere can be a projection or part of a signature. Only mark
 -- a complete binding or evaluation followed by EOF.

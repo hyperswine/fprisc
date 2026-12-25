@@ -46,7 +46,7 @@ main =
   (vn,v) = Vector.Lin.len v;
   _ = Vector.Lin.free v;
   w = getVector TypedVector 3;
-  (wx,w) = Vector.Lin.at 0 w;
+  (wx,w) = Vector.Lin.get 0 w;
   (wn,w) = Vector.Lin.len w;
   _ = Vector.Lin.free w;
   print "typed-structs {twice TypedInts 3} {forward TypedOffset 2} {left TypedInts 3} {pi} {pb} {pj} {pn} {(capture TypedOffset 3) 2} {local TypedInts 9} {twice TypedFloats 3} {forward TypedFloats 4} {fa == fb} {fa == faAgain} {fa 7} {fb 8} {ca == cb} {pick TypedInts 2} {forward dict 5} {generic TypedIdentity 11} {generic TypedIdentity True} {specific TypedIdentity 12} {generic TypedWide 13} {pl} {pt} {vn} {wx} {wn}".

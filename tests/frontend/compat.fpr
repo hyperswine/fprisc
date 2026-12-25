@@ -5,7 +5,7 @@ unsafe base.
 Other = use "other#0123456789abcdef".
 Alias = Other.Thing.
 Choice a = Type (No | Yes a).
-Handle 1 = Type Int.
+Handle = Type 1 Int.
 Row = Record {count : Int, label : String}.
 Style = Record {fg : Int}.
 Model = Record {ui : Style, count : Int}.

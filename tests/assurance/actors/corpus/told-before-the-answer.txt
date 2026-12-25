@@ -1,0 +1,6 @@
+# Intent: The service tells its caller something of its own before it answers. The answer used to
+# come as an ordinary message, so the first one from the service was read as the answer: a
+# number where a pair was expected, and a crash.
+Scenario
+  [ Part 0 [Serve]
+  , Part 0 [Call Plain 0 [First 1, First 2] 3, Take Forever, Take Forever, Finish 0] ]

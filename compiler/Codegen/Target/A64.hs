@@ -518,6 +518,8 @@ selectInstrK cfg immediates bitImms small (Instr d op) = case op of
   ORvvLanes _ _ -> refuse "RISC-V vector lanes on A64"
   ORvvSumLoaded _ -> refuse "a RISC-V vector sum on A64"
   OAddress v -> a64Def d op (\r -> emitI (mov r (vreg v)))
+  OWordOfInt v -> a64Def d op (\r -> emitI (mov r (vreg v)))
+  OIntOfWord _ _ v -> a64Def d op (\r -> emitI (mov r (vreg v)))
   OVectorView {} -> refuse "internal: a vector view reached selection unexpanded"
   OIndex a i -> a64Def d op $ \r -> do
     offset <- freshV False

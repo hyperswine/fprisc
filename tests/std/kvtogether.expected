@@ -1,0 +1,29 @@
+lines: ok
+lines: ok
+lines: True True others []
+lines: whole new, keys [from, note, to], history of from [Integer 100, Integer 60]
+lines: dropped Ok 2, then new
+fast: ok
+fast: ok
+fast: True True others []
+fast: whole new, keys [from, note, to], history of from [Integer 100, Integer 60]
+fast: dropped Ok 2, then new
+small: ok
+small: ok
+small: True True others []
+small: whole new, keys [from, note, to], history of from [Integer 100, Integer 60]
+small: dropped Ok 2, then new
+kvlog: $all is the store's own key
+kvlog: $all is the store's own key
+ok
+Some (Integer 2) ok 1
+after half a record: ok, reopened [a, c]
+(3, 2)
+False
+first 'FPR': [k] False
+first 'FPRW': [k] False
+first '{"k': [k] True
+first '{"k":"a': [k] False
+first 'a note': [k] True
+closed: 0 files held, 30 posts written
+closed: [dead actor], [dead actor]

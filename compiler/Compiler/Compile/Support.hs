@@ -52,7 +52,7 @@ import Codegen.Selected (CodeSymbol(..))
 import qualified Compiler.Native.Core as NativeCore
 import qualified Compiler.Native.Linked as Linked
 import qualified Compiler.Native.Imports as NativeImports
-import Compiler.DataLayout (Layouts(..), i64StoreAt)
+import Compiler.DataLayout (Layouts(..))
 import qualified Compiler.Native.Regions as Regions
 import qualified Compiler.Native.Regions.Typed as TypedRegions
 import qualified Compiler.Native.TypedLowering as TypedLowering
@@ -343,6 +343,7 @@ impureViewPrimitives = S.fromList
     "device", "reg8", "reg32",
     "send", "sendLinear", "sendFrozen", "receive", "receiveRes", "receiveNow",
     "receiveFrom", "receiveFromRes", "receiveFromNow", "receiveUntil", "receiveFromUntil",
+    "Handle.answer", "Handle.moved", "Handle.await", "Handle.dropLate",
     "spawn", "spawnCap", "spawnCapOn", "spawnOn", "spawnHeap",
     "myself", "myPid", "kill", "yield", "hartId",
     "Sys.sleepUs", "Sys.mtime", "Sys.uptimeMs", "Sys.nextId", "Sys.actorAccept", "Sys.actorAccepts", "Sys.actLive", "Sys.actInfo", "Sys.spawnApp", "Sys.poolReset",

@@ -57,7 +57,7 @@
 #
 #   MVU.game me cfg app      the gfx/game driver: this module's frame
 #                            loop, view computed per frame IN THE
-#                            WORKER (it may svcCall), whole scene as
+#                            WORKER (it may svcCallRes), whole scene as
 #                            dynamics, no statics rebuilds
 #   LiveApp init update subs view has view env model -> scene.
 #   gameWatched/runWatched additionally own a platform watcher and its port.
@@ -78,7 +78,7 @@
 #     sk model                 -> Int                statics identity
 #     vw vp model              -> statics            rebuilt on sk change
 #     vl self env vp model     -> vals               per frame, IN THE
-#                                 WORKER (may svcCall services)
+#                                 WORKER (may svcCallRes services)
 #     dn model                 -> String             the run's result
 #     sbs model                -> List Sub
 #
@@ -110,6 +110,7 @@
 AC = use "actor".
 T = use "typedactor".
 L = use "list".
+R = use "result".
 Sys.alive : Actor q -> Bool .
 
 MC   = Type (MQuit | MLog s).
@@ -131,35 +132,45 @@ Ms   = Type (Ms model fr sc lastR ltt).
 
 # One call to a service the app knows, from `update` or `vals`. Err: it has ended,
 # or its mailbox is full.
+#
+# A call answers a Result (the std error policy of 25 December 2026,
+# docs/2026-12-25-STD-ERROR-POLICY.md). `svcCall` and `portSync`, which stopped
+# the caller instead, were removed that day with `serviceValue`, the helper
+# they shared: a caller that cannot go on writes `Result.unwrap (MV.svcCallRes
+# me a request)` (std/result).
 svcCallRes : Me -> Actor q -> (Reply r -> q) -> Result r String .
 svcCallRes me a request = T.call me a request.
-svcCall : Me -> Actor q -> (Reply r -> q) -> r .
-svcCall me a request = serviceValue "service" (svcCallRes me a request).
-serviceValue label (Ok value) = value.
-serviceValue label (Err why) = error "mvu {label}: {why}".
+# A RUNNER is what a program hands itself to: `run`, `runLive`, `runWith`,
+# `run2`, `run3`, `game`, `gameLive`. It answers when the program is over, so
+# one that cannot start, or whose render service is gone, ends the program
+# with the reason here. The policy keeps that for runners alone, because a
+# `main` that answers an `Err` exits 0 and says nothing. A program that wants
+# to go on calls the form that answers a Result (`runResult` and the others).
+_started : Result a String -> a .
+_started r = R.unwrap (R.context "mvu run" r).
 
-lenL : List a -> Int .
-lenL l = L.length l.
-apnd : (l : List a | measure l) -> a -> List a .
-apnd l x = case l of Nil -> x :: Nil | h :: r -> h :: apnd r x.
-revK : List a -> (l : List a | measure l) -> List a .
-revK acc l = case l of Nil -> acc | x :: r -> revK (x :: acc) r.
+_lenL : List a -> Int .
+_lenL l = L.length l.
+_apnd : (l : List a | measure l) -> a -> List a .
+_apnd l x = case l of Nil -> x :: Nil | h :: r -> h :: _apnd r x.
+_revK : List a -> (l : List a | measure l) -> List a .
+_revK acc l = case l of Nil -> acc | x :: r -> _revK (x :: acc) r.
 
 # ---- subscriptions: the list, folded to (tickMs, keysOn, port) --------------
 
 subsOf app m =
   MApp ini upd sk vw vl dn sbs = app;
-  subFold (sbs m) (0, 0, None).
-subFold : (l : List Sub | measure l) -> (Int, Int, Option (Actor (PortQ (String, String)))) -> (Int, Int, Option (Actor (PortQ (String, String)))) .
-subFold l acc = case l of
+  _subFold (sbs m) (0, 0, None).
+_subFold : (l : List Sub | measure l) -> (Int, Int, Option (Actor (PortQ (String, String)))) -> (Int, Int, Option (Actor (PortQ (String, String)))) .
+_subFold l acc = case l of
     Nil -> acc
   | s :: r ->
       (t, k, p) = acc;
       (case s of
-          STick ms -> subFold r (ms, k, p)
-        | SKeys -> subFold r (t, 1, p)
-        | SPort pa -> subFold r (t, k, Some pa)
-        | SEvents _ -> subFold r acc).
+          STick ms -> _subFold r (ms, k, p)
+        | SKeys -> _subFold r (t, 1, p)
+        | SPort pa -> _subFold r (t, k, Some pa)
+        | SEvents _ -> _subFold r acc).
 
 # ---- the message port: EMsg from ANY actor, one writer, per-frame -----------
 # The debug/wire channel the paths design asks for (docs/2026-08-27-PATHS.md): a
@@ -177,12 +188,12 @@ subFold l acc = case l of
 #
 port : Self (PortQ a) -> Unit .
 port self =
-  _ = Sys.loop Nil (portStep self);
+  _ = Sys.loop Nil (_portStep self);
   Unit.
-portStep : Self (PortQ a) -> List a -> (Bool, List a) .
-portStep self q = case T.take self of
+_portStep : Self (PortQ a) -> List a -> (Bool, List a) .
+_portStep self q = case T.take self of
     Put m -> (True, m :: q)
-  | PDrain to -> _ = T.replySure (T.me self) to (revK Nil q); (True, Nil)
+  | PDrain to -> _ = T.replySure (T.me self) to (_revK Nil q); (True, Nil)
   | PBarrier to -> _ = T.replySure (T.me self) to Unit; (True, q).
 post : Actor (PortQ a) -> a -> Result Unit String .
 post p m = T.tell p (Put m).
@@ -190,57 +201,55 @@ post p m = T.tell p (Put m).
 # reached the port. A render/test driver can use it before replying to a frame.
 portSyncRes : Me -> Actor (PortQ a) -> Result Unit String .
 portSyncRes me p = T.call me p PBarrier.
-portSync : Me -> Actor (PortQ a) -> Unit .
-portSync me p = serviceValue "port barrier" (portSyncRes me p).
 
 # loop side: drain the subscribed port into EMsg events.
 portEvsRes : Me -> Actor (PortQ (String, String)) -> Result (List Ev) String .
 portEvsRes me p = case T.call me p PDrain of
     Err why -> Err "message port: {why}"
-  | Ok ms -> Ok (portConv ms Nil).
-portConv : (ms : List (String, String) | measure ms) -> List Ev -> List Ev .
-portConv ms acc = case ms of
-    Nil -> revK Nil acc
+  | Ok ms -> Ok (_portConv ms Nil).
+_portConv : (ms : List (String, String) | measure ms) -> List Ev -> List Ev .
+_portConv ms acc = case ms of
+    Nil -> _revK Nil acc
   | tv :: r ->
       (tag, arg) = tv;
-      portConv r (EMsg (strCopy tag) (strCopy arg) :: acc).
+      _portConv r (EMsg (_strCopy tag) (_strCopy arg) :: acc).
 # fresh allocation: the EMsg outlives the drained list root
-strCopy s = String.sub s 0 (String.len s).
+_strCopy s = String.sub s 0 (String.len s).
 
-catEvs : List Ev -> List Ev -> List Ev .
-catEvs a b = L.append a b.
+_catEvs : List Ev -> List Ev -> List Ev .
+_catEvs a b = L.append a b.
 
 # Typed event port: a watcher (or a test driver) posts Ev values.
 # SEvents preserves the order of reloads and ordinary events on this port.
 eventsPort : Self (PortQ Ev) -> Unit .
 eventsPort self = port self.
 # Each subscribed typed port is drained once, in subscription/FIFO order.
-hasPort : Actor q -> (seen : List (Actor q) | measure seen) -> Bool .
-hasPort p seen = case seen of Nil -> False | x :: rest -> T.toInt x == T.toInt p or hasPort p rest.
-eventCopy : (l : List Ev | measure l) -> List Ev .
-eventCopy l = case l of Nil -> Nil | e :: r -> copyEv e :: eventCopy r.
+_hasPort : Actor q -> (seen : List (Actor q) | measure seen) -> Bool .
+_hasPort p seen = case seen of Nil -> False | x :: rest -> T.toInt x == T.toInt p or _hasPort p rest.
+_eventCopy : (l : List Ev | measure l) -> List Ev .
+_eventCopy l = case l of Nil -> Nil | e :: r -> _copyEv e :: _eventCopy r.
 copyReload : Reload -> Reload .
-copyReload i = {name = strCopy i.name, from = strCopy i.from,
-                to = strCopy i.to, version = strCopy i.version}.
-copyEv e = case e of
+copyReload i = {name = _strCopy i.name, from = _strCopy i.from,
+                to = _strCopy i.to, version = _strCopy i.version}.
+_copyEv e = case e of
     ETick -> ETick
   | EKey k -> EKey k
   | EKeyUp k -> EKeyUp k
-  | EMsg t a -> EMsg (strCopy t) (strCopy a)
+  | EMsg t a -> EMsg (_strCopy t) (_strCopy a)
   | EResize w h -> EResize w h
   | EWheel y x -> EWheel y x
   | EReload i -> EReload (copyReload i)
-  | EReloadRefused i why -> EReloadRefused (copyReload i) (strCopy why).
+  | EReloadRefused i why -> EReloadRefused (copyReload i) (_strCopy why).
 
 # ---- input: drain the poll service, ARRIVAL order ---------------------------
 # (prepend-built, reversed before applying -- the voxel-interactive law)
 
-ascii2code 27 = 1.
-ascii2code 10 = 28.
-ascii2code 13 = 28.
-ascii2code 127 = 14.
-ascii2code 8 = 14.
-ascii2code c = 0 - c.        # negative = literal ascii
+_ascii2code 27 = 1.
+_ascii2code 10 = 28.
+_ascii2code 13 = 28.
+_ascii2code 127 = 14.
+_ascii2code 8 = 14.
+_ascii2code c = 0 - c.        # negative = literal ascii
 
 # ---- update + commands ------------------------------------------------------
 
@@ -249,75 +258,75 @@ ascii2code c = 0 - c.        # negative = literal ascii
 TurnStatus = Type (Running | Quitting).
 CacheStatus = Type (Unchanged | Invalidated).
 FramePlan = Type (KeepFrame | DrawCached | DrawRebuilt).
-commands : (cs : List MC | measure cs) -> TurnStatus -> TurnStatus .
-commands cs status = case cs of
+_commands : (cs : List MC | measure cs) -> TurnStatus -> TurnStatus .
+_commands cs status = case cs of
     Nil -> status
-  | MQuit :: rest -> commands rest Quitting
-  | MLog s :: rest -> _ = Sys.logAt 0 s; commands rest status.
+  | MQuit :: rest -> _commands rest Quitting
+  | MLog s :: rest -> _ = Sys.logAt 0 s; _commands rest status.
 
 # Keep callback arguments separate from opaque actor state. The shared
 # event protocol adapts both frame apps and game messages.
-frameUpdate context updateFrame sbs me env ev m = updateFrame me env ev m.
-frameSubs sbs m = sbs m.
-updateOne context change upd sbs me env ev m status =
+_frameUpdate context updateFrame sbs me env ev m = updateFrame me env ev m.
+_frameSubs sbs m = sbs m.
+_updateOne context change upd sbs me env ev m status =
   (next, cs) = change context upd sbs me env ev m;
-  (next, commands cs status).
+  (next, _commands cs status).
 
 # Compatibility adapters. The original resize helper drains its entire list
 # and accumulates quit. Live delivery below stops at the first quitting event.
-quitFlag Running q = q.
-quitFlag Quitting q = 1.
+_quitFlag Running q = q.
+_quitFlag Quitting q = 1.
 doCmds : (cs : List MC | measure cs) -> Int -> Int .
-doCmds cs q = quitFlag (commands cs Running) q.
+doCmds cs q = _quitFlag (_commands cs Running) q.
 applyEvs : Me -> a -> MApp -> (evs : List Ev | measure evs) -> (b, Int) -> (b, Int) .
 applyEvs me env app evs mq = case evs of
     Nil -> mq
   | e :: r ->
       (m, q) = mq;
       MApp ini upd sk vw vl dn sbs = app;
-      (next, status) = updateOne Unit frameUpdate upd sbs me env e m Running;
-      applyEvs me env app r (next, quitFlag status q).
+      (next, status) = _updateOne Unit _frameUpdate upd sbs me env e m Running;
+      applyEvs me env app r (next, _quitFlag status q).
 
 # Only a ready turn can accept another event. The handler performs the update
 # once. The suspension constructs its successor without replaying effects.
 # No continuation is stored in the frame state or sent to the render worker.
 EventTurn state = CoType (TurnStopped state | TurnReady state (Ev -> Inf (EventTurn state))).
-eventTurn : (Ev -> state -> (state, TurnStatus)) -> state -> TurnStatus -> EventTurn state .
-eventTurn step state status = case status of
+_eventTurn : (Ev -> state -> (state, TurnStatus)) -> state -> TurnStatus -> EventTurn state .
+_eventTurn step state status = case status of
     Quitting -> TurnStopped state
   | Running -> TurnReady state (fn ev ->
       (next, outcome) = step ev state;
-      delay (eventTurn step next outcome)).
-consumeTurn : (events : List Ev | measure events) -> EventTurn state -> (state, TurnStatus) .
-consumeTurn events turn = case turn of
+      delay (_eventTurn step next outcome)).
+_consumeTurn : (events : List Ev | measure events) -> EventTurn state -> (state, TurnStatus) .
+_consumeTurn events turn = case turn of
     TurnStopped final -> (final, Quitting)
   | TurnReady state accept -> (case events of
         Nil -> (state, Running)
-      | ev :: rest -> consumeTurn rest (force (accept ev))).
+      | ev :: rest -> _consumeTurn rest (force (accept ev))).
 
 noReload : Me -> Reload -> env -> Result env String .
 noReload me info env = Err "this runner has no reload adapter".
 # Attach before update. Refusal preserves both the current environment and
 # any earlier invalidation in this batch.
-liveStep context change upd sbs me reload ev state =
+_liveStep context change upd sbs me reload ev state =
   (env, model, dirty) = state;
   (env1, delivered, dirty1) = case ev of
       EReload info -> (case reload me info env of
           Ok next -> (next, ev, Invalidated)
         | Err why -> (env, EReloadRefused info why, dirty))
     | _ -> (env, ev, dirty);
-  (next, status) = updateOne context change upd sbs me env1 delivered model Running;
+  (next, status) = _updateOne context change upd sbs me env1 delivered model Running;
   ((env1, next, dirty1), status).
 
 # Empty and single-event turns have no successor to allocate.
-liveBatch context change upd sbs me reload events state = case events of
+_liveBatch context change upd sbs me reload events state = case events of
     Nil -> (state, Running)
   | ev :: rest ->
-      result = liveStep context change upd sbs me reload ev state;
+      result = _liveStep context change upd sbs me reload ev state;
       case rest of
           Nil -> result
         | _ -> (next, status) = result;
-            consumeTurn rest (eventTurn (fn nextEvent current -> liveStep context change upd sbs me reload nextEvent current) next status).
+            _consumeTurn rest (_eventTurn (fn nextEvent current -> _liveStep context change upd sbs me reload nextEvent current) next status).
 
 # Preserve the old tuple interface for direct callers, including supplied flags.
 applyLiveEvs : Me -> (Me -> Reload -> env -> Result env String) -> env -> MApp -> (evs : List Ev | measure evs) -> (model, Int) -> Int -> (env, model, Int, Int) .
@@ -325,43 +334,43 @@ applyLiveEvs me reload env app evs mq changed =
   (model, q) = mq;
   events = if q == 1 then (case evs of Nil -> Nil | e :: _ -> e :: Nil) else evs;
   MApp ini upd sk vw vl dn sbs = app;
-  (state, status) = liveBatch Unit frameUpdate upd sbs me reload events (env, model, Unchanged);
+  (state, status) = _liveBatch Unit _frameUpdate upd sbs me reload events (env, model, Unchanged);
   (next, m, dirty) = state;
-  (next, m, quitFlag status q, case dirty of Invalidated -> 1 | Unchanged -> changed).
+  (next, m, _quitFlag status q, case dirty of Invalidated -> 1 | Unchanged -> changed).
 
 # ---- the statics cache: skey is the identity --------------------------------
 # cache = (key, statics); the statics value is pointer-stable while
 # cached, which is the renderer's recompile trigger when it swaps.
 
-ensure app vp cache key model =
+_ensure app vp cache key model =
   (k, st) = cache;
-  if k == key then (cache, 0) else rebuild app vp key model.
-rebuild app vp key model =
+  if k == key then (cache, 0) else _rebuild app vp key model.
+_rebuild app vp key model =
   MApp ini upd sk vw vl dn sbs = app;
-  buildCache vw vp key model.
-buildCache build vp key model = ((key, build vp model), 1).
+  _buildCache vw vp key model.
+_buildCache build vp key model = ((key, build vp model), 1).
 
 # ---- the persistent render worker -------------------------------------------
 # One actor, forever: request in, vals computed HERE (this is the actor
-# that may svcCall services from vals), one render call, reply
+# that may svcCallRes services from vals), one render call, reply
 # forwarded, received roots released, and only the callback state survives.
 
 # Preserve the view and its adapter as separate captures through both
 # actor boundaries. Only the render service crosses the loop as state.
 startRender me render adapt viewFn =
   parent = AC.answersTo me;
-  AC.spawnWith (AC.Dynamic 64) (fn self -> renderWorker parent render adapt viewFn self).
-renderWorker parent render adapt viewFn self =
-  _ = Sys.loop render (fn target -> renderStep self parent adapt viewFn target);
+  AC.spawnWith (AC.Dynamic 64) (fn self -> _renderWorker parent render adapt viewFn self).
+_renderWorker parent render adapt viewFn self =
+  _ = Sys.loop render (fn target -> _renderStep self parent adapt viewFn target);
   Unit.
-renderStep self parent adapt viewFn render = case T.takeFrom self parent of
+_renderStep self parent adapt viewFn render = case T.takeFrom self parent of
     Err why -> (False, render)
   | Ok (Rq st model env vw vh sc fr deadline to) ->
     vs = adapt viewFn (T.me self) env (vw, vh) model;
     result = T.callUntil deadline (T.me self) render (Render st vs sc fr);
     _ = T.replySure (T.me self) to result;
     (AC.sent result, render).
-frameView vl me env vp model = vl me env vp model.
+_frameView vl me env vp model = vl me env vp model.
 
 # ---- the loop ---------------------------------------------------------------
 
@@ -371,113 +380,113 @@ frameView vl me env vp model = vl me env vp model.
 paceDelay : Int -> Int -> Int -> Int -> Int .
 paceDelay mt t0 tick now =
   if now - t0 >= tick then 0 - 1 else (tick - (now - t0)) / 10.
-paceStep mt t0 tick last =
+_paceStep mt t0 tick last =
   now = Sys.mtime Unit;
   us = paceDelay mt t0 tick now;
   if us < 0 then (False, now)
   else _ = Sys.sleepUs us; (True, 0).
-waitTick mt t0 tick = Sys.loop 0 (fn last -> paceStep mt t0 tick last).
+_waitTick mt t0 tick = Sys.loop 0 (fn last -> _paceStep mt t0 tick last).
 tickWait mt t0 0 = 0.
-tickWait mt t0 tick = waitTick mt t0 tick.
+tickWait mt t0 tick = _waitTick mt t0 tick.
 
 # STick ms: deliver ETick when ms elapsed since the LAST delivery --
 # event pacing rides the subscription, frame pacing rides cfg.tick
-dueTick evs t0 ltt 0 = (evs, ltt).
-dueTick evs t0 ltt tickMs | t0 - ltt >= tickMs * 10000 = (apnd evs ETick, t0).
-dueTick evs t0 ltt _ = (evs, ltt).
+_dueTick evs t0 ltt 0 = (evs, ltt).
+_dueTick evs t0 ltt tickMs | t0 - ltt >= tickMs * 10000 = (_apnd evs ETick, t0).
+_dueTick evs t0 ltt _ = (evs, ltt).
 
-loopM context change schedule upd sbs me cfg app rw vp cache ms =
+_loopM context change schedule upd sbs me cfg app rw vp cache ms =
   env = cfg.env; mt = cfg.mt; input = cfg.input;
   Ms model fr sc lastR ltt = ms;
   t0 = Sys.mtime Unit;
   ss = schedule sbs model;
-  (tickMs, keysOn, portA) = subFold ss (0, 0, None);
+  (tickMs, keysOn, portA) = _subFold ss (0, 0, None);
   events = case AC.deadlineAfter cfg.serviceMs of
       Err why -> Err why
-    | Ok deadline -> collectEventsUntil deadline me cfg.calls input keysOn portA ss;
+    | Ok deadline -> _collectEventsUntil deadline me cfg.calls input keysOn portA ss;
   case events of
-      Err why -> failedLoop rw cfg cache ms why
-    | Ok evs0 -> loopEvents context change upd sbs me cfg app rw vp cache ms t0 tickMs evs0.
+      Err why -> _failedLoop rw cfg cache ms why
+    | Ok evs0 -> _loopEvents context change upd sbs me cfg app rw vp cache ms t0 tickMs evs0.
 # One reusable helper waits for the answers: a late one never reaches the app's
 # own mailbox. A single absolute deadline covers all input polls and subscribed
 # ports in this turn. Caller-owned render/input/port services remain caller-owned.
-collectEventsUntil deadline me calls input keysOn portA ss =
+_collectEventsUntil deadline me calls input keysOn portA ss =
   polled = case input of
-      Some from -> if keysOn == 0 then Ok Nil else drainUntil deadline me calls from 16 Nil
+      Some from -> if keysOn == 0 then Ok Nil else _drainUntil deadline me calls from 16 Nil
     | None -> Ok Nil;
   case polled of
       Err why -> Err why
-    | Ok keys -> case (case portA of Some p -> messagePortUntil deadline me calls p | None -> Ok Nil) of
+    | Ok keys -> case (case portA of Some p -> _messagePortUntil deadline me calls p | None -> Ok Nil) of
           Err why -> Err why
-        | Ok messages -> case eventPortsUntil deadline me calls ss Nil Nil of
+        | Ok messages -> case _eventPortsUntil deadline me calls ss Nil Nil of
               Err why -> Err why
-            | Ok events -> Ok (catEvs (catEvs keys messages) events).
-drainUntil : Int -> Me -> T.Session -> Actor (Rv st vs) -> (n : Int | measure n) -> List Ev -> Result (List Ev) String .
-drainUntil deadline me calls input n acc = if n <= 0 then Ok (revK Nil acc) else
+            | Ok events -> Ok (_catEvs (_catEvs keys messages) events).
+_drainUntil : Int -> Me -> T.Session -> Actor (Rv st vs) -> (n : Int | measure n) -> List Ev -> Result (List Ev) String .
+_drainUntil deadline me calls input n acc = if n <= 0 then Ok (_revK Nil acc) else
   case T.callVia calls deadline me input Poll of
       Err why -> Err "input: {why}"
     | Ok ev ->
         (kind, a, b) = ev;
-        if kind == 0 then Ok (revK Nil acc) else
-          drainUntil deadline me calls input (n - 1) (inputEvent kind a b acc).
-inputEvent 4 a b acc =
+        if kind == 0 then Ok (_revK Nil acc) else
+          _drainUntil deadline me calls input (n - 1) (_inputEvent kind a b acc).
+_inputEvent 4 a b acc =
   if b == 1 then EKey a :: acc else if b == 0 then EKeyUp a :: acc else acc.
-inputEvent 1 a _ acc = EKey (ascii2code a) :: acc.
-inputEvent 5 a b acc = EResize a b :: acc.
-inputEvent 6 a b acc = EWheel a b :: acc.
-inputEvent _ _ _ acc = acc.
-messagePortUntil deadline me calls port =
+_inputEvent 1 a _ acc = EKey (_ascii2code a) :: acc.
+_inputEvent 5 a b acc = EResize a b :: acc.
+_inputEvent 6 a b acc = EWheel a b :: acc.
+_inputEvent _ _ _ acc = acc.
+_messagePortUntil deadline me calls port =
   case T.callVia calls deadline me port PDrain of
       Err why -> Err "message port: {why}"
-    | Ok messages -> Ok (portConv messages Nil).
-eventPortsUntil : Int -> Me -> T.Session -> (ss : List Sub | measure ss) -> List (Actor (PortQ Ev)) -> List Ev -> Result (List Ev) String .
-eventPortsUntil deadline me calls ss seen acc = case ss of
-    Nil -> Ok (revK Nil acc)
-  | SEvents p :: rest -> (if hasPort p seen then eventPortsUntil deadline me calls rest seen acc else
+    | Ok messages -> Ok (_portConv messages Nil).
+_eventPortsUntil : Int -> Me -> T.Session -> (ss : List Sub | measure ss) -> List (Actor (PortQ Ev)) -> List Ev -> Result (List Ev) String .
+_eventPortsUntil deadline me calls ss seen acc = case ss of
+    Nil -> Ok (_revK Nil acc)
+  | SEvents p :: rest -> (if _hasPort p seen then _eventPortsUntil deadline me calls rest seen acc else
       case T.callVia calls deadline me p PDrain of
           Err why -> Err "event port: {why}"
-        | Ok messages -> eventPortsUntil deadline me calls rest (p :: seen) (revK acc (eventCopy messages)))
-  | _ :: rest -> eventPortsUntil deadline me calls rest seen acc.
-loopEvents context change upd sbs me cfg app rw vp cache ms t0 tickMs evs0 =
+        | Ok messages -> _eventPortsUntil deadline me calls rest (p :: seen) (_revK acc (_eventCopy messages)))
+  | _ :: rest -> _eventPortsUntil deadline me calls rest seen acc.
+_loopEvents context change upd sbs me cfg app rw vp cache ms t0 tickMs evs0 =
   env = cfg.env;
   Ms model fr sc lastR ltt = ms;
-  (evs, ltt2) = dueTick evs0 t0 ltt tickMs;
-  (state, status) = liveBatch context change upd sbs me cfg.reload evs (env, model, Unchanged);
+  (evs, ltt2) = _dueTick evs0 t0 ltt tickMs;
+  (state, status) = _liveBatch context change upd sbs me cfg.reload evs (env, model, Unchanged);
   (env2, m2, dirty) = state;
   case status of
-      Quitting -> (False, (cfg, cache, Ms m2 fr sc (0, 0) ltt2, Ok (finishWorker rw app m2 fr sc lastR)))
-    | Running -> planFrame me {cfg | env = env2} app rw vp cache dirty (Ms m2 fr sc lastR ltt2) t0.
+      Quitting -> (False, (cfg, cache, Ms m2 fr sc (0, 0) ltt2, Ok (_finishWorker rw app m2 fr sc lastR)))
+    | Running -> _planFrame me {cfg | env = env2} app rw vp cache dirty (Ms m2 fr sc lastR ltt2) t0.
 
 framePlan dirty previous key retain drawn = case dirty of
     Invalidated -> DrawRebuilt
   | Unchanged -> if previous != key then DrawRebuilt
       else if retain == 1 and drawn == 1 then KeepFrame else DrawCached.
-planFrame me cfg app rw vp cache dirty ms t0 =
+_planFrame me cfg app rw vp cache dirty ms t0 =
   Ms model fr sc lastR ltt = ms;
   (previous, statics) = cache;
   key = app.key model;
   case framePlan dirty previous key cfg.retain cfg.drawn of
-      KeepFrame -> retainedFrame me cfg rw vp cache ms t0
-    | DrawCached -> drawFrame me cfg rw vp cache ms t0 0 statics
+      KeepFrame -> _retainedFrame me cfg rw vp cache ms t0
+    | DrawCached -> _drawFrame me cfg rw vp cache ms t0 0 statics
     | DrawRebuilt ->
-        (fresh, built) = buildCache app.build vp key model;
+        (fresh, built) = _buildCache app.build vp key model;
         (k, st) = fresh;
-        drawFrame me cfg rw vp fresh ms t0 built st.
+        _drawFrame me cfg rw vp fresh ms t0 built st.
 # Force the statics build after a successful swap even when skey is unchanged.
 # This generation marker is separate from the app key (which may be any Int).
 liveCache cache changed = (key, st) = cache; (key, st, changed).
 frame : Me -> _ -> MApp -> Actor (Rq _ _ _) -> (Int, Int) -> (Int, _, Int) -> Ms -> Int -> _ .
 frame me cfg app rw vp cache ms t0 =
   (key, st, changed) = cache;
-  planFrame me cfg (frameLayout app) rw vp (key, st) (if changed == 1 then Invalidated else Unchanged) ms t0.
-drawFrame me cfg rw vp cache2 ms t0 rebuilt st2 =
+  _planFrame me cfg (_frameLayout app) rw vp (key, st) (if changed == 1 then Invalidated else Unchanged) ms t0.
+_drawFrame me cfg rw vp cache2 ms t0 rebuilt st2 =
   Ms m2 fr sc lastR ltt = ms;
   (vw, vh) = vp;
   result = case AC.deadlineAfter cfg.serviceMs of
       Err why -> Err why
-    | Ok deadline -> frameReply (T.callVia cfg.calls deadline me rw (Rq st2 m2 cfg.env vw vh (sc + rebuilt) fr deadline));
+    | Ok deadline -> _frameReply (T.callVia cfg.calls deadline me rw (Rq st2 m2 cfg.env vw vh (sc + rebuilt) fr deadline));
   case result of
-      Err why -> failedLoop rw cfg cache2 ms why
+      Err why -> _failedLoop rw cfg cache2 ms why
     | Ok r ->
         _ = drop lastR;
         _ = tickWait cfg.mt t0 cfg.tick;
@@ -485,40 +494,41 @@ drawFrame me cfg rw vp cache2 ms t0 rebuilt st2 =
 # Retention is opt-in: the app promises its key describes the ENTIRE visible
 # frame, including dynamic values and snapshot requests. Input/ports/ticks
 # still run at cfg.tick. Check owners even while no render call is needed.
-retainedFrame me cfg rw vp cache ms t0 =
-  if not (Sys.alive rw) then failedLoop rw cfg cache ms "render worker: dead actor" else
-  if not (Sys.alive cfg.render) then failedLoop rw cfg cache ms "render: dead actor" else
+_retainedFrame me cfg rw vp cache ms t0 =
+  if not (Sys.alive rw) then _failedLoop rw cfg cache ms "render worker: dead actor" else
+  if not (Sys.alive cfg.render) then _failedLoop rw cfg cache ms "render: dead actor" else
     _ = tickWait cfg.mt t0 cfg.tick;
     (True, (cfg, cache, ms, Ok "")).
-frameReply (Err why) = Err "render worker: {why}".
-frameReply (Ok (Ok r)) = Ok r.
-frameReply (Ok (Err why)) = Err "render: {why}".
-failedLoop rw cfg cache ms why =
+_frameReply (Err why) = Err "render worker: {why}".
+_frameReply (Ok (Ok r)) = Ok r.
+_frameReply (Ok (Err why)) = Err "render: {why}".
+_failedLoop rw cfg cache ms why =
   _ = kill rw;
   (False, (cfg, cache, ms, Err "mvu: {why}")).
 
-driverStep context change schedule upd sbs me app rw vp state =
+_driverStep context change schedule upd sbs me app rw vp state =
   (cfg, cache, ms, result) = state;
-  loopM context change schedule upd sbs me cfg app rw vp cache ms.
-liveEnsure app vp cache key m 1 = rebuild app vp key m.
-liveEnsure app vp cache key m _ = ensure app vp cache key m.
+  _loopM context change schedule upd sbs me cfg app rw vp cache ms.
+liveEnsure app vp cache key m 1 = _rebuild app vp key m.
+liveEnsure app vp cache key m _ = _ensure app vp cache key m.
 skeyOf app m =
   MApp ini upd sk vw vl dn sbs = app;
   sk m.
-frameLayout (MApp ini upd sk vw vl dn sbs) = {key = sk, build = vw, done = dn}.
-gameLayout = {key = gSk, build = gVw, done = gDn}.
-finishWorker rw layout m fr sc lastR =
+_frameLayout (MApp ini upd sk vw vl dn sbs) = {key = sk, build = vw, done = dn}.
+gameLayout = {key = _gSk, build = _gVw, done = _gDn}.
+_finishWorker rw layout m fr sc lastR =
   _ = kill rw;
-  describe layout.done m fr sc lastR.
-finish app m fr sc lastR = describe (frameLayout app).done m fr sc lastR.
-describe dn m fr sc lastR =
+  _describe layout.done m fr sc lastR.
+finish app m fr sc lastR = _describe (_frameLayout app).done m fr sc lastR.
+_describe dn m fr sc lastR =
   _ = drop lastR;
   "{dn m} [mvu: {fr} frames, {sc} statics builds]".
 
 # run me cfg app -> the result string.  Spawns the worker, asks the
 # render service for its dimensions, initializes, delivers the first
 # EResize (the viewport is a fact the model may record), loops.
-run me cfg app = serviceValue "run" (runResult me cfg app).
+# runResult answers Ok that string, or why the driver could not run.
+run me cfg app = _started (runResult me cfg app).
 runResult me cfg app = runResultWithin 5000 me cfg app.
 # A configurable bound for each event collection and render turn (ms).
 # App update/reload callbacks are synchronous; the driver cannot preempt them.
@@ -540,7 +550,7 @@ runScoped me cfg app = run me cfg app.
 runLiveScoped me cfg app reload = runLive me cfg app reload.
 
 # reload me info env -> Result env String: a platform adapter, not app update.
-runLive me cfg app reload = serviceValue "run" (runLiveResult me cfg app reload).
+runLive me cfg app reload = _started (runLiveResult me cfg app reload).
 runLiveResult me cfg app reload = runLiveResultWithin 5000 me cfg app reload.
 runLiveResultWithin ms me cfg app reload =
   runWithResultWithin ms me {env = cfg.env, mt = cfg.mt, tick = cfg.tick, input = cfg.input,
@@ -556,25 +566,25 @@ runWatchStartedWithin ms me cfg app reload port (Err why) = _ = kill port; Err w
 runWatchStartedWithin ms me cfg app reload port (Ok worker) = runWatchOwnedWithin ms me cfg app reload port worker.
 runWatchOwned me cfg app reload port worker = runWatchOwnedWithin 5000 me cfg app reload port worker.
 runWatchOwnedWithin ms me cfg app reload port worker =
-  result = runLiveResultWithin ms me cfg (withEventPort app port) reload;
+  result = runLiveResultWithin ms me cfg (_withEventPort app port) reload;
   _ = T.stopAny worker;
   _ = kill port;
   result.
-withEventPort app port =
+_withEventPort app port =
   MApp ini upd sk vw vl dn sbs = app;
-  MApp ini upd sk vw vl dn (watchSubs sbs port).
-watchSubs sbs port m = catSubs (sbs m) (SEvents port :: Nil).
-catSubs : List Sub -> List Sub -> List Sub .
-catSubs xs ys = L.append xs ys.
-gameWatched me cfg app reload start = runWatched me cfg (gameApp app) reload start.
+  MApp ini upd sk vw vl dn (_watchSubs sbs port).
+_watchSubs sbs port m = _catSubs (sbs m) (SEvents port :: Nil).
+_catSubs : List Sub -> List Sub -> List Sub .
+_catSubs xs ys = L.append xs ys.
+gameWatched me cfg app reload start = runWatched me cfg (_gameApp app) reload start.
 
-runWith me cfg app = serviceValue "run" (runWithResult me cfg app).
+runWith me cfg app = _started (runWithResult me cfg app).
 runWithResult me cfg app = runWithResultWithin 5000 me cfg app.
 runWithResultWithin ms me cfg app = runWithModeWithin ms 0 me cfg app.
 runWithModeWithin ms retain me cfg app =
   MApp ini upd sk vw vl dn sbs = app;
   withViewport ms retain me cfg (fn owned vp ->
-    rw = startRender me owned.render frameView vl;
+    rw = startRender me owned.render _frameView vl;
     run2Result me owned app rw vp (ini owned.env)).
 withViewport ms retain me cfg start = case AC.deadlineAfter ms of
     Err why -> Err "mvu: {why}"
@@ -587,46 +597,46 @@ withViewport ms retain me cfg start = case AC.deadlineAfter ms of
         | Ok vp -> start owned vp);
       _ = T.closeSession calls;
       result.
-run2 me cfg app rw vp m0 = serviceValue "run" (run2Result me cfg app rw vp m0).
+run2 me cfg app rw vp m0 = _started (run2Result me cfg app rw vp m0).
 run2Result me cfg app rw vp m0 =
   MApp ini upd sk vw vl dn sbs = app;
-  beginFrames Unit frameUpdate frameSubs upd sbs me cfg (frameLayout app) rw vp m0.
+  beginFrames Unit _frameUpdate _frameSubs upd sbs me cfg (_frameLayout app) rw vp m0.
 beginFrames context change schedule upd sbs me cfg app rw vp m0 =
   (w0, h0) = vp;
-  (m1, status) = updateOne context change upd sbs me cfg.env (EResize w0 h0) m0 Running;
+  (m1, status) = _updateOne context change upd sbs me cfg.env (EResize w0 h0) m0 Running;
   case status of
-      Quitting -> Ok (finishWorker rw app m1 0 0 (0, 0))
-    | Running -> driveFrames context change schedule upd sbs me cfg app rw vp m1.
-run3 me cfg app rw vp m1 = serviceValue "run" (run3Result me cfg app rw vp m1).
+      Quitting -> Ok (_finishWorker rw app m1 0 0 (0, 0))
+    | Running -> _driveFrames context change schedule upd sbs me cfg app rw vp m1.
+run3 me cfg app rw vp m1 = _started (run3Result me cfg app rw vp m1).
 run3Result me cfg app rw vp m1 =
   MApp ini upd sk vw vl dn sbs = app;
-  driveFrames Unit frameUpdate frameSubs upd sbs me cfg (frameLayout app) rw vp m1.
-driveFrames context change schedule updateFn subsFn me cfg app rw vp m1 =
+  _driveFrames Unit _frameUpdate _frameSubs upd sbs me cfg (_frameLayout app) rw vp m1.
+_driveFrames context change schedule updateFn subsFn me cfg app rw vp m1 =
   # A real view value keeps statics polymorphic; -1 forces the first rebuild.
   cache = (0 - 1, app.build vp m1);
   ms = Ms m1 0 0 (0, 0) (Sys.mtime Unit);
   (finalCfg, finalCache, finalMs, result) = Sys.loop (cfg, cache, ms, Ok "") (fn state ->
-    driverStep context change schedule updateFn subsFn me app rw vp state);
+    _driverStep context change schedule updateFn subsFn me app rw vp state);
   result.
 
 # ---- the elm façade: MVU.game -----------------------------------------------
 # The formal four run on the engine: view is computed per frame IN THE
 # WORKER (so a scene's per-frame allocation dies at the pool reset,
-# and view may svcCall the services it reads), the whole scene rides
+# and view may svcCallRes the services it reads), the whole scene rides
 # the dynamics slot of the Render protocol, statics are the unit value
 # built once (a voxel-class render service owns its own world batch;
 # a service that does want a statics split uses MApp directly).
 
-game me cfg app = run me cfg (gameApp app).
-gameLive me cfg app reload = runLive me cfg (gameApp app) reload.
-gameApp (App ini upd sbs vw) = MApp ini (gUpd upd) gSk gVw (gVl vw) gDn sbs.
-gameApp (LiveApp ini upd sbs vw) = MApp ini (gUpd upd) gSk gVw (gLiveVl vw) gDn sbs.
-gUpd upd me env ev m = upd env ev m.
-gSk m = 0.
-gVw vp m = 0.
-gVl viewModel self env vp m = viewModel m.
-gLiveVl viewLive self env vp m = viewLive env m.
-gDn m = "game over".
+game me cfg app = run me cfg (_gameApp app).
+gameLive me cfg app reload = runLive me cfg (_gameApp app) reload.
+_gameApp (App ini upd sbs vw) = MApp ini (_gUpd upd) _gSk _gVw (_gVl vw) _gDn sbs.
+_gameApp (LiveApp ini upd sbs vw) = MApp ini (_gUpd upd) _gSk _gVw (_gLiveVl vw) _gDn sbs.
+_gUpd upd me env ev m = upd env ev m.
+_gSk m = 0.
+_gVw vp m = 0.
+_gVl viewModel self env vp m = viewModel m.
+_gLiveVl viewLive self env vp m = viewLive env m.
+_gDn m = "game over".
 
 # ---- textRender: the reference render service (headless) --------------------
 # statics = List String, vals = List String.  Prints the statics on
@@ -640,33 +650,33 @@ textRenderWith project self =
         Dims to -> _ = T.replySure (T.me self) to (80, 24); (True, lastSc)
       | Render raw values sc fr to ->
           (st,vs) = project raw values;
-          _ = trStatics st sc lastSc;
-          _ = trVals vs sc fr;
-          _ = T.replySure (T.me self) to (lenL vs, trBytes vs 0);
+          _ = _trStatics st sc lastSc;
+          _ = _trVals vs sc fr;
+          _ = T.replySure (T.me self) to (_lenL vs, _trBytes vs 0);
           (True, sc)
       | Poll to -> _ = T.replySure (T.me self) to (0, 0, 0); (True, lastSc));
   Unit.
-trStatics : List String -> Int -> Int -> Int .
-trStatics st sc lastSc | sc == lastSc = 0.
-trStatics st sc _ = trBanner st sc.
-trBanner : List String -> Int -> Int .
-trBanner st sc =
+_trStatics : List String -> Int -> Int -> Int .
+_trStatics st sc lastSc | sc == lastSc = 0.
+_trStatics st sc _ = _trBanner st sc.
+_trBanner : List String -> Int -> Int .
+_trBanner st sc =
   _ = print "-- statics build #{sc} --";
-  trPrintAll st.
-trPrintAll : (l : List String | measure l) -> Int .
-trPrintAll l = case l of
+  _trPrintAll st.
+_trPrintAll : (l : List String | measure l) -> Int .
+_trPrintAll l = case l of
     Nil -> 0
-  | s :: r -> _ = print "  | {s}"; trPrintAll r.
-trVals : List String -> Int -> Int -> Int .
-trVals vs sc fr | (fr % 10) == 0 = trPrintVals vs fr.
-trVals _ _ _ = 0.
-trPrintVals : List String -> Int -> Int .
-trPrintVals vs fr = trPV vs fr "".
-trPV : (vs : List String | measure vs) -> Int -> String -> Int .
-trPV vs fr acc = case vs of
+  | s :: r -> _ = print "  | {s}"; _trPrintAll r.
+_trVals : List String -> Int -> Int -> Int .
+_trVals vs sc fr | (fr % 10) == 0 = _trPrintVals vs fr.
+_trVals _ _ _ = 0.
+_trPrintVals : List String -> Int -> Int .
+_trPrintVals vs fr = _trPV vs fr "".
+_trPV : (vs : List String | measure vs) -> Int -> String -> Int .
+_trPV vs fr acc = case vs of
     Nil -> print "f{fr}: {acc}" >> 0
-  | v :: r -> trPV r fr "{acc}{v}  ".
-trBytes : (vs : List String | measure vs) -> Int -> Int .
-trBytes vs n = case vs of
+  | v :: r -> _trPV r fr "{acc}{v}  ".
+_trBytes : (vs : List String | measure vs) -> Int -> Int .
+_trBytes vs n = case vs of
     Nil -> n
-  | v :: r -> trBytes r (n + String.len v).
+  | v :: r -> _trBytes r (n + String.len v).

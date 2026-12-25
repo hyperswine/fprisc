@@ -1,0 +1,134 @@
+# clause: semantics §10: an answer that comes after its caller stopped waiting is dropped; no receive, call or frame boundary reads it as something else
+#
+# A late answer used to stay in the caller's mailbox as an ordinary message, where
+# `take` read the pair (request id, answer) as a message of the mailbox's own type.
+profile base.
+T = use "std/typedactor". Result = use "std/result".
+AC = use "std/actor".
+L = use "std/list".
+
+Query = Type (
+    Slow Int (Reply Int)
+  | Hold (Reply Int)
+  | Give (Actor (Reply Int)) (Reply Unit)
+  | Twice (Reply Int)
+  | Next (Reply Int)
+  | Say (Actor String) String).
+
+# The state: a request it has not answered, and how many times it was asked Next
+desk : Self Query -> Unit .
+desk self = T.serveEach self (fn st q ->
+  (kept, count) = st;
+  case q of
+      Slow ms r -> _ = Sys.sleepUs (ms * 1000); _ = T.reply r ms; st
+    | Hold r -> (Some (T.later r), count)
+    | Give to r ->
+        _ = (case kept of Some l -> T.passOn (T.me self) (T.now l) to (fn old -> old) | None -> Unit);
+        _ = T.reply r Unit;
+        (None, count)
+    | Twice r -> _ = twice r; st
+    | Next r -> _ = T.reply r (count + 1); (kept, count + 1)
+    | Say to text -> _ = T.tell to text; st) (None, 0).
+
+# the second answer comes when nobody waits for it any more
+twice : Reply Int -> Unit .
+twice r =
+  l = T.later r;
+  _ = T.reply (T.now l) 1;
+  _ = T.reply (T.now l) 2;
+  Unit.
+
+soon : Int -> Int .
+soon ms = AC.nowMs Unit + ms.
+
+# ---- receives ----
+until : (Unit -> Option String) -> String .
+until poll = Sys.loop "" (fn _ -> case poll Unit of
+    Some text -> (False, text)
+  | None -> _ = Sys.sleepUs 1000; (True, "")).
+found : Result String String -> Option String .
+found r = case r of Ok text -> Some text | Err why -> if why == "empty" then None else Some why.
+
+# ---- a mailbox with room for eight ----
+Count = Type (Done | Wait Int (Reply Unit)).
+counting : Self Count -> Unit .
+counting self = T.serveEach self (fn st q ->
+  (n, waiting) = st;
+  case q of
+      Done -> served (n + 1) waiting
+    | Wait k r -> served n (Some (k, T.later r))) (0, None).
+served : Int -> Option (Int, T.Later Unit) -> (Int, Option (Int, T.Later Unit)) .
+served n waiting = case waiting of
+    None -> (n, None)
+  | Some (k, l) -> if n < k then (n, waiting) else _ = T.reply (T.now l) Unit; (n, None).
+
+double : Actor Count -> Self (Reply Int) -> Unit .
+double count self =
+  _ = twice (T.take self);
+  _ = T.tell count Done;
+  Unit.
+
+# a hundred calls, each to an actor of its own that leaves a late answer behind
+crowded : Actor Int -> Self Unit -> Unit .
+crowded home self =
+  me = T.me self;
+  count = T.start counting;
+  answered = L.fold (fn got k ->
+    one = (case T.call me (T.start (double count)) (fn r -> r) of Ok n -> n | Err why -> 0);
+    _ = Result.unwrap (T.callSure me count (Wait k));
+    got + one) 0 (L.range 1 100);
+  _ = T.stop count;
+  _ = T.tell home answered;
+  Unit.
+
+# ---- an actor that asked itself ----
+# Nobody serves it while it waits. Its late answer and its state then go through
+# the same queue: its own.
+own : Self Query -> String .
+own self =
+  gone = T.callUntil (soon 20) (T.me self) (T.address self) Hold;
+  _ = (case T.take self of
+      Hold r -> _ = T.reply r 5; Unit
+    | other -> T.unanswered other);
+  (state, _) = T.tidy self ("the state", AC.Tidy 0 0);
+  "{gone}, {state}".
+
+main = T.withMailbox (fn self ->
+  me = T.me self;
+  home = T.address self;
+  a = T.start desk;
+  # too late for its caller
+  _ = print (T.callUntil (soon 20) me a (Slow 60));
+  _ = print (T.call me a (Slow 1));
+  via = T.openSession me;
+  _ = print (T.callVia via (soon 20) me a (Slow 60));
+  _ = print (T.callVia via (soon 5000) me a (Slow 2));
+  _ = T.closeSession via;
+  _ = print (T.callWithin 20 me a (Slow 60));
+  _ = print (T.callWithin 5000 me a (Slow 3));
+  # every way to take a message passes over one
+  after = fn text -> _ = Result.unwrap (T.callSure me a Twice); _ = T.tell a (Say home text); Unit;
+  _ = after "take"; _ = print (T.take self);
+  _ = after "takeNow"; _ = print (until (fn u -> T.takeNow self));
+  _ = after "takeUntil"; _ = print (T.takeUntil self (soon 5000));
+  _ = after "takeFrom"; _ = print (T.takeFrom self a);
+  _ = after "takeFromNow"; _ = print (until (fn u -> found (T.takeFromNow self a)));
+  _ = after "takeFromUntil"; _ = print (T.takeFromUntil self a (soon 5000));
+  _ = after "receiveFrom"; _ = print (receiveFrom self a);
+  # an answer of its own to a request that is over, from an actor whose result is a text
+  _ = print (T.callUntil (soon 20) me a Hold);
+  _ = print (T.aside me (fn mine ->
+    _ = Result.unwrap (T.callSure (T.me mine) a (Give (T.address mine)));
+    _ = T.reply (T.take mine) 5;
+    "done"));
+  _ = print (T.aside me own);
+  # what a request function asks for itself must not cost the others their answers
+  others = L.map (fn n -> T.start desk) (L.range 1 5);
+  _ = print (T.callEachWithin 5000 me others (fn r ->
+    _ = Sys.sleepUs 20000;
+    Slow (Result.unwrap (T.callSure me a Next)) r));
+  _ = print (T.aside me (fn mine ->
+    b = T.startWith (AC.Static 8) (crowded (T.address mine));
+    T.take mine));
+  _ = L.map (fn b -> T.stop b) (a :: others);
+  0).

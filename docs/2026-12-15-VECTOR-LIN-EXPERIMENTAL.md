@@ -21,7 +21,7 @@ The rename covers the builtin table (`compiler/Infer/Builtins.hs`), the runtime 
 ## What did not move cleanly
 
 - `dot` and `scale` are in the builtin table but have no native runtime symbol: a native program that names either fails to link (`undefined reference to fpr_g_Vector_x2eLin_x2edot_call2`). This is true on main before this change. Sol runs both, through `VecOps.(*)` and `VecScale.(*)`. The rename keeps that behaviour; fixing the native side is a separate piece of work.
-- `zipDiv` returns 0 when the divisor is 0 (`runtime/vec.c`), and `gather` returns 0 for an out-of-range index. Both conflict with N6 (a defined result for division by zero and out-of-range access is a refusal or a trap, not a silent 0). They stay as they are inside the experimental namespace and the comment above the kernels says so. Resolving them is N6 work.
+- `zipDiv` returns 0 when the divisor is 0 (`runtime/vec.c`), and `gather` returns 0 for an out-of-range index. Both conflict with N6 (a defined result for division by zero and out-of-range access is a refusal or a trap, not a silent 0). They stay as they are inside the experimental namespace and the comment above the kernels says so. Resolving them is N6 work ([proposal](2026-12-25-INDEXING-PROPOSAL.md)).
 - Sol has only five of the 22 kernels (`zipAdd`, `zipSub`, `zipMul`, `dot`, `scale`), so a program that uses another kernel runs natively and not under Sol. The known-failures row `conformance:sol:vector-pipeline-captures` is unchanged apart from the name in its reason.
 - `I32`/`I64` `shr` and `shrU` are different functions and were not renamed.
 

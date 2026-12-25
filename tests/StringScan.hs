@@ -106,7 +106,7 @@ main=do
       check "two-latch outcomes/events" (evalProgram before "scan" args==evalProgram after "scan" args)
   let inclusive=simplify (policy {polStringScan=True}) (lower policy (scan ">" (CInt 1) False))
   check "index promotion still traps on invalid string" (case ocResult (evalProgram inclusive "scan" [RInt 9,RInt hi,RInt hi,RInt 0]) of
-      Left (Trap message)->message=="charAt: not a string";_->False)
+      Left (Trap message)->message=="String.at: not a string";_->False)
   forM_ [policy {polProfile=Rv32},policy {polStringFast=False},policy {polEarlyLoops=False}] $ \p->do
     let plain=simplify p (lower p (scan ">=" (CInt 1) False))
         candidate=simplify (p {polStringScan=True}) (lower p (scan ">=" (CInt 1) False))

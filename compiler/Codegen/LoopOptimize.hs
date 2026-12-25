@@ -111,7 +111,7 @@ cheap op=case op of
 speculatable :: Op -> Bool
 speculatable op=case op of
   OConstInt {}->True; ONullary {}->True; OBits {}->True
-  OAddress {}->True; OIndex {}->True; OTag {}->True; OUntag {}->True; OVectorView {}->True
+  OAddress {}->True; OIndex {}->True; OTag {}->True; OUntag {}->True; OWordOfInt {}->True; OIntOfWord {}->True; OVectorView {}->True
   OBoolOf {}->True; ONot {}->True; OIsInt {}->True
   OSymbol {}->True; OFunValue {}->True; OBit {}->True; OCmp {}->True
   OFloatBin {}->True; OFloat32Bin {}->True; OFloatCmp {}->True; OFloat32Cmp {}->True; OFloatOfInt {}->True

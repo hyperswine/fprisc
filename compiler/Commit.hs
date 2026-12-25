@@ -8,6 +8,8 @@
 --
 --     .fpr/store/b3-<hash>.fpr   the exact source bytes (content blob)
 --     .fpr/versions.db           append-only "name version b3:hash"
+--     .fpr/attested.db           append-only "b3:hash cost-model N": which
+--                                cost model proved that version's bounds
 --
 -- The hash is the frontend's OWN pin hash (Modules.hashAST over the
 -- pin-normalized tree — a Merkle root over the dependency tree), so a
@@ -33,8 +35,10 @@
 module Commit (commitMain, pinMain, versionsMain, pushMain, pullMain) where
 
 import Control.Exception (throwIO, try)
-import Control.Monad (foldM, forM, unless, when)
+import Control.Monad (foldM, forM, forM_, unless, when)
 import qualified Compile
+import Cost (costModel)
+import Data.Char (isDigit)
 import qualified Data.IORef
 import Data.IORef (newIORef, readIORef)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, sort)
@@ -114,6 +118,19 @@ commitMain args = do
       newSig = sigOf (muTops mu) ++ inferredSig inferred
   db <- readDb
   let mine = [(v, hh) | (n, v, hh) <- db, n == name]
+  -- A bound is proved against a cost model.  This file's bounds may compose on
+  -- those of versions an older model proved, so each of those is checked again
+  -- before anything is written (docs/2026-12-12-WCET-TARGET-MANIFEST-INTENT.md, D7).
+  attested <- readAttested
+  when (declaresBounds mu) $
+    -- (by hash: the closure holds this file too, under its full path)
+    forM_ [(p, m, d ++ "." ++ v) | (p, m) <- closure, muHash m /= h, declaresBounds m, (d, v) <- take 1 [(n, v) | (n, v, hh) <- reverse db, hh == muHash m]] $ \(p, m, version) -> do
+      let before = attestedUnder attested (muHash m)
+      when (before < Just costModel) $ do
+        checkedOrRefuse ("commit refused: " ++ version ++ " was committed " ++ modelName before ++ ", and its bounds do not hold under cost model " ++ show costModel ++ " (above); nothing was written\n  fix: commit a version of " ++ takeWhile (/= '.') version ++ " whose bounds hold, then: fpr pin " ++ file ++ " --update=" ++ takeWhile (/= '.') version)
+          (Compile.boundsHold p)
+        attest (muHash m)
+        putStrLn ("  " ++ version ++ " was committed " ++ modelName before ++ "; its bounds hold under cost model " ++ show costModel ++ " too")
   case reverse mine of
     [] -> do
       -- versions `fpr repin` retired (pre-1.0 blobs that no longer load)
@@ -123,22 +140,26 @@ commitMain args = do
       case reverse [v | l <- lines retired, (n : v : _) <- [words l], n == name] of
         (rv : _) -> do
           let v = bump True rv
-          writeVersion outside closure name v h file
+          writeVersion (declaresBounds mu) outside closure name v h file
           putStrLn ("committed " ++ name ++ "." ++ v ++ "#" ++ showModuleHash h ++ "  (first version since " ++ rv ++ " was retired by `fpr repin`)")
         [] -> do
-          writeVersion outside closure name "v1.0" h file
+          writeVersion (declaresBounds mu) outside closure name "v1.0" h file
           putStrLn ("committed " ++ name ++ ".v1.0#" ++ showModuleHash h ++ "  (first version)")
     ((pv, ph) : _)
       | ph == h -> do
           _ <- storeUnit ph
-          putStrLn (name ++ "." ++ pv ++ "#" ++ showModuleHash h ++ " is already this exact content — no-op")
+          let before = attestedUnder attested h
+              again = declaresBounds mu && before < Just costModel
+          when again $ attest h
+          putStrLn (name ++ "." ++ pv ++ "#" ++ showModuleHash h ++ " is already this exact content — no-op"
+            ++ (if again then "; it was committed " ++ modelName before ++ ", and its bounds hold under cost model " ++ show costModel ++ " too" else ""))
       | otherwise -> do
           prior <- storeInterface ph
           (oldTops, oldInferred) <- case prior of
             Just x -> pure x
             Nothing
               | major -> do
-                  putStrLn ("  note: the prior version " ++ name ++ "." ++ pv ++ " cannot be re-checked by this compiler (above); nothing to compare, minting a major version")
+                  hPutStrLn stderr ("  note: the prior version " ++ name ++ "." ++ pv ++ " cannot be re-checked by this compiler (above); nothing to compare, minting a major version")
                   pure ([], [("(prior " ++ pv ++ " cannot be re-checked)", "")])
               | otherwise -> do
                   hPutStrLn stderr ("commit refused: the prior version " ++ name ++ "." ++ pv ++ " (.fpr/store/" ++ storeBlobName ph ++ ") cannot be re-checked by this compiler (above),")
@@ -150,7 +171,7 @@ commitMain args = do
           if compatible
             then do
               let v = bump False pv
-              writeVersion outside closure name v h file
+              writeVersion (declaresBounds mu) outside closure name v h file
               putStrLn ("committed " ++ name ++ "." ++ v ++ "#" ++ showModuleHash h ++ "  (patch: signature-compatible with " ++ pv ++ ")")
             else do
               let missing = nub [s | s <- oldSig, s `notElem` newSig]
@@ -159,19 +180,22 @@ commitMain args = do
                   -- export that mentions one differs in EVERY new version
                   renamed = [s | s <- missing, ('@' : ph) `isInfixOf` s, replaceAll ('@' : ph) ('@' : h) s `elem` newSig]
                   real = [s | s <- missing, s `notElem` renamed]
-              mapM_ (\s -> putStrLn ("  incompatible: " ++ pv ++ " exported `" ++ s ++ "`, this version does not")) real
+              mapM_ (\s -> hPutStrLn stderr ("  incompatible: " ++ pv ++ " exported `" ++ s ++ "`, this version does not")) real
               unless (null renamed) $
-                putStrLn ("  incompatible: " ++ show (length renamed) ++ " export(s) differ only because they mention this module's own nominal types, whose identity is Type@<version hash> (" ++ "@" ++ ph ++ " -> @" ++ h ++ "): a value of the old type is not a value of the new one")
+                hPutStrLn stderr ("  incompatible: " ++ show (length renamed) ++ " export(s) differ only because they mention this module's own nominal types, whose identity is Type@<version hash> (" ++ "@" ++ ph ++ " -> @" ++ h ++ "): a value of the old type is not a value of the new one")
               unless major $ do
                 hPutStrLn stderr ("commit refused: not a compatible subset of " ++ pv ++ " — re-run with --major to mint " ++ bump True pv
                   ++ (if null real && not (null renamed) then " (only nominal type identities changed; pinned users keep " ++ pv ++ " from the store until re-pinned with `fpr pin --update`)" else ""))
                 exitFailure
               let v = bump True pv
-              writeVersion outside closure name v h file
+              writeVersion (declaresBounds mu) outside closure name v h file
               putStrLn ("committed " ++ name ++ "." ++ v ++ "#" ++ showModuleHash h ++ "  (MAJOR: breaks " ++ pv ++ "'s signature)")
   where
     inferredSig = map (\(n, t) -> "inferred " ++ n ++ " : " ++ t)
-    writeVersion outside closure name v h file = do
+    declaresBounds m = not (null [() | TSig _ _ pres <- muTops m, Just (k, _) <- pres, k `elem` ["$work", "$alloc", "$live"]])
+    attest h = appendFile' attestedPath (showModuleHash h ++ " cost-model " ++ show costModel ++ "\n")
+    modelName = maybe "before cost models were recorded" (\n -> "under cost model " ++ show n)
+    writeVersion bounded outside closure name v h file = do
       createDirectoryIfMissing True storeDir
       mapM_ (\(p, m) -> when (p /= file) $ do
         let dest = storeDir ++ "/" ++ storeBlobName (muHash m)
@@ -179,6 +203,7 @@ commitMain args = do
         unless present (if outside p then storedCopy p m dest else copyFile p dest)) closure
       copyFile file (storeDir ++ "/" ++ storeBlobName h)
       appendFile' dbPath (name ++ " " ++ v ++ " " ++ showModuleHash h ++ "\n")
+      when bounded $ attest h
     -- a toolchain module, with every unpinned use pinned to what it resolved to
     storedCopy p m dest = do
       src <- readFile p
@@ -201,14 +226,14 @@ commitMain args = do
       cache <- newIORef M.empty
       loaded <- loadModule cache [] p
       case loaded of
-        Left e -> putStrLn ("  prior version " ++ p ++ " cannot load: " ++ e) >> pure Nothing
+        Left e -> hPutStrLn stderr ("  prior version " ++ p ++ " cannot load: " ++ e) >> pure Nothing
         Right mu
           | muHash mu /= h -> do
               -- only possible for a blob committed before the closure rule:
               -- an unpinned use resolves to TODAY's file, so the blob no
               -- longer hashes to its own name
               let loose = [a ++ " = use \"" ++ spec ++ "\"" | TUse a spec <- muTops mu, '#' `notElem` spec]
-              putStrLn ("  prior version " ++ p ++ " no longer reproduces its hash (now #" ++ showModuleHash (muHash mu) ++ ")"
+              hPutStrLn stderr ("  prior version " ++ p ++ " no longer reproduces its hash (now #" ++ showModuleHash (muHash mu) ++ ")"
                 ++ (if null loose then "" else ": it predates the closure rule and has unpinned use(s) " ++ intercalate ", " loose ++ ", which resolve to today's files")
                 ++ "; if fpr 0.23 or earlier committed it, `fpr repin` gives it its present hash")
               pure Nothing
@@ -369,6 +394,24 @@ storeDir = ".fpr/store"
 -- one line per binding, append-only: name<SP>version<SP>hash
 retiredPath :: FilePath
 retiredPath = ".fpr/versions.retired"
+
+-- | The cost models versions were proved under, oldest record first.  A side
+-- record and not part of the hash: a new model then moves no pin.
+attestedPath :: FilePath
+attestedPath = ".fpr/attested.db"
+
+readAttested :: IO [(String, Int)]
+readAttested = do
+  ok <- doesFileExist attestedPath
+  ls <- if ok then lines <$> readFile attestedPath else pure []
+  -- read it all now: the same run appends to this file
+  length ls `seq` pure [(h, read n) | l <- ls, [t, "cost-model", n] <- [words l], PinB3 h <- [pinForm t], not (null n), all isDigit n]
+
+-- | The newest model that proved a version's bounds, if any was recorded.
+attestedUnder :: [(String, Int)] -> String -> Maybe Int
+attestedUnder records h = case [n | (h', n) <- records, h' == h] of
+  [] -> Nothing
+  ns -> Just (maximum ns)
 
 readDb :: IO [(String, String, String)]
 readDb = do

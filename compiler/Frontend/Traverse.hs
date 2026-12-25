@@ -20,6 +20,9 @@ module Frontend.Traverse
     tellApart,
     fallthrough,
     isFallthrough,
+    guardedCase,
+    coveredArm,
+    isCoveredArm,
     sourceGroups,
   )
 where
@@ -36,7 +39,7 @@ import Frontend.Syntax
     ( STop(TStruct, TBind, TEval, TSig, TRefine),
       SPat(PRec, PVar, PSig, PCon, PTup),
       SStmt(SBindPat, SBind, SUnit),
-      Seg(SegExpr),
+      Seg(..),
       SHandlerArm(..),
       SExpr(SStrI, SVar, SMark, SApp, SLam, SBlock, SCase, SBin, SUnary, SProj,
             SRec, SUpd, STup, SList, SGet, SWith, SPerform, SHandle, SExit, SStage,
@@ -69,9 +72,11 @@ stripBodyPosTops = map stripTop
 
 -- What a module hash is taken over: no marks, and none of the names the parser
 -- makes from a source offset. Those are `_$OFFSET` (a lambda's `_`),
--- `$lpOFFSET` (its pattern parameter) and `$case_scOFFSET` (the scrutinee of a
--- `case` with guards or as-patterns). Each is renamed to its prefix and the
--- number of its binder, counted from 0 in each top-level item.
+-- `$lpOFFSET` (its pattern parameter), `$case_scOFFSET` (the scrutinee of a
+-- `case` with as-patterns) and `$case_whenOFFSET` (of one with guards), which
+-- also begins the names of the arms after each guard (`fallthrough`). Each is
+-- renamed to its prefix and the number of its binder, counted from 0 in each
+-- top-level item.
 identityTops :: [STop] -> [STop]
 identityTops = map (\t -> evalState (nameTop t) 0) . stripPosTops
   where
@@ -122,7 +127,7 @@ nameE env = \case
 -- the prefix of a name the parser made from a source offset
 offsetPrefix :: Name -> Maybe Name
 offsetPrefix n =
-  case [p | p <- ["_$", "$lp", "$case_sc"], Just ds@(_ : _) <- [stripPrefix p n], all isDigit ds] of
+  case [p | p <- ["_$", "$lp", "$case_sc", guardedCase], Just ds@(_ : _) <- [takeWhile (/= '#') <$> stripPrefix p n], all isDigit ds] of
     p : _ -> Just p
     [] -> Nothing
 
@@ -247,12 +252,31 @@ tellApart clauses = runState (traverse clause clauses) M.empty
 
 -- What a clause of a local function with several guards goes on to when they do
 -- not all hold: the clauses after it, bound once (Frontend.Parser.localClauses).
+-- The arms after a guarded arm of a `case` are bound the same way (desugarCase).
 -- A path calls it once or not at all.
 fallthrough :: Name -> Int -> Name
 fallthrough n i = n ++ "#fall" ++ show i
 
 isFallthrough :: Name -> Bool
 isFallthrough = isInfixOf "#fall"
+
+-- The scrutinee of a `case` with guards is named by this and its source offset.
+guardedCase :: Name
+guardedCase = "$case_when"
+
+-- The body of an arm for what an earlier, unguarded arm has taken: the case
+-- after a guarded arm holds one for each (Frontend.Parser.desugarCase). Nothing
+-- reaches it. The checks read its pattern, and lowering leaves the arm out.
+coveredArm :: SExpr
+coveredArm = SApp (SVar "error") (SStrI [SegStr "", SegStr coveredBy])
+
+isCoveredArm :: SExpr -> Bool
+isCoveredArm = \case
+  SApp (SVar "error") (SStrI [SegStr "", SegStr t]) -> t == coveredBy
+  _ -> False
+
+coveredBy :: String
+coveredBy = "an earlier arm has this case"
 
 -- Every variable an expression uses or binds.
 mentioned :: SExpr -> S.Set Name

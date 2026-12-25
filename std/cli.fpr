@@ -24,30 +24,30 @@ emptySpec = { flags = Nil, options = Nil }.
 # ---- parsing ----------------------------------------------------------------------
 
 parse : Spec -> List String -> Result Parsed String .
-parse spec args = parseGo spec args False Nil Nil Nil.
+parse spec args = _parseGo spec args False Nil Nil Nil.
 
-parseGo : Spec -> (args : List String | measure args) -> Bool -> List String -> List (String, String) -> List String -> Result Parsed String .
-parseGo spec args afterDash pos vals seen = case args of
+_parseGo : Spec -> (args : List String | measure args) -> Bool -> List String -> List (String, String) -> List String -> Result Parsed String .
+_parseGo spec args afterDash pos vals seen = case args of
     Nil -> Ok { positional = L.reverse pos, values = vals, flags = seen }
   | a :: rest ->
-      if afterDash then parseGo spec rest True (a :: pos) vals seen
-      else if a == "--" then parseGo spec rest True pos vals seen
+      if afterDash then _parseGo spec rest True (a :: pos) vals seen
+      else if a == "--" then _parseGo spec rest True pos vals seen
       else if L.member a spec.options then
         (case rest of
-            v :: more -> parseGo spec more False pos ((a, v) :: vals) seen
+            v :: more -> _parseGo spec more False pos ((a, v) :: vals) seen
           | Nil -> Err "option {a}: expected a value")
       else if L.member a spec.flags then
-        parseGo spec rest False pos vals (a :: seen)
+        _parseGo spec rest False pos vals (a :: seen)
       else if S.startsWith "--" a and strIndexOf "=" a > 0 then
         eq = strIndexOf "=" a;
         name = String.sub a 0 eq;
         val = String.sub a (eq + 1) (String.len a - eq - 1);
-        if L.member name spec.options then parseGo spec rest False pos ((name, val) :: vals) seen
+        if L.member name spec.options then _parseGo spec rest False pos ((name, val) :: vals) seen
         else Err "unrecognized option: {name}"
       else if S.startsWith "-" a and String.len a > 1 then
         Err "unrecognized option: {a}"
       else
-        parseGo spec rest False (a :: pos) vals seen.
+        _parseGo spec rest False (a :: pos) vals seen.
 
 # ---- positional bounds ------------------------------------------------------------
 

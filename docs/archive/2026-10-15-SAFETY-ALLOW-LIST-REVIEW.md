@@ -170,3 +170,16 @@ code should not add a dependency on these paths.
 - `std/persistent.fpr` ([2026-12-19-REACTIVE-SERVICES-PROPOSAL.md](../2026-12-19-REACTIVE-SERVICES-PROPOSAL.md))
   is record updates and comparisons on a field's revision counters. It has no
   recursion, no IO and no local unsafe declarations.
+
+## 24 December 2026
+
+None of these declares anything unsafe.
+
+- `std/livewire.fpr`, `std/livefields.fpr` and `std/kvlines.fpr`
+  ([2026-12-24-ONE-LIVE-APP-SOL-AND-NATIVE.md](../2026-12-24-ONE-LIVE-APP-SOL-AND-NATIVE.md))
+  came out of `std/live` and `std/kvlog`, for Sol's server to share. They read and
+  write text; their recursion is over a list or a string, with a measure.
+- `std/apischeme.fpr`, `std/apiclient.fpr` and `std/apihttp.fpr`
+  ([2026-12-24-TYPED-WRITE-APIS.md](../2026-12-24-TYPED-WRITE-APIS.md)): the first is
+  recursion over a described type, with measures; the others have none of their own.
+  `std/apihttp` sends with `std/http` and reads a key's file and the clock.

@@ -1,0 +1,56 @@
+GET notes: 200 {"notes":["first"],"page":1}
+GET notes?page=2: 200 {"notes":["first"],"page":2}
+GET notes?page=0: 400 {"error":"page: Page needs n >= 1 and n <= 9","got":"0"}
+GET notes?page=two: 400 {"error":"page: not a number","got":"two"}
+GET notes?page=4: 404 {"error":"not found","got":""}
+GET notes?pages=2: 400 {"error":"unknown parameter","got":"pages"}
+GET notes?page=1&page=2: 400 {"error":"page: repeated","got":""}
+GET notes: 400 {"error":"a read takes no body","got":""}
+GET notes/1: 200 {"count":1,"text":"first"}
+GET notes/2: 404 {"error":"not found","got":""}
+GET notes/: 404 {"error":"unknown route","got":"notes/"}
+GET notes/1/2: 404 {"error":"unknown route","got":"notes/1/2"}
+GET notes/1?id=2: 400 {"error":"unknown parameter","got":"id"}
+POST notes: 405 {"error":"GET only","got":""} (allow: GET)
+DELETE scheme.json: 405 {"error":"GET only","got":""} (allow: GET)
+GET nothing: 404 {"error":"unknown route","got":"nothing"}
+none: 
+no argument for :id: notes/:id has :id, and no argument is called that; notes/:id has no :it
+a name twice: notes has two arguments called n
+a read with a body: notes is a read, and takes a body
+one path twice: two routes answer GET notes/:n
+1000 a1 n1 once k1: 200 {"count":2,"text":"ada: one"} (noted)
+1001 a1 n1 once k1: 200 {"count":2,"text":"ada: one"}
+1002 a1 n2 once k1: 422 {"error":"the idempotency key was used for another request","got":"k1"}
+1003 a1 n1: 409 {"error":"the nonce was used before","got":"n1"}
+1004 a1 n3: 403 {"error":"ada may not say no","got":""} (noted)
+1005 a1 n3: 409 {"error":"the nonce was used before","got":"n3"}
+1006 a1 n4: 429 {"error":"too many of these with one key: again in 54 s","got":""}, retry after 54
+1006 b2 n4 once k1: 200 {"count":3,"text":"bob: bob's"} (noted)
+1006 a1 n5: 200 {"count":0,"text":"cleared"} (noted)
+1059 a1 n6: 429 {"error":"too many of these with one key: again in 1 s","got":""}, retry after 1
+1060 a1 n6: 200 {"count":1,"text":"ada: three"} (noted)
+1061 c3 n7: 401 {"error":"this API does not know the key","got":"c3"}
+1062 b2 n8: 400 text: Text needs len t >= 1 and len t <= 12
+1306 a1 n5: 409 {"error":"the nonce was used before","got":"n5"}
+1307 a1 n5: 401 {"error":"fpr-time is 1006 and the time here is 1307: a request is good for 300 s","got":""}
+1370 a1 n5: 200 {"count":0,"text":"cleared"} (noted)
+1400 b2 n9: 401 {"error":"fpr-time is 1099 and the time here is 1400: a request is good for 300 s","got":""}
+1400 b2 n9: 200 {"count":1,"text":"bob: in time"} (noted)
+87400 a1 n1 once k1: 200 {"count":2,"text":"ada: one"}
+87401 a1 n1 once k1: 200 {"count":2,"text":"ada: one"} (noted)
+signed: taken, signed at 1000000, once k1
+not signed: 401 a write is signed: the reference says how
+a key in capitals: 400 fpr-key: 64 hex digits, in small letters
+half a signature: 400 fpr-signature: 128 hex digits, in small letters
+a short nonce: 400 fpr-nonce: 16 to 128 letters, digits, - or _
+a key with a space: 400 idempotency-key: 1 to 128 visible characters
+no time: 400 fpr-time: seconds since 1970
+signed long ago: 401 fpr-time is 999699 and the time here is 1000000: a request is good for 300 s
+signed ahead: 401 fpr-time is 1000301 and the time here is 1000000: a request is good for 300 s
+another time: 401 the signature is not of this request, by this key, for https://notes.example
+another body: 401 the signature is not of this request, by this key, for https://notes.example
+another path: 401 the signature is not of this request, by this key, for https://notes.example
+another query: 401 the signature is not of this request, by this key, for https://notes.example
+another idempotency key: 401 the signature is not of this request, by this key, for https://notes.example
+True

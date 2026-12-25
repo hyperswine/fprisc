@@ -284,6 +284,11 @@ globalName e = case exprNode (unNote e) of Var (Global n _) -> n; _ -> ""
 baseName :: String -> String
 baseName = takeWhile (/= '@')
 
+-- A worker ends in the reversal of what it gathered: std/list's public
+-- `reverse`, or a module's own helper, which carries the mark (`_reverse`).
+reverseName :: String -> Bool
+reverseName name = baseName name `elem` ["reverse", "_reverse"]
+
 moduleHash :: String -> String
 moduleHash name = case dropWhile (/= '@') name of '@' : h -> h; _ -> ""
 
@@ -1298,18 +1303,18 @@ checkCombinatorShape reverses snapshot safety name kind (Template [] params body
     KFold -> case ps of
       [f, z, xs] -> case applicationSpine (stripSafe safety body') of
         (h, [vf, vz, vxs]) | isLocalOf f vf, isLocalOf z vz, isLocalOf xs vxs ->
-          workerShape snapshot safety (globalName h) "foldGo" (foldWorker safety (globalName h))
+          workerShape snapshot safety (globalName h) "_foldGo" (foldWorker safety (globalName h))
         _ -> False
       _ -> False
-    KMap -> wrapperNil snapshot safety ps body' "mapGo" (mapWorker reverses safety)
-    KFilter -> wrapperNil snapshot safety ps body' "filterGo" (const (filterWorker safety))
-    KMapFilter -> wrapperNil2 snapshot safety ps body' "mapFilterGo" (mapFilterWorker safety)
-    KFilterMapped -> wrapperNil2 snapshot safety ps body' "filterMappedGo" (filterMappedWorker safety)
+    KMap -> wrapperNil snapshot safety ps body' "_mapGo" (mapWorker reverses safety)
+    KFilter -> wrapperNil snapshot safety ps body' "_filterGo" (const (filterWorker safety))
+    KMapFilter -> wrapperNil2 snapshot safety ps body' "_mapFilterGo" (mapFilterWorker safety)
+    KFilterMapped -> wrapperNil2 snapshot safety ps body' "_filterMappedGo" (filterMappedWorker safety)
     KForward -> strictLets safety body && forwardShape reverses snapshot safety ps body'
     KMapRange -> case ps of
       [f, a, b] -> case applicationSpine (stripSafe safety body') of
         (h, [vf, va, vb, vnil]) | isLocalOf f vf, isLocalOf a va, isLocalOf b vb, isNilExpr vnil ->
-          workerShape snapshot safety (globalName h) "mapRangeGo" (mapRangeWorker safety (globalName h))
+          workerShape snapshot safety (globalName h) "_mapRangeGo" (mapRangeWorker safety (globalName h))
         _ -> False
       _ -> False
     KBuildRange | strictLets safety body -> case ps of
@@ -1317,7 +1322,7 @@ checkCombinatorShape reverses snapshot safety name kind (Template [] params body
         (h, [vf, va, vb, vnil]) | isLocalOf f vf, isLocalOf a va, isLocalOf b vb, isNilExpr vnil ->
           case M.lookup (RootTarget (globalName h)) (catalogTemplates snapshot) of
             Just (Template [] wparams worker _ EntryCode)
-              | baseName (globalName h) == "buildRangeGo", strictLets safety worker ->
+              | baseName (globalName h) == "_buildRangeGo", strictLets safety worker ->
                 maybe False (uncurry (buildRangeWorker safety (globalName h))) (functionClause safety wparams worker)
             _ -> False
         _ -> False
@@ -1326,33 +1331,33 @@ checkCombinatorShape reverses snapshot safety name kind (Template [] params body
     KLengthRange -> case ps of
       [a, b] -> case applicationSpine (stripSafe safety body') of
         (h, [va, vb, vzero]) | isLocalOf a va, isLocalOf b vb, isIntLiteral vzero ->
-          workerShape snapshot safety (globalName h) "lengthRangeGo" (lengthRangeWorker safety)
+          workerShape snapshot safety (globalName h) "_lengthRangeGo" (lengthRangeWorker safety)
         _ -> False
       _ -> False
     KRange -> case ps of
       [a, b] -> case applicationSpine (stripSafe safety body') of
         (h, [va, vb, vnil]) | isLocalOf a va, isLocalOf b vb, isNilExpr vnil ->
-          workerShape snapshot safety (globalName h) "rangeGo" (rangeWorker safety (globalName h))
+          workerShape snapshot safety (globalName h) "_rangeGo" (rangeWorker safety (globalName h))
         _ -> False
       _ -> False
     KLength -> case ps of
       [xs] -> case applicationSpine (stripSafe safety body') of
         (h, [vxs, vzero]) | isLocalOf xs vxs, isIntLiteral vzero ->
-          workerShape snapshot safety (globalName h) "lengthGo" (lengthWorker safety)
+          workerShape snapshot safety (globalName h) "_lengthGo" (lengthWorker safety)
         _ -> False
       _ -> False
     KSum -> sumProductShape safety ps body'
     KProduct -> sumProductShape safety ps body'
-    KTakeWhile -> wrapperNil snapshot safety ps body' "twGo" (const (takeWhileWorker safety))
+    KTakeWhile -> wrapperNil snapshot safety ps body' "_twGo" (const (takeWhileWorker safety))
     KFoldTakeWhile -> foldTakeWhileWorker safety name ps body'
     KLengthTakeWhile -> case ps of
       [p, xs] -> case applicationSpine (stripSafe safety body') of
         (h, [vp, vxs, vzero]) | isLocalOf p vp, isLocalOf xs vxs, isIntLiteral vzero ->
-          workerShape snapshot safety (globalName h) "lengthTakeWhileGo" (lengthTakeWhileWorker safety)
+          workerShape snapshot safety (globalName h) "_lengthTakeWhileGo" (lengthTakeWhileWorker safety)
         _ -> False
       _ -> False
-    KMapTakeWhile -> wrapperNil2 snapshot safety ps body' "mapTakeWhileGo" (mapTakeWhileWorker safety)
-    KTakeWhileMapped -> wrapperNil2 snapshot safety ps body' "takeWhileMappedGo" (takeWhileMappedWorker safety)
+    KMapTakeWhile -> wrapperNil2 snapshot safety ps body' "_mapTakeWhileGo" (mapTakeWhileWorker safety)
+    KTakeWhileMapped -> wrapperNil2 snapshot safety ps body' "_takeWhileMappedGo" (takeWhileMappedWorker safety)
     KConcatMap -> case ps of
       [f, xs] -> case applicationSpine (stripSafe safety body') of
         (ch, [mapped]) | baseName (globalName ch) == "concat" ->
@@ -1367,7 +1372,7 @@ checkCombinatorShape reverses snapshot safety name kind (Template [] params body
     KZipWith -> case ps of
       [f, xs, ys] -> case applicationSpine (stripSafe safety body') of
         (h, [vf, vxs, vys, vnil]) | isLocalOf f vf, isLocalOf xs vxs, isLocalOf ys vys, isNilExpr vnil ->
-          workerShape snapshot safety (globalName h) "zipGo" (zipWithWorker safety (globalName h))
+          workerShape snapshot safety (globalName h) "_zipGo" (zipWithWorker safety (globalName h))
         _ -> False
       _ -> False
     KZip -> case ps of
@@ -1379,13 +1384,13 @@ checkCombinatorShape reverses snapshot safety name kind (Template [] params body
     KLengthZipWith -> case ps of
       [xs, ys] -> case applicationSpine (stripSafe safety body') of
         (h, [vxs, vys, vzero]) | isLocalOf xs vxs, isLocalOf ys vys, isIntLiteral vzero ->
-          workerShape snapshot safety (globalName h) "lengthZipWithGo" (lengthZipWithWorker safety)
+          workerShape snapshot safety (globalName h) "_lengthZipWithGo" (lengthZipWithWorker safety)
         _ -> False
       _ -> False
   Nothing -> False
 checkCombinatorShape _ _ _ _ _ _ = False
 
--- map f xs = mapGo f xs Nil (filter likewise); the worker carries the
+-- map f xs = _mapGo f xs Nil (filter likewise); the worker carries the
 -- semantic evidence, so the wrapper only has to forward its parameters.
 wrapperNil :: Catalog -> Safety.Safety -> [Binder] -> Expr -> String -> (String -> [Binder] -> Expr -> Bool) -> Bool
 wrapperNil snapshot safety [f, xs] body worker check = case applicationSpine (stripSafe safety body) of
@@ -1421,7 +1426,7 @@ workerShape snapshot safety name worker check = baseName name == worker && case 
   Just (Template [] params body _ EntryCode) -> maybe False (uncurry check) (functionClause safety params body)
   _ -> False
 
--- foldGo f z xs = case xs of Nil -> z | x::r -> foldGo f (f z x) r
+-- _foldGo f z xs = case xs of Nil -> z | x::r -> _foldGo f (f z x) r
 foldWorker :: Safety.Safety -> String -> [Binder] -> Expr -> Bool
 foldWorker safety name [f, z, xs] body = case listCase safety body of
   Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut, isLocalOf z nilExpr ->
@@ -1434,7 +1439,7 @@ foldWorker safety name [f, z, xs] body = case listCase safety body of
   _ -> False
 foldWorker _ _ _ _ = False
 
--- lengthGo xs n = case xs of Nil -> n | _::r -> lengthGo r (n + 1)
+-- _lengthGo xs n = case xs of Nil -> n | _::r -> _lengthGo r (n + 1)
 lengthWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 lengthWorker safety [xs, n] body = case listTailCase safety body of
   Just (scrut, nilExpr, r, consExpr) | isLocalOf xs scrut, isLocalOf n nilExpr ->
@@ -1447,7 +1452,7 @@ lengthWorker safety [xs, n] body = case listTailCase safety body of
   _ -> False
 lengthWorker _ _ _ = False
 
--- rangeGo a b acc = case b < a of True -> acc | False -> rangeGo a (b-1) (b::acc)
+-- _rangeGo a b acc = case b < a of True -> acc | False -> _rangeGo a (b-1) (b::acc)
 rangeWorker :: Safety.Safety -> String -> [Binder] -> Expr -> Bool
 rangeWorker safety name [a, b, acc] body = case boolCase safety body of
   Just (test, thenExpr, elseExpr) | isLocalOf acc thenExpr ->
@@ -1516,7 +1521,7 @@ forwardShape reverses snapshot safety [f,a,b] body
       _ -> False
 forwardShape _ _ _ _ _ = False
 
--- mapRangeGo f a b acc = case b < a of True -> acc | False -> mapRangeGo f a (b-1) (f b::acc)
+-- _mapRangeGo f a b acc = case b < a of True -> acc | False -> _mapRangeGo f a (b-1) (f b::acc)
 mapRangeWorker :: Safety.Safety -> String -> [Binder] -> Expr -> Bool
 mapRangeWorker safety name [f, a, b, acc] body = case boolCase safety body of
   Just (test, thenExpr, elseExpr) | isLocalOf acc thenExpr ->
@@ -1553,7 +1558,7 @@ buildRangeWorker safety name [f, a, b, acc] body = case boolCase safety body of
   _ -> False
 buildRangeWorker _ _ _ _ = False
 
--- lengthRangeGo a b n = case b < a of True -> n | False -> lengthRangeGo a (b-1) (n+1)
+-- _lengthRangeGo a b n = case b < a of True -> n | False -> _lengthRangeGo a (b-1) (n+1)
 lengthRangeWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 lengthRangeWorker safety [a, b, n] body = case boolCase safety body of
   Just (test, thenExpr, elseExpr) | isLocalOf n thenExpr ->
@@ -1571,7 +1576,7 @@ lengthRangeWorker safety [a, b, n] body = case boolCase safety body of
   _ -> False
 lengthRangeWorker _ _ _ = False
 
--- mapGo f xs acc = case xs of Nil -> reverse acc | x::r -> mapGo f r (f x::acc)
+-- _mapGo f xs acc = case xs of Nil -> reverse acc | x::r -> _mapGo f r (f x::acc)
 mapWorker :: S.Set Target -> Safety.Safety -> String -> [Binder] -> Expr -> Bool
 mapWorker reverses safety name [f, xs, acc] body = case listCase safety body of
   Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut ->
@@ -1589,13 +1594,13 @@ mapWorker reverses safety name [f, xs, acc] body = case listCase safety body of
   _ -> False
 mapWorker _ _ _ _ _ = False
 
--- filterGo p xs acc = case xs of Nil -> reverse acc | x::r ->
---   case p x of True -> filterGo p r (x::acc) | False -> filterGo p r acc
+-- _filterGo p xs acc = case xs of Nil -> reverse acc | x::r ->
+--   case p x of True -> _filterGo p r (x::acc) | False -> _filterGo p r acc
 filterWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 filterWorker safety [p, xs, acc] body = case listCase safety body of
   Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut ->
     case applicationSpine (stripSafe safety nilExpr) of
-      (rev, [va]) | baseName (globalName rev) == "reverse", isLocalOf acc va ->
+      (rev, [va]) | reverseName (globalName rev), isLocalOf acc va ->
         case boolCase safety consExpr of
           Just (test, thenExpr, elseExpr) ->
             case applicationSpine (stripSafe safety test) of
@@ -1615,13 +1620,13 @@ filterWorker safety [p, xs, acc] body = case listCase safety body of
       _ -> False
 filterWorker _ _ _ = False
 
--- mapFilterGo f p xs acc = case xs of Nil -> reverse acc | x::r ->
---   case p x of True -> mapFilterGo f p r (f x::acc) | False -> mapFilterGo f p r acc
+-- _mapFilterGo f p xs acc = case xs of Nil -> reverse acc | x::r ->
+--   case p x of True -> _mapFilterGo f p r (f x::acc) | False -> _mapFilterGo f p r acc
 mapFilterWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 mapFilterWorker safety [f, p, xs, acc] body = case listCase safety body of
   Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut ->
     case applicationSpine (stripSafe safety nilExpr) of
-      (rev, [va]) | baseName (globalName rev) == "reverse", isLocalOf acc va ->
+      (rev, [va]) | reverseName (globalName rev), isLocalOf acc va ->
         case boolCase safety consExpr of
           Just (test, thenExpr, elseExpr) ->
             case applicationSpine (stripSafe safety test) of
@@ -1643,13 +1648,13 @@ mapFilterWorker safety [f, p, xs, acc] body = case listCase safety body of
       _ -> False
 mapFilterWorker _ _ _ = False
 
--- filterMappedGo p f xs acc = case xs of Nil -> reverse acc | x::r ->
---   y = f x; case p y of True -> filterMappedGo p f r (y::acc) | False -> filterMappedGo p f r acc
+-- _filterMappedGo p f xs acc = case xs of Nil -> reverse acc | x::r ->
+--   y = f x; case p y of True -> _filterMappedGo p f r (y::acc) | False -> _filterMappedGo p f r acc
 filterMappedWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 filterMappedWorker safety [p, f, xs, acc] body = case listCase safety body of
   Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut ->
     case applicationSpine (stripSafe safety nilExpr) of
-      (rev, [va]) | baseName (globalName rev) == "reverse", isLocalOf acc va ->
+      (rev, [va]) | reverseName (globalName rev), isLocalOf acc va ->
         case exprNode (stripSafe safety consExpr) of
           Let y rhs rest ->
             case applicationSpine (stripSafe safety rhs) of
@@ -1675,19 +1680,19 @@ filterMappedWorker safety [p, f, xs, acc] body = case listCase safety body of
       _ -> False
 filterMappedWorker _ _ _ = False
 
--- twGo p xs acc = case xs of Nil -> reverse acc | x::r -> if p x then twGo p r (x::acc) else reverse acc
+-- _twGo p xs acc = case xs of Nil -> reverse acc | x::r -> if p x then _twGo p r (x::acc) else reverse acc
 takeWhileWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 takeWhileWorker safety [p, xs, acc] body = case listCase safety body of
   Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut ->
     case applicationSpine (stripSafe safety nilExpr) of
-      (rev, [va]) | baseName (globalName rev) == "reverse", isLocalOf acc va ->
+      (rev, [va]) | reverseName (globalName rev), isLocalOf acc va ->
         case boolCase safety consExpr of
           Just (test, thenExpr, elseExpr) ->
             case applicationSpine (stripSafe safety test) of
               (pu, [vx]) | isLocalOf p pu, isLocalOf x vx ->
                 case (applicationSpine (stripSafe safety thenExpr), applicationSpine (stripSafe safety elseExpr)) of
                   ((_, [vp, vr, tail']), (rev2, [va2]))
-                    | isLocalOf p vp, isLocalOf r vr, baseName (globalName rev2) == "reverse", isLocalOf acc va2 ->
+                    | isLocalOf p vp, isLocalOf r vr, reverseName (globalName rev2), isLocalOf acc va2 ->
                       case consArgs safety tail' of
                         Just (hd, tl) -> isLocalOf x hd && isLocalOf acc tl
                         Nothing -> False
@@ -1717,7 +1722,7 @@ foldTakeWhileWorker safety name [f, p, z, xs] body = case listCase safety body o
   _ -> False
 foldTakeWhileWorker _ _ _ _ = False
 
--- lengthTakeWhileGo p xs n = case xs of Nil -> n | x::r -> if p x then lengthTakeWhileGo p r (n + 1) else n
+-- _lengthTakeWhileGo p xs n = case xs of Nil -> n | x::r -> if p x then _lengthTakeWhileGo p r (n + 1) else n
 lengthTakeWhileWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 lengthTakeWhileWorker safety [p, xs, n] body = case listCase safety body of
   Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut, isLocalOf n nilExpr ->
@@ -1736,19 +1741,19 @@ lengthTakeWhileWorker safety [p, xs, n] body = case listCase safety body of
   _ -> False
 lengthTakeWhileWorker _ _ _ = False
 
--- mapTakeWhileGo f p xs acc = case xs of Nil -> reverse acc | x::r -> if p x then mapTakeWhileGo f p r (f x::acc) else reverse acc
+-- _mapTakeWhileGo f p xs acc = case xs of Nil -> reverse acc | x::r -> if p x then _mapTakeWhileGo f p r (f x::acc) else reverse acc
 mapTakeWhileWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 mapTakeWhileWorker safety [f, p, xs, acc] body = case listCase safety body of
   Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut ->
     case applicationSpine (stripSafe safety nilExpr) of
-      (rev, [va]) | baseName (globalName rev) == "reverse", isLocalOf acc va ->
+      (rev, [va]) | reverseName (globalName rev), isLocalOf acc va ->
         case boolCase safety consExpr of
           Just (test, thenExpr, elseExpr) ->
             case applicationSpine (stripSafe safety test) of
               (pu, [vx]) | isLocalOf p pu, isLocalOf x vx ->
                 case (applicationSpine (stripSafe safety thenExpr), applicationSpine (stripSafe safety elseExpr)) of
                   ((_, [vf, vp, vr, tail']), (rev2, [va2]))
-                    | isLocalOf f vf, isLocalOf p vp, isLocalOf r vr, baseName (globalName rev2) == "reverse", isLocalOf acc va2 ->
+                    | isLocalOf f vf, isLocalOf p vp, isLocalOf r vr, reverseName (globalName rev2), isLocalOf acc va2 ->
                       case consArgs safety tail' of
                         Just (hd, tl) -> case applicationSpine (stripSafe safety hd) of
                           (fu, [vx']) | isLocalOf f fu, isLocalOf x vx' -> isLocalOf acc tl
@@ -1761,12 +1766,12 @@ mapTakeWhileWorker safety [f, p, xs, acc] body = case listCase safety body of
   _ -> False
 mapTakeWhileWorker _ _ _ = False
 
--- takeWhileMappedGo p f xs acc = case xs of Nil -> reverse acc | x::r -> y = f x; if p y then takeWhileMappedGo p f r (y::acc) else reverse acc
+-- _takeWhileMappedGo p f xs acc = case xs of Nil -> reverse acc | x::r -> y = f x; if p y then _takeWhileMappedGo p f r (y::acc) else reverse acc
 takeWhileMappedWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 takeWhileMappedWorker safety [p, f, xs, acc] body = case listCase safety body of
   Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut ->
     case applicationSpine (stripSafe safety nilExpr) of
-      (rev, [va]) | baseName (globalName rev) == "reverse", isLocalOf acc va ->
+      (rev, [va]) | reverseName (globalName rev), isLocalOf acc va ->
         case exprNode (stripSafe safety consExpr) of
           Let y rhs rest ->
             case applicationSpine (stripSafe safety rhs) of
@@ -1777,7 +1782,7 @@ takeWhileMappedWorker safety [p, f, xs, acc] body = case listCase safety body of
                       (pu, [vy]) | isLocalOf p pu, isLocalOf y vy ->
                         case (applicationSpine (stripSafe safety thenExpr), applicationSpine (stripSafe safety elseExpr)) of
                           ((_, [vp, vf, vr, tail']), (rev2, [va2]))
-                            | isLocalOf p vp, isLocalOf f vf, isLocalOf r vr, baseName (globalName rev2) == "reverse", isLocalOf acc va2 ->
+                            | isLocalOf p vp, isLocalOf f vf, isLocalOf r vr, reverseName (globalName rev2), isLocalOf acc va2 ->
                               case consArgs safety tail' of
                                 Just (hd, tl) -> isLocalOf y hd && isLocalOf acc tl
                                 Nothing -> False
@@ -1790,16 +1795,16 @@ takeWhileMappedWorker safety [p, f, xs, acc] body = case listCase safety body of
   _ -> False
 takeWhileMappedWorker _ _ _ = False
 
--- zipGo f xs ys acc = case xs of Nil -> reverse acc | x::xr -> case ys of Nil -> reverse acc | y::yr -> zipGo f xr yr (f x y::acc)
+-- _zipGo f xs ys acc = case xs of Nil -> reverse acc | x::xr -> case ys of Nil -> reverse acc | y::yr -> _zipGo f xr yr (f x y::acc)
 zipWithWorker :: Safety.Safety -> String -> [Binder] -> Expr -> Bool
 zipWithWorker safety name [f, xs, ys, acc] body = case listCase safety body of
   Just (scrutX, nilX, x, xr, consX) | isLocalOf xs scrutX ->
     case applicationSpine (stripSafe safety nilX) of
-      (rev1, [va1]) | baseName (globalName rev1) == "reverse", isLocalOf acc va1 ->
+      (rev1, [va1]) | reverseName (globalName rev1), isLocalOf acc va1 ->
         case listCase safety consX of
           Just (scrutY, nilY, y, yr, consY) | isLocalOf ys scrutY ->
             case applicationSpine (stripSafe safety nilY) of
-              (rev2, [va2]) | baseName (globalName rev2) == "reverse", isLocalOf acc va2 ->
+              (rev2, [va2]) | reverseName (globalName rev2), isLocalOf acc va2 ->
                 case applicationSpine (stripSafe safety consY) of
                   (self, [vf, vxr, vyr, tail']) | globalName self == name, isLocalOf f vf, isLocalOf xr vxr, isLocalOf yr vyr ->
                     case consArgs safety tail' of
@@ -1830,7 +1835,7 @@ foldZipWithWorker safety name [f, z, xs, ys] body = case listCase safety body of
   _ -> False
 foldZipWithWorker _ _ _ _ = False
 
--- lengthZipWithGo xs ys n = case xs of Nil -> n | _::xr -> case ys of Nil -> n | _::yr -> lengthZipWithGo xr yr (n + 1)
+-- _lengthZipWithGo xs ys n = case xs of Nil -> n | _::xr -> case ys of Nil -> n | _::yr -> _lengthZipWithGo xr yr (n + 1)
 lengthZipWithWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 lengthZipWithWorker safety [xs, ys, n] body = case listTailCase safety body of
   Just (scrutX, nilX, xr, consX) | isLocalOf xs scrutX, isLocalOf n nilX ->
