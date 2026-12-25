@@ -1,0 +1,33 @@
+Ryzen 5 3600, Ubuntu 22.04.5 under WSL 2, gcc -O2, best of 5, bench/sol-mm-kernel.c.
+"old" is the loop shipped in 0.24.0; "new" is sol_ml_mm with SOL_ML_BACKEND=cpu.
+
+default threads
+   1x   1x   1 old    0.000 ms new    0.000 ms    0.2x  identical
+   3x   5x   7 old    0.000 ms new    0.000 ms    0.5x  identical
+  37x 131x 411 old    1.197 ms new    0.091 ms   13.1x  identical
+  64x   9x1030 old    0.356 ms new    0.036 ms    9.9x  identical
+ 256x 128x 256 old    2.844 ms new    0.325 ms    8.7x  identical
+ 256x 256x 512 old   11.349 ms new    0.617 ms   18.4x  identical
+ 256x 512x 128 old    6.221 ms new    0.357 ms   17.4x  identical
+ 256x 512x1024 old   44.195 ms new    1.909 ms   23.2x  identical
+ 256x1024x 256 old   24.112 ms new    1.079 ms   22.3x  identical
+ 512x 256x1024 old   46.673 ms new    2.120 ms   22.0x  identical
+1024x 256x 256 old   25.271 ms new    1.155 ms   21.9x  identical
+ 129x1027x 515 old   23.252 ms new    0.974 ms   23.9x  identical
+
+SOL_ML_THREADS=1
+ 256x 256x 512 old   11.618 ms new    1.092 ms   10.6x  identical
+ 256x 512x 128 old    6.436 ms new    0.647 ms   10.0x  identical
+ 256x 512x1024 old   43.339 ms new    4.415 ms    9.8x  identical
+ 256x1024x 256 old   24.585 ms new    2.693 ms    9.1x  identical
+ 512x 256x1024 old   44.355 ms new    6.534 ms    6.8x  identical
+1024x 256x 256 old   23.769 ms new    2.690 ms    8.8x  identical
+ 129x1027x 515 old   23.111 ms new    2.259 ms   10.2x  identical
+
+SOL_ML_KERNEL=plain SOL_ML_THREADS=1 (best of 3, before the thread rule changed; kernel unchanged)
+ 256x 512x 128 old    7.023 ms new    6.783 ms    1.0x  identical
+ 256x 512x1024 old   47.980 ms new   47.512 ms    1.0x  identical
+ 256x1024x 256 old   27.079 ms new   25.665 ms    1.1x  identical
+ 512x 256x1024 old   48.336 ms new   48.364 ms    1.0x  identical
+1024x 256x 256 old   25.658 ms new   25.615 ms    1.0x  identical
+ 129x1027x 515 old   25.672 ms new   24.590 ms    1.0x  identical

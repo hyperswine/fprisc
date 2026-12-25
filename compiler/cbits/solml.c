@@ -1,5 +1,8 @@
 // Packed tensors use native-endian float32 and bfloat16. The caller checks
 // lengths and dimension products, and provides distinct, aligned output.
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +11,16 @@
 #define ACCELERATE_NEW_LAPACK
 #include <Accelerate/Accelerate.h>
 extern int sol_ml_mps(int,int,int,const float*,const float*,float*);
+#else
+#include <pthread.h>
+#include <unistd.h>
+#ifdef __linux__
+#include <sched.h>
+#endif
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#define SOL_ML_AVX2 1
+#endif
 #endif
 
 static int setting(const char *name, const char *value) {
@@ -382,6 +395,135 @@ static int try_es(int m,int k,int h,int n,int op,const float *x,const float *w,
 #endif
 }
 
+#ifndef __APPLE__
+// Portable matrix product. Every kernel and thread count must return the
+// bits of the plain loop: out[i,j] starts at zero and gains a[i,p]*b[p,j]
+// for p ascending, each a separately rounded multiply and add. So no kernel
+// may fuse them (AVX2 is enabled without FMA) or reorder p. Threads own
+// disjoint output rows, and each must have MM_THREAD_SHARE multiply-adds to
+// repay its start: about a third of a millisecond. B is walked in tiles of rows small enough to stay
+// in the L2 cache while every output row of the thread visits them.
+enum { MM_TILE_BYTES=128*1024, MM_THREAD_SHARE=1<<23, MM_MAX_THREADS=64 };
+
+static void mm_rows_plain(int i0,int i1,int k,int n,int tile,
+                          const float *a,const float *b,float *out) {
+    for(int p0=0;p0<k;p0+=tile) {
+        int p1=k-p0<tile ? k : p0+tile;
+        for(int i=i0;i<i1;i++) {
+            float *o=out+(size_t)i*n;
+            for(int p=p0;p<p1;p++) {
+                float x=a[(size_t)i*k+p];
+                const float *r=b+(size_t)p*n;
+                for(int j=0;j<n;j++) o[j]+=x*r[j];
+            }
+        }
+    }
+}
+
+#ifdef SOL_ML_AVX2
+// Four rows of B per pass over an output row. The adds stay in p order.
+__attribute__((target("avx2")))
+static void mm_rows_avx2(int i0,int i1,int k,int n,int tile,
+                         const float *a,const float *b,float *out) {
+    for(int p0=0;p0<k;p0+=tile) {
+        int p1=k-p0<tile ? k : p0+tile;
+        for(int i=i0;i<i1;i++) {
+            float *o=out+(size_t)i*n;
+            const float *x=a+(size_t)i*k;
+            int p=p0;
+            for(;p+4<=p1;p+=4) {
+                const float *r0=b+(size_t)p*n,*r1=r0+n,*r2=r1+n,*r3=r2+n;
+                float x0=x[p],x1=x[p+1],x2=x[p+2],x3=x[p+3];
+                __m256 v0=_mm256_set1_ps(x0),v1=_mm256_set1_ps(x1);
+                __m256 v2=_mm256_set1_ps(x2),v3=_mm256_set1_ps(x3);
+                int j=0;
+                for(;j+8<=n;j+=8) {
+                    __m256 s=_mm256_loadu_ps(o+j);
+                    s=_mm256_add_ps(s,_mm256_mul_ps(v0,_mm256_loadu_ps(r0+j)));
+                    s=_mm256_add_ps(s,_mm256_mul_ps(v1,_mm256_loadu_ps(r1+j)));
+                    s=_mm256_add_ps(s,_mm256_mul_ps(v2,_mm256_loadu_ps(r2+j)));
+                    s=_mm256_add_ps(s,_mm256_mul_ps(v3,_mm256_loadu_ps(r3+j)));
+                    _mm256_storeu_ps(o+j,s);
+                }
+                for(;j<n;j++) {
+                    float s=o[j];
+                    s+=x0*r0[j]; s+=x1*r1[j]; s+=x2*r2[j]; s+=x3*r3[j];
+                    o[j]=s;
+                }
+            }
+            for(;p<p1;p++) {
+                const float *r=b+(size_t)p*n;
+                float x0=x[p];
+                __m256 v0=_mm256_set1_ps(x0);
+                int j=0;
+                for(;j+8<=n;j+=8)
+                    _mm256_storeu_ps(o+j,_mm256_add_ps(_mm256_loadu_ps(o+j),
+                        _mm256_mul_ps(v0,_mm256_loadu_ps(r+j))));
+                for(;j<n;j++) o[j]+=x0*r[j];
+            }
+        }
+    }
+}
+#endif
+
+typedef struct {
+    int i0,i1,k,n,tile,avx2;
+    const float *a,*b;
+    float *out;
+} mm_job;
+
+static void *mm_run(void *arg) {
+    mm_job *w=arg;
+    memset(w->out+(size_t)w->i0*w->n,0,(size_t)(w->i1-w->i0)*w->n*sizeof(float));
+#ifdef SOL_ML_AVX2
+    if (w->avx2) { mm_rows_avx2(w->i0,w->i1,w->k,w->n,w->tile,w->a,w->b,w->out); return NULL; }
+#endif
+    mm_rows_plain(w->i0,w->i1,w->k,w->n,w->tile,w->a,w->b,w->out);
+    return NULL;
+}
+
+// SOL_ML_THREADS sets the count. The default is the CPUs this process may
+// use, at most 8: more gained nothing on the machines measured.
+static int mm_threads(void) {
+    const char *s=getenv("SOL_ML_THREADS");
+    long t=s && *s ? strtol(s,NULL,10) : 0;
+    if (t<1) {
+#ifdef __linux__
+        cpu_set_t set;
+        t=sched_getaffinity(0,sizeof set,&set) ? 1 : CPU_COUNT(&set);
+#else
+        t=sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+        if (t>8) t=8;
+    }
+    return t<1 ? 1 : t>MM_MAX_THREADS ? MM_MAX_THREADS : (int)t;
+}
+
+static void portable_mm(int m,int k,int n,const float *a,const float *b,float *out) {
+    int tile=MM_TILE_BYTES/4/n & ~3;
+    if (tile<4) tile=4;
+    int avx2=0;
+#ifdef SOL_ML_AVX2
+    avx2=!setting("SOL_ML_KERNEL","plain") && __builtin_cpu_supports("avx2");
+#endif
+    double shares=(double)m*k*n/MM_THREAD_SHARE;
+    int threads=shares<2 ? 1 : mm_threads();
+    if (threads>1 && threads>shares) threads=(int)shares;
+    if (threads>m) threads=m;
+    mm_job jobs[MM_MAX_THREADS];
+    pthread_t ids[MM_MAX_THREADS];
+    int started[MM_MAX_THREADS];
+    for(int t=0;t<threads;t++) {
+        int i0=(int)((long long)m*t/threads), i1=(int)((long long)m*(t+1)/threads);
+        jobs[t]=(mm_job){i0,i1,k,n,tile,avx2,a,b,out};
+        // The caller runs the last share, and any share whose thread fails to start.
+        started[t]=t+1<threads && !pthread_create(&ids[t],NULL,mm_run,&jobs[t]);
+        if (!started[t]) mm_run(&jobs[t]);
+    }
+    for(int t=0;t<threads;t++) if (started[t]) pthread_join(ids[t],NULL);
+}
+#endif
+
 static int host_mm(int m,int k,int n,const float *a,const float *b,float *out) {
     const size_t count=(size_t)m*n;
     if (!count) return 0;
@@ -397,11 +539,7 @@ static int host_mm(int m,int k,int n,const float *a,const float *b,float *out) {
     if (!gpu)
         cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasNoTrans,m,n,k,1,a,k,b,n,0,out,n);
 #else
-    memset(out,0,count*sizeof(float));
-    for(int i=0;i<m;i++) for(int p=0;p<k;p++){
-        float x=a[(size_t)i*k+p];
-        for(int j=0;j<n;j++) out[(size_t)i*n+j]+=x*b[(size_t)p*n+j];
-    }
+    portable_mm(m,k,n,a,b,out);
 #endif
     return gpu;
 }

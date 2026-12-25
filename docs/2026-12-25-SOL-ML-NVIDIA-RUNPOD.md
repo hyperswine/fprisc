@@ -134,6 +134,9 @@ instead.
    This is the least code and the largest dependency, and the release would
    have to bundle it.
 
+Steps 1 and 2 are done, without FMA so that results keep their bits: see
+[the threaded AVX2 product](2026-12-25-SOL-ML-CPU-MATMUL.md).
+
 PyTorch's 11 to 31 times lead on the same Ryzen bounds what steps 1 and 2
 can recover. A new kernel changes the FP32 summation order, so results will
 differ from the current CPU path in the last bits, as backends already do.
