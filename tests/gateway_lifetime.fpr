@@ -13,9 +13,11 @@ main = TA.withMailbox (fn self ->
   dead = L.map (fn n -> worker = TA.any (TA.startWith (A.Static 2) idle); _ = TA.stopAny worker; worker) (L.range 1 32);
   _ = if G.liveHandlers dead != Nil then error "dead handlers exhausted admission" else Unit;
   _ = if G.liveHandlers (survivor :: dead) != [survivor] then error "live handler lost" else Unit;
-  cfg = {origin = "http://localhost:1", port = 1, peer = "", auth = TA.start (fn auth -> Unit),
+  # Mirror the listener configuration without opening a socket or camera.
+  cfg = {address = "127.0.0.1", origin = "http://localhost:1", port = 1, peer = "", auth = TA.start (fn auth -> Unit),
     authLimits = Auth.defaults, loginScript = "", loginHtml = "", sessionScript = "",
-    cameras = Nil, viewPort = 1, snapshot = (fn u -> J.object Nil)};
+    cameras = [{id = "fixture", port = 1, gate = "", video = False}],
+    viewPort = 1, picture = (fn _ -> Err "no image"), snapshot = (fn u -> J.object Nil)};
   child = TA.startWith (A.Static 2) (G.handle cfg me -1 "synthetic");
   done = receiveFromRes self child;
   _ = case done of Ok (G.Finished who) -> if TA.same who (TA.any child) then Unit else error "wrong handler completion" | Err _ -> error "adoption refusal lost completion";
