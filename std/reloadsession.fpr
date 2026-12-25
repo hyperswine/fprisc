@@ -1,0 +1,47 @@
+# Intent: bind a trusted module at a serialized event boundary in either
+# LiveView or the frame runner. A refused binding leaves its prior table live.
+W = use "reloadjournal".
+N = use "reloadgate".
+
+# Missing export names are ordinary binding refusals rather than panics.
+# The binder still declares how exports form env; generated typed descriptors
+# are a compiler follow-up, not supplied by this name-based helper.
+function table name =
+  (found, value) = Mod.findAt table name;
+  if found == 1 then Ok value else Err "reload: missing export '{name}' in table {table}".
+
+open spec = case W.session Unit of
+    Err why -> Err "reload ({spec.name}): {why}"
+  | Ok journal -> _openJournal spec journal (W.latest journal spec.name).
+_openJournal spec journal result = case result of
+    Err why -> Err "reload ({spec.name}): {why}"
+  | Ok pair ->
+      (cursor, candidate) = pair;
+      table = BaseHost.plugs 0;
+      _opened spec journal cursor table candidate (N.nativeAttach (W.image candidate)).
+_opened spec journal cursor table candidate result = case result of
+    Err why -> Err "reload ({spec.name}): attach failed: {why}"
+  | Ok unit -> _initialIdentity spec journal cursor table (W.identity candidate).
+_initialIdentity spec journal cursor table info = if BaseHost.plugs 0 == table + 1 and BaseHost.hashAt table == info.to
+    then _bound spec journal cursor table info (spec.bind table)
+    else _rollback "reload ({spec.name}): initial image identity mismatch".
+_bound spec journal cursor table info result = case result of
+    Err why -> _rollback "reload ({spec.name}): bind failed: {why}"
+  | Ok value -> Ok {journal = journal, name = spec.name, cursor = cursor,
+                    table = table, hash = info.to, value = value}.
+_rollback why = _ = BaseHost.detachLast Unit; Err why.
+
+reload spec me info session = if info.name == session.name
+    then if info.to == session.hash
+      then Ok session
+      else _resolve spec info session (W.imageFor session.journal session.name info.to)
+    else Err "reload ({session.name}): unexpected module '{info.name}'".
+_resolve spec info session result = case result of
+    Err why -> Err "reload ({spec.name}): {why}"
+  | Ok image -> _attached spec info session (N.nativeLoadVersionAt session.table session.hash info.to image).
+_attached spec info session result = case result of
+    Err why -> Err "reload ({spec.name}): {why}"
+  | Ok table -> _rebound spec info session table (spec.bind table).
+_rebound spec info session table result = case result of
+    Err why -> _rollback "reload ({spec.name}): bind failed: {why}"
+  | Ok value -> Ok {session | table = table, hash = info.to, value = value}.

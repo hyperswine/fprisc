@@ -1,66 +1,17 @@
-# std/reload -- the runner's platform-independent attachment gate and catalog.
-# The caller is the SOLE attachment writer during this operation. Its env
-# stores a table index per live module; never compare with newest globally.
-# attach bytes must register exactly one table on Ok, none on Err.
-# Mod.compatAt checks root exports, arities and compiler-generated checked
-# type/contract/ABI stamps. Opaque exports refuse reload. Images are trusted;
-# these stamps are not cryptographic signatures or image identity proofs.
+# Intent: retain the runner's attachment and catalog API without making
+# headless servers import the graphical event loop through the gate.
+Gate = use "reloadgate".
 Catalog = use "reloadcatalog".
-
-attachAt : Int -> (String -> Result a String) -> String -> Result Int String .
-attachAt baseline attach bytes | baseline < 0 = Err "reload: invalid baseline table".
-attachAt baseline attach bytes =
-  before = BaseHost.plugs 0;
-  _baselineAt baseline before attach bytes.
-_baselineAt baseline before attach bytes | baseline >= before = Err "reload: missing baseline table".
-_baselineAt baseline before attach bytes = _attached baseline before (attach bytes).
-_attached baseline before (Err why) = Err why.
-_attached baseline before (Ok _) = _registered baseline before (BaseHost.plugs 0).
-_registered baseline before after | after != before + 1 = Err "reload: adapter must attach exactly one table".
-_registered baseline before _ = _gated baseline before (Mod.compatAt baseline before).
-_gated baseline candidate (1, _) = Ok candidate.
-_gated _ _ (_, why) = _refused why.
-_refused why =
-  _ = BaseHost.detachLast Unit;
-  Err "reload: incompatible, refused: {why}".
-# Scope lookup to the adopted module. Stored old function values remain valid.
-bindAt table name =
-  (ok, f) = Mod.findAt table name;
-  if ok == 1 then f else error "reload: no export {name} in table {table}".
-
-# Version-aware adoption: event hashes must name the actual compiled roots.
-# Source hashes identify trusted compiler output; they are not signatures.
-attachVersionAt : Int -> String -> String -> (String -> Result a String) -> String -> Result Int String .
-attachVersionAt baseline from to attach bytes = case preflightVersionAt baseline from to of
-    Err why -> Err why
-  | Ok _ -> _attachedVersion baseline (BaseHost.plugs 0) to (attach bytes).
-preflightVersionAt : Int -> String -> String -> Result Unit String .
-preflightVersionAt baseline from to | baseline < 0 = Err "reload: invalid baseline table".
-preflightVersionAt baseline from to = _versionBaseline baseline from to (BaseHost.plugs 0).
-_versionBaseline baseline from to count | baseline >= count = Err "reload: missing baseline table".
-_versionBaseline baseline from to _ | from == "" = Err "reload: empty source identity".
-_versionBaseline baseline from to _ | to == "" = Err "reload: empty candidate identity".
-_versionBaseline baseline from _ _ | BaseHost.hashAt baseline != from = Err "reload: stale module identity".
-_versionBaseline _ _ _ _ = Ok Unit.
-_attachedVersion baseline before to (Err why) = Err why.
-_attachedVersion baseline before to (Ok _) = _registeredVersion baseline before to (BaseHost.plugs 0).
-_registeredVersion baseline before to after | after != before + 1 = Err "reload: adapter must attach exactly one table".
-_registeredVersion baseline before to _ = _candidateVersion baseline before to.
-_candidateVersion baseline candidate to | BaseHost.hashAt candidate == to = _gated baseline candidate (Mod.compatAt baseline candidate).
-_candidateVersion _ _ _ = _identityRefused Unit.
-_identityRefused u =
-  _ = BaseHost.detachLast Unit;
-  Err "reload: candidate module identity mismatch".
-
+attachAt = Gate.attachAt.
+bindAt = Gate.bindAt.
+attachVersionAt = Gate.attachVersionAt.
+preflightVersionAt = Gate.preflightVersionAt.
+nativeAttach = Gate.nativeAttach.
+nativeLoadAt = Gate.nativeLoadAt.
+nativeLoadVersionAt = Gate.nativeLoadVersionAt.
 # Re-export catalog helpers (`parse`, `event`, `image`, `identity`) so callers
 # only need `use "std/reload"`.
 parseCatalog = Catalog.parse.
 catalogEvent = Catalog.event.
 catalogImage = Catalog.image.
 catalogIdentity = Catalog.identity.
-
-# ---- Trusted POSIX shared modules (formerly std/native.fpr) --------------------
-Native.attach : String -> Result String String .
-nativeAttach path = Native.attach path.
-nativeLoadAt baseline path = attachAt baseline Native.attach path.
-nativeLoadVersionAt baseline from to path = attachVersionAt baseline from to Native.attach path.
