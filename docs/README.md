@@ -787,3 +787,7 @@ they began.
 ## 25 December
 
 - [Shared contracts for compiler primitives](2026-12-25-PRIMITIVE-CONTRACTS-INTENT.md) proposes a shared description of linear vector primitives.
+
+## 26 December
+
+- [Printer dashboard: estimated power usage](2026-12-26-PRINTER-POWER-USAGE.md): an optional line beside each printer with the electricity it has used and its cost, reckoned from the seconds it reports printing, the maker's average wattage for its model and Sydney's 2026-27 flat rate.

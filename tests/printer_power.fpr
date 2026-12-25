@@ -1,0 +1,32 @@
+# The print room's power estimate (examples/printer-dashboard/powerusage.fpr):
+# only seconds a connected printer reports heating or running are counted, a
+# long gap between looks is capped (a host that slept must not bill the gap),
+# each model has its own wattage, and the texts the page shows are exact.
+unsafe base.
+Power = use "examples/printer-dashboard/powerusage".
+J = use "../std/json".
+P = use "../std/program".
+L = use "../std/list".
+check label yes = if yes then Unit else P.fail 1 "FAIL: {label}".
+printer id model state connection = J.object [("id", J.Text id), ("model", J.Text model), ("state", J.Text state), ("connection", J.Text connection)].
+total id rows = case L.find (fn r -> r.id == id) rows of Option.Some r -> (r.printS, r.energyWs) | Option.None -> (0 - 1, 0 - 1).
+Option = use "../std/option".
+main =
+  rows = [Power.fresh "a1", Power.fresh "x2d", Power.fresh "p1s"];
+  now = [printer "a1" "A1 + AMS Lite" "RUNNING" "ONLINE", printer "x2d" "X2D" "PREPARE" "ONLINE", printer "p1s" "P1S" "IDLE" "ONLINE"];
+  r1 = Power.step 5 rows now;
+  _ = check "a running A1 counts 5 s at 95 W" (total "a1" r1 == (5, 475));
+  _ = check "a preparing X2D counts at 250 W" (total "x2d" r1 == (5, 1250));
+  _ = check "an idle printer counts nothing" (total "p1s" r1 == (0, 0));
+  r2 = Power.step 3600 r1 now;
+  _ = check "a long gap adds only the cap" (total "a1" r2 == (5 + Power.maxGapS, 95 * (5 + Power.maxGapS)));
+  r3 = Power.step 5 r2 [printer "a1" "A1" "RUNNING" "OFFLINE", printer "x2d" "X2D" "PAUSE" "ONLINE"];
+  _ = check "offline, paused and missing printers keep their totals" (r3 == r2);
+  _ = check "a clock that went back adds nothing" (Power.step (0 - 9) r2 now == r2);
+  _ = check "model wattages" (Power.watts "X1C" == 105 and Power.watts "x1e" == 185 and Power.watts "A1 mini" == 80 and Power.watts "P1S" == 105 and Power.watts "mystery" == 100);
+  _ = check "energy text: {Power.energyText 4500000}" (Power.energyText 4500000 == "1.25 kWh" and Power.energyText 0 == "0.00 kWh");
+  _ = check "cost text: {Power.costText 36000000}" (Power.costText 36000000 == "A$3.31" and Power.costText 3600000 == "A$0.33" and Power.costText 0 == "A$0.00");
+  _ = check "time text: {Power.timeText 43500}" (Power.timeText 43500 == "12 h 05 min");
+  (back, since) = Power.restore ["a1", "new"] (case J.parse (Power.render "2026-12-26T00:00:00Z" r2) of Ok v -> v | Err why -> P.fail 1 why);
+  _ = check "totals survive the file, and a new printer starts at zero" (total "a1" back == total "a1" r2 and total "new" back == (0, 0) and since == "2026-12-26T00:00:00Z");
+  print "printer power: ok".

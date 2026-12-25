@@ -156,6 +156,14 @@ storage are unavailable. Delivery is best effort while a signed-in app tab is
 open and connected. There is no service worker, push subscription or closed-app
 delivery in this version.
 
+### Estimated power usage
+
+**Settings** in the page header has one switch, **Show power usage**: a line on each card with the
+electricity the printer has used and its cost. It is an estimate from the seconds each printer
+reports printing and an average wattage for its model, not a measurement; see
+[docs/2026-12-26-PRINTER-POWER-USAGE.md](../../docs/2026-12-26-PRINTER-POWER-USAGE.md).
+The host keeps the totals in `STORE.power.json` and the switch in `STORE.settings.json`.
+
 ### Storage and recovery
 
 `--maintenance-store=PATH` selects a persistent JSON snapshot. By default it is
