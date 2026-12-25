@@ -1,0 +1,69 @@
+# The print room's book (examples/printer-dashboard/jobbook.fpr): when a job is
+# written to the history, what the page is given from cofab's files, which
+# names may become a picture's path, and the line a "bed is clear" press writes.
+unsafe base.
+JobBook = use "examples/printer-dashboard/jobbook".
+J = use "../std/json".
+P = use "../std/program".
+S = use "../std/string".
+F = use "../std/file".
+L = use "../std/list".
+O = use "../std/option".
+check label yes = if yes then Unit else P.fail 1 "FAIL: {label}".
+need result = case result of Ok value -> value | Err why -> P.fail 1 why.
+printer id state job connection = J.object [("id", J.Text id), ("state", J.Text state), ("job", J.Text job), ("connection", J.Text connection), ("layers", J.Text "Layer 3 / 9"), ("alerts", J.Sequence Nil)].
+wrote line = case line of O.Some _ -> True | O.None -> False.
+field key line = case line of O.Some value -> JobBook.text key value | O.None -> "".
+main =
+  start = JobBook.fresh "x2d" "old-job";
+  (s1, l1) = JobBook.observe 1000 start (printer "x2d" "FINISH" "old-job" "ONLINE");
+  _ = check "an ended job already in the history is not written again" (not (wrote l1));
+  (s2, l2) = JobBook.observe 1000 s1 (printer "x2d" "RUNNING" "new-job" "ONLINE");
+  _ = check "a running job writes nothing and is remembered" (not (wrote l2) and s2.running and s2.started == 1000);
+  (s3, l3) = JobBook.observe 1500 s2 (printer "x2d" "RUNNING" "new-job" "ONLINE");
+  _ = check "the start time stays the first sighting" (s3.started == 1000);
+  (s4, l4) = JobBook.observe 9000 s3 (printer "x2d" "FAILED" "new-job" "ONLINE");
+  _ = check "a job seen running that fails is written as failed: {field "result" l4}" (field "result" l4 == "failed" and field "job" l4 == "new-job" and field "started" l4 != "" and field "layers" l4 == "Layer 3 / 9");
+  (s5, l5) = JobBook.observe 9002 s4 (printer "x2d" "FAILED" "new-job" "ONLINE");
+  _ = check "and only once" (not (wrote l5));
+  (s6, l6) = JobBook.observe 9500 s5 (printer "x2d" "RUNNING" "new-job" "ONLINE");
+  (s7, l7) = JobBook.observe 9900 s6 (printer "x2d" "FINISH" "new-job" "ONLINE");
+  _ = check "the same name run again is a second job" (field "result" l7 == "finished");
+  (s8, l8) = JobBook.observe 9950 (JobBook.fresh "a1" "") (printer "a1" "FINISH" "phone-job" "ONLINE");
+  _ = check "a job that ended while the host was down is written, with no start time" (field "job" l8 == "phone-job" and field "started" l8 == "");
+  (s9, l9) = JobBook.observe 9950 (JobBook.fresh "a1" "") (printer "a1" "FINISH" "phone-job" "OFFLINE");
+  _ = check "an offline printer's last values write nothing" (not (wrote l9));
+  (s10, l10) = JobBook.observe 9950 (JobBook.fresh "a1" "") (printer "a1" "IDLE" "No current job reported" "ONLINE");
+  _ = check "no job, nothing written" (not (wrote l10));
+  (seen, lines) = JobBook.look 9000 [s3] [printer "x2d" "FINISH" "new-job" "ONLINE", printer "p1s" "FAILED" "other" "ONLINE"];
+  _ = check "one look over two printers writes both, in order" (L.map (fn e -> JobBook.text "printer" e) lines == ["x2d", "p1s"] and L.length seen == 2);
+  history = JobBook.objects "\{\"printer\": \"x2d\", \"job\": \"a\", \"result\": \"finished\", \"ended\": \"2026-12-24T01:00:00Z\"\}\nnot json\n[1]\n\n\{\"printer\": \"p1s\", \"job\": \"b\", \"result\": \"failed\", \"ended\": \"2026-12-24T02:00:00Z\"\}\n";
+  _ = check "only object lines are history: {L.length history}" (L.length history == 2);
+  memory = JobBook.remembered ["x2d", "p1s", "a1"] history;
+  _ = check "the memory starts from each printer's last line" (L.map (fn s -> s.last) memory == ["a", "b", ""]);
+  jobs = need (J.parse "\{\"schema\": 1, \"jobs\": [\{\"job\": \"b\", \"printer\": \"p1s\", \"hours\": 2.08, \"grams\": 43.7, \"material\": \"PETG-CF\", \"colour\": \"#955251\", \"thumb\": true\}, \{\"job\": \"../x\", \"thumb\": true\}]\}");
+  queue = need (J.parse "\{\"schema\": 1, \"updated\": \"2026-12-24T03:00:00Z\", \"queue\": [\{\"id\": \"q7\", \"printer\": \"x2d\", \"job\": \"spindle\", \"intent\": \"after the main bed\", \"grams\": 9.3, \"thumb\": true\}, \{\"printer\": \"x2d\"\}], \"needs\": [\{\"printer\": \"x2d\", \"short\": true, \"lines\": [\"PLA: need 9.3 g, 4 g left\", 7]\}], \"ignored\": [\{\"printer\": \"x1c\", \"code\": \"0C00-0300-0002-0001\", \"note\": \"laser\"\}, \{\"printer\": \"x1c\"\}]\}");
+  outcomes = JobBook.objects "\{\"job\": \"b\", \"result\": \"poor\"\}\n\{\"job\": \"b\", \"result\": \"failed\"\}\n";
+  releases = JobBook.objects "\{\"id\": \"q7\", \"at\": \"2026-12-24T04:00:00Z\"\}\n";
+  book = JobBook.assemble history jobs queue outcomes releases;
+  rows = JobBook.items (JobBook.get "history" book);
+  newest = O.withDefault J.Null (L.head rows);
+  _ = check "history is newest first and joined with cofab's facts and the last answer" (JobBook.text "job" newest == "b" and JobBook.text "grams" newest == "43.7" and JobBook.text "hours" newest == "2.08"
+    and JobBook.text "material" newest == "PETG-CF" and JobBook.text "said" newest == "failed" and JobBook.get "thumb" newest == J.Boolean True);
+  older = O.withDefault J.Null (L.head (L.drop 1 rows));
+  _ = check "a job cofab did not send has no facts and no picture" (JobBook.text "grams" older == "" and JobBook.get "thumb" older == J.Boolean False);
+  waiting = JobBook.items (JobBook.get "queue" book);
+  _ = check "a queue entry with no id is dropped; a press is joined by id" (L.length waiting == 1 and JobBook.text "released" (O.withDefault J.Null (L.head waiting)) == "2026-12-24T04:00:00Z");
+  _ = check "needs keep their text lines and the short mark" (J.render (JobBook.get "needs" book) == J.render (need (J.parse "[\{\"printer\": \"x2d\", \"short\": true, \"lines\": [\"PLA: need 9.3 g, 4 g left\"]\}]")));
+  _ = check "an ignored alert needs a code" (L.length (JobBook.items (JobBook.get "ignored" book)) == 1);
+  _ = check "the queued job is found by id" (case JobBook.queued book "q7" of O.Some q -> JobBook.text "job" q == "spindle" | O.None -> False);
+  _ = check "names that may be a path" (JobBook.safeName "rail-2020-200-supertack-cool10-20261224-220304" and JobBook.safeName "a_b.c");
+  _ = check "names that may not" (not (JobBook.safeName "") and not (JobBook.safeName "../x") and not (JobBook.safeName "a/b") and not (JobBook.safeName ".hidden") and not (JobBook.safeName "a b") and not (JobBook.safeName (S.repeat 161 "a")));
+  store = "/tmp/fpr-jobbook-test-{Sys.timeUs Unit}";
+  said = JobBook.release store 7 (O.withDefault J.Null (L.head waiting));
+  written = JobBook.objects (need (F.readText (store + ".releases.jsonl")));
+  _ = check "a press is one line naming the job, its printer and the time: {said}" (S.startsWith "Bed clear recorded" said and L.length written == 1
+    and JobBook.text "id" (O.withDefault J.Null (L.head written)) == "q7" and JobBook.text "printer" (O.withDefault J.Null (L.head written)) == "x2d" and JobBook.text "at" (O.withDefault J.Null (L.head written)) != "");
+  _ = F.remove (store + ".releases.jsonl");
+  _ = check "no picture for an unsafe name or a missing file" (JobBook.picture store "../etc/passwd" == Err "no such picture" and JobBook.picture store "missing" == Err "no such picture");
+  print "printer_jobbook: ok".

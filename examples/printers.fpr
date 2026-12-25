@@ -25,18 +25,28 @@ Txt = G.Txt.
 Dyn = G.Dyn.
 Att = G.Att.
 Msg = Type (Tick | Expand String | Camera String | CarePanel String | CareEdit String String | CareChange String String String Int String
-  | CancelAsk String | CancelConfirm String | CancelDismiss | Detect String | Bell String | Report String String).
+  | CancelAsk String | CancelConfirm String | CancelDismiss | Detect String | Bell String | Report String String
+  | ReleaseAsk String | ReleaseConfirm String | ReleaseDismiss).
 codec = @Msg.
 # `cancelling` is the printer this tab has asked to cancel and not yet confirmed.
-Sess = Record {sid : Int, expanded : List String, cameras : List String, carePrinter : String, careEditing : String, careNotice : String, cancelling : String, bell : String}.
+# `releasing` is the queued job this tab has asked to send and not yet confirmed;
+# `releaseNote` is what the host answered to the last confirmation.
+Sess = Record {sid : Int, expanded : List String, cameras : List String, carePrinter : String, careEditing : String, careNotice : String, cancelling : String, bell : String,
+  releasing : String, releaseNote : String}.
 # Public allowlist only. The gateway verifies signatures and gates HTTP/WS/camera;
 # private keys, challenges and bearer sessions never enter the live model.
 Model = Record {printers : List Json.Value, auth : List Json.Value, generated : Int, now : Int,
-         tickUs : Int, lastTick : Int, ticks : Int, sessions : List Sess, demo : Bool, issue : String, care : Care.CareState, careProblem : String}.
-noSess = { sid = 0, expanded = Nil, cameras = Nil, carePrinter = "", careEditing = "", careNotice = "", cancelling = "", bell = "" }.
+         tickUs : Int, lastTick : Int, ticks : Int, sessions : List Sess, demo : Bool, issue : String, care : Care.CareState, careProblem : String, book : Json.Value}.
+noSess = { sid = 0, expanded = Nil, cameras = Nil, carePrinter = "", careEditing = "", careNotice = "", cancelling = "", bell = "", releasing = "", releaseNote = "" }.
 # A job can be cancelled while the printer is connected and reports it running, paused or preparing.
 jobActive p = List.member (text "state" p) ["RUNNING", "PAUSE", "PREPARE"] and text "connection" p == "ONLINE".
 cancellable id m = not m.demo and List.any (fn p -> text "id" p == id and jobActive p) m.printers.
+# The print room's book as the register carries it (printer-dashboard/jobbook.fpr).
+bookOf v = Option.withDefault (Json.object Nil) (Json.field "book" v).
+queued id m = List.find (fn q -> text "id" q == id) (values "queue" m.book).
+# A queued job can be released while its printer is connected and reports no job running.
+bedFree id m = List.any (fn p -> text "id" p == id and text "connection" p == "ONLINE" and not (jobActive p)) m.printers.
+releasable id m = (case queued id m of Option.Some q -> text "released" q == "" and bedFree (text "printer" q) m | Option.None -> False).
 getSess sid m = Option.withDefault { noSess | sid = sid } (List.find (fn s -> s.sid == sid) m.sessions).
 putSess m s = { m | sessions = s :: List.filter (fn old -> old.sid != s.sid) m.sessions }.
 toggle k xs = if List.member k xs then List.filter (fn x -> x != k) xs else k :: xs.
@@ -78,7 +88,7 @@ load path m = case File.readText path of
           else { m | printers = values "printers" v, auth = values "auth" v, generated = integer "generated_at" v, demo = boolean "demo" v, issue = "" })).
 initial : String -> Model.
 seed u = { printers = Nil, auth = Nil, generated = 0, now = Clock.now Unit, tickUs = 0, lastTick = Clock.monotonic Unit,
-                          ticks = 0, sessions = Nil, demo = False, issue = "", care = Care.empty, careProblem = "Maintenance logging is available through the native printer host." }.
+                          ticks = 0, sessions = Nil, demo = False, issue = "", care = Care.empty, careProblem = "Maintenance logging is available through the native printer host.", book = Json.object Nil }.
 initial path = load path (seed Unit).
 update path ev m = updateWith (load path) ev m.
 updateWith refresh ev m = case ev of
@@ -113,6 +123,15 @@ updateWith refresh ev m = case ev of
   | Live.Msg sid CancelDismiss ->
       s = getSess sid m;
       (putSess m { s | cancelling = "" }, Nil)
+  | Live.Msg sid (ReleaseAsk id) ->
+      s = getSess sid m;
+      (if releasable id m then (putSess m { s | releasing = id, releaseNote = "" }, Nil) else (m, Nil))
+  | Live.Msg sid (ReleaseConfirm id) ->
+      s = getSess sid m;
+      (putSess m { s | releasing = "" }, Nil)
+  | Live.Msg sid ReleaseDismiss ->
+      s = getSess sid m;
+      (putSess m { s | releasing = "" }, Nil)
   | Live.Msg sid (Detect id) -> (m, Nil)
   | Live.Msg sid (Report id result) -> (m, Nil)
   | Live.Msg sid (Bell id) ->
@@ -122,7 +141,7 @@ updateWith refresh ev m = case ev of
   | _ -> (m, Nil).
 subs ms m = [Live.Every ms Tick].
 project sid m = { printers = m.printers, now = m.now, generated = m.generated, tickUs = m.tickUs, ticks = m.ticks,
-                   demo = m.demo, issue = m.issue, care = m.care, careProblem = m.careProblem, session = getSess sid m }.
+                   demo = m.demo, issue = m.issue, care = m.care, careProblem = m.careProblem, book = m.book, session = getSess sid m }.
 age now at = if at <= 0 then "No report yet" else "{(if now > at then now - at else 0)}s ago".
 stale v = v.generated == 0 or v.now - v.generated > 5 or String.len v.issue > 0.
 link p v = if stale v then "STALE" else text "connection" p.
@@ -268,7 +287,7 @@ card v p =
             [El "h2" (UI.oneLine :: UI.heading) [Dyn (text "name" p)], El "p" [UI.muted, UI.text 12, UI.oneLine] [Dyn (text "model" p), Txt " · ", Dyn (text "location" p)]]]
         , El "div" UI.headRight
             [ El "button" (List.append (UI.bell (count > 0)) [G.send codec (Bell id), Att "type" "button", Att "aria-haspopup" "dialog",
-                Att "aria-label" "Notifications for {text "name" p}: {count}"]) [Txt "🔔 ", Dyn (str count)]
+                Att "aria-label" "Notifications for {text "name" p}: {count}"]) [UI.bellIcon, Dyn (str count)]
             , pill ((if connection == "ONLINE" then UI.online else UI.offline) :: UI.badge) connection ]]
     , El "div" UI.jobLine [El "strong" UI.jobState [Dyn (if boolean "cooling" p then "COOLING DOWN" else text "state" p)], El "span" [UI.muted] [Dyn (if boolean "cooling" p then text "cooling_text" p else text "remaining" p)]]
     , El "p" (Att "title" job :: UI.jobName) [Dyn (if job == "" then "No job" else job)]
@@ -288,6 +307,86 @@ card v p =
     , detailsPopup v p expanded
     , bellPopup v p
     , cancelPopup v p ]).
+# ---- The book: jobs waiting for a bed, spools and alerts, and the history of jobs ----
+printerName v id = case List.find (fn p -> text "id" p == id) v.printers of Option.Some p -> text "name" p | Option.None -> id.
+# "2026-12-24T12:02:00Z" as "2026-12-24 12:02 UTC"; a time with its own offset (cofab's, local) as "2026-12-24 23:36"; "" stays "".
+when iso = if String.len iso < 16 then iso else "{S.replace "T" " " (S.left 16 iso)}{(if S.endsWith "Z" iso then " UTC" else "")}".
+# A job's bed preview, or a plain square when cofab sent no picture for it.
+picture e = if boolean "thumb" e then El "img" (Att "src" "/job/{text "job" e}.png" :: Att "alt" "Bed preview of {text "job" e}" :: Att "loading" "lazy" :: UI.thumb) Nil
+  else El "div" (Att "aria-hidden" "true" :: UI.noThumb) [Txt "No preview"].
+# "2.08 h · 43.7 g · PETG-CF" from what cofab knew; "" for a job it did not send.
+facts e = S.join " · " (List.filter (fn s -> s != "") [(if text "hours" e == "" then "" else "{text "hours" e} h"), (if text "grams" e == "" then "" else "{text "grams" e} g"), text "material" e]).
+saidWord said = if said == "ok" then "Owner: printed well" else if said == "poor" then "Owner: poor" else if said == "failed" then "Owner: failed" else "".
+historyTile v e =
+  job = text "job" e;
+  G.key "{text "printer" e}/{text "ended" e}" (El "article" UI.tile
+    [ picture e
+    , El "p" (Att "title" job :: UI.jobName) [Dyn job]
+    , El "p" [UI.text 12] [El "strong" [UI.resultTone (text "result" e)] [Dyn (S.toUpper (text "result" e))], Txt " · ", Dyn (printerName v (text "printer" e))]
+    , El "p" UI.footnote [Dyn "{when (text "ended" e)} · {text "layers" e}"]
+    , El "p" UI.footnote [Dyn (facts e)]
+    , El "p" UI.footnote [Dyn (if text "error" e != "" then text "error" e else saidWord (text "said" e))]]).
+historySection v =
+  rows = values "history" v.book;
+  El "section" (Att "aria-label" "History of prints" :: UI.section)
+    [ El "h2" UI.heading [Txt "History"]
+    , El "p" UI.footnote [Dyn "{List.length rows} newest of {integer "history_total" v.book} jobs the printers reported as ended, from any tool. Previews and weights are known for jobs sent with cofab."]
+    , El "div" UI.tiles (List.map (historyTile v) rows)
+    , El "p" (UI.hidden (List.length rows != 0) :: UI.empty) [Txt "No job has ended since the history began."]].
+queueTile v q =
+  id = text "id" q;
+  printer = text "printer" q;
+  pressed = text "released" q;
+  can = pressed == "" and List.any (fn p -> text "id" p == printer and text "connection" p == "ONLINE" and not (jobActive p)) v.printers;
+  G.key id (El "article" UI.tile
+    [ picture q
+    , El "p" (Att "title" (text "job" q) :: UI.jobName) [Dyn (text "job" q)]
+    , El "p" [UI.text 12] [El "strong" Nil [Dyn (printerName v printer)], Txt " · ", Dyn (facts q)]
+    , El "p" UI.notice [Dyn (if text "intent" q == "" then "No intent written down" else text "intent" q)]
+    , El "p" UI.footnote [Dyn (if pressed != "" then "Bed clear said {when pressed}; waiting for cofab" else "Queued {when (text "added" q)}")]
+    , El "div" [UI.u [G.MarginTop (G.Px 10)]] [press "primary" (not can) "Bed is clear, send…" (ReleaseAsk id) [Att "aria-haspopup" "dialog", Att "aria-disabled" (if can then "false" else "true")]]]).
+# Sending takes two presses in the same tab: ask, then confirm in a popup that names
+# the printer and the job, because the confirmation is a statement about the bed.
+releasePopup v =
+  id = v.session.releasing;
+  q = Option.withDefault (Json.object Nil) (List.find (fn q -> text "id" q == id) (values "queue" v.book));
+  name = printerName v (text "printer" q);
+  popup (id != "" and text "id" q == id) "Confirm the bed is clear" "Send this job?" ReleaseDismiss
+    [ El "p" (Att "role" "alertdialog" :: UI.notice) [Txt "Send “", Dyn (text "job" q), Txt "” to ", Dyn name, Txt "? Pressing yes says the bed of ", Dyn name,
+        Txt " is empty and the right plate is on it. cofab then checks the spool and the alerts and starts the print."]
+    , El "div" [UI.flex, UI.u [G.Gap (G.Px 8), G.MarginTop (G.Px 14), G.FlexWrap G.Wrap]] [press "primary" False "Yes, the bed is clear: send" (ReleaseConfirm id) Nil, press "" False "Not yet" ReleaseDismiss Nil]].
+queueSection v =
+  rows = values "queue" v.book;
+  El "section" (Att "aria-label" "Jobs waiting for a bed" :: UI.section)
+    [ El "h2" UI.heading [Txt "Queue"]
+    , El "p" UI.footnote [Txt "Jobs sliced and waiting for a bed, with why they wait. Add one with `cofab queue add`. ", Dyn (if text "queue_updated" v.book == "" then "" else "List copied here {when (text "queue_updated" v.book)}.")]
+    , El "p" (Att "role" "status" :: UI.hidden (v.session.releaseNote == "") :: UI.notice) [Dyn v.session.releaseNote]
+    , El "div" UI.tiles (List.map (queueTile v) rows)
+    , El "p" (UI.hidden (List.length rows != 0) :: UI.empty) [Txt "Nothing is waiting."]
+    , releasePopup v].
+# One printer's spools against what its queued jobs need, and the alerts sends go past.
+plain code = S.replace "-" "" (S.replace " " "" code).
+spoolTile v p =
+  id = text "id" p;
+  need = Option.withDefault (Json.object Nil) (List.find (fn n -> text "printer" n == id) (values "needs" v.book));
+  lines = List.filterMap Json.asString (values "lines" need);
+  past = List.filter (fn i -> text "printer" i == id) (values "ignored" v.book);
+  live = List.map (fn a -> text "code" a) (values "alerts" p);
+  G.key "spools-{id}" (El "article" UI.tile
+    [ El "p" [UI.text 14, UI.oneLine] [El "strong" Nil [Dyn (text "name" p)]]
+    , El "dl" [UI.u [G.MarginTop (G.Px 8)]] [row "Loaded" (text "filament" p), row "Active spool" (text "filament_source" p), row "Filament left" (text "filament_left" p)]
+    , El "h4" UI.group [Txt "Queued jobs need"]
+    , El "p" (UI.hidden (not (boolean "short" need)) :: UI.notice) [Txt "Not enough filament is loaded for the queue."]
+    , El "ul" UI.alertList (List.map (fn s -> El "li" (List.append UI.printerAlert (UI.alertTone (if boolean "short" need then "warning" else ""))) [Dyn s]) lines)
+    , El "p" (UI.hidden (List.length lines != 0) :: UI.footnote) [Txt "Nothing queued for this printer."]
+    , El "h4" UI.group [Txt "Alerts sends go past"]
+    , El "ul" UI.alertList (List.map (fn i -> El "li" (List.append UI.printerAlert (UI.alertTone "warning"))
+        [El "strong" Nil [Dyn (text "code" i)], Txt " · ", Dyn (text "note" i), Dyn (if List.member (plain (text "code" i)) live then " · active now" else " · not active now")]) past)
+    , El "p" (UI.hidden (List.length past != 0) :: UI.footnote) [Txt "None: every alert stops a send."]]).
+spoolSection v = El "section" (Att "aria-label" "Spools and alerts" :: UI.section)
+  [ El "h2" UI.heading [Txt "Spools and alerts"]
+  , El "p" UI.footnote [Txt "What is loaded against what the queue needs, and the alerts cofab has been told to send past."]
+  , El "div" UI.tiles (List.map (spoolTile v) v.printers)].
 palette = {bg = G.Rgb 246 245 240, ink = G.Rgb 38 51 46, dim = G.Rgb 116 128 120,
   card = G.Rgb 255 254 250, panel = G.Rgb 255 254 250, line = G.Rgb 228 231 223}.
 frame = [G.theme palette, G.utilities [G.MinHeight (G.Vh 100), G.ColourScheme G.LightScheme,
@@ -297,7 +396,7 @@ frame = [G.theme palette, G.utilities [G.MinHeight (G.Vh 100), G.ColourScheme G.
 view ms sid v = G.renderStyled (El "div" frame [El "main" UI.page
   [ El "header" UI.header
       [El "div" Nil [El "p" UI.eyebrow [Txt "LOCAL WORKSHOP / PRINTERS"], El "h1" UI.title [Txt "Print room"], El "p" UI.subtitle [Txt "A quiet view of what’s happening on the beds."]]
-      , El "div" UI.pills [pill UI.badge "MONITOR · CANCEL ONLY", pill (UI.hidden (not v.demo) :: UI.demo :: UI.badge) "DEMO DATA",
+      , El "div" UI.pills [pill UI.badge "MONITOR · CANCEL · RELEASE QUEUED", pill (UI.hidden (not v.demo) :: UI.demo :: UI.badge) "DEMO DATA",
           El "button" (List.append UI.button (List.append UI.quiet [Att "type" "button", Att "data-sign-out" "true"])) [Txt "Sign out"]]]
   , El "section" (Att "aria-label" "Dashboard health" :: UI.overview)
       [El "div" Nil [El "strong" [UI.u [G.Foreground UI.ink]] [Dyn (str (List.length v.printers))], Txt " printers"]
@@ -307,9 +406,12 @@ view ms sid v = G.renderStyled (El "div" frame [El "main" UI.page
   , El "p" (Att "role" "status" :: UI.hidden (String.len v.issue == 0) :: UI.banner) [Dyn v.issue]
   , El "div" UI.srOnly [CareUI.reminders v]
   , El "section" (Att "aria-label" "Printers" :: UI.cards) (List.map (card v) v.printers)
+  , queueSection v
+  , spoolSection v
+  , historySection v
   , CareUI.panel codec CarePanel CareEdit CareChange v
   , El "p" (UI.hidden (List.length v.printers != 0) :: UI.empty) [Txt "No printers yet. Start the bridge in demo mode or configure your local printers."]
-  , El "footer" UI.footer [Txt "FP-RISC · The only printer control is cancelling a job, after a confirmation. Workshop notes are shared and saved locally. No start, motion or temperature commands."]]]).
+  , El "footer" UI.footer [Txt "FP-RISC · The only printer control is cancelling a job, after a confirmation. A queued job starts only through cofab's own checks, after someone here says its bed is clear. Workshop notes are shared and saved locally. No motion or temperature commands."]]]).
 actionsCare = [UI.flex, UI.between, UI.u [G.Gap (G.Px 10), G.MarginTop (G.Px 12), G.FlexWrap G.Wrap]].
 setting d k v = case Decode.run (Decode.field k d) v of Ok x -> x | Err why -> Program.fail 2 "printers: {why}".
 main = case Config.load { defaults = Json.object [("port", Json.Integer 6732), ("address", Json.Text "127.0.0.1"), ("status", Json.Text "printers-status.json"), ("store", Json.Text "printers.kvlog"), ("poll-ms", Json.Integer 1000)], file = Option.None, envPrefix = "PRINTERS_", args = Program.args Unit } of
