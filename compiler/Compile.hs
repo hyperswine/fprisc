@@ -87,20 +87,32 @@ compileMain = do
       hPutStrLn stderr ("fpr compile: unknown option " ++ bad ++ maybe "" (\now -> " (write " ++ now ++ ")") (lookup bad retiredOptions))
       hPutStrLn stderr compileUsage
       exitFailure
-    [] -> compileWithArguments parsed (const (pure ()))
+    [] -> compileWithArguments parsed (\_ _ -> pure ())
 
 compileUsage :: String
 compileUsage = "usage: fpr compile [--system=posix|bare-metal|qos-native|qos-portable] [--host=unix] [--profile=builtin|base|extbase|sol[,effects]] [--raw] [--lib] [--target=rv32|rv64|a64|a64mac|x64|x64mac|qx64|qrv64|qa64|qa64single|qa64mac] [--plugin] [--rvv] [--stdcheck] [--quiet] [--prelude=FILE] <in.fpr> <out.s>"
 
+-- | What the checker hands back once it has accepted a unit: the module hash
+-- of the unit it read (a library's own; for a program, its root's) and that
+-- unit's public interface.
+type Accepted = String -> [(Name, String)] -> IO ()
+
 -- Return interfaces only after the SAME normal checker has accepted the unit.
 -- No diagnostic parsing, alternate inference path, argv mutation, or code
 -- generation required.
-checkedInterface :: FilePath -> IO [(Name, String)]
+--
+-- The module hash comes back with the interface because the checker reads the
+-- file itself: a caller that hashed the file earlier (`fpr commit`) can only
+-- call this the interface of what it hashed when the two hashes are equal.
+checkedInterface :: FilePath -> IO (String, [(Name, String)])
 checkedInterface file = do
-  ref <- newIORef []
+  ref <- newIORef Nothing
   let opts = (parseCompileArguments ["--check-only", "--lib", file, "/dev/null"]) {oCommitted = True}
-  compileWithArguments opts (writeIORef ref)
-  readIORef ref
+  compileWithArguments opts (\identity interface -> writeIORef ref (Just (identity, interface)))
+  -- An accepting checker always says what it accepted.  If one ever does not,
+  -- that is its own fault to report: an empty identity would read to
+  -- `fpr commit` as a file that was saved meanwhile, and be asked again for good.
+  readIORef ref >>= maybe (hPutStrLn stderr ("checked interface: the checker accepted " ++ file ++ " without reporting what it read") >> exitFailure) pure
 
 -- The interface of an ALREADY COMMITTED version, for `fpr commit`'s
 -- signature diff only.  A committed blob is immutable and was admitted by
@@ -115,14 +127,14 @@ recordedInterface :: FilePath -> IO [(Name, String)]
 recordedInterface file = do
   ref <- newIORef []
   let opts = parseCompileArguments (recordedCheck file)
-  compileWithArguments opts (writeIORef ref)
+  compileWithArguments opts (\_ interface -> writeIORef ref interface)
   readIORef ref
 
 -- | Checks a committed version's own bounds under this compiler's cost model,
 -- by the rule `fpr commit` puts a new version through.  Exits like the
 -- checker when one of them no longer holds.
 boundsHold :: FilePath -> IO ()
-boundsHold file = compileWithArguments (parseCompileArguments (recordedCheck file)) {oCommitted = True} (const (pure ()))
+boundsHold file = compileWithArguments (parseCompileArguments (recordedCheck file)) {oCommitted = True} (\_ _ -> pure ())
 
 -- Helpers
 
@@ -141,7 +153,7 @@ recordedCheck file = ["--check-only", "--no-safety", "--lib", file, "/dev/null"]
 newtype NativeSelectionError = NativeSelectionError String deriving Show
 instance Exception NativeSelectionError
 
-compileWithArguments :: CompileArguments -> ([(Name, String)] -> IO ()) -> IO ()
+compileWithArguments :: CompileArguments -> Accepted -> IO ()
 compileWithArguments options accepted = do
   let root = case oFiles options of f:_ -> f; _ -> "<input>"
   Editor.run (oEditorJSON options) root $ \report ->
@@ -154,14 +166,14 @@ compileWithArguments options accepted = do
 -- twice: what it costs is known only once it is checked and lowered, and the
 -- answer is part of the program. The first pass finds the costs, the second
 -- has them as text, and refuses a cost that came out differently for it.
-compileWithReport :: CompileArguments -> ([(Name, String)] -> IO ()) -> Editor.Report -> IO ()
+compileWithReport :: CompileArguments -> Accepted -> Editor.Report -> IO ()
 compileWithReport opts0 accepted report =
   compilePass opts0 accepted report >>= mapM_ (\costs -> compilePass opts0 {oCosts = Just costs} accepted report)
 
 -- | One pass over the program. It answers the costs that another pass has to
 -- have, when this was only to find them: then nothing was emitted, and the
 -- notes were left for the other to print, except those on its imports.
-compilePass :: CompileArguments -> ([(Name, String)] -> IO ()) -> Editor.Report -> IO (Maybe (M.Map Name CostText))
+compilePass :: CompileArguments -> Accepted -> Editor.Report -> IO (Maybe (M.Map Name CostText))
 compilePass opts0 accepted report = do
   setLocaleEncoding utf8
   Editor.builtins report Builtins.builtinEnv
@@ -1102,7 +1114,7 @@ emitAcceptedInterfaces ::
   [ModExport] ->
   [(Name, Type)] ->
   S.Set Name ->
-  ([(Name, String)] -> IO ()) ->
+  Accepted ->
   IO (Name -> Name)
 emitAcceptedInterfaces opts rootHash root' rootAliases exports interfaces rootBinds accepted = do
   let rootNominals = S.fromList [n | TType n _ _ _ <- root']
@@ -1116,6 +1128,6 @@ emitAcceptedInterfaces opts rootHash root' rootAliases exports interfaces rootBi
             public = [(meName e, t) | e <- exports, meHash e == h,
                                      Just t <- [M.lookup (meQual e) byName]]
         unless (null missing) $ hPutStrLn stderr ("checked interface: missing inferred exports: " ++ unwords missing) >> exitFailure
-        accepted [(n, canonicalTypeWith id t) | (n, t) <- public]
-    else accepted [(n, canonicalTypeWith interfaceName t) | (n, t) <- interfaces, S.member n rootBinds]
+        accepted h [(n, canonicalTypeWith id t) | (n, t) <- public]
+    else accepted rootHash [(n, canonicalTypeWith interfaceName t) | (n, t) <- interfaces, S.member n rootBinds]
   pure interfaceName

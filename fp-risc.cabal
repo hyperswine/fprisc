@@ -742,6 +742,11 @@ test-suite ArtifactCache
   main-is:            ArtifactCache.hs
   build-depends:      sol-vm
 
+test-suite SaveDuringPublish
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            SaveDuringPublish.hs
+
 test-suite SRS
   import:             unit-test
   type:               exitcode-stdio-1.0
