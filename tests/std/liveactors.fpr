@@ -1,0 +1,44 @@
+profile extbase.
+# Intent: a page served by std/live starts no actor, so it leaves nothing behind.
+# Regression: each connection had an actor of its own, and Live's `ask` started a
+# helper as well; every ended actor keeps its control block for good, about 900
+# bytes each (docs/2026-12-24-CONNECTION-ACTORS.md).  Server and client are one
+# program (a fixed port: Live prints it): Sys.stkStats counts every actor this process ever started.
+M = use "std/mvu".
+Live = use "std/live".
+Tcp = use "std/tcp".
+Stream = use "std/stream".
+S = use "std/string".
+List = use "std/list".
+Msg = Type (Quit).
+
+started u = case Sys.stkStats 0 of n :: _ -> n | Nil -> error "no actor count".
+get want port path =
+  conn = (case Tcp.connect "127.0.0.1" port of Ok c -> c | Err e -> error e);
+  _ = Stream.write "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" conn;
+  answer = Stream.readAll conn;
+  _ = Stream.close conn;
+  _ = Sys.sleepUs 500;   # the worker says it is idle just after it closes
+  case answer of Ok text -> S.contains want text | Err why -> error why.
+# 300 requests after a few to warm up: how many actors they started
+cost want port path =
+  _ = List.map (fn i -> get want port path) (List.range 1 5);
+  before = started Unit;
+  answers = List.map (fn i -> get want port path) (List.range 1 300);
+  (List.all (fn ok -> ok) answers, started Unit - before <= 10).
+
+client port =
+  (served, few) = cost "count 7" port "/";
+  _ = print "300 pages served: {served}, starting next to no actors: {few}";
+  (said, few404) = cost "HTTP/1.1 404" port "/nothing-here";
+  _ = print "300 not-found answers: {said}, the same: {few404}";
+  (refused, few400) = cost "HTTP/1.1 400" port "/ws";
+  _ = print "300 refused upgrades: {refused}, the same: {few400}";
+  Sys.exit 0.
+
+main =
+  spec = {codec = @Msg, fields = Nil, css = (fn n -> ""), same = (fn a b -> a == b),
+          cache = Unit, view = (fn sid n cache -> ((["count {n}"], Nil), cache))};
+  options = Live.projected {Live.defaults | port = 47193, journal = False} Nil (fn port -> _ = spawn (fn self -> client port); Unit) spec;
+  app = M.App (fn _ -> (7, M.none)) (fn ev n -> (n, M.none)) (fn n -> M.SubNone) (fn n sid -> n);
+  print (M.run (Live.driver options) app).

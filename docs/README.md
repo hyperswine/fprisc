@@ -760,6 +760,7 @@ they began.
 ## 24 December: WCET and type-level suggestions
 
 - [WCET and type-level suggestions (24 December)](2026-12-24-WCET-TYPELEVEL-SUGGESTIONS.md): suggestions, not decisions, for places where WCET bounds, refined types and function preconditions could be applied in fprisc, with probe results, shared limits and sites that already use them.
+- [Connection actors](2026-12-24-CONNECTION-ACTORS.md): a web server kept about 900 bytes for good per connection and again per page (an ended actor's control block); `Tcp.serveReusing` lets connections share actors when the handler says it is safe, `Live.ask` starts no helper; measurements and what still spawns.
 - [Printer dashboard: history of prints, a queue with intent, spools and alerts](2026-12-24-PRINTER-JOB-BOOK.md): the host writes a history of every job the printers end; cofab adds bed previews, weights, a queue of waiting jobs and what they need; a confirmed "Bed is clear, send" press is written down for cofab to act on.
 
 ## 25 December
