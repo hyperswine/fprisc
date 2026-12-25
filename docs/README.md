@@ -787,3 +787,7 @@ they began.
 ## 25 December
 
 - [Shared contracts for compiler primitives](2026-12-25-PRIMITIVE-CONTRACTS-INTENT.md) proposes a shared description of linear vector primitives.
+
+## 26 December: typed actors
+
+- [Typed actors review: performance, correctness and syscall comparison (26 December)](2026-12-26-TYPED-ACTORS-REVIEW.md): review, no code changed. Time and memory of the typed actor operations, the typed-handle checks, conformance and assurance runs, programs with no `unsafe` that get past the message types, and a comparison with `getpid` and pipe round trips on the same computer.
