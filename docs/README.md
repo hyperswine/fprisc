@@ -1,5 +1,6 @@
 # docs/: a chronological record
 
+- [Faster SRS simulations on the Sol VM](2026-12-26-SRS-SIMULATION-OPTIMIZATIONS-PROPOSAL.md) proposes shared rule dispatch and numerical loops that Sol can JIT compile.
 - [FP-RISC release stages](2026-12-25-RELEASE-STAGES-INTENT.md) proposes what dev, alpha, beta, pre-release and release mean for the compiler and Sol.
 - [Sol Rewriting System (SRS)](2026-12-20-SOL-REWRITING-SYSTEM-PROPOSAL.md) covers executable rewrite rules on the Sol VM, seeded replay and optional Spot LTL checks.
 - [ESP-IDF host and C3 ESP-IDF app removed](2026-12-20-ESP-IDF-REMOVED.md): `--host=esp-idf`, `machine/esp-idf`, `platform/esp-idf`, `std/esp`, `std/gpio` and the ESP32-C3 ESP-IDF application are gone; the bare-metal BSPs are the supported ESP path.
