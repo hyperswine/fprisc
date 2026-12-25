@@ -1,5 +1,6 @@
 # docs/: a chronological record
 
+- [Sol GPU training on NVIDIA and PyTorch comparison](2026-12-25-SOL-ML-NVIDIA-RUNPOD.md) runs the GLES Adam shaders on a RunPod RTX PRO 4000, compares PyTorch CUDA, CPU and DirectML, and lists the 0.24.0 Linux release gaps.
 - [FP-RISC release stages](2026-12-25-RELEASE-STAGES-INTENT.md) proposes what dev, alpha, beta, pre-release and release mean for the compiler and Sol.
 - [Sol Rewriting System (SRS)](2026-12-20-SOL-REWRITING-SYSTEM-PROPOSAL.md) covers executable rewrite rules on the Sol VM, seeded replay and optional Spot LTL checks.
 - [ESP-IDF host and C3 ESP-IDF app removed](2026-12-20-ESP-IDF-REMOVED.md): `--host=esp-idf`, `machine/esp-idf`, `platform/esp-idf`, `std/esp`, `std/gpio` and the ESP32-C3 ESP-IDF application are gone; the bare-metal BSPs are the supported ESP path.
