@@ -785,4 +785,5 @@ they began.
 
 ## 25 December
 
+- [Which compiler a package or script is written for](2026-12-25-COMPILER-VERSION-INTENT.md) (25 December, intent): `[toolchain] fpr` covers every `.fpr` file in a package with no exceptions, `.sol` files only with `include_sol`, and a file outside a package can say `profile sol 0.24`. What changes for the launcher, hashes, commit and packages, and four open decisions.
 - [Shared contracts for compiler primitives](2026-12-25-PRIMITIVE-CONTRACTS-INTENT.md) proposes a shared description of linear vector primitives.
