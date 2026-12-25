@@ -27,6 +27,6 @@ product root env =
   digests = List.map (product root) [[("SOL_ML_KERNEL","plain"),("SOL_ML_THREADS","1")],[("SOL_ML_THREADS","1")],[("SOL_ML_THREADS","3")]];
   _ = if List.all (fn d -> d == digests ! 0) digests then Unit else error "matmul kernels disagree: {digests}";
   _ = List.map (invalid root) [("shape","reshape changes"),("inner","inner dimensions"),("buffer","invalid packed"),("dense","invalid packed"),("activation","invalid activation"),("bits","invalid packed"),
-    ("adamBuffer","invalid packed"),("adamShape","training shape mismatch"),("adamRate","invalid training options")];
+    ("adamBuffer","invalid packed"),("product","invalid packed"),("adamCells","invalid packed"),("adamShape","training shape mismatch"),("adamRate","invalid training options")];
   ProcessResult c o e = trial root "auto" "1" "sol/examples/mixed-training.sol" [];
   if c == 0 then print "Sol packed ML and training PASS" else error "training: {o}{e}".

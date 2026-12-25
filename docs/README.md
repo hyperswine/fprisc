@@ -1,6 +1,6 @@
 # docs/: a chronological record
 
-- [Sol ML threaded AVX2 matrix product](2026-12-25-SOL-ML-CPU-MATMUL.md) makes the portable CPU product up to 23.9 times faster with bit-identical results, and lists what limits CPU training next.
+- [Sol ML threaded AVX2 matrix product](2026-12-25-SOL-ML-CPU-MATMUL.md) makes the portable CPU product up to 23.9 times faster and CPU Adam fits 6.1 to 15.5 times faster with bit-identical results, and lists what limits CPU training next.
 - [Sol GPU training on NVIDIA and PyTorch comparison](2026-12-25-SOL-ML-NVIDIA-RUNPOD.md) runs the GLES Adam shaders on a RunPod RTX PRO 4000, compares PyTorch CUDA, CPU and DirectML, and lists the 0.24.0 Linux release gaps.
 - [FP-RISC release stages](2026-12-25-RELEASE-STAGES-INTENT.md) proposes what dev, alpha, beta, pre-release and release mean for the compiler and Sol.
 - [Sol Rewriting System (SRS)](2026-12-20-SOL-REWRITING-SYSTEM-PROPOSAL.md) covers executable rewrite rules on the Sol VM, seeded replay and optional Spot LTL checks.
