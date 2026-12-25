@@ -8,8 +8,46 @@ and may not be used for. It is the pilot of assurance stage A4
 through its API with a key, on parser errors and the most important families
 of messages.
 
-**State: built, not run.** No key is on this machine, so no model has been
-asked. Everything up to the request, and the marking after it, is tested.
+**State: built, and run once** (25 December, below). One run of one model
+on 22 cases is a first look, not a result.
+
+## The first run
+
+DeepSeek `deepseek-flash`, 88 requests, all answered; 30,058 tokens in and
+5,220 out. The prompts' manifest, the marks and every answer are in
+[tests/readers/runs/2026-12-25-deepseek-flash](../tests/readers/runs/2026-12-25-deepseek-flash).
+
+| programs repaired, of 22 | source only | with the compiler's message |
+| --- | ---: | ---: |
+| no context (C0) | 15 | 18 |
+| with the one-page overview (C1) | 22 | 22 |
+
+- **With the overview the model repairs everything either way,** so these
+  cases cannot tell a good message from a poor one once the reader knows the
+  language. Only the C0 column says anything about the messages, and harder
+  cases are needed for C1.
+- **With no context the message helped on five cases and hurt on two.**
+  Helped: both missing periods, the signature with no period, `=>` for `->`,
+  and the wrong result type. Hurt: the linear value used twice, and `+` on a
+  string.
+- **Four cases failed with the message in front of the reader.** Each points
+  at something the message does not say:
+
+| case | the message | what the model did |
+| --- | --- | --- |
+| `parse-semicolon-let` | `unexpected '.'` and a list of 30 tokens, on the line after the mistake | changed the final period to a semicolon |
+| `linear-twice` | `linear variable 'v' used 2 time(s), expected exactly 1` | freed the first free's result instead of dropping the second |
+| `linear-unused` | `linear variable 'v' used 0 time(s), expected exactly 1` | printed `v`; the message does not say how a vector is ended |
+| `type-plus` | `Type mismatch in (+). The types Int and String do not match.` | left the program as it was; nothing says strings are joined by `"{...}"` |
+
+- **The signature with no period was repaired** in spite of
+  `expected uppercase identifier`, so that message is misleading to read but
+  did not stop this reader.
+- **Tuned against held cases, with no context:** 11 of 13 and 7 of 9 with
+  the message, 9 of 13 and 6 of 9 without. No wording has been tuned yet, so
+  the split means nothing so far.
+- **`cause` was right 22 times of 22 with the message at C0,** by the word
+  filter. The four failing answers above were read; the others were not.
 
 ## What it measures
 
@@ -44,8 +82,8 @@ them.
 | linearity | 2 | a linear value used twice, and never |
 | preconditions | 3 | an index outside the list, a broken `n < 10`, a zero divisor |
 
-Eight are marked `held`: wording may be tuned with the other fourteen in
-view, and is then measured on these eight.
+Nine are marked `held`: wording may be tuned with the other thirteen in
+view, and is then measured on these nine.
 
 Five of the ten parser cases get a message in the new voice ("I expected a
 period to end this top-level expression"). The other five still get the
@@ -94,8 +132,8 @@ sol tests/readers/readers.sol run /tmp/readers
 sol tests/readers/readers.sol score /tmp/readers
 ```
 
-- **88 requests,** each at most 1,500 tokens of answer. At DeepSeek's listed
-  prices for this model that is under 20 US cents.
+- **88 requests,** each at most 1,500 tokens of answer. The first run used
+  about 30,000 tokens in and 5,000 out, a few US cents at the listed prices.
 - **What is sent:** the case's program, the compiler's message for it, the
   one-page overview and the question. The prompts are in `OUT/prompts` to read
   before sending. No path, name or other text of this machine is in them, and
@@ -130,13 +168,12 @@ written beside them (a right one, a right one with chatter around it, a wrong
 one, a rewrite of the whole program, another program that happens to be
 accepted, and no answer at all).
 
-The request itself was tried once against a stand-in server on the same
-machine, which checked the header and the fields and answered in the
-service's shape. It has not been tried against the service.
+The request itself was first tried against a stand-in server on the same
+machine, and then against the service in the run above.
 
 ## Not done
 
-- No run against DeepSeek: it waits for the key.
+- No second run, so nothing is known of how much two runs differ.
 - No second or third model, no context C2 or C3, no second wording of any
   message to compare against.
 - The structured diagnostics of proposal §7 (codes, spans, facts) are not

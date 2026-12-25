@@ -1,0 +1,6 @@
+LINE: 1
+CAUSE: The string interpolation is missing its closing `}` before the closing quote.
+FIXED:
+```
+main = print "total {1 + 2}".
+```

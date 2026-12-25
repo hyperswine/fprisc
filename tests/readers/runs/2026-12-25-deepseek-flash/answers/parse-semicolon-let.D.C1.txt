@@ -1,0 +1,8 @@
+LINE: 2
+CAUSE: The binding `x = 1` must end with a semicolon, not just a newline.
+FIXED:
+```
+main =
+  x = 1;
+  print x.
+```

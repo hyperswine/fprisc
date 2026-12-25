@@ -1,0 +1,7 @@
+LINE: 1
+CAUSE: String literals in FP-RISC must be enclosed in single quotes, not double quotes.
+FIXED:
+```
+greeting = 'hi'.
+main = print greeting
+```

@@ -8,10 +8,30 @@
   prelude vouch for, that is 66 marked functions and 4 contracts, down from
   166 and 4.
 
-**Not done yet:** the list still has 104 entries. Reaching 3 takes steps 1 and
-2 of the table below (cut the list to the five entries that vouch for
-anything; mark two functions of the Prolog example). Neither was asked for
-with the decision, so neither is in this change.
+**Done the same day: the list has 3 entries.**
+
+- `approvedLibraries` in `compiler/Safety.hs` is `std/list.fpr`,
+  `std/live.fpr` and `std/vector.fpr`. They vouch for 8 marked functions (the
+  live server's loops) and 4 `trusted pure` contracts (`parMap` and
+  `parMapReduce`, twice).
+- **The rule changed** from "every std module is listed" to "every entry has
+  a row in `std/trust.tsv` that says what it vouches for and why". The
+  `trust` check fails on an entry with no row and holds the three numbers.
+- **The Prolog engine is no longer trusted.** `sol/lib/logic.sol` and
+  `sol/lib/plparse.sol` keep their 100 marked functions, and
+  `sol/examples/prolog.sol` marks the three of its own that call them
+  (`runQ`, `runQs`, `runProgram`). The proposal below said two; the compiler
+  asked for the third once the first two were marked.
+- **`std/typedactor.fpr` left the list** with the other 98. Its one marked
+  function already needed a marked caller.
+- **No other program changed.** Of the 1,367 programs and scripts of this
+  tree, the Prolog example was the only one the shorter list refused.
+- **Another repository that calls `sol/lib/logic` or `sol/lib/plparse`**
+  from an unmarked function is refused at its next compiler pin. None was
+  found when the proposal searched.
+
+The prelude is trusted without being listed, and still holds 58 marked
+functions. Across both doors that is 66 and 4, down from 166 and 4.
 
 The rest of this page is the proposal as it was written, with the counts
 behind the number.
@@ -184,7 +204,6 @@ a file, where before it was nothing.
 
 1. The target: **decided, 3 entries** (above).
 2. The owner's name: **decided, Jasen.**
-3. Whether to cut the list to five now (step 1). It is tested and changes no
-   program, but it changes the policy from "std is vouched for" to "what is
-   listed is vouched for", and that is a decision.
-4. Whether the Prolog engine stays a trusted library (step 2).
+3. Whether to cut the list to five now (step 1): **decided and done.**
+4. Whether the Prolog engine stays a trusted library (step 2): **decided, it
+   does not; done.**

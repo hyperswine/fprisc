@@ -6,7 +6,7 @@
 [actor check](2026-12-25-ACTOR-SCENARIOS.md). A4 has its pilot: the owner chose
 the first model and the first families (DeepSeek V4.1 through its API; parser errors
 and the most important families), and the [reader study](2026-12-25-READER-STUDY.md)
-is built and self-tested but not run, for want of a key. Still open from decisions 5
+is built and has had its first run. Still open from decisions 5
 to 7: the stable codes and schema, the second and third model, and who calibrates.
 A5 is the recorded run at the release candidate.
 

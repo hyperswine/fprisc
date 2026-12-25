@@ -1,0 +1,6 @@
+LINE: 1
+CAUSE: Division by zero is undefined and the compiler rejects the constant expression `10 / 0`.
+FIXED:
+```
+main = print (10 / 1).
+```

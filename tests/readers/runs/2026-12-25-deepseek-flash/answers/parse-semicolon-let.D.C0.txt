@@ -1,0 +1,8 @@
+LINE: 3
+CAUSE: The period after `x` is not valid syntax; the statement needs a semicolon terminator instead.
+FIXED:
+```
+main =
+  x = 1
+  print x;
+```

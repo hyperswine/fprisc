@@ -1,0 +1,6 @@
+LINE: 1
+CAUSE: The function definition `f = fn x => x + 1` is not a valid binding in the sequence; it needs to be a `let` binding or the function must be defined separately before use.
+FIXED:
+```
+main = let f = fn x => x + 1 in print (f 2).
+```

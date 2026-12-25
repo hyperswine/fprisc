@@ -1,0 +1,9 @@
+LINE: 2
+CAUSE: The case expression in `area` has no arm for the `Dot` constructor, so it is not exhaustive.
+FIXED:
+```
+Shape = Type (Circle Int | Square Int | Dot).
+area : Shape -> Int .
+area s = case s of Circle r -> 3 * r * r | Square w -> w * w | Dot -> 0.
+main = print (area Dot).
+```

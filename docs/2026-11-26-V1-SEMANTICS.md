@@ -543,16 +543,17 @@ Precedence, loosest first:
   stale markers removed, a **published shrink target**, and a named owner
   of entry and exit
   ([goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md) §1.6). The target and
-  the owner are not yet published. **[is] 25 Dec 2026:** the list has **104**
-  paths (90 `std/`, 14 `sol/lib/`), and five of them vouch for anything: 108
-  `unsafe` functions and four `| trusted pure` contracts. The prelude is
+  the owner were published on 25 December. **[is] 25 Dec 2026:** the list has
+  **3** paths (`std/list.fpr`, `std/live.fpr`, `std/vector.fpr`), which vouch
+  for 8 `unsafe` functions and four `| trusted pure` contracts; until that day
+  it had 104, every std module among them. The prelude is
   trusted without being listed (58 `unsafe` functions), and a platform may add
   its own list (`core/trusted-modules.txt`). `std/trust.tsv` says what comes
   through the list and the prelude, and `trust.sol` holds it, so a new
   `unsafe` function in a trusted file fails a check. The owner (Jasen) and the
   target (3 entries at 1.0-rel) are published in
   [2026-12-25-TRUST-LIST-TARGET.md](2026-12-25-TRUST-LIST-TARGET.md), decided
-  25 December; the list itself still has 104 entries.
+  25 December, and the list has those 3 entries since the same day.
 
 ## 9. Modules
 
@@ -804,7 +805,7 @@ used once per path; `unsafe` and `measure`; pins.
    in outline on 8 December; the shrink target and the list owner
    were published on 25 December
    ([2026-12-25-TRUST-LIST-TARGET.md](2026-12-25-TRUST-LIST-TARGET.md));
-   what remains is to shrink the list to it and
+   the list was shrunk to it the same day. What remains is
    to specify the BLAKE3 migration. Then: the
    mailbox and ordering contract (§10); the store location; the smaller
    surface items.
