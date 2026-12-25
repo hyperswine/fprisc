@@ -55,6 +55,17 @@ FPRC_FLAGS += --rvv
 ARCHFLAGS = -march=rv64imafdcv_zicsr -mabi=lp64 -mcmodel=medany -ffixed-x27
 ACCEL += -cpu rv64,v=true
 endif
+
+# ---- XLEN=32: the same image for RV32 -----------------------------------
+# `make bare-metal XLEN=32 PROG=...` compiles for rv32 and boots
+# qemu-system-riscv32.  No compiler profile ships this image: it is how the
+# checks run whole programs on a 32-bit word (tests/sol-checks/bare-metal.sol,
+# tests/assurance).
+ifeq ($(XLEN),32)
+FPRC_FLAGS += --target=rv32
+ARCHFLAGS = -march=rv32imac_zicsr -mabi=ilp32 -mcmodel=medany -ffixed-x27
+QEMU = qemu-system-riscv32
+endif
 TIMEOUT := $(shell command -v timeout 2>/dev/null || echo "")
 
 # The Sol pixel operation has a portable integer path and a Darwin device path.
@@ -83,8 +94,7 @@ sol-web-assets-check: fpr
 # ---- THE tool: one binary, profiles as subcommands ---------------------
 # fpr compile|sol|stdcheck|commit|versions.  The sol pipeline is linked
 # in as Sol.* modules — sol is a profile of this binary, not a second
-# executable.  `fprc` stays as a symlink for fprc-compatible callers
-# (the qos/ Makefile): bare flags fall through to `fpr compile`.
+# executable.
 UNAME_S := $(shell uname -s)
 UNAME_M := $(shell uname -m)
 FPR_HOST_STAMP := build/.fpr-host-$(UNAME_S)-$(UNAME_M)
@@ -107,7 +117,7 @@ FPR_COMPILER_HS := $(if $(wildcard compiler),$(shell find compiler $(wildcard so
 
 # an INSTALLED tree (../.installed, written by `qos.py install`) ships
 # the binary: the rule is then a presence check, so `make qos-app` never
-# reaches for ghc through the fprc prerequisite
+# reaches for ghc through the fpr prerequisite
 ifneq ($(wildcard ../.installed),)
 fpr:
 	@test -x fpr || { echo "installed tree without fpr: reinstall the native toolchain"; exit 1; }
@@ -135,7 +145,6 @@ fpr: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) $(SOL_PIXEL_SRC) compiler/cbits/fsx.c 
 	  gcc $$($(NATIVE_PKG_ENV) pkg-config --cflags libcurl) -c compiler/cbits/sol_http.c -o compiler/cbits/sol_http.o; \
 	  (cd compiler && ghc -O1 -threaded -rtsopts "-with-rtsopts=-V0.001 -A64m" -i.:../sol-vm -o ../"$$fresh" Main.hs cbits/fsx.o cbits/pixeltint.o cbits/solml.o $(SOL_METAL_OBJ) cbits/vecgpu.o cbits/handjit.o cbits/native_git.o cbits/native_archive.o cbits/native_host.o cbits/sol_digest.o cbits/fpr_blake3.o cbits/sol_http.o $$(cat ../build/native-libs.flags) $(GLLIBS) $(SOL_METAL_LIBS)); \
 	fi; chmod 755 "$$fresh"; mv -f "$$fresh" fpr
-	ln -sf fpr fprc
 endif
 
 # ---- the compiler's own build level (docs/2026-10-19-COMPILER-DEFAULTS.md)
@@ -172,7 +181,6 @@ fpr-dev: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) compiler/cbits/*.c $(SOL_PIXEL_SRC
 	  gcc $$($(NATIVE_PKG_ENV) pkg-config --cflags libcurl) -c compiler/cbits/sol_http.c -o build/ghc-dev/sol_http.o; \
 	  (cd compiler && ghc -O0 -threaded -rtsopts "-with-rtsopts=-V0.001 -A64m" -i.:../sol-vm -outputdir ../build/ghc-dev -o ../"$$fresh" Main.hs ../build/ghc-dev/*.o $$(cat ../build/native-libs.flags) $(GLLIBS) $(SOL_METAL_LIBS)); \
 	fi; chmod 755 "$$fresh"; mv -f "$$fresh" fpr
-	ln -sf fpr fprc
 
 GHCOPT ?= -O2
 .PHONY: fpr-opt
@@ -222,9 +230,6 @@ fpr-cabal:
 	  ./build/Setup build; \
 	  cp dist/build/fpr/fpr "$$fresh"; \
 	fi; chmod 755 "$$fresh"; mv -f "$$fresh" fpr
-	ln -sf fpr fprc
-
-fprc: fpr
 
 # The Haskell checks in tests/*.hs as cabal test suites (fp-risc.cabal):
 # built once against the compiler library, run in the package root.
@@ -251,17 +256,20 @@ pipeline-baseline pipeline-baseline-check pipeline-baseline-rv64 pipeline-refere
 	$(error This Python-based measurement workflow is retired; see docs/2026-11-13-SOL-ONLY.md)
 
 # ---- the std proof pass ------------------------------------------------
-stdcheck: fprc
-	./fprc --stdcheck $(FILE)
+stdcheck: fpr
+	./fpr stdcheck $(FILE)
 
 # ---- BareMetal profile -------------------------------------------------
-$(BUILD)/prog.s: fprc $(PROG) core/prelude.fpr FORCE
+$(BUILD)/prog.s: fpr $(PROG) core/prelude.fpr FORCE
 	@mkdir -p $(BUILD)
-	LC_ALL=C.UTF-8 ./fprc --system=bare-metal $(FPRC_FLAGS) --prelude=core/prelude.fpr $(PROG) $@
+	LC_ALL=C.UTF-8 ./fpr compile --system=bare-metal $(FPRC_FLAGS) --prelude=core/prelude.fpr $(PROG) $@
 
 # the virt HAL's PLIC and CLINT drivers are FP-RISC (machine/virt/virt.mk)
-FPRC ?= ./fprc
+FPRC ?= ./fpr
 include $(MACHINE)/virt/virt.mk
+ifeq ($(XLEN),32)
+VIRT_FPR =
+endif
 # -nostdlib drops libgcc too, and the runtime needs its helpers where the
 # ISA has no instruction (__clzdi2/__ctzdi2/__bswapdi2 without Zbb), as the
 # RV32 builtin profile already links it (BUILTIN_LDFLAGS).
@@ -296,9 +304,9 @@ POSIXFIXED = -ffixed-x27 -ffixed-x28 -DFPR_HART_X28
 endif
 RT_POSIX = $(MACHINE)/posix/hal.c $(MACHINE)/posix/base.c $(MACHINE)/posix/base_file.c $(MACHINE)/posix/os_fs.c $(MACHINE)/posix/os_io.c $(MACHINE)/posix/os_watch.c $(MACHINE)/posix/os_net.c $(MACHINE)/posix/os_owned.c $(MACHINE)/posix/os_connection.c $(MACHINE)/posix/os_frame.c $(MACHINE)/posix/os_resolver.c $(MACHINE)/posix/os_tls_unavailable.c $(MACHINE)/posix/os_job.c $(MACHINE)/posix/os_module.c $(MACHINE)/unix/main.c $(MACHINE)/unix/park.c $(MACHINE)/unix/host.c $(MACHINE)/unix/os_proc.c $(MACHINE)/unix/os_term.c $(MACHINE)/unix/os_clock.c $(POSIXCTX)
 BIN ?= $(BUILD)/$(basename $(notdir $(PROG)))
-$(BUILD)/base.s: fprc $(PROG) core/prelude.fpr FORCE
+$(BUILD)/base.s: fpr $(PROG) core/prelude.fpr FORCE
 	@mkdir -p $(BUILD)
-	LC_ALL=C.UTF-8 ./fprc --system=posix --prelude=core/prelude.fpr $(PROG) $@
+	LC_ALL=C.UTF-8 ./fpr compile --system=posix --prelude=core/prelude.fpr $(PROG) $@
 
 posix: $(BUILD)/base.s $(RT_POSIX) $(RT_CORE)
 	$(CC) -O2 -Wall -Wextra $(FPR_LAYOUT_CFLAGS) $(POSIXFIXED) -DFPR_POSIX -DFPR_POSIX_CODEGEN_REV=$(shell sed -n 's/^codegenRev = \([0-9]*\).*/\1/p' compiler/Codegen.hs) -DFPR_NHARTS=$(POSIXHARTS) $(POSIXLDFLAGS) -I$(RUNTIME) -I$(MACHINE)/posix -I$(MACHINE)/unix \
@@ -316,7 +324,7 @@ clean-cabal:
 	rm -rf dist dist-newstyle dist-dev dist-opt-O* build/Setup
 
 clean:
-	rm -rf build image.elf app.qa fpr fprc srs srs-spot compiler/*.o compiler/*.hi sol-vm/*.o sol-vm/*.hi sol-vm/Sol/*.o sol-vm/Sol/*.hi sol-vm/SRS/*.o sol-vm/SRS/*.hi compiler/cbits/*.o
+	rm -rf build image.elf app.qa fpr srs srs-spot compiler/*.o compiler/*.hi sol-vm/*.o sol-vm/*.hi sol-vm/Sol/*.o sol-vm/Sol/*.hi sol-vm/SRS/*.o sol-vm/SRS/*.hi compiler/cbits/*.o
 
 FORCE:
 .PHONY: all stdcheck bare-metal bare-metal-run sol clean FORCE pipeline-baseline pipeline-baseline-check pipeline-baseline-rv64 pipeline-reference-audit
@@ -352,7 +360,7 @@ endif
 # and a space splits the --export= argument
 HEAP_EXPORTS = heapInit:fpr_builtin_heap_init,inHeap:fpr_in_heap,alloc:fpr_alloc,free:fpr_free,realloc:fpr_realloc,retain:fpr_builtin_retain,release:fpr_builtin_release,allocAdt:fpr_builtin_alloc_adt,liveAllocations:fpr_builtin_live_allocations,setLayout:fpr_builtin_set_layout,fieldCount:fpr_builtin_field_count,fieldKind:fpr_builtin_field_kind
 BUILTIN_COMPILE = $(MACHINE)/builtin/compile.sol
-$(BUILD)/heap.s: fprc $(MACHINE)/builtin/heap.fpr $(BUILTIN_COMPILE) FORCE
+$(BUILD)/heap.s: fpr $(MACHINE)/builtin/heap.fpr $(BUILTIN_COMPILE) FORCE
 	"$(SOL)" "$(BUILTIN_COMPILE)" library "$(FPRC)" "$(MACHINE)/builtin/heap.fpr" "$@" "$(HEAP_EXPORTS)" --raw
 BUILTIN_RT = $(MACHINE)/builtin/crt0.S $(MACHINE)/builtin/virt.c $(BUILTIN_HEAP) \
              $(MACHINE)/builtin/unsafe.c $(MACHINE)/builtin/arc.c $(MACHINE)/builtin/machine.S $(MACHINE)/builtin/interrupt.S $(RUNTIME)/runtime.c $(RUNTIME)/i32.c $(RUNTIME)/bits.c $(MACHINE)/virt/memshim.c
@@ -418,13 +426,13 @@ BUILTIN_STACK_ENTRIES ?=
 LIB ?= machine/builtin/heap.fpr
 LIB_EXPORT ?=
 LIB_FLAGS ?= --raw
-builtin-lib: fprc $(BUILTIN_COMPILE) FORCE
+builtin-lib: fpr $(BUILTIN_COMPILE) FORCE
 	"$(SOL)" "$(BUILTIN_COMPILE)" library "$(FPRC)" "$(LIB)" "$(BUILD)/lib-$(basename $(notdir $(LIB))).s" "$(LIB_EXPORT)" $(LIB_FLAGS)
 .PHONY: builtin-lib
 ifneq ($(BUILTIN_HEAP_BYTES),)
 BUILTIN_CFLAGS += -DFPR_BUILTIN_HEAP_BYTES=$(BUILTIN_HEAP_BYTES)
 endif
-bare-metal-builtin: fprc $(BUILTIN_COMPILE) $(MACHINE)/builtin/link-image.sol $(BUILTIN_RT) $(BUILTIN_LINK) $(BUILTIN_IMAGE_MANIFEST) tools/target-image.sol tools/target-image-core.sol tools/linked-stack.sol tools/linked-rv64.sol tools/riscv-compressed.sol FORCE
+bare-metal-builtin: fpr $(BUILTIN_COMPILE) $(MACHINE)/builtin/link-image.sol $(BUILTIN_RT) $(BUILTIN_LINK) $(BUILTIN_IMAGE_MANIFEST) tools/target-image.sol tools/target-image-core.sol tools/linked-stack.sol tools/linked-rv64.sol tools/riscv-compressed.sol FORCE
 	"$(SOL)" "$(BUILTIN_COMPILE)" image "$(FPRC)" "$(PROG)" "$(BUILD)/builtin.s" $(BUILTIN_COMPILER_FLAGS) $(FPRC_FLAGS)
 	SOL="$(SOL)" "$(SOL)" "$(MACHINE)/builtin/link-image.sol" "$(IMAGE)" "$(basename $(IMAGE)).bin" "$(dir $(IMAGE))" \
 	  "$(BUILTIN_BOARD)" "$(CROSS)" "$(BUILTIN_IMAGE_MANIFEST)" "$(BUILTIN_IMAGE_TARGET)" "$(BUILTIN_STACK_ENTRIES)" "$(BUILD)/builtin.s" \

@@ -1,0 +1,10 @@
+# clause: render resolution Q9 (docs/2026-12-15-RENDER-RESOLUTION-INTENT.md,
+# section 12). `toString` is a reserved name. Until a later version gives it
+# its meaning, a function of that name is an ordinary one: the program calls
+# it by name, and a Point put into a string is still written as its
+# constructor. The warning itself is held by tests/sol-checks/reserved-names.sol.
+# When a string starts to use it, lines two and three change, on purpose.
+Point = Type (Point Int Int).
+toString : Point -> String.
+toString p = case p of Point x y -> "<{x},{y}>".
+main = print (toString (Point 1 2)); print "{Point 1 2}"; print (str (Point 3 4)).

@@ -1,6 +1,6 @@
 # Selective polling, total budgets, late replies, and one helper for many calls.
 unsafe base.
-AC = use "std/actor".
+AC = use "std/actor". Result = use "std/result".
 T = use "std/typedactor".
 # what main hears
 Heard = Type (Item Int String | Unrelated (Result Unit String) | Last String).
@@ -8,7 +8,7 @@ Say = Type (Say String (Reply String)).
 check ok why = if ok then Unit else error "deadlines: {why}".
 stuck self = _ = receive self; _ = receive self; Unit.
 sleeper self = _ = Sys.sleepUs 2000000; Unit.
-fill target from n = if n == 0 then Unit else _ = T.tellOrDie target (from, 0, n); fill target from (n - 1).
+fill target from n = if n == 0 then Unit else _ = Result.unwrap (T.tell target (from, 0, n)); fill target from (n - 1).
 empty self target n = if n == 0 then Unit else
   _ = check (receiveFromNow self target == Err "empty") "empty selective poll";
   empty self target (n - 1).

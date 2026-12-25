@@ -33,6 +33,7 @@ L = use "list".
 ListCore = use "listcore".
 O = use "option".
 K = use "keys".
+R = use "result".
 
 # ---- what update asks for --------------------------------------------------------------------
 # None        nothing
@@ -50,7 +51,7 @@ K = use "keys".
 #             `start Unit -> state` and `step state -> More state | Done res`.
 #             A new submission for `key` replaces any pending input; at the
 #             next chunk boundary any superseded active state is discarded and
-#             the newest input starts. The result arrives as `onResult rev res`.
+#             the newest input starts. The result arrives as `onResult _rev res`.
 # Cancel key  release both active and pending state for `key`
 # Game-specific work is carried by Perform. Chunked jobs keep their step
 # function so the driver can yield between chunks and replace pending work.
@@ -147,8 +148,8 @@ Input = Type (Key code | KeyUp code | Scroll dy dx | Elapsed ms | Resize Int Int
 Effect = Type (ELog s | ESound n v | EMusic n v | ECapture | EQuit | ETask task toMsg | ELatest key rev job onResult | ECancel key | EAfter Int msg | ERun (Unit -> msg)).
 
 # the commands of a transition as effects, in the order they were asked for
-effects c = L.map effectOf (M.flattenCmd c).
-effectOf cmd = case cmd of
+effects c = L.map _effectOf (M.flattenCmd c).
+_effectOf cmd = case cmd of
     M.Perform e -> e
   | M.Quit -> EQuit
   | M.Cancel key -> ECancel key
@@ -158,32 +159,32 @@ effectOf cmd = case cmd of
   | _ -> error "Game.effectOf: expected a flattened command".
 
 # the message an input is, to the first subscription that takes it
-decode : (subs : List (M.Sub Sub msg) | measure subs) -> Input -> O.Option msg .
-decode subs input = case subs of
+_decode : (subs : List (M.Sub Sub msg) | measure subs) -> Input -> O.Option msg .
+_decode subs input = case subs of
     Nil -> O.None
-  | s :: more -> (case taken s input of
+  | s :: more -> (case _taken s input of
         O.Some msg -> O.Some msg
-      | O.None -> decode more input).
-taken : M.Sub Sub msg -> Input -> O.Option msg .
-taken (M.Listen (Keys f)) (Key code) = f code.
-taken (M.Listen (KeysUp f)) (KeyUp code) = f code.
-taken (M.Listen (Wheel f)) (Scroll dy dx) = f dy dx.
-taken (M.Every ms msg) (Elapsed period) = if ms == period then O.Some msg else O.None.
-taken (M.Listen (Resized f)) (Resize width height) = O.Some (f width height).
-taken (M.Listen (Port source f)) (Message tag arg) = f tag arg.
-taken (M.Listen (Reload f)) (Reloaded info) = O.Some (f info).
-taken (M.Listen (ReloadRefused f)) (Refused info why) = O.Some (f info why).
-taken s input = O.None.
+      | O.None -> _decode more input).
+_taken : M.Sub Sub msg -> Input -> O.Option msg .
+_taken (M.Listen (Keys f)) (Key code) = f code.
+_taken (M.Listen (KeysUp f)) (KeyUp code) = f code.
+_taken (M.Listen (Wheel f)) (Scroll dy dx) = f dy dx.
+_taken (M.Every ms msg) (Elapsed period) = if ms == period then O.Some msg else O.None.
+_taken (M.Listen (Resized f)) (Resize width height) = O.Some (f width height).
+_taken (M.Listen (Port source f)) (Message tag arg) = f tag arg.
+_taken (M.Listen (Reload f)) (Reloaded info) = O.Some (f info).
+_taken (M.Listen (ReloadRefused f)) (Refused info why) = O.Some (f info why).
+_taken s input = O.None.
 
 # the shortest tick period the model asks for, or 0 for none: a runner's clock
 period : (subs : List (M.Sub Sub msg) | measure subs) -> Int .
 period subs = case subs of
     Nil -> 0
-  | M.Every ms msg :: more -> shorter ms (period more)
+  | M.Every ms msg :: more -> _shorter ms (period more)
   | s :: more -> period more.
-shorter : Int -> Int -> Int .
-shorter a 0 = a.
-shorter a b = if a < b then a else b.
+_shorter : Int -> Int -> Int .
+_shorter a 0 = a.
+_shorter a b = if a < b then a else b.
 # every tick period the model asks for, in subscription order
 periods : (subs : List (M.Sub Sub msg) | measure subs) -> List Int .
 periods subs = case subs of
@@ -207,15 +208,15 @@ start (M.App ini upd sbs vw) flags = case ini flags of (m, c) -> (m, effects c).
 # one input: the model after it and the effects of that transition; an input
 # no subscription takes changes nothing
 step : M.App flags model msg Element Effect Sub -> Input -> model -> (model, List Effect) .
-step (M.App ini upd sbs vw) input m = stepInput upd (M.flattenSub (sbs m)) input m.
-stepInput upd ss input m = case decode ss input of
+step (M.App ini upd sbs vw) input m = _stepInput upd (M.flattenSub (sbs m)) input m.
+_stepInput upd ss input m = case _decode ss input of
     O.None -> (m, Nil)
-  | O.Some msg -> applyMsg upd msg m.
+  | O.Some msg -> _applyMsg upd msg m.
 
 # a message handed straight to update: how a runner delivers a task's result
 apply : M.App flags model msg Element Effect Sub -> msg -> model -> (model, List Effect) .
-apply (M.App ini upd sbs vw) msg m = applyMsg upd msg m.
-applyMsg upd msg m = case upd msg m of (m2, c) -> (m2, effects c).
+apply (M.App ini upd sbs vw) msg m = _applyMsg upd msg m.
+_applyMsg upd msg m = case upd msg m of (m2, c) -> (m2, effects c).
 
 subscriptions : M.App flags model msg Element Effect Sub -> model -> List (M.Sub Sub msg) .
 subscriptions (M.App ini upd sbs vw) m = M.flattenSub (sbs m).
@@ -237,45 +238,45 @@ view (M.App ini upd sbs vw) m = vw m.
 # effects, and hands `apply` the message for whichever result it wants, when
 # it wants.
 play : M.App flags model msg Element Effect Sub -> flags -> List Input -> (model, List Effect) .
-play a flags inputs = playWith refuse a flags inputs.
-refuse task = Err noStorage.
+play a flags inputs = playWith _refuse a flags inputs.
+_refuse task = Err noStorage.
 
 playWith : (task -> Result String String) -> M.App flags model msg Element Effect Sub -> flags -> List Input -> (model, List Effect) .
 playWith answer a flags inputs = case start a flags of (m, es) ->
-  (case settle chain answer a es m Nil of (m2, done) ->
-    (if asksQuit done then (m2, rev done Nil) else playOn answer a inputs m2 done)).
+  (case _settle _chain answer a es m Nil of (m2, done) ->
+    (if asksQuit done then (m2, _rev done Nil) else _playOn answer a inputs m2 done)).
 # `done` is the effects so far, newest first
-playOn : (task -> Result String String) -> M.App flags model msg Element Effect Sub -> (inputs : List Input | measure inputs) -> model -> List Effect -> (model, List Effect) .
-playOn answer a inputs m done = case inputs of
-    Nil -> (m, rev done Nil)
+_playOn : (task -> Result String String) -> M.App flags model msg Element Effect Sub -> (inputs : List Input | measure inputs) -> model -> List Effect -> (model, List Effect) .
+_playOn answer a inputs m done = case inputs of
+    Nil -> (m, _rev done Nil)
   | input :: more -> (case step a input m of (m2, es) ->
-      (case settle chain answer a es m2 done of (m3, done2) ->
-        (if asksQuit done2 then (m3, rev done2 Nil) else playOn answer a more m3 done2))).
+      (case _settle _chain answer a es m2 done of (m3, done2) ->
+        (if asksQuit done2 then (m3, _rev done2 Nil) else _playOn answer a more m3 done2))).
 # How many task results one transition may lead to, each asking for the next,
 # before the test runner calls it a loop. A game that chains more is wrong or
 # needs its own stepping; nothing is dropped silently.
-chain = 256.
+_chain = 256.
 # record the effects, newest first, delivering each task's result where it
 # stands in the order
-settle : (fuel : Int | measure fuel) -> (task -> Result String String) -> M.App flags model msg Element Effect Sub -> List Effect -> model -> List Effect -> (model, List Effect) .
-settle fuel answer a es m done = case es of
+_settle : (fuel : Int | measure fuel) -> (task -> Result String String) -> M.App flags model msg Element Effect Sub -> List Effect -> model -> List Effect -> (model, List Effect) .
+_settle fuel answer a es m done = case es of
     Nil -> (m, done)
   | ETask task toMsg :: more ->
       (if fuel <= 0 then error "Game.playWith: more than 256 chained task results in one transition"
        else (case apply a (toMsg (answer task)) m of (m2, es2) ->
-         settle (fuel - 1) answer a (joined es2 more) m2 (ETask task toMsg :: done)))
+         _settle (fuel - 1) answer a (_joined es2 more) m2 (ETask task toMsg :: done)))
   | e :: more -> (if fuel <= 0 then error "Game.playWith: more than 256 chained task results in one transition"
-                  else settle (fuel - 1) answer a more m (e :: done)).
-joined : (xs : List a | measure xs) -> List a -> List a .
-joined xs ys = case xs of
+                  else _settle (fuel - 1) answer a more m (e :: done)).
+_joined : (xs : List a | measure xs) -> List a -> List a .
+_joined xs ys = case xs of
     Nil -> ys
-  | x :: more -> x :: joined more ys.
+  | x :: more -> x :: _joined more ys.
 onto : (es : List Effect | measure es) -> List Effect -> List Effect .
 onto es done = case es of
     Nil -> done
   | e :: more -> onto more (e :: done).
-rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = ListCore.revOnto xs acc.
+_rev : (xs : List a | measure xs) -> List a -> List a .
+_rev xs acc = ListCore.revOnto xs acc.
 asksQuit : (es : List Effect | measure es) -> Bool .
 asksQuit es = case es of
     Nil -> False
@@ -320,54 +321,54 @@ queueJobs es slots = case es of
   | e :: more -> queueJobs more slots.
 
 stepJobs : M.App flags model msg Element Effect Sub -> List JobSlot -> model -> (List JobSlot, model, List Effect) .
-stepJobs (M.App ini updateFn subFn viewFn) slots m = advanceJobs updateFn slots m.
-advanceJobs updateFn slots m =
-  (slots2, msgs) = stepSlots slots Nil Nil;
-  (m2, es) = deliverMsgs updateFn (rev msgs Nil) m Nil;
+stepJobs (M.App ini updateFn subFn viewFn) slots m = _advanceJobs updateFn slots m.
+_advanceJobs updateFn slots m =
+  (slots2, msgs) = _stepSlots slots Nil Nil;
+  (m2, es) = _deliverMsgs updateFn (_rev msgs Nil) m Nil;
   (queueJobs es slots2, m2, es).
 
-stepSlots : (slots : List JobSlot | measure slots) -> List JobSlot -> List msg -> (List JobSlot, List msg) .
-stepSlots slots acc msgs = case slots of
-    Nil -> (rev acc Nil, msgs)
+_stepSlots : (slots : List JobSlot | measure slots) -> List JobSlot -> List msg -> (List JobSlot, List msg) .
+_stepSlots slots acc msgs = case slots of
+    Nil -> (_rev acc Nil, msgs)
   | JobSlot k act pend :: more ->
       (case pend of
           O.Some (revN, Job start stepFn, onResult) ->
-            (case stepOne k revN stepFn (start Unit) onResult of
-                (O.Some s2, ms2) -> stepSlots more (s2 :: acc) (joined ms2 msgs)
-              | (O.None, ms2) -> stepSlots more acc (joined ms2 msgs))
+            (case _stepOne k revN stepFn (start Unit) onResult of
+                (O.Some s2, ms2) -> _stepSlots more (s2 :: acc) (_joined ms2 msgs)
+              | (O.None, ms2) -> _stepSlots more acc (_joined ms2 msgs))
         | O.None -> (case act of
             O.Some (revN, stepFn, st, onResult) ->
-              (case stepOne k revN stepFn st onResult of
-                  (O.Some s2, ms2) -> stepSlots more (s2 :: acc) (joined ms2 msgs)
-                | (O.None, ms2) -> stepSlots more acc (joined ms2 msgs))
-          | O.None -> stepSlots more acc msgs)).
+              (case _stepOne k revN stepFn st onResult of
+                  (O.Some s2, ms2) -> _stepSlots more (s2 :: acc) (_joined ms2 msgs)
+                | (O.None, ms2) -> _stepSlots more acc (_joined ms2 msgs))
+          | O.None -> _stepSlots more acc msgs)).
 
-stepOne k revN stepFn st onResult = case stepFn st of
+_stepOne k revN stepFn st onResult = case stepFn st of
     More st2 -> (O.Some (JobSlot k (O.Some (revN, stepFn, st2, onResult)) O.None), Nil)
   | Done res -> (O.None, [onResult revN res]).
 
-deliverMsgs : (msg -> model -> (model,M.Cmd Effect msg)) -> (msgs : List msg | measure msgs) -> model -> List Effect -> (model, List Effect) .
-deliverMsgs updateFn msgs m done = case msgs of
+_deliverMsgs : (msg -> model -> (model,M.Cmd Effect msg)) -> (msgs : List msg | measure msgs) -> model -> List Effect -> (model, List Effect) .
+_deliverMsgs updateFn msgs m done = case msgs of
     Nil -> (m, done)
-  | msg :: more -> (case applyMsg updateFn msg m of (m2, es) ->
-      deliverMsgs updateFn more m2 (joined done es)).
+  | msg :: more -> (case _applyMsg updateFn msg m of (m2, es) ->
+      _deliverMsgs updateFn more m2 (_joined done es)).
 
 drainJobs : (fuel : Int | measure fuel) -> M.App flags model msg Element Effect Sub -> List JobSlot -> model -> List Effect -> (List JobSlot, model, List Effect) .
 drainJobs fuel a slots m done = case slots of
     Nil -> (Nil, m, done)
   | s :: more -> if fuel <= 0 then (slots, m, done) else
       (case stepJobs a slots m of (slots2, m2, es) ->
-        drainJobs (fuel - 1) a slots2 m2 (joined done es)).
+        drainJobs (fuel - 1) a slots2 m2 (_joined done es)).
 
 # Drivers enqueue newest first. Snapshot the ready items before delivery so
 # a reply scheduling After 0 cannot monopolize the current frame.
 schedule now delay work pending = (now + delay,work) :: pending.
-ready now pending = readyGo now pending Nil Nil.
-readyGo : Int -> (xs : List (Int,a) | measure xs) -> List (Int,a) -> List (Int,a) -> (List (Int,a), List (Int,a)) .
-readyGo now xs due waiting = case xs of
+ready now pending = _readyGo now pending Nil Nil.
+_readyGo : Int -> (xs : List (Int,a) | measure xs) -> List (Int,a) -> List (Int,a) -> (List (Int,a), List (Int,a)) .
+_readyGo now xs due waiting = case xs of
     Nil -> (due,L.reverse waiting)
-  | (at,work) :: rest -> if at <= now then readyGo now rest ((at,work) :: due) waiting
-      else readyGo now rest due ((at,work) :: waiting).
+  | (at,work) :: rest -> if at <= now then _readyGo now rest ((at,work) :: due) waiting
+      else _readyGo now rest due ((at,work) :: waiting).
 
 # The host supplies render/input services, audio handlers and an optional
 # storage worker. The frame engine owns render lifetime and region resets.
@@ -375,84 +376,85 @@ readyGo now xs due waiting = case xs of
 textRender : Self (MV.Rv Int (List String,List String,Int)) -> Unit .
 textRender self = MV.textRenderWith (fn _ layers -> (world,overlay,snap) = layers; (Nil,L.append world overlay)) self.
 
-driver config = M.configured launch config.
-launch config (M.App initFn updateFn subsFn viewFn) =
+driver config = M.configured _launch config.
+_launch config (M.App initFn updateFn subsFn viewFn) =
   launchWith config initFn updateFn subsFn viewFn.
 launchWith config initFn updateFn subsFn viewFn =
   frame = config.frame;
   (me,worker,port) = frame.env;
   cfg = {env = frame.env, mt = frame.mt, tick = frame.tick, input = frame.input,
          render = frame.render, reload = MV.noReload};
-  MV.serviceValue "run" (MV.withViewport 5000 0 me cfg (fn owned vp ->
-    rw = MV.startRender me owned.render renderView viewFn;
-    m0 = ini config initFn updateFn owned.env;
-    MV.beginFrames config change sbs updateFn subsFn me owned MV.gameLayout rw vp m0)).
-change config updateFn subsFn me env ev w = upd config updateFn subsFn env ev w.
-renderView viewFn self env vp m = vw viewFn m.
+  # a runner (std/gameframe): one that cannot start ends the program, by name
+  R.unwrap (R.context "mvu run" (MV.withViewport 5000 0 me cfg (fn owned vp ->
+    rw = MV.startRender me owned.render _renderView viewFn;
+    m0 = _ini config initFn updateFn owned.env;
+    MV.beginFrames config _change _sbs updateFn subsFn me owned MV.gameLayout rw vp m0))).
+_change config updateFn subsFn me env ev w = _upd config updateFn subsFn env ev w.
+_renderView viewFn self env vp m = _vw viewFn m.
 
 # Instrument the frame boundary without putting I/O in a game's pure view.
 frameApp config (M.App initFn updateFn subsFn viewFn) =
-  MV.App (ini config initFn updateFn) (upd config updateFn subsFn)
-    (sbs subsFn) (vw viewFn).
+  MV.App (_ini config initFn updateFn) (_upd config updateFn subsFn)
+    (_sbs subsFn) (_vw viewFn).
 
-portOf (me, worker, port) = port.
+_portOf (me, worker, port) = port.
 
-ini config initFn updateFn env = case initFn config.flags of (m, commands) ->
+_ini config initFn updateFn env = case initFn config.flags of (m, commands) ->
   es = effects commands;
-  (case perform config updateFn env es { game = m, snap = 0, over = False, pending = Nil, jobs = Nil, tasks = Nil, nextId = 1, port = portOf env } Nil of (w, cs) -> w).
+  (case _perform config updateFn env es { game = m, snap = 0, over = False, pending = Nil, jobs = Nil, tasks = Nil, nextId = 1, port = _portOf env } Nil of (w, cs) -> w).
 
-upd config updateFn subsFn env ev w | w.over = (w, MV.MQuit :: Nil).
-upd config updateFn subsFn env (MV.EMsg tag arg) w = case w.port of
-    Some worker -> deliverTask config updateFn env tag arg w
-  | None -> dispatch config updateFn subsFn env (MV.EMsg tag arg) w.
-upd config updateFn subsFn env MV.ETick w = case w.pending of
-    Nil -> dispatch config updateFn subsFn env MV.ETick w
-  | _ -> wake config updateFn subsFn env w.
-upd config updateFn subsFn env ev w = dispatch config updateFn subsFn env ev w.
+_upd config updateFn subsFn env ev w | w.over = (w, MV.MQuit :: Nil).
+_upd config updateFn subsFn env (MV.EMsg tag arg) w = case w.port of
+    Some worker -> _deliverTask config updateFn env tag arg w
+  | None -> _dispatch config updateFn subsFn env (MV.EMsg tag arg) w.
+_upd config updateFn subsFn env MV.ETick w = case w.pending of
+    Nil -> _dispatch config updateFn subsFn env MV.ETick w
+  | _ -> _wake config updateFn subsFn env w.
+_upd config updateFn subsFn env ev w = _dispatch config updateFn subsFn env ev w.
 
-wake config updateFn subsFn env w =
+_wake config updateFn subsFn env w =
   (due,waiting) = ready (Sys.uptimeMs Unit) w.pending;
-  (awake,cs) = deliver config updateFn env { w | pending = waiting } due;
-  if awake.over then (awake,cs) else dispatch config updateFn subsFn env MV.ETick awake.
+  (awake,cs) = _deliver config updateFn env { w | pending = waiting } due;
+  if awake.over then (awake,cs) else _dispatch config updateFn subsFn env MV.ETick awake.
 
-deliver : _ -> _ -> _ -> _ -> (due : List _ | measure due) -> _ .
-deliver config updateFn env w due = case due of
+_deliver : _ -> _ -> _ -> _ -> (due : List _ | measure due) -> _ .
+_deliver config updateFn env w due = case due of
     Nil -> (w,Nil)
   | (at,work) :: rest ->
-      (model,es) = applyMsg updateFn (work Unit) w.game;
-      (next,cs) = perform config updateFn env es { w | game = model } Nil;
-      if next.over then (next,cs) else deliver config updateFn env next rest.
+      (model,es) = _applyMsg updateFn (work Unit) w.game;
+      (next,cs) = _perform config updateFn env es { w | game = model } Nil;
+      if next.over then (next,cs) else _deliver config updateFn env next rest.
 
-dispatch config updateFn subsFn env ev w =
+_dispatch config updateFn subsFn env ev w =
   ss = M.flattenSub (subsFn w.game);
-  (next,es) = stepInput updateFn ss (input ss ev) w.game;
-  (after,cs) = perform config updateFn env es { w | game = next } Nil;
-  if after.over then (after,cs) else stepPendingJobs config updateFn env after.
+  (next,es) = _stepInput updateFn ss (_input ss ev) w.game;
+  (after,cs) = _perform config updateFn env es { w | game = next } Nil;
+  if after.over then (after,cs) else _stepPendingJobs config updateFn env after.
 
-deliverTask config updateFn env tag arg w =
+_deliverTask config updateFn env tag arg w =
   colon = strIndexOf ":" tag;
   id = parseInt (String.sub tag 0 colon);
   kind = String.sub tag (colon + 1) (String.len tag - colon - 1);
   res = if kind == "ok" then Ok arg else Err arg;
-  case takeTask id w.tasks Nil of
-      (Nil, tasks2) -> stepPendingJobs config updateFn env { w | tasks = tasks2 }
+  case _takeTask id w.tasks Nil of
+      (Nil, tasks2) -> _stepPendingJobs config updateFn env { w | tasks = tasks2 }
     | (toMsg :: rest, tasks2) ->
-        (case applyMsg updateFn (toMsg res) w.game of (m2, es) ->
-          (case perform config updateFn env es { w | game = m2, tasks = tasks2 } Nil of (w2, cs2) ->
-            if w2.over then (w2, cs2) else stepPendingJobs config updateFn env w2)).
+        (case _applyMsg updateFn (toMsg res) w.game of (m2, es) ->
+          (case _perform config updateFn env es { w | game = m2, tasks = tasks2 } Nil of (w2, cs2) ->
+            if w2.over then (w2, cs2) else _stepPendingJobs config updateFn env w2)).
 
-takeTask : Int -> (ts : List (Int, a) | measure ts) -> List (Int, a) -> (List a, List (Int, a)) .
-takeTask id ts acc = case ts of
+_takeTask : Int -> (ts : List (Int, a) | measure ts) -> List (Int, a) -> (List a, List (Int, a)) .
+_takeTask id ts acc = case ts of
     Nil -> (Nil, L.revOnto acc Nil)
   | (tid, toMsg) :: more ->
       if tid == id then ([toMsg], L.revOnto acc more)
-      else takeTask id more ((tid, toMsg) :: acc).
-stepPendingJobs config updateFn env w = case w.jobs of
+      else _takeTask id more ((tid, toMsg) :: acc).
+_stepPendingJobs config updateFn env w = case w.jobs of
     Nil -> (w, Nil)
   | s :: more ->
-      (case advanceJobs updateFn w.jobs w.game of (jobs2, m2, es2) ->
-        perform config updateFn env es2 { w | game = m2, jobs = jobs2 } Nil).
-input ss ev = case ev of
+      (case _advanceJobs updateFn w.jobs w.game of (jobs2, m2, es2) ->
+        _perform config updateFn env es2 { w | game = m2, jobs = jobs2 } Nil).
+_input ss ev = case ev of
     MV.EKey k -> (Key k)
   | MV.EKeyUp k -> (KeyUp k)
   | MV.EWheel dy dx -> (Scroll dy dx)
@@ -463,28 +465,28 @@ input ss ev = case ev of
   | MV.ETick -> Elapsed (clock (periods ss)).
 
 # the one tick period of a model's subscriptions, 0 for none (mods/gameclock)
-clock ps = case ps of Nil -> 0 | p :: rest -> agree p rest.
-agree : Int -> (ps : List Int | measure ps) -> Int .
-agree p ps = case ps of Nil -> p | q :: rest ->
-  if q == p then agree p rest else error "game: incompatible tick periods".
+clock ps = case ps of Nil -> 0 | p :: rest -> _agree p rest.
+_agree : Int -> (ps : List Int | measure ps) -> Int .
+_agree p ps = case ps of Nil -> p | q :: rest ->
+  if q == p then _agree p rest else error "game: incompatible tick periods".
 
-sbs subsFn w =
+_sbs subsFn w =
   ss = M.flattenSub (subsFn w.game);
   period = clock (periods ss);
   ticks = (if period > 0 then MV.STick period :: Nil else case (w.pending,w.jobs) of (Nil,Nil) -> Nil | _ -> [MV.STick 1]);
   base = (if wantsKeys ss then MV.SKeys :: ticks else ticks);
-  case selectPort w.port ss of Some source -> MV.SPort source :: base | None -> base.
-selectPort : Option (Actor (MV.PortQ (String,String))) -> (ss : List (M.Sub Sub msg) | measure ss) -> Option (Actor (MV.PortQ (String,String))) .
-selectPort prior ss = case ss of
+  case _selectPort w.port ss of Some source -> MV.SPort source :: base | None -> base.
+_selectPort : Option (Actor (MV.PortQ (String,String))) -> (ss : List (M.Sub Sub msg) | measure ss) -> Option (Actor (MV.PortQ (String,String))) .
+_selectPort prior ss = case ss of
     Nil -> prior
-  | sub :: rest -> selectPort (addPort prior sub) rest.
-addPort prior sub = case sub of
+  | sub :: rest -> _selectPort (_addPort prior sub) rest.
+_addPort prior sub = case sub of
     M.Listen (Port source decode) -> (case prior of
         None -> Some source
       | Some other -> if source == other then prior else error "game: only one message port per frame")
   | _ -> prior.
 
-vw viewFn w = case viewFn w.game of Layers world overlay -> (world, overlay, w.snap).
+_vw viewFn w = case viewFn w.game of Layers world overlay -> (world, overlay, w.snap).
 
 # perform a transition's effects in order; the commands the frame loop takes
 # (it knows only quit) come back. Storage tasks go to the background worker
@@ -492,7 +494,7 @@ vw viewFn w = case viewFn w.game of Layers world overlay -> (world, overlay, w.s
 # One loop over the effects still to do: a task answered at once (no
 # storage) puts its own effects in front of the rest, so the order is the
 # same as performing them first, and a quit drops whatever was left.
-perform config updateFn env es0 w0 cs0 =
+_perform config updateFn env es0 w0 cs0 =
   (_, wf, csf) = Sys.loop (es0, w0, cs0) (fn st ->
     (es, w, cs) = st;
     case es of
@@ -505,7 +507,7 @@ perform config updateFn env es0 w0 cs0 =
     | ETask task toMsg :: more ->
         (case env of (me, worker, port) ->
           (case worker of None ->
-            (case applyMsg updateFn (toMsg (Err noStorage)) w.game of (m2, es2) ->
+            (case _applyMsg updateFn (toMsg (Err noStorage)) w.game of (m2, es2) ->
               (True, (L.append es2 more, { w | game = m2 }, cs)))
           | Some a ->
             id = w.nextId;

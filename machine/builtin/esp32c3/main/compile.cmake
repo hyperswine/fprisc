@@ -1,5 +1,5 @@
 set(assembly "${guest}.s")
-execute_process(COMMAND "${fpr}" compile --system=bare-metal --profile=builtin --target riscv32imc
+execute_process(COMMAND "${fpr}" compile --system=bare-metal --profile=builtin --target=rv32
     "--depfile=${guest}.d" "${source}" "${assembly}" COMMAND_ERROR_IS_FATAL ANY)
 file(STRINGS "${assembly}.units" units)
 set(objects)

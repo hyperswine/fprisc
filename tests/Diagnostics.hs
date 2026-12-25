@@ -304,11 +304,11 @@ main=do
   -- declared as. What a function takes or gives back is not held, nor is what the
   -- actor behind a handle takes; a request is, since it has to be answered once.
   let heldTops=either (error . errorBundlePretty) id (parse program "held.fpr" (unlines
-        ["Box 1 = Type (Box Int).","W = Type (W Int Box).","Around = Type (Around (List W)).","Both a = Type (Both a W).",
+        ["Box = Type 1 (Box Int).","W = Type (W Int Box).","Around = Type (Around (List W)).","Both a = Type (Both a W).",
          "Tree = Type (Leaf | Node Tree Box Tree).","Even = Type (Zero | Even Odd).","Odd = Type (Odd Even W).",
          "Named = Record { w : W, n : Int }.","Alias = W.","Asked = Type (Asked (Reply Int)).",
          "Maker = Type (Maker (Int -> W)).","User = Type (User (W -> Int)).","Post = Type (Post (Actor W)).",
-         "Plain a = Type (Plain a (List Int)).","Loop = Type (End | Loop Loop Int).","Own 1 = Type (Own W)."]))
+         "Plain a = Type (Plain a (List Int)).","Loop = Type (End | Loop Loop Int).","Own = Type 1 (Own W)."]))
       shapeAs name=case parse program "type.fpr" ("f : ("++name++") -> Int.\n") of
         Right [TSig _ ([t],_) _] -> shapeOfTyIn (owners heldTops) (shapeTyTable heldTops) t
         _ -> error ("not a type: "++name)

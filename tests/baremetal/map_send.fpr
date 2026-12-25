@@ -1,0 +1,22 @@
+# Intent: a hash map big enough to have a sixteen-way node, copied into another
+# actor and back. The node is read and rebuilt by field number
+# (runtime/prims.inc nodeGet, nodeWith, nodeSet), and those counted the 8-byte
+# header as one word: on RV32, where it is two, the first child landed on the
+# constructor's number, and the copy followed a pointer that was no cell. A
+# lookup alone read it back from the same wrong place and saw nothing.
+# The last line is the halves of an I64 as Ints: from 2^30 on they are no small
+# Int there, and the program ended (runtime/numeric.inc i64_half).
+Hm = use "std/map".
+L = use "std/list".
+Ord = use "std/order".
+T = use "std/typedactor".
+grown : Int -> Hm.Map Int String .
+grown n = List.fold (fn m k -> Hm.insert (k * 7) "v{k}" m) (Hm.empty (fn k -> k) Ord.int) (L.range 1 n).
+sent : a -> a .
+sent v = case T.aside (T.current Unit) (fn self -> v) of Ok r -> r | Err why -> error why.
+total : Hm.Map Int String -> Int .
+total m = List.fold (fn a e -> case e of (k, v) -> a + k + String.len v) 0 (Hm.entries m).
+main =
+  _ = L.each (fn n -> m = grown n; r = sent m; print "{n} {Hm.size r} {total r == total m} {Hm.get 21 r} {Hm.get 22 r}") [2, 5, 17, 40, 300];
+  _ = print "{I64.hi (I64.truncN (sent (0 - 1)))} {I64.lo (I64.truncN (sent (2 ^ 31)))} {I64.hi (I64.truncN (sent (5 * 2 ^ 32)))}";
+  print "MAPS SENT".

@@ -44,10 +44,10 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
 -- std/sortedmap, known by its definitions in the image: a module that defines
--- insGo and balance (or altGo), as the erased pass knew it
+-- _insGo and _balance (or _altGo), as the erased pass knew it
 stdMapHashes :: S.Set String -> S.Set String
-stdMapHashes names=S.fromList [h | n<-S.toList names,Just h<-[hashOf ["insGo"] n],
-  S.member ("balance@"++h) names || S.member ("altGo@"++h) names]
+stdMapHashes names=S.fromList [h | n<-S.toList names,Just h<-[hashOf ["_insGo"] n],
+  S.member ("_balance@"++h) names || S.member ("_altGo@"++h) names]
 
 -- the Map type of each std/sortedmap module: what its `empty` answers, from the
 -- first of the schemes that declares it
@@ -62,7 +62,7 @@ mapTypesOf hashes schemes=S.fromList [t | h<-S.toList hashes,
       _->Nothing
 
 -- a definition of std/sortedmap itself, or a clone or worker made from one
--- (`$typed.mono.getGo@h.1`): no lookup in it is rewritten
+-- (`$typed.mono._getGo@h.1`): no lookup in it is rewritten
 ownedByMap :: S.Set String -> String -> Bool
 ownedByMap hashes name=any (\h->('@':h) `isInfixOf` name) (S.toList hashes)
 
@@ -142,7 +142,7 @@ data Found=Found !(M.Map String Scheme) !(M.Map String Scheme) !Bool
 
 -- the walkers: their names, arities and the comparator's position
 walkers :: [(String,Int,Int)]
-walkers=[("getGo",3,0),("getOrGo",4,1),("memberGo",3,0)]
+walkers=[("_getGo",3,0),("_getOrGo",4,1),("_memberGo",3,0)]
 
 walkerNames :: [String]
 walkerNames=map (\(b,_,_)->b) walkers

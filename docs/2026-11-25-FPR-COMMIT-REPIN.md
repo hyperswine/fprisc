@@ -42,6 +42,10 @@ use the new `fpr pin` command.
 - (2026-12-13) A toolchain file with unpinned uses is no longer a refusal: nobody can
   pin it from a project, and `std/typedactor` uses `std/actor` and `std/list`. Its
   stored copy is written with the pins, under the hash it already had.
+- (2026-12-24) A version that declares cost bounds is recorded with the cost model that
+  proved them, in `.fpr/attested.db`, and a pinned version proved under an older model is
+  checked again by a commit that builds on it ([cost verdicts](2026-12-24-COST-VERDICTS.md)).
+  `fpr repin` and `fpr pull` leave no record, which only means one more check.
 
 ## `fpr pin`
 
@@ -74,3 +78,4 @@ it prints the files in the order to commit them.
 --deps` keeping comments, plain `pin` leaving a moved pinned dependency alone,
 `--update=<spec>` re-pinning it, a patch over a prior blob the lint flags, and an
 unreproducible prior refused without `--major` and minted past with it.
+`tests/sol-checks/commit-costs.sol` covers the record of cost models.

@@ -1,0 +1,59 @@
+# std/kvlines.fpr -- KvLines: the text form of a std/kvlog store, one record a
+# line: {"t": seconds, "k": key, "v": value} (Builtin).
+#
+# Intent: one definition of that line for everything that writes or reads such
+# a store: std/kvlog, and the server Sol runs (sol/lib/live.sol), whose stores a
+# native app opens and the other way round.  `line` is what is appended; `read`
+# is a file's text back as records in order, and it COUNTS what it could not
+# read, so a torn line is the caller's to report and never becomes a record.
+# `group` is several keys' values in one line, for a change that must be whole.
+
+J = use "json".
+L = use "list".
+O = use "option".
+S = use "string".
+
+# one record, with its newline
+line : Int -> String -> J.Value -> String .
+line t k v = String.cat (J.render (J.object (("t", J.Integer t) :: ("k", J.Text k) :: ("v", v) :: Nil))) "\n".
+
+# Keys changed TOGETHER are one record, so that whatever a crash leaves of the
+# file holds all of them or none: its key is `together`, its value their
+# [key, value] pairs in order.  `spread` is a stored record as the records it
+# stands for, and None for a group that is not one; every reader of a store
+# goes through it, so only the file knows which keys were written together.
+together : String .
+together = "$all".
+group : List (String, J.Value) -> J.Value .
+group recs = J.Sequence (L.map (fn rec -> case rec of (k, v) -> J.Sequence (J.Text k :: v :: Nil)) recs).
+spread : (Int, String, J.Value) -> O.Option (List (Int, String, J.Value)) .
+spread rec = case rec of (t, k, v) ->
+  if k != together then O.Some (rec :: Nil)
+  else case v of
+      J.Sequence pairs -> _spreadGo t pairs Nil
+    | _ -> O.None.
+_spreadGo : Int -> (pairs : List J.Value | measure pairs) -> List (Int, String, J.Value) -> O.Option (List (Int, String, J.Value)) .
+_spreadGo t pairs acc = case pairs of
+    Nil -> O.Some (L.reverse acc)
+  | J.Sequence (J.Text k :: v :: Nil) :: r -> _spreadGo t r ((t, k, v) :: acc)
+  | _ -> O.None.
+
+# every record of a text, oldest first, and how many lines were not one (an
+# empty line is not counted)
+read : String -> (List (Int, String, J.Value), Int) .
+read text = _readGo (S.lines text) Nil 0.
+_readGo : (ls : List String | measure ls) -> List (Int, String, J.Value) -> Int -> (List (Int, String, J.Value), Int) .
+_readGo ls acc bad = case ls of
+    Nil -> (L.reverse acc, bad)
+  | l :: r -> (case O.andThen spread (record l) of
+        O.Some recs -> _readGo r (L.revOnto recs acc) bad
+      | O.None -> _readGo r acc (if String.len (S.trim l) == 0 then bad else bad + 1)).
+
+record : String -> O.Option (Int, String, J.Value) .
+record text = case J.parse text of
+    Err _ -> O.None
+  | Ok v -> (case J.field "k" v of
+        O.Some (J.Text k) -> (case J.field "v" v of
+            O.Some x -> O.Some ((case J.field "t" v of O.Some (J.Integer t) -> t | _ -> 0), k, x)
+          | O.None -> O.None)
+      | _ -> O.None).

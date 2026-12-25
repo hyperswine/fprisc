@@ -50,7 +50,9 @@ The rules for apps:
 - A reply that asks for another in-turn command loops. The register does
   what it is told.
 
-Sol's `sol/lib/live.sol` has its own `Cmd` and is unchanged.
+Sol's `sol/lib/live.sol` had its own `Cmd` and was unchanged. Since 24 December
+it has `WriteFile`, `Now` and `Took`, answered in the turn by the same code
+([One Live app](2026-12-24-ONE-LIVE-APP-SOL-AND-NATIVE.md)).
 
 Golden test: `tests/std/liveturn.fpr`, a special case in `std-golden`
 because it runs in a temporary directory with a journal path. It covers

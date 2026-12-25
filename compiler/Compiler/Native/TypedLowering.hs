@@ -8,7 +8,7 @@ import qualified Codegen.LowerTyped as Typed
 import Codegen.Policy (Policy)
 import qualified Compiler.Native.Core as Native
 import Compiler.Native.TypedCensus (loweringCensus, censusNote)
-import Compiler.DataLayout (Layouts (..), wideTup, constructorStubs, i64Fields)
+import Compiler.DataLayout (Layouts (..), wideTup, constructorStubs, storedFields)
 import Core.Typed.Pipeline (closedInput, closedLayouts)
 import Core.Typed.Program (programTypes)
 import Core.Typed.Syntax (TypeContext (..), Function (..))
@@ -56,11 +56,11 @@ context ext native emitted = (functions, prog, known, layout)
     definitions = M.restrictKeys (Native.nativeDefinitions native) emitted
     functions = M.map Native.checkedFunction definitions
     source = Native.nativeProgram native
-    stubs = constructorStubs (constructorLayouts layouts) (i64FieldLayouts layouts) source
+    stubs = constructorStubs (constructorLayouts layouts) (fieldStores layouts) source
     prog = source `M.union` stubs
     known n = M.member n prog || M.member n ext
     closed = Native.nativeClosed native
     layouts = closedLayouts closed
     TypeContext _ constructors = programTypes (closedInput closed)
     -- erasure's constructor layout: the declared ones, then the wide tuples
-    layout = Typed.Layout (\n -> maybe (wideTup n) Just (M.lookup n (constructorLayouts layouts))) (M.keys constructors) (shapeLayouts layouts) (i64Fields layouts)
+    layout = Typed.Layout (\n -> maybe (wideTup n) Just (M.lookup n (constructorLayouts layouts))) (M.keys constructors) (shapeLayouts layouts) (storedFields layouts)

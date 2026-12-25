@@ -1,0 +1,7 @@
+# Intent: An actor is stopped between handing a request over and telling the caller so. The caller
+# hears of an end, and does not wait for good.
+Scenario
+  [ Part 0 [Serve]
+  , Part 0 [Take Forever]
+  , Part 0 [Call Plain 0 [Pass 1] 1, Finish 1]
+  , Part 0 [Stop 0] ]

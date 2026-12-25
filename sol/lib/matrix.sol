@@ -4,7 +4,7 @@
 # row/col selection) threads the Vec through get/set the same way the
 # Prolog engine threads its heap.
 #
-#   Matrix 1 a = Type (Mat Int Int (Vector a))   (elements of any type: Int from a CSV, F64 for a net)
+#   Matrix a = Type 1 (Mat Int Int (Vector a))   (elements of any type: Int from a CSV, F64 for a net)
 #
 # The wrapper is LINEAR and the Vector field is DECLARED (not a bare type
 # var), so the checker tracks the payload: dropping a matrix, using one
@@ -22,7 +22,7 @@
 
 base = use "base".
 
-Matrix 1 a = Type (Mat Int Int (Vector 1 a)).
+Matrix a = Type 1 (Mat Int Int (Vector 1 a)).
 # `xs == []` would compare a list of floats, which == does not reach
 mNil xs = case xs of [] -> True | _ -> False.
 

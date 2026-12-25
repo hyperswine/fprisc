@@ -164,7 +164,7 @@ bitesIn pc idx =
 
 # ---- the picture: how many motes in each cell ------------------------------------
 bump : Int -> Vector 1 Int -> Vector 1 Int .
-bump i s = (c, s2) = Vector.Lin.at i s; Vector.Lin.put i (c + 1) s2.
+bump i s = (c, s2) = Vector.Lin.get i s; Vector.Lin.set i (c + 1) s2.
 blankScreen w h = Vector.Lin.Experimental.axpb 0 0 (Vector.Lin.Experimental.iota (w * h)).
 pictureRecords : Vector 1 Mote -> Int -> Int -> Int -> Int -> (List String, Vector 1 Mote) .
 pictureRecords v w h px py =

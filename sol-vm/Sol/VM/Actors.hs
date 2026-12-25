@@ -13,6 +13,7 @@ import Control.Concurrent.MVar (MVar, modifyMVar, modifyMVar_, newEmptyMVar, new
 import Control.Exception (AsyncException (ThreadKilled), SomeException, finally, fromException, mask, try)
 import Control.Monad (forM, forM_)
 import Data.IORef
+import Data.List (stripPrefix)
 import qualified Data.IntMap.Strict as IM
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -22,6 +23,7 @@ import Sol.Diagnostic
 import Sol.Hal (mtimeT, vmPanic)
 import Sol.Lang (Name)
 import Sol.Val
+import System.IO.Error (ioeGetErrorString, isUserError)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Timeout (timeout)
 
@@ -45,7 +47,9 @@ import System.Timeout (timeout)
 --
 -- A panic inside a spawned actor prints the SOL PANIC line (qos.py fails
 -- the run on it) and kills that actor only, like a crashed process; the
--- main thread keeps its own result path.
+-- main thread keeps its own result path. Whoever waits on the actor hears
+-- "dead actor: " and the panic's text, as natively: std/supervisor takes a
+-- bare "dead actor" for one that returned.
 
 data ABox = ABox
   { abQ :: MVar [(Int, Value)],
@@ -57,7 +61,7 @@ data ABox = ABox
 data ActorRuntime = ActorRuntime
   { arReg :: IORef (IM.IntMap ABox),
     arByTid :: IORef (M.Map ThreadId Int),
-    arKilled :: IORef (IM.IntMap ()),
+    arFailed :: IORef (IM.IntMap String), -- why each actor that did not return ended
     arNext :: IORef Int,
     arAccepts :: IORef (IM.IntMap String) -- what each registered actor takes
   }
@@ -69,8 +73,22 @@ newActorRuntime = ActorRuntime <$> newIORef IM.empty <*> newIORef M.empty <*> ne
 -- for forwarded calls, even after the mailbox has been reclaimed.
 deadActor :: ActorRuntime -> Integer -> IO Value
 deadActor actors pid = do
-  stopped <- IM.member (fromIntegral pid) <$> readIORef (arKilled actors)
-  pure (VData 3 1 [VStr (if stopped then "dead actor: killed" else "dead actor")])
+  why <- IM.lookup (fromIntegral pid) <$> readIORef (arFailed actors)
+  pure (VData 3 1 [VStr (maybe "dead actor" ("dead actor: " ++) why)])
+
+-- the first reason stands: a panic racing a kill is one or the other
+endedBy :: ActorRuntime -> Int -> String -> IO ()
+endedBy actors i why = atomicModifyIORef' (arFailed actors) (\m -> (IM.insertWith (\_ first -> first) i why m, ()))
+
+-- a panic's own text, without the wrapping vmPanic and IOException print
+panicText :: SomeException -> String
+panicText e = dropEnd " ***" (dropStart "*** SOL PANIC: " text)
+  where
+    text = case fromException e of
+      Just io | isUserError io -> ioeGetErrorString io
+      _ -> show e
+    dropStart p s = maybe s id (stripPrefix p s)
+    dropEnd p s = maybe s reverse (stripPrefix (reverse p) (reverse s))
 
 newBox :: ActorRuntime -> IO (Int, ABox)
 newBox actors = do
@@ -138,6 +156,25 @@ ownMailbox actors handle = do
   i <- actorSelf actors
   if toInteger i == handle then pure i else vmPanic "receive: not the current actor's handle"
 
+-- An answer to a request, or the note that the request moved on: a pair of its
+-- own kind (runtime/fpr.h FPR_ANSWER, FPR_MOVED). Only Handle.await gives one to
+-- a program.
+isMarked :: Value -> Bool
+isMarked (VData 4 mark _) = mark /= 0
+isMarked _ = False
+
+-- The first message from a sender `wants` accepts, taken out of the queue. An
+-- actor that receives waits for no answer, so one met on the way is late: it is
+-- dropped, or the program would read it as a message of its own type.
+takeFirst :: ABox -> (Int -> Bool) -> IO (Maybe Value)
+takeFirst b wants = modifyMVar (abQ b) (pure . go id)
+  where
+    go kept (entry@(from, m) : rest)
+      | not (wants from) = go (kept . (entry :)) rest
+      | isMarked m = go kept rest
+      | otherwise = (kept rest, Just m)
+    go kept [] = (kept [], Nothing)
+
 actorTake :: ActorRuntime -> Integer -> (Int -> Bool) -> IO Value
 actorTake actors me wants = do
   i <- ownMailbox actors me
@@ -146,14 +183,7 @@ actorTake actors me wants = do
     Nothing -> vmPanic "receive: the current actor has no mailbox"
     Just b -> loop b
   where
-    loop b = do
-      r <- modifyMVar (abQ b) $ \q ->
-        case break (\(s, _) -> wants s) q of
-          (pre, (_, m) : post) -> pure (pre ++ post, Just m)
-          _ -> pure (q, Nothing)
-      case r of
-        Just m -> pure m
-        Nothing -> takeMVar (abSig b) >> loop b
+    loop b = takeFirst b wants >>= maybe (takeMVar (abSig b) >> loop b) pure
 
 -- the deadline receives' wait (runtime/actors.c a_receive_until): take the
 -- first queued message `wants` accepts; otherwise Left True once `gone`
@@ -172,21 +202,49 @@ actorTakeUntil actors me wants gone deadline = do
   where
     loop b = do
       dead <- gone
-      r <- modifyMVar (abQ b) $ \q ->
-        case break (\(s, _) -> wants s) q of
-          (pre, (_, m) : post) -> pure (pre ++ post, Just m)
-          _ -> pure (q, Nothing)
+      r <- takeFirst b wants
       case r of
         Just m -> pure (Right m)
         Nothing
           | dead -> pure (Left True)
           | otherwise -> do
-              now <- floor . (* 1e3) <$> getMonotonicTime
-              if now >= deadline
-                then pure (Left False)
-                else do
-                  _ <- timeout (fromInteger (min (deadline - now) 1000000) * 1000) (takeMVar (abSig b))
-                  loop b
+              inTime <- waitUntil b deadline
+              if inTime then loop b else pure (Left False)
+
+-- park on the mailbox signal, for no longer than the time left; False: none is
+waitUntil :: ABox -> Integer -> IO Bool
+waitUntil b deadline = do
+  now <- floor . (* 1e3) <$> getMonotonicTime
+  if now >= deadline
+    then pure False
+    else True <$ timeout (fromInteger (min (deadline - now) 1000000) * 1000) (takeMVar (abSig b))
+
+-- The answer to request `wanted`, which `holder` has, or whatever answer comes
+-- next from it when `wanted` is 0 (runtime/actors_api.inc a_await). Its ordinary
+-- messages stay queued. A holder that passed the request on says to whom, and that
+-- actor is awaited from then on; an answer to another request is late, and dropped.
+awaitAnswer :: ActorRuntime -> Integer -> Integer -> Integer -> Maybe Integer -> IO Value
+awaitAnswer actors me first wanted deadline = do
+  i <- ownMailbox actors me
+  reg <- readIORef (arReg actors)
+  maybe (vmPanic "await: the current actor has no mailbox") (loop first) (IM.lookup i reg)
+  where
+    loop holder b = do
+      gone <- not . IM.member (fromIntegral holder) <$> readIORef (arReg actors)
+      r <- modifyMVar (abQ b) $ \q ->
+        pure $ case break (\(from, m) -> toInteger from == holder && isMarked m) q of
+          (pre, (_, m) : post) -> (pre ++ post, Just m)
+          _ -> (q, Nothing)
+      case r of
+        Just m@(VData _ 1 [VInt n, _]) | n == wanted || wanted == 0 -> pure (VData 3 0 [m])
+        Just (VData _ 2 [VInt n, VInt next]) | n == wanted -> loop next b
+        Just _ -> loop holder b
+        Nothing
+          | gone -> deadActor actors holder
+          | Just at <- deadline -> do
+              inTime <- waitUntil b at
+              if inTime then loop holder b else pure (VData 3 1 [VStr "deadline"])
+          | otherwise -> takeMVar (abSig b) >> loop holder b
 
 -- Sys.nextId: correlation ids for std/actor call
 {-# NOINLINE solNextId #-}
@@ -202,6 +260,7 @@ actorNames =
       "Sys.poolReset", "Sys.mtime", "Sys.uptimeMs", "Sys.sleepUs", "Sys.logAt", "Sys.memStats", "Sys.memInfo", "Sys.loop"
     ]
     `S.union` handleCasts
+    `S.union` S.fromList ["Handle.answer", "Handle.moved", "Handle.await", "Handle.dropLate"]
 
 -- the typed handles' casts (std/typedactor): a change of type, not of value
 handleCasts :: S.Set Name
@@ -231,8 +290,9 @@ actorCallWith applyFn actors "spawn" [f] = do
             case r of
               Left e
                 | Just ThreadKilled <- fromException e -> pure ()
-                | otherwise ->
-                    diagnostic ("*** SOL PANIC [actor " ++ show i ++ "]: " ++ show (e :: SomeException) ++ " ***")
+                | otherwise -> do
+                    endedBy actors i (panicText e)
+                    diagnostic ("*** SOL PANIC [actor " ++ show i ++ "]: " ++ panicText e ++ " ***")
               Right _ -> pure ())
         `finally` do
           atomicModifyIORef' (arReg actors) (\m -> (IM.delete i m, ()))
@@ -272,11 +332,24 @@ actorCallWith _ actors "send" [VInt to, m] = do
 -- parity with the AOT tiers, where it transfers the message slab
 -- (runtime/actors.c a_send_linear) and the checker consumes the arg.
 actorCallWith applyFn actors "sendLinear" [to, m] = actorCallWith applyFn actors "send" [to, m]
+-- answers, under std/typedactor's calls and the prelude's `ask`
+actorCallWith applyFn actors "Handle.answer" [to, n, v] = actorCallWith applyFn actors "send" [to, VData 4 1 [n, v]]
+actorCallWith applyFn actors "Handle.moved" [to, n, next] = actorCallWith applyFn actors "send" [to, VData 4 2 [n, next]]
+actorCallWith _ actors "Handle.await" [VData 9005 0 [VInt me], VInt holder, VInt n, VData 7 _ deadline] =
+  awaitAnswer actors me holder n (case deadline of [VInt at] -> Just at; _ -> Nothing)
+actorCallWith _ actors "Handle.dropLate" [VInt n] = do
+  i <- actorSelf actors
+  box <- IM.lookup i <$> readIORef (arReg actors)
+  let late (_, m@(VData _ _ [VInt was, _])) = isMarked m && was < n
+      late _ = False
+  forM_ box $ \b -> modifyMVar_ (abQ b) (\q -> if any late q then pure (filter (not . late) q) else pure q)
+  pure vUnit
 -- sendFrozen: SHARE semantics; immutable values make sharing == sending.
 actorCallWith applyFn actors "sendFrozen" [to, m] = actorCallWith applyFn actors "send" [to, m]
 actorCallWith _ actors "receive" [VInt me] = actorTake actors me (const True)
 actorCallWith _ actors "receiveFrom" [VInt me, VInt from] = actorTake actors me (== fromIntegral from)
--- Ok m, or Err "dead actor" once `from` has ended with nothing from it queued
+-- Ok m, or Err "dead actor" (": why" unless it returned) once `from` has ended
+-- with nothing from it queued
 actorCallWith _ actors "receiveFromRes" [VInt me, VInt from] = do
   i <- ownMailbox actors me
   reg0 <- readIORef (arReg actors)
@@ -285,10 +358,7 @@ actorCallWith _ actors "receiveFromRes" [VInt me, VInt from] = do
     Just b ->
       let loop = do
             gone <- not . IM.member (fromIntegral from) <$> readIORef (arReg actors)
-            r <- modifyMVar (abQ b) $ \q ->
-              case break (\(sd, _) -> sd == fromIntegral from) q of
-                (pre, (_, m) : post) -> pure (pre ++ post, Just m)
-                _ -> pure (q, Nothing)
+            r <- takeFirst b (== fromIntegral from)
             case r of
               Just m -> pure (VData 3 0 [m])
               Nothing
@@ -302,10 +372,7 @@ actorCallWith _ actors "receiveFromNow" [VInt me, VInt from] = do
     Nothing -> vmPanic "receiveFromNow: the current actor has no mailbox"
     Just b -> do
       gone <- not . IM.member (fromIntegral from) <$> readIORef (arReg actors)
-      r <- modifyMVar (abQ b) $ \q ->
-        case break (\(sd, _) -> sd == fromIntegral from) q of
-          (pre, (_, m) : post) -> pure (pre ++ post, Just m)
-          _ -> pure (q, Nothing)
+      r <- takeFirst b (== fromIntegral from)
       case r of
         Just m -> pure (VData 3 0 [m])
         Nothing | gone -> deadActor actors from
@@ -337,7 +404,7 @@ actorCallWith _ actors "kill" [VInt i] = do
     Nothing -> pure vUnit
     Just b -> do
       mt <- readIORef (abTid b)
-      atomicModifyIORef' (arKilled actors) (\m -> (IM.insert (fromIntegral i) () m, ()))
+      endedBy actors (fromIntegral i) "killed"
       atomicModifyIORef' (arReg actors) (\m -> (IM.delete (fromIntegral i) m, ()))
       case mt of
         Nothing -> pure ()
@@ -352,7 +419,7 @@ actorCallWith _ _ "heapUsed" [_] = pure (VInt 0)
 actorCallWith _ _ "Sys.poolReset" [_] = pure (VInt 0)
 actorCallWith _ _ "Sys.mtime" [_] = VInt . floor . (* 1e7) <$> getMonotonicTime
 actorCallWith _ _ "Sys.uptimeMs" [_] = VInt . floor . (* 1e3) <$> getMonotonicTime
-actorCallWith _ _ "Sys.sleepUs" [VInt us] = threadDelay (fromIntegral us) >> pure vUnit
+actorCallWith _ _ "Sys.sleepUs" [VInt us] = threadDelay (nearInt us) >> pure vUnit
 actorCallWith _ _ "Sys.logAt" [VInt h, s] = do
   str <- vsStr s
   putStrLn ("[log@" ++ show h ++ "] " ++ str)

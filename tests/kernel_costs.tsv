@@ -1,0 +1,28 @@
+# What the loops of tests/cases/kernel_costs.fpr cost, written by
+# tests/sol-checks/kernel-costs.sol. rv64 and rv32: instructions executed in
+# 10,000 steps. a64 and x64: the length of the function's code. heap64 and
+# heap32: bytes of heap in use after those steps that were not before.
+# The last rows: the ARM64 instructions that one more use adds to a program.
+kernel	rv64	rv32	a64	x64	heap64	heap32
+plain	252958	402919	126	144	0	0
+folded	262960	403396	127	144	0	0
+called	252958	403396	126	144	0	0
+paired	253441	950260	126	144	0	65696
+wrapped	252958	403396	126	144	0	0
+closed	252958	403396	126	144	0	0
+recorded	253206	868142	74	47	32	217952
+proved	252958	402919	126	144	0	0
+handled	253441	403396	126	144	0	0
+there	242991	594345	74	84	0	0
+piped	1885240	1951287	122	88	640224	640000
+built	1510222	1198885	84	94	320000	320000
+matched	313957	514862	169	191	0	0
+word32	542487	2544956	102	138	0	202848
+word64	744272	2495379	160	180	320064	524208
+float	232654	5591860	102	101	32	65680
+scanned	262989	643403	271	288	0	0
+indexed	1410795	1452077	42	53	0	0
+written	1042139	1572285	474	593	4208	3232
+insertWith	8322
+insertWith-again	8430
+codec-again	1106

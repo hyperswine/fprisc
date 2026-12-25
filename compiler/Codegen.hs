@@ -61,7 +61,8 @@ import Core.Opt.ProductParameters
 -- bump on ANY change to emitted code: it keys the build/units cache
 -- (a unit's content hash names its SOURCE, not its compilation)
 codegenRev :: Int
-codegenRev = 323 -- generalized fusedSend (Sys.sendCon1..4), owned Map.delete/split/unionWith, raw-Int container loops
+codegenRev = 324 -- constructor fields of a bounded refined Int hold the integer itself (Int.toField, Int.ofField)
+-- 323: generalized fusedSend (Sys.sendCon1..4), owned Map.delete/split/unionWith, raw-Int container loops
 -- 321: share exact expressions across branches and merge identical arms
 -- 317: carry post-simplification region cost hints to the native runtime
 -- 315: expose constructor-bound callbacks before specialization
@@ -236,8 +237,9 @@ foreignEntries tgt =
     (M.fromList [(n, Prim a (if a <= 6 then Just (halCallSymbol n a) else Nothing) (Just (halObjectSymbol n)))
                 | (n, a) <- M.toList (M.union (tgtHal tgt) (M.fromList ([("Vector.Lin.fromListAs", 2), ("Vector.Lin.mapAs", 3)]
                      ++ [("I64." ++ op, 2) | op <- ["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!="]]
-                     -- C6 stage 3c: an I64 constructor field's store and load
-                     ++ [("I64.toField", 1), ("I64.ofField", 1)]
+                     -- the store and load of a constructor field that holds
+                     -- an integer's bits (Compiler.DataLayout.FieldStore)
+                     ++ [("I64.toField", 1), ("I64.ofField", 1), ("Int.toField", 1), ("Int.ofField", 3)]
                      -- Direct outgoing constructor transfer for HostedBase fusedSend
                      ++ [("Sys.sendCon" ++ show k, k + 2) | polProfile (tgtPolicy tgt) == HostedBase, k <- [1..4]])))])
 

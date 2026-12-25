@@ -62,7 +62,7 @@ void fpr_actors_init(void);       /* actors.c: global (hart 0, pre-release) */
 void fpr_hart_main(int id);       /* actors.c: the hart loop */
 void fpr_hart_secondary(int id);  /* actors.c: tp setup + hart loop */
 
-/* emitted by fprc only under --rvv (sets mstatus.VS).  Weak no-op
+/* emitted by the compiler only under --rvv (sets mstatus.VS).  Weak no-op
  * default here so images built without --rvv link and never touch the
  * CSR: a --rvv unit's own (strong) definition from the generated
  * assembly overrides this one via ordinary weak/strong symbol

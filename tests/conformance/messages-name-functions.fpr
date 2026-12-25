@@ -1,0 +1,11 @@
+# clause: S7 a failure names a module's function as the module does (the text held the hash of the module as well, which nobody can read or look up)
+T = use "std/typedactor".
+R = use "mods/refusing".
+why r = case r of Ok n -> "{n}" | Err text -> text.
+main = T.withMailbox (fn self -> (
+  held = List.len (List.map (fn n -> n) [1, 2, 3]);
+  _ = print (why (T.aside (T.me self) (fn _ -> R.below held)));
+  _ = print (why (T.aside (T.me self) (fn _ -> R.below (held + 1))));
+  _ = print (why (T.aside (T.me self) (fn _ -> R.within (held + 2))));
+  print (why (T.aside (T.me self) (fn _ -> R.largest (List.map (fn n -> n) (if held > 5 then [1] else [])))))
+  )).

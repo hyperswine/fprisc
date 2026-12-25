@@ -7,7 +7,7 @@ and esptool 4.x on PATH. Run `make fpr` first if the compiler is missing.
     ./fpr sol machine/builtin/esp32p4/baremetal/check.sol PORT build/p4-baremetal/selfcheck.bin
 
 The build accepts `CC` and `ESPTOOL` overrides. It uses the existing
-`riscv32imc` Builtin compiler target and the same FP-RISC arithmetic
+`rv32` Builtin compiler target and the same FP-RISC arithmetic
 program as the ESP32-C3 check. The P4 entry parks secondary harts,
 zeros BSS and starts the Builtin runtime on hart 0. Code, heap and
 stack use internal SRAM. UART0 uses the ROM downloader's 115,200 baud

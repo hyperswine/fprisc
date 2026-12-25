@@ -1,0 +1,98 @@
+# Intent: small loops whose cost is plain to a reader, so that a compiler change
+# that makes one dearer is seen (tests/sol-checks/kernel-costs.sol). `plain` is
+# written out by hand. The loops after it do the same sum with something a
+# programmer would rather write, which must cost nothing. The rest have prices
+# of their own, held to tests/kernel_costs.tsv.
+#
+# main prints what each run took: its name, its steps, the change of
+# `Sys.timeUs` and of the heap. The check gives the board images a `Sys.timeUs`
+# that counts instructions (tests/baremetal/instructions.c).
+profile base, effects.
+S = use "std/string".
+L = use "std/list".
+Shape = Type (Round Int | Square Int | Oblong Int Int | Empty).
+Pos = Refine (n : Int | n > 0).
+Tally = Record { total : Int, seen : Int }.
+effect Ask { ask : Int -> Int }.
+
+plain : (n : Int | measure n) -> Int -> Int.
+plain n acc = if n <= 0 then acc else plain (n - 1) (acc + n).
+
+# ---- the same sum
+folded : (n : Int | measure n) -> Int -> Int.
+folded n acc = if n <= 0 then acc else folded (n - 1) (acc * 1 + n + (3 * 4 - 12)).
+step : Int -> Int -> Int.
+step acc n = acc + n.
+called : (n : Int | measure n) -> Int -> Int.
+called n acc = if n <= 0 then acc else called (n - 1) (step acc n).
+paired : (n : Int | measure n) -> Int -> Int.
+paired n acc = if n <= 0 then acc else ((a, b) = (acc, n); paired (n - 1) (a + b)).
+wrapped : (n : Int | measure n) -> Int -> Int.
+wrapped n acc = if n <= 0 then acc else wrapped (n - 1) (case Some n of Some v -> acc + v | None -> acc).
+closed : (n : Int | measure n) -> Int -> Int.
+closed n acc = if n <= 0 then acc else (add = (fn v -> v + n); closed (n - 1) (add acc)).
+recorded : (n : Int | measure n) -> Tally -> Tally.
+recorded n t = if n <= 0 then t else recorded (n - 1) {t | total = t.total + n}.
+needs : (n : Pos) -> Int -> Int.
+needs n acc = acc + n.
+proved : (n : Int | measure n) -> Int -> Int.
+proved n acc = if n <= 0 then acc else proved (n - 1) (needs n acc).
+handled : (n : Int | measure n) -> Int -> Int.
+handled n acc = if n <= 0 then acc else handled (n - 1) (handle Ask.ask v -> v + n in { perform Ask.ask acc }).
+
+# ---- other ways round: two functions in turn, and a sum over lists
+there : (n : Int | measure n) -> Int -> Int.
+there n acc = if n <= 0 then acc else back (n - 1) (acc + n).
+back : (n : Int | measure n) -> Int -> Int.
+back n acc = if n <= 0 then acc else there (n - 1) (acc + n).
+piped : Int -> Int.
+piped n = L.range 1 n |> List.map (fn v -> v + 1) |> L.sum.
+built : (n : Int | measure n) -> List Int.
+built n = if n <= 0 then [] else n :: built (n - 1).
+area : Shape -> Int.
+area s = case s of Round r -> r | Square a -> a + 1 | Oblong a b -> a + b | Empty -> 0.
+matched : (n : Int | measure n) -> Int -> Int.
+matched n acc = if n <= 0 then acc else matched (n - 1) (acc + area (if n > 7 then Round n else Oblong n 1)).
+
+# ---- fixed widths and floats
+word32 : (n : Int | measure n) -> I32 -> I32.
+word32 n acc = if n <= 0 then acc else word32 (n - 1) (acc + acc + I32.truncN 1).
+word64 : (n : Int | measure n) -> I64 -> I64.
+word64 n acc = if n <= 0 then acc else word64 (n - 1) (acc + acc + I64.truncN 1).
+float : (n : Int | measure n) -> F64 -> F64.
+float n acc = if n <= 0 then acc else float (n - 1) (acc * 0.5 + 1.0).
+
+# ---- reading and writing what is already there
+scanned : (i : Int | measure (n - i)) -> (n : Int) -> String -> Int -> Int.
+scanned i n s acc = if i >= n then acc else scanned (i + 1) n s (acc + String.at s i).
+indexed : (i : Int | measure i) -> Vector Int -> Int -> Int.
+indexed i v acc = if i <= 0 then acc else indexed (i - 1) v (acc + Vector.get (i % 64) v).
+written : (i : Int | measure i) -> Vector 1 Int -> Vector 1 Int.
+written i v = if i <= 0 then v else written (i - 1) (Vector.Lin.set (i % 64) i v).
+third : Vector 1 Int -> Int.
+third w = (r, w2) = Vector.Lin.get 3 w; _ = Vector.Lin.free w2; r.
+
+told : String -> Int -> Int -> Int -> Int -> Int -> Unit.
+told name n t0 t1 h0 h1 = print "{name} {n} {t1 - t0} {h1 - h0}".
+timed : String -> Int -> (Int -> Int) -> Int.
+timed name n run =
+  h0 = heapUsed Unit; t0 = Sys.timeUs Unit;
+  r = run n;
+  t1 = Sys.timeUs Unit; h1 = heapUsed Unit;
+  _ = told name n t0 t1 h0 h1;
+  r.
+main =
+  # the sums stay small numbers on a 32-bit word
+  n = 10000;
+  text = S.repeat 5000 "ab";
+  _ = String.len text;
+  v = Vector.fromList (L.range 0 64);
+  sums = [timed "plain" n (fn k -> plain k 0), timed "folded" n (fn k -> folded k 0), timed "called" n (fn k -> called k 0),
+    timed "paired" n (fn k -> paired k 0), timed "wrapped" n (fn k -> wrapped k 0), timed "closed" n (fn k -> closed k 0),
+    timed "recorded" n (fn k -> (recorded k {total = 0, seen = 1}).total), timed "proved" n (fn k -> proved k 0),
+    timed "handled" n (fn k -> handled k 0), timed "there" n (fn k -> there k 0)];
+  rest = [timed "piped" n piped, timed "built" n (fn k -> List.len (built k)), timed "matched" n (fn k -> matched k 0),
+    timed "word32" n (fn k -> I32.toInt (word32 k (I32.truncN k))), timed "word64" n (fn k -> I64.toInt (word64 k (I64.truncN k))),
+    timed "float" n (fn k -> case F64.toInt (float k 1000.0) of Some r -> r | None -> 0), timed "scanned" n (fn k -> scanned 0 n text 0),
+    timed "indexed" n (fn k -> indexed k v 0), timed "written" n (fn k -> third (written k (Vector.Lin.fromList (L.range 0 64))))];
+  print "{sums} {rest}".

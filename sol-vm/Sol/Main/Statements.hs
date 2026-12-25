@@ -14,6 +14,7 @@ import Frontend.Syntax (MutClass (..))
 import Frontend.Parser (immediateMarker, statementResult)
 import qualified Frontend.Traverse as Traverse
 import Sol.Lang
+import Text.Read (readMaybe)
 
 numberEvals :: [STop] -> ([STop], [Name])
 numberEvals tops = (map fst numbered, [n | (_, Just n) <- numbered])
@@ -102,13 +103,28 @@ topFree t = nub (topVars t)
 -- the index of a numbered statement
 statementIndex :: Name -> Maybe Int
 statementIndex n = case (stripPrefix "top__" n, stripPrefix "topnow__" n) of
-  (Just k, _) -> Just (read k)
-  (_, Just k) -> Just (read k)
+  (Just k, _) -> readMaybe k
+  (_, Just k) -> readMaybe k
   _ -> Nothing
 
--- a `>!` statement's entry name (numberEvals)
+-- a `>!` statement's entry name (numberEvals), or a portable main's (below)
 isImmediateStatement :: Name -> Bool
 isImmediateStatement = isPrefixOf "topnow__"
+
+-- A program with no statements runs its `main` as one. In a script (`.sol`)
+-- that is a transaction, and a `main` that cannot be one is told to say `>!`.
+-- A portable program (`.fpr`) has no such mark to write: it is compiled too,
+-- where `main` simply runs. So its `main` is a transaction when it can be, and
+-- an immediate statement when it reaches an operation that acts at once, as a
+-- server's does. Only programs that were refused before run differently.
+immediateMain :: Bool -> ([STop], [Name]) -> ([STop], [Name])
+immediateMain portable (tops, [])
+  | portable, or [True | TBind "main" [] _ _ <- tops], not (null (transactionalEscapes tops ["main"])) =
+      (tops ++ [TBind immediateMainName [] [] (SVar "main")], [immediateMainName])
+immediateMain _ numbered = numbered
+
+immediateMainName :: Name
+immediateMainName = "topnow__main"
 
 -- Every operation that acts on the world outside the statement's
 -- transaction: the prelude's five Now wrappers and the HAL primitives that
@@ -116,7 +132,7 @@ isImmediateStatement = isPrefixOf "topnow__"
 -- A transactional `>` statement may not reach any of them; a `>!` may.
 immediateOperations :: S.Set Name
 immediateOperations = S.fromList (realtimeNames ++
-  [ "Env.set", "Env.unset", "Fs.copyNow", "Fs.copyPublishNow", "Fs.renameNow", "IO.readLine"
+  [ "Env.set", "Env.unset", "Fs.copyNow", "Fs.copyPublishNow", "Fs.renameNow", "IO.readLine", "Sys.readLine"
   , "Stream.stdin", "Stream.openRead", "Stream.openWrite", "Stream.readChunk", "Stream.readLine"
   , "Stream.readCsv", "Stream.writeChunk", "Sha256.stream", "Http.request", "Http.download"
   , "Proc.runNow", "Proc.streamNow", "Proc.inheritNow", "Proc.pipeline", "Proc.start"
@@ -172,8 +188,8 @@ transactionalEscapes tops roots =
 -- "statement 3 (`>`)" for a diagnostic
 statementLabel :: Name -> String
 statementLabel n
-  | Just k <- stripPrefix "top__" n = "statement " ++ show ((read k :: Int) + 1) ++ " (`>`)"
-  | Just k <- stripPrefix "topnow__" n = "statement " ++ show ((read k :: Int) + 1) ++ " (`>!`)"
+  | n == immediateMainName = "`main` (run as an immediate statement)"
+  | Just k <- statementIndex n = "statement " ++ show (k + 1) ++ (if isImmediateStatement n then " (`>!`)" else " (`>`)")
   | otherwise = "`" ++ n ++ "` (run as a transactional statement)"
 
 -- Source line anchors for numbered statements (`top__i` / `topnow__i`),

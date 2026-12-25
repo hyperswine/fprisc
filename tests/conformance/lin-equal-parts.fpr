@@ -2,7 +2,7 @@
 # linear value gives can be compared, a comparison can hand both values back, and
 # a function that compares values of any type is as it was for plain data.
 unsafe program.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 free w = case w of Box n -> n.
 sameBox : Box -> Box -> (Bool, Box, Box) .
 sameBox a b = case a of Box x -> (case b of Box y -> (x == y, Box x, Box y)).

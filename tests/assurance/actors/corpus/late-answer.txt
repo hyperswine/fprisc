@@ -1,0 +1,5 @@
+# Intent: The answer to a call that has given up comes while the next call waits, or after it. It
+# was read as the next one's answer, or as a message.
+Scenario
+  [ Part 0 [Serve]
+  , Part 0 [Call (Until 2) 0 [] 1, Call Plain 0 [] 2, Call (Until 2) 0 [Aside] 3, Take (Within 5), Finish 0] ]

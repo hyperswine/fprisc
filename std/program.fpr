@@ -40,8 +40,8 @@ fail code why = _ = Sys.stderr (String.cat why "\n"); Sys.exit code.
 readLine : Unit -> O.Option String .
 readLine u = case Sys.readLine u of Ok l -> O.Some l | Err _ -> O.None.
 
-rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = ListCore.revOnto xs acc.
+_rev : (xs : List a | measure xs) -> List a -> List a .
+_rev xs acc = ListCore.revOnto xs acc.
 
 # all of stdin's remaining lines
 readLines : Unit -> List String .
@@ -49,7 +49,7 @@ readLines u =
   res = Sys.loop Nil (fn acc -> case Sys.readLine Unit of
       Ok l -> (True, l :: acc)
     | Err _ -> (False, acc));
-  rev res Nil.
+  _rev res Nil.
 
 writeLine : String -> Unit .
 writeLine s = print s.

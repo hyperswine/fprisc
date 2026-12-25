@@ -2,7 +2,7 @@
 -- Checked region control is a distinct program product. Source expressions
 -- retain their annotations; protocol sorts never enter the source type system.
 module Compiler.Native.Regions.Typed
-  (Program,build,rebuild,programFunctions,programHelpers,verifyProgram,rewriteHelpers,emitProgram) where
+  (Program,build,rebuild,programFunctions,programHelpers,verifyProgram,rewriteHelpers,emitProgram,emitDefinitions) where
 import qualified Compiler.Native.Core as Native
 import qualified Core.Typed.Syntax as T
 import Core.Region.Flow
@@ -13,9 +13,10 @@ import Core.Typed.Pipeline
 import Core.Typed.Walk
 import Core.Typed.Erase
 import Core.Identity
-import Core.Syntax (Name,Prog)
+import Core.Syntax (Core,Name,Prog)
 import qualified Core.Region.Syntax as R
 import qualified ReceiveTurns as Turns
+import qualified Data.Map.Lazy as Lazy
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Control.Monad.State.Strict
@@ -159,13 +160,18 @@ verifyProgram :: Program -> Either String ()
 verifyProgram (Program native rewrite fs helpers)=Verify.verifyRegions native rewrite fs helpers
 
 emitProgram :: Program -> Either String Prog
-emitProgram (Program native rewrite fs _)=traverse one fs
+emitProgram program@(Program _ rewrite _ _)=sequence (emitDefinitions (const id) (Turns.rewriteInput rewrite) program)
+
+-- Each definition by itself, over the parents' erased bodies in `originals`, so
+-- a consumer that wants a few of them pays for no others.
+emitDefinitions :: (T.Expr -> Core -> Core) -> Prog -> Program -> Lazy.Map Name (Either String ([Name],Core))
+emitDefinitions annotation originals (Program native _ fs _)=Lazy.map one fs
   where
     closed=Native.nativeClosed native;input=closedInput closed;types=Source.programTypes input
     one f=do
       case R.functionBody f of
         R.Original->maybe (Left "typed region erasure: missing original parent body") Right
-          (M.lookup (R.functionSourceName f) (Turns.rewriteInput rewrite))
+          (M.lookup (R.functionSourceName f) originals)
         _->changed f
     changed f=do
       let name=R.functionLabel f
@@ -173,4 +179,4 @@ emitProgram (Program native rewrite fs _)=traverse one fs
           prefix="$typed.region.erase."++show (length name)++"."++name++"."
       Native.withErasureLayout closed prefix "typed region erasure: implicit join"
         (emittedNames f) (T.functionParameters (R.functionSource f)) actual $ \layout ->
-          eraseRegionFunctionWith types layout f
+          eraseRegionFunctionWith annotation types layout f

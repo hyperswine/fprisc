@@ -29,8 +29,8 @@ S = use "string".
 
 Value = Type (Null | Boolean Bool | Integer Int | Real String | Text String | Sequence (List Value) | Object (M.SortedMap String Value)).
 
-rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = ListCore.revOnto xs acc.
+_rev : (xs : List a | measure xs) -> List a -> List a .
+_rev xs acc = ListCore.revOnto xs acc.
 
 # ---- reading a Value -------------------------------------------------------------
 asString : Value -> O.Option String .
@@ -87,15 +87,18 @@ listField k v = field k v |> O.andThen asList.
 objectField : String -> Value -> O.Option (M.SortedMap String Value) .
 objectField k v = field k v |> O.andThen asObject.
 
+# The strings of a list field. It answers a default, where the forms above
+# answer an Option: a field that is absent or not a list is the empty list, and
+# members that are not strings are left out. Use `listField` to tell them apart.
 stringListField : String -> Value -> List String .
 stringListField k v = case listField k v of
-    O.Some xs -> filterStrings xs Nil
+    O.Some xs -> _filterStrings xs Nil
   | O.None -> Nil.
-filterStrings : (xs : List Value | measure xs) -> List String -> List String .
-filterStrings xs acc = case xs of
-    Nil -> rev acc Nil
-  | Text s :: r -> filterStrings r (s :: acc)
-  | _ :: r -> filterStrings r acc.
+_filterStrings : (xs : List Value | measure xs) -> List String -> List String .
+_filterStrings xs acc = case xs of
+    Nil -> _rev acc Nil
+  | Text s :: r -> _filterStrings r (s :: acc)
+  | _ :: r -> _filterStrings r acc.
 
 # a path of keys: Json.at ("a" :: "b" :: Nil) v
 at : (path : List String | measure path) -> Value -> O.Option Value .
@@ -112,127 +115,127 @@ intAt path v = at path v |> O.andThen asInt.
 # the same JSON, whatever order an object's keys were written in (`==` would
 # compare the Maps' trees: std/map.fpr)
 equal : Value -> Value -> Bool .
-equal a b = equalGo a b.
-equalGo : (a : Value | measure a) -> Value -> Bool .
-equalGo a b = case a of
-    Object ma -> (case b of Object mb -> (case ma of M.SortedMap _ na ta -> if na != M.size mb then False else treeEq ta mb) | _ -> False)
-  | Sequence xs -> (case b of Sequence ys -> allEq xs ys | _ -> False)
+equal a b = _equalGo a b.
+_equalGo : (a : Value | measure a) -> Value -> Bool .
+_equalGo a b = case a of
+    Object ma -> (case b of Object mb -> (case ma of M.SortedMap _ na ta -> if na != M.size mb then False else _treeEq ta mb) | _ -> False)
+  | Sequence xs -> (case b of Sequence ys -> _allEq xs ys | _ -> False)
   | _ -> a == b.
-allEq : (xs : List Value | measure xs) -> List Value -> Bool .
-allEq xs ys = case xs of
+_allEq : (xs : List Value | measure xs) -> List Value -> Bool .
+_allEq xs ys = case xs of
     Nil -> (case ys of Nil -> True | _ -> False)
-  | x :: xr -> (case ys of Nil -> False | y :: yr -> if equalGo x y then allEq xr yr else False).
-treeEq : (t : M.Tree String Value | measure t) -> M.SortedMap String Value -> Bool .
-treeEq t mb = case t of
+  | x :: xr -> (case ys of Nil -> False | y :: yr -> if _equalGo x y then _allEq xr yr else False).
+_treeEq : (t : M.Tree String Value | measure t) -> M.SortedMap String Value -> Bool .
+_treeEq t mb = case t of
     M.Leaf -> True
   | M.Node _ l k v r -> (case M.get k mb of
         O.None -> False
-      | O.Some v2 -> equalGo v v2 and treeEq l mb and treeEq r mb).
+      | O.Some v2 -> _equalGo v v2 and _treeEq l mb and _treeEq r mb).
 
 # ---- making a Value --------------------------------------------------------------
 object : List (String, Value) -> Value .
 object kvs = Object (M.fromList S.compare kvs).
 
 strings : List String -> Value .
-strings xs = Sequence (textsGo xs Nil).
-textsGo : (xs : List String | measure xs) -> List Value -> List Value .
-textsGo xs acc = case xs of Nil -> rev acc Nil | x :: r -> textsGo r (Text x :: acc).
+strings xs = Sequence (_textsGo xs Nil).
+_textsGo : (xs : List String | measure xs) -> List Value -> List Value .
+_textsGo xs acc = case xs of Nil -> _rev acc Nil | x :: r -> _textsGo r (Text x :: acc).
 
 # ---- rendering ---------------------------------------------------------------------
 # compact, keys ascending
 render : Value -> String .
-render v = strJoin "" (rev (emit v Nil) Nil).
+render v = strJoin "" (_rev (_emit v Nil) Nil).
 
 # pieces, newest first
-emit : (v : Value | measure v) -> List String -> List String .
-emit v acc = case v of
+_emit : (v : Value | measure v) -> List String -> List String .
+_emit v acc = case v of
     Null -> "null" :: acc
   | Boolean b -> (if b then "true" else "false") :: acc
   | Integer n -> str n :: acc
   | Real t -> t :: acc
   | Text s -> quote s :: acc
-  | Sequence xs -> "]" :: emitItems xs True ("[" :: acc)
-  | Object m -> (case m of M.SortedMap _ _ t -> (case emitTree t True ("\{" :: acc) of (_, out) -> "\}" :: out)).
-emitItems : (xs : List Value | measure xs) -> Bool -> List String -> List String .
-emitItems xs first acc = case xs of
+  | Sequence xs -> "]" :: _emitItems xs True ("[" :: acc)
+  | Object m -> (case m of M.SortedMap _ _ t -> (case _emitTree t True ("\{" :: acc) of (_, out) -> "\}" :: out)).
+_emitItems : (xs : List Value | measure xs) -> Bool -> List String -> List String .
+_emitItems xs first acc = case xs of
     Nil -> acc
-  | x :: r -> emitItems r False (emit x (if first then acc else "," :: acc)).
-emitTree : (t : M.Tree String Value | measure t) -> Bool -> List String -> (Bool, List String) .
-emitTree t first acc = case t of
+  | x :: r -> _emitItems r False (_emit x (if first then acc else "," :: acc)).
+_emitTree : (t : M.Tree String Value | measure t) -> Bool -> List String -> (Bool, List String) .
+_emitTree t first acc = case t of
     M.Leaf -> (first, acc)
   | M.Node _ l k x r ->
-      (first1, acc1) = emitTree l first acc;
-      acc2 = emit x (":" :: quote k :: (if first1 then acc1 else "," :: acc1));
-      emitTree r False acc2.
+      (first1, acc1) = _emitTree l first acc;
+      acc2 = _emit x (":" :: quote k :: (if first1 then acc1 else "," :: acc1));
+      _emitTree r False acc2.
 
 # a JSON string literal: quotes, backslashes and control bytes escaped; UTF-8 passes
 quote : String -> String .
-quote s = strJoin "" ("\"" :: rev ("\"" :: quoteGo s 0 0 (String.len s) Nil) Nil).
+quote s = strJoin "" ("\"" :: _rev ("\"" :: _quoteGo s 0 0 (String.len s) Nil) Nil).
 # [from, i) is a clean run not yet emitted
-quoteGo : String -> Int -> Int -> (rem : Int | measure rem) -> List String -> List String .
-quoteGo s from i rem acc =
+_quoteGo : String -> Int -> Int -> (rem : Int | measure rem) -> List String -> List String .
+_quoteGo s from i rem acc =
   if rem <= 0 then String.sub s from (i - from) :: acc
-  else case escapeOf (String.at s i) of
-      O.None -> quoteGo s from (i + 1) (rem - 1) acc
-    | O.Some e -> quoteGo s (i + 1) (i + 1) (rem - 1) (e :: String.sub s from (i - from) :: acc).
-escapeOf : Int -> O.Option String .
-escapeOf c =
+  else case _escapeOf (String.at s i) of
+      O.None -> _quoteGo s from (i + 1) (rem - 1) acc
+    | O.Some e -> _quoteGo s (i + 1) (i + 1) (rem - 1) (e :: String.sub s from (i - from) :: acc).
+_escapeOf : Int -> O.Option String .
+_escapeOf c =
   if c == 34 then O.Some "\\\""
   else if c == 92 then O.Some "\\\\"
   else if c >= 32 then O.None
   else if c == 10 then O.Some "\\n"
   else if c == 9 then O.Some "\\t"
   else if c == 13 then O.Some "\\r"
-  else O.Some (String.cat "\\u00" (hex2 c)).
-hex2 : Int -> String .
-hex2 c = String.cat (hexDigit (c / 16)) (hexDigit (c - (c / 16) * 16)).
-hexDigit : Int -> String .
-hexDigit d = String.fromCode (if d < 10 then 48 + d else 87 + d).
+  else O.Some (String.cat "\\u00" (_hex2 c)).
+_hex2 : Int -> String .
+_hex2 c = String.cat (_hexDigit (c / 16)) (_hexDigit (c - (c / 16) * 16)).
+_hexDigit : Int -> String .
+_hexDigit d = String.fromCode (if d < 10 then 48 + d else 87 + d).
 
 # ---- parsing -----------------------------------------------------------------------
 # A parser step answers Ok (value, next position) or Err (position, what was
 # expected); `parse` turns the position into a line and a column.
 parse : String -> Result Value String .
-parse s = case value (String.len s * 4 + 4) s (skip s 0) of
-    Err (at, why) -> Err (located s at why)
+parse s = case _value (String.len s * 4 + 4) s (_skip s 0) of
+    Err (at, why) -> Err (_located s at why)
   | Ok (v, next) ->
-      after = skip s next;
+      after = _skip s next;
       if after >= String.len s then Ok v
-      else Err (located s after "unexpected text after the value").
+      else Err (_located s after "unexpected text after the value").
 
-located : String -> Int -> String -> String .
-located s at why = case lineCol s 0 at 1 1 of (l, c) -> "line {l}, column {c}: {why}".
-lineCol : String -> Int -> (rem : Int | measure rem) -> Int -> Int -> (Int, Int) .
-lineCol s i rem l c =
+_located : String -> Int -> String -> String .
+_located s at why = case _lineCol s 0 at 1 1 of (l, c) -> "line {l}, column {c}: {why}".
+_lineCol : String -> Int -> (rem : Int | measure rem) -> Int -> Int -> (Int, Int) .
+_lineCol s i rem l c =
   if rem <= 0 then (l, c)
-  else if String.at s i == 10 then lineCol s (i + 1) (rem - 1) (l + 1) 1
-  else lineCol s (i + 1) (rem - 1) l (c + 1).
+  else if String.at s i == 10 then _lineCol s (i + 1) (rem - 1) (l + 1) 1
+  else _lineCol s (i + 1) (rem - 1) l (c + 1).
 
-skip : String -> Int -> Int .
-skip s i = skipGo s i (String.len s - i).
-skipGo : String -> Int -> (rem : Int | measure rem) -> Int .
-skipGo s i rem =
+_skip : String -> Int -> Int .
+_skip s i = _skipGo s i (String.len s - i).
+_skipGo : String -> Int -> (rem : Int | measure rem) -> Int .
+_skipGo s i rem =
   if rem <= 0 then i
-  else if S.isSpace (String.at s i) then skipGo s (i + 1) (rem - 1)
+  else if S.isSpace (String.at s i) then _skipGo s (i + 1) (rem - 1)
   else i.
 
-value : (fuel : Int | measure fuel) -> String -> Int -> Result (Value, Int) (Int, String) .
-value fuel s i =
+_value : (fuel : Int | measure fuel) -> String -> Int -> Result (Value, Int) (Int, String) .
+_value fuel s i =
   if fuel <= 0 then Err (i, "expected a value, found the end of the text")
   else if i >= String.len s then Err (i, "expected a value, found the end of the text")
-  else valueAt (fuel - 1) s i (String.at s i).
-valueAt : (fuel : Int | measure fuel) -> String -> Int -> Int -> Result (Value, Int) (Int, String) .
-valueAt fuel s i c =
+  else _valueAt (fuel - 1) s i (String.at s i).
+_valueAt : (fuel : Int | measure fuel) -> String -> Int -> Int -> Result (Value, Int) (Int, String) .
+_valueAt fuel s i c =
   if fuel <= 0 then Err (i, "expected a value")
-  else if c == 123 then members (fuel - 1) s (skip s (i + 1)) (M.empty S.compare)
-  else if c == 91 then items (fuel - 1) s (skip s (i + 1)) Nil
-  else if c == 34 then (case stringLit s (i + 1) of Ok (t, next) -> Ok (Text t, next) | Err e -> Err e)
-  else case keyword s i of
+  else if c == 123 then _members (fuel - 1) s (_skip s (i + 1)) (M.empty S.compare)
+  else if c == 91 then items (fuel - 1) s (_skip s (i + 1)) Nil
+  else if c == 34 then (case _stringLit s (i + 1) of Ok (t, next) -> Ok (Text t, next) | Err e -> Err e)
+  else case _keyword s i of
       O.Some r -> Ok r
-    | O.None -> number s i.
+    | O.None -> _number s i.
 
-keyword : String -> Int -> O.Option (Value, Int) .
-keyword s i =
+_keyword : String -> Int -> O.Option (Value, Int) .
+_keyword s i =
   if String.sub s i 4 == "true" then O.Some (Boolean True, i + 4)
   else if String.sub s i 5 == "false" then O.Some (Boolean False, i + 5)
   else if String.sub s i 4 == "null" then O.Some (Null, i + 4)
@@ -242,117 +245,122 @@ keyword s i =
 items : (fuel : Int | measure fuel) -> String -> Int -> List Value -> Result (Value, Int) (Int, String) .
 items fuel s i acc =
   if fuel <= 0 then Err (i, "expected ',' or ']'")
-  else if charAtOr s i == 93 then
+  else if _charAtOr s i == 93 then
     case acc of Nil -> Ok (Sequence Nil, i + 1) | _ -> Err (i, "expected a value after ','")
-  else case value (fuel - 1) s i of
+  else case _value (fuel - 1) s i of
       Err e -> Err e
-    | Ok (v, next) -> itemsSep (fuel - 1) s (skip s next) (v :: acc).
-itemsSep : (fuel : Int | measure fuel) -> String -> Int -> List Value -> Result (Value, Int) (Int, String) .
-itemsSep fuel s i acc =
+    | Ok (v, next) -> _itemsSep (fuel - 1) s (_skip s next) (v :: acc).
+_itemsSep : (fuel : Int | measure fuel) -> String -> Int -> List Value -> Result (Value, Int) (Int, String) .
+_itemsSep fuel s i acc =
   if fuel <= 0 then Err (i, "expected ',' or ']'")
-  else if charAtOr s i == 44 then items (fuel - 1) s (skip s (i + 1)) acc
-  else if charAtOr s i == 93 then Ok (Sequence (rev acc Nil), i + 1)
+  else if _charAtOr s i == 44 then items (fuel - 1) s (_skip s (i + 1)) acc
+  else if _charAtOr s i == 93 then Ok (Sequence (_rev acc Nil), i + 1)
   else Err (i, "expected ',' or ']'").
 
 # after "{": "key" : value pairs until "}".  A repeated key keeps the LAST.
-members : (fuel : Int | measure fuel) -> String -> Int -> M.SortedMap String Value -> Result (Value, Int) (Int, String) .
-members fuel s i m =
+_members : (fuel : Int | measure fuel) -> String -> Int -> M.SortedMap String Value -> Result (Value, Int) (Int, String) .
+_members fuel s i m =
   if fuel <= 0 then Err (i, "expected ',' or '}'")
-  else if charAtOr s i == 125 then
+  else if _charAtOr s i == 125 then
     if M.isEmpty m then Ok (Object m, i + 1) else Err (i, "expected a key after ','")
-  else if charAtOr s i != 34 then Err (i, "expected a string key")
-  else case stringLit s (i + 1) of
+  else if _charAtOr s i != 34 then Err (i, "expected a string key")
+  else case _stringLit s (i + 1) of
       Err e -> Err e
-    | Ok (k, next) -> memberValue (fuel - 1) s (skip s next) k m.
-memberValue : (fuel : Int | measure fuel) -> String -> Int -> String -> M.SortedMap String Value -> Result (Value, Int) (Int, String) .
-memberValue fuel s i k m =
+    | Ok (k, next) -> _memberValue (fuel - 1) s (_skip s next) k m.
+_memberValue : (fuel : Int | measure fuel) -> String -> Int -> String -> M.SortedMap String Value -> Result (Value, Int) (Int, String) .
+_memberValue fuel s i k m =
   if fuel <= 0 then Err (i, "expected ':'")
-  else if charAtOr s i != 58 then Err (i, "expected ':'")
-  else case value (fuel - 1) s (skip s (i + 1)) of
+  else if _charAtOr s i != 58 then Err (i, "expected ':'")
+  else case _value (fuel - 1) s (_skip s (i + 1)) of
       Err e -> Err e
-    | Ok (v, next) -> membersSep (fuel - 1) s (skip s next) (M.insert k v m).
-membersSep : (fuel : Int | measure fuel) -> String -> Int -> M.SortedMap String Value -> Result (Value, Int) (Int, String) .
-membersSep fuel s i m =
+    | Ok (v, next) -> _membersSep (fuel - 1) s (_skip s next) (M.insert k v m).
+_membersSep : (fuel : Int | measure fuel) -> String -> Int -> M.SortedMap String Value -> Result (Value, Int) (Int, String) .
+_membersSep fuel s i m =
   if fuel <= 0 then Err (i, "expected ',' or '}'")
-  else if charAtOr s i == 44 then
-    next = skip s (i + 1);
-    if charAtOr s next == 125 then Err (next, "expected a key after ','")
-    else members (fuel - 1) s next m
-  else if charAtOr s i == 125 then Ok (Object m, i + 1)
+  else if _charAtOr s i == 44 then
+    next = _skip s (i + 1);
+    if _charAtOr s next == 125 then Err (next, "expected a key after ','")
+    else _members (fuel - 1) s next m
+  else if _charAtOr s i == 125 then Ok (Object m, i + 1)
   else Err (i, "expected ',' or '}'").
 
 # 0 past the end, so comparisons just fail
-charAtOr : String -> Int -> Int .
-charAtOr s i = if i >= String.len s then 0 else String.at s i.
+_charAtOr : String -> Int -> Int .
+_charAtOr s i = if i >= String.len s then 0 else String.at s i.
 
 # ---- numbers ---------------------------------------------------------------------
-number : String -> Int -> Result (Value, Int) (Int, String) .
-number s i =
-  j = if charAtOr s i == 45 then i + 1 else i;
-  k = digits s j;
+_number : String -> Int -> Result (Value, Int) (Int, String) .
+_number s i =
+  j = if _charAtOr s i == 45 then i + 1 else i;
+  k = _digits s j;
   if k == j then Err (i, "expected a value")
-  else numberTail s i k.
-numberTail : String -> Int -> Int -> Result (Value, Int) (Int, String) .
-numberTail s i k =
-  f = if charAtOr s k == 46 then digits s (k + 1) else k;
-  e = expEnd s f;
+  else _numberTail s i k.
+_numberTail : String -> Int -> Int -> Result (Value, Int) (Int, String) .
+_numberTail s i k =
+  f = if _charAtOr s k == 46 then _digits s (k + 1) else k;
+  e = _expEnd s f;
   if e == k then
     raw = String.sub s i (k - i);
     case S.toInt raw of
-        Ok n -> Ok (if str n == raw then Integer n else Real raw, k)
+        Ok n -> Ok (if _asPrinted raw then Integer n else Real raw, k)
       | Err _ -> Ok (Real raw, k)
   else if f == k + 1 then Err (k, "expected digits after '.'")
   else Ok (Real (String.sub s i (e - i)), e).
-digits : String -> Int -> Int .
-digits s i = digitsGo s i (String.len s - i).
-digitsGo : String -> Int -> (rem : Int | measure rem) -> Int .
-digitsGo s i rem =
+# whether an Integer would print these digits again: "-0" and "007" keep their
+# text as a Real.  Told by the first digit, as printing a number to compare it
+# takes far longer than reading it when it is long.
+_asPrinted : String -> Bool .
+_asPrinted raw = raw == "0" or _charAtOr raw (if _charAtOr raw 0 == 45 then 1 else 0) != 48.
+_digits : String -> Int -> Int .
+_digits s i = _digitsGo s i (String.len s - i).
+_digitsGo : String -> Int -> (rem : Int | measure rem) -> Int .
+_digitsGo s i rem =
   if rem <= 0 then i
-  else if S.isDigit (String.at s i) then digitsGo s (i + 1) (rem - 1)
+  else if S.isDigit (String.at s i) then _digitsGo s (i + 1) (rem - 1)
   else i.
 # past an exponent at i, or i itself
-expEnd : String -> Int -> Int .
-expEnd s i = if charAtOr s i == 101 or charAtOr s i == 69 then expDigits s i else i.
-expDigits : String -> Int -> Int .
-expDigits s i =
-  c = charAtOr s (i + 1);
+_expEnd : String -> Int -> Int .
+_expEnd s i = if _charAtOr s i == 101 or _charAtOr s i == 69 then _expDigits s i else i.
+_expDigits : String -> Int -> Int .
+_expDigits s i =
+  c = _charAtOr s (i + 1);
   j = if c == 43 or c == 45 then i + 2 else i + 1;
-  k = digits s j;
+  k = _digits s j;
   if k == j then i else k.
 
 # ---- strings ---------------------------------------------------------------------
 # `i` is just past the opening quote; answers the decoded text and the position
 # past the closing quote
-stringLit : String -> Int -> Result (String, Int) (Int, String) .
-stringLit s i = stringGo s i i (String.len s - i) Nil.
+_stringLit : String -> Int -> Result (String, Int) (Int, String) .
+_stringLit s i = _stringGo s i i (String.len s - i) Nil.
 # [from, i) is a clean run; acc the decoded pieces, newest first
-stringGo : String -> Int -> Int -> (rem : Int | measure rem) -> List String -> Result (String, Int) (Int, String) .
-stringGo s from i rem acc =
+_stringGo : String -> Int -> Int -> (rem : Int | measure rem) -> List String -> Result (String, Int) (Int, String) .
+_stringGo s from i rem acc =
   if rem <= 0 then Err (i, "unterminated string")
   else
     c = String.at s i;
-    if c == 34 then Ok (strJoin "" (rev (String.sub s from (i - from) :: acc) Nil), i + 1)
+    if c == 34 then Ok (strJoin "" (_rev (String.sub s from (i - from) :: acc) Nil), i + 1)
     else if c == 92 then
       acc1 = String.sub s from (i - from) :: acc;
-      case decodeEscape s i of
+      case _decodeEscape s i of
           Err e -> Err e
         | Ok (t, step) ->
-            if step == 2 then stringGo s (i + 2) (i + 2) (rem - 2) (t :: acc1)
-            else if step == 6 then stringGo s (i + 6) (i + 6) (rem - 6) (t :: acc1)
-            else stringGo s (i + 12) (i + 12) (rem - 12) (t :: acc1)
+            if step == 2 then _stringGo s (i + 2) (i + 2) (rem - 2) (t :: acc1)
+            else if step == 6 then _stringGo s (i + 6) (i + 6) (rem - 6) (t :: acc1)
+            else _stringGo s (i + 12) (i + 12) (rem - 12) (t :: acc1)
     else if c < 32 then Err (i, "a control character inside a string")
-    else stringGo s from (i + 1) (rem - 1) acc.
+    else _stringGo s from (i + 1) (rem - 1) acc.
 
 # `i` is at the backslash; returns (decoded, bytesConsumed >= 2)
-decodeEscape : String -> Int -> Result (String, Int) (Int, String) .
-decodeEscape s i =
-  c = charAtOr s (i + 1);
-  if c == 117 then decodeUnicode s i
-  else case simpleEscape c of
+_decodeEscape : String -> Int -> Result (String, Int) (Int, String) .
+_decodeEscape s i =
+  c = _charAtOr s (i + 1);
+  if c == 117 then _decodeUnicode s i
+  else case _simpleEscape c of
       O.None -> Err (i, "unknown escape")
     | O.Some t -> Ok (t, 2).
-simpleEscape : Int -> O.Option String .
-simpleEscape c =
+_simpleEscape : Int -> O.Option String .
+_simpleEscape c =
   if c == 110 then O.Some "\n"
   else if c == 116 then O.Some "\t"
   else if c == 114 then O.Some "\r"
@@ -364,26 +372,26 @@ simpleEscape c =
   else O.None.
 
 # \uXXXX at i, possibly the first half of a surrogate pair
-decodeUnicode : String -> Int -> Result (String, Int) (Int, String) .
-decodeUnicode s i = case hex4 s (i + 2) of
+_decodeUnicode : String -> Int -> Result (String, Int) (Int, String) .
+_decodeUnicode s i = case _hex4 s (i + 2) of
     O.None -> Err (i, "expected four hex digits after \\u")
   | O.Some hi ->
       if hi < 55296 or hi > 56319 then Ok (utf8 hi, 6)
       else if String.sub s (i + 6) 2 != "\\u" then Err (i, "a lone surrogate")
-      else case hex4 s (i + 8) of
+      else case _hex4 s (i + 8) of
           O.None -> Err (i + 6, "expected four hex digits after \\u")
         | O.Some lo -> Ok (utf8 (65536 + (hi - 55296) * 1024 + (lo - 56320)), 12).
 
-hex4 : String -> Int -> O.Option Int .
-hex4 s i = hexGo s i 4 0.
-hexGo : String -> Int -> (n : Int | measure n) -> Int -> O.Option Int .
-hexGo s i n acc =
+_hex4 : String -> Int -> O.Option Int .
+_hex4 s i = _hexGo s i 4 0.
+_hexGo : String -> Int -> (n : Int | measure n) -> Int -> O.Option Int .
+_hexGo s i n acc =
   if n <= 0 then O.Some acc
-  else case hexVal (charAtOr s i) of
+  else case _hexVal (_charAtOr s i) of
       O.None -> O.None
-    | O.Some d -> hexGo s (i + 1) (n - 1) (acc * 16 + d).
-hexVal : Int -> O.Option Int .
-hexVal c =
+    | O.Some d -> _hexGo s (i + 1) (n - 1) (acc * 16 + d).
+_hexVal : Int -> O.Option Int .
+_hexVal c =
   if S.isDigit c then O.Some (c - 48)
   else if c >= 97 and c <= 102 then O.Some (c - 87)
   else if c >= 65 and c <= 70 then O.Some (c - 55)
@@ -406,38 +414,38 @@ utf8 cp =
 # type is JSON with no hand-written encoder: a record is an object, a list an
 # array, and a constructor the array [name, field, ...].
 fromWire : Wire -> Value .
-fromWire w = fromWireGo w.
-fromWireGo : (w : Wire | measure w) -> Value .
-fromWireGo w = case w of
+fromWire w = _fromWireGo w.
+_fromWireGo : (w : Wire | measure w) -> Value .
+_fromWireGo w = case w of
     WInt n -> Integer n
   | WStr t -> Text t
   | WBool b -> Boolean b
-  | WList xs -> Sequence (wiresGo xs Nil)
-  | WRec fs -> Object (fieldsGo fs (M.empty S.compare))
-  | WCon n as -> Sequence (Text n :: wiresGo as Nil).
-wiresGo : (xs : List Wire | measure xs) -> List Value -> List Value .
-wiresGo xs acc = case xs of Nil -> rev acc Nil | x :: r -> wiresGo r (fromWireGo x :: acc).
-fieldsGo : (fs : List (String, Wire) | measure fs) -> M.SortedMap String Value -> M.SortedMap String Value .
-fieldsGo fs m = case fs of Nil -> m | (k, v) :: r -> fieldsGo r (M.insert k (fromWireGo v) m).
+  | WList xs -> Sequence (_wiresGo xs Nil)
+  | WRec fs -> Object (_fieldsGo fs (M.empty S.compare))
+  | WCon n as -> Sequence (Text n :: _wiresGo as Nil).
+_wiresGo : (xs : List Wire | measure xs) -> List Value -> List Value .
+_wiresGo xs acc = case xs of Nil -> _rev acc Nil | x :: r -> _wiresGo r (_fromWireGo x :: acc).
+_fieldsGo : (fs : List (String, Wire) | measure fs) -> M.SortedMap String Value -> M.SortedMap String Value .
+_fieldsGo fs m = case fs of Nil -> m | (k, v) :: r -> _fieldsGo r (M.insert k (_fromWireGo v) m).
 
 # (a Real has no Wire form: it arrives as its text)
 toWire : Value -> Wire .
-toWire v = toWireGo v.
-toWireGo : (v : Value | measure v) -> Wire .
-toWireGo v = case v of
+toWire v = _toWireGo v.
+_toWireGo : (v : Value | measure v) -> Wire .
+_toWireGo v = case v of
     Null -> WStr ""
   | Boolean b -> WBool b
   | Integer n -> WInt n
   | Real t -> WStr t
   | Text t -> WStr t
-  | Sequence xs -> WList (valuesGo xs Nil)
-  | Object m -> (case m of M.SortedMap _ _ t -> WRec (rev (treeToPairs t Nil) Nil)).
-valuesGo : (xs : List Value | measure xs) -> List Wire -> List Wire .
-valuesGo xs acc = case xs of Nil -> rev acc Nil | x :: r -> valuesGo r (toWireGo x :: acc).
-treeToPairs : (t : M.Tree String Value | measure t) -> List (String, Wire) -> List (String, Wire) .
-treeToPairs t acc = case t of
+  | Sequence xs -> WList (_valuesGo xs Nil)
+  | Object m -> (case m of M.SortedMap _ _ t -> WRec (_rev (_treeToPairs t Nil) Nil)).
+_valuesGo : (xs : List Value | measure xs) -> List Wire -> List Wire .
+_valuesGo xs acc = case xs of Nil -> _rev acc Nil | x :: r -> _valuesGo r (_toWireGo x :: acc).
+_treeToPairs : (t : M.Tree String Value | measure t) -> List (String, Wire) -> List (String, Wire) .
+_treeToPairs t acc = case t of
     M.Leaf -> acc
-  | M.Node _ l k x r -> treeToPairs r ((k, toWireGo x) :: treeToPairs l acc).
+  | M.Node _ l k x r -> _treeToPairs r ((k, _toWireGo x) :: _treeToPairs l acc).
 
 # the TEXT a page holds for a value (std/view's client state): a number, true or
 # false, a string as itself, a bare constructor by its name -- what the prelude's

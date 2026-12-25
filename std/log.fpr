@@ -17,15 +17,16 @@ J = use "json".
 C = use "clock".
 S = use "string".
 F = use "file".
+P = use "path".
 
 Level = Type (Debug | Info | Warn | Error).
 
-rank : Level -> Int
-  | work rank <= 8 | alloc rank <= 0 .
-rank Debug = 0.
-rank Info = 1.
-rank Warn = 2.
-rank Error = 3.
+_rank : Level -> Int
+  | work _rank <= 8 | alloc _rank <= 0 .
+_rank Debug = 0.
+_rank Info = 1.
+_rank Warn = 2.
+_rank Error = 3.
 
 name : Level -> String
   | work name <= 8 | alloc name <= 0 .
@@ -53,8 +54,8 @@ levelOf t = case S.toLower t of "debug" -> Debug | "warn" -> Warn | "error" -> E
 
 event : Level -> Logger -> String -> List (String, String) -> Unit .
 event level (Logger least asJson to) msg fields =
-  if rank level < rank least then Unit
-  else emit to (if asJson then jsonLine level msg fields else textLine level msg fields).
+  if _rank level < _rank least then Unit
+  else _emit to (if asJson then _jsonLine level msg fields else _textLine level msg fields).
 
 debug : Logger -> String -> List (String, String) -> Unit .
 debug l msg fields = event Debug l msg fields.
@@ -65,26 +66,26 @@ warn l msg fields = event Warn l msg fields.
 error : Logger -> String -> List (String, String) -> Unit .
 error l msg fields = event Error l msg fields.
 
-emit : String -> String -> Unit .
-emit to line | String.len to == 0 = Sys.stderr line.
-emit to line = _ = fileAppend to line; Unit.
+_emit : String -> String -> Unit .
+_emit to line | String.len to == 0 = Sys.stderr line.
+_emit to line = _ = fileAppend to line; Unit.
 
-textLine : Level -> String -> List (String, String) -> String .
-textLine level msg fields = strJoin "" (C.iso (C.now Unit) :: " " :: name level :: " " :: msg :: fieldsText fields ("\n" :: Nil)).
-fieldsText : (fields : List (String, String) | measure fields) -> List String -> List String .
-fieldsText fields tail = case fields of
+_textLine : Level -> String -> List (String, String) -> String .
+_textLine level msg fields = strJoin "" (C.iso (C.now Unit) :: " " :: name level :: " " :: msg :: _fieldsText fields ("\n" :: Nil)).
+_fieldsText : (fields : List (String, String) | measure fields) -> List String -> List String .
+_fieldsText fields tail = case fields of
     Nil -> tail
-  | (k, v) :: r -> " " :: k :: "=" :: bare v :: fieldsText r tail.
+  | (k, v) :: r -> " " :: k :: "=" :: _bare v :: _fieldsText r tail.
 # quoted only when it has to be
-bare : String -> String .
-bare v = if String.len v == 0 or S.contains " " v or S.contains "\"" v or S.contains "=" v or S.contains "\n" v
+_bare : String -> String .
+_bare v = if String.len v == 0 or S.contains " " v or S.contains "\"" v or S.contains "=" v or S.contains "\n" v
   then J.quote v else v.
 
-jsonLine : Level -> String -> List (String, String) -> String .
-jsonLine level msg fields = String.cat (J.render (J.object (
-    ("time", J.Text (C.iso (C.now Unit))) :: ("level", J.Text (S.toLower (S.trim (name level)))) :: ("msg", J.Text msg) :: textFields fields))) "\n".
-textFields : (fields : List (String, String) | measure fields) -> List (String, J.Value) .
-textFields fields = case fields of Nil -> Nil | (k, v) :: r -> (k, J.Text v) :: textFields r.
+_jsonLine : Level -> String -> List (String, String) -> String .
+_jsonLine level msg fields = String.cat (J.render (J.object (
+    ("time", J.Text (C.iso (C.now Unit))) :: ("level", J.Text (S.toLower (S.trim (name level)))) :: ("msg", J.Text msg) :: _textFields fields))) "\n".
+_textFields : (fields : List (String, String) | measure fields) -> List (String, J.Value) .
+_textFields fields = case fields of Nil -> Nil | (k, v) :: r -> (k, J.Text v) :: _textFields r.
 
 # ---- Append-only log file sink (formerly std/logfile.fpr) ----------------------
 # std/logfile.fpr -- LogFile: an append-only file kept open by its one writer.
@@ -126,22 +127,22 @@ Ready = Type (Same Sink | Fresh Sink | Other Sink | Failed Sink String).
 
 ready : Sink -> Ready .
 ready s = case s of Sink p fd size -> (case OS.stat p of
-    Err _ -> reopenAs s 0
+    Err _ -> _reopenAs s 0
   | Ok (kind, now, _) ->
       if kind != 0 then Failed s "{p} is no longer a regular file"
-      else if now != size then reopenAs s now
+      else if now != size then _reopenAs s now
       else if fd >= 0 then Same s
-      else openSame s now).
+      else _openSame s now).
 
-openSame : Sink -> Int -> Ready .
-openSame s now = case s of Sink p _ _ -> (case OS.open p "a" of
+_openSame : Sink -> Int -> Ready .
+_openSame s now = case s of Sink p _ _ -> (case OS.open p "a" of
     Err why -> Failed s why
   | Ok fd -> Same (Sink p fd now)).
 
 # the path names another file than the one held open: let go of the old one and
 # open what is there now
-reopenAs : Sink -> Int -> Ready .
-reopenAs s now = case s of Sink p fd _ ->
+_reopenAs : Sink -> Int -> Ready .
+_reopenAs s now = case s of Sink p fd _ ->
   _ = (if fd >= 0 then (case OS.close fd of _ -> Unit) else Unit);
   case OS.open p "a" of
     Err why -> Failed (Sink p (0 - 1) (0 - 1)) why
@@ -150,17 +151,21 @@ reopenAs s now = case s of Sink p fd _ ->
 # append all of `bytes`; on failure the size is unknown, so the next `ready`
 # looks again
 write : Sink -> String -> Result Sink String .
-write s bytes = case s of Sink p fd size -> (case writeAll fd bytes of
+write s bytes = case s of Sink p fd size -> (case _writeAll fd bytes of
     Ok _ -> Ok (Sink p fd (size + String.len bytes))
   | Err why -> Err why).
-writeAll : Int -> String -> Result Unit String .
-writeAll fd s0 =
+_writeAll : Int -> String -> Result Unit String .
+_writeAll fd s0 =
   (_, res) = Sys.loop (s0, Ok Unit) (fn st ->
     (s, _) = st;
     case OS.write fd s of
         Err why -> (False, (s, Err why))
       | Ok n -> if n >= String.len s then (False, ("", Ok Unit)) else (True, (String.sub s n (String.len s - n), Ok Unit)));
   res.
+
+# what was written is on the device
+sync : Sink -> Result Unit String .
+sync s = case s of Sink _ fd _ -> if fd < 0 then Ok Unit else OS.sync fd.
 
 # the size is no longer known (after a failed write)
 unknown : Sink -> Sink .
@@ -172,19 +177,20 @@ close s = case s of Sink p fd size ->
   Sink p (0 - 1) size.
 
 # a whole file, written beside `path` and renamed over it: a crash leaves the old
-# file or the new one, never half
+# file or the new one, never half. It is synced before it is renamed and its
+# folder after, or a power cut could leave neither of a log that was synced.
 replace : String -> String -> Result Unit String .
 replace p bytes =
   tmp = String.cat p ".compact";
   case OS.open tmp "w" of
     Err why -> Err why
-  | Ok fd -> replaceWith fd tmp p (writeAll fd bytes).
-replaceWith : Int -> String -> String -> Result Unit String -> Result Unit String .
-replaceWith fd tmp p wrote =
+  | Ok fd -> _replaceWith fd tmp p (case _writeAll fd bytes of Err why -> Err why | Ok _ -> OS.sync fd).
+_replaceWith : Int -> String -> String -> Result Unit String -> Result Unit String .
+_replaceWith fd tmp p wrote =
   _ = OS.close fd;
   case wrote of
     Err why -> _ = OS.remove tmp; Err why
-  | Ok _ -> (case OS.rename tmp p of Err why -> _ = OS.remove tmp; Err why | Ok _ -> Ok Unit).
+  | Ok _ -> (case OS.rename tmp p of Err why -> _ = OS.remove tmp; Err why | Ok _ -> F.syncFolder (P.parent p)).
 
 # a sink that has just replaced its file with `size` bytes
 replaced : Sink -> Int -> Sink .
@@ -200,9 +206,9 @@ truncate p keep = case F.readBytes p of
 # the length up to and including the last newline: a text log's tail after it
 # is torn (the process died mid-append)
 wholeLines : String -> Int .
-wholeLines bytes = lastNewline bytes (String.len bytes).
-lastNewline : String -> (rem : Int | measure rem) -> Int .
-lastNewline s rem =
+wholeLines bytes = _lastNewline bytes (String.len bytes).
+_lastNewline : String -> (rem : Int | measure rem) -> Int .
+_lastNewline s rem =
   if rem <= 0 then 0
   else if String.at s (rem - 1) == 10 then rem
-  else lastNewline s (rem - 1).
+  else _lastNewline s (rem - 1).

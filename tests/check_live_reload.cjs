@@ -340,6 +340,26 @@ async function runTests() {
       }
     });
 
+    await test('3. Failed module groups roll back and retry without losing earlier attachments', async () => {
+      const cwd = fs.mkdtempSync(path.join(tmpDir, 'group-'));
+      const env = { ...process.env, FPR_HOME: REPO };
+      for (const name of ['prior', 'first', 'second']) {
+        fs.writeFileSync(path.join(cwd, name + '.fpr'),
+          `profile base.\nlabel : Int -> String .\nlabel n = "${name}:{n}".\n`);
+        execFileSync(FPR, ['publish', name + '.fpr'], { cwd, env, stdio: 'pipe' });
+      }
+      const store = path.join(cwd, '.fpr');
+      const journals = fs.readdirSync(store).filter(f => /^publications\..+\.tsv$/.test(f));
+      assert.equal(journals.length, 1);
+      const bin = path.join(cwd, 'retry');
+      execFileSync(FPR, ['build', path.join(REPO, 'tests/livereload_many.fpr'), '-o', bin],
+        { cwd, env, stdio: 'pipe' });
+      const output = execFileSync(bin, [], {
+        cwd, encoding: 'utf8', env: { ...env, FPR_RELOAD_JOURNAL: path.join(store, journals[0]) },
+      });
+      assert.match(output, /group retry passed/);
+    });
+
     console.log(`\ncheck_live_reload: all ${passed} test groups passed`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

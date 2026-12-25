@@ -1,0 +1,6 @@
+# Intent: The caller gives up and ends before its request is passed on to a new actor. That one
+# never got it, and waited for it for good.
+Scenario
+  [ Part 0 [Serve]
+  , Part 0 [Call (Until 2) 0 [Aside] 1]
+  , Part 0 [End 1 1000, Finish 0] ]

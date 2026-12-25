@@ -1,0 +1,3 @@
+# clause: N4 (pre-1.0 audit): one mark only. `__x` is not a name, on either host.
+__x = 1.
+main = print __x.

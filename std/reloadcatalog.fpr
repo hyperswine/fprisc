@@ -5,13 +5,13 @@ MV = use "std/gameframe".
 Candidate = Type (Candidate info path).
 parse text name cursor =
   ls = S.lines text;
-  checked name cursor ls (L.length ls).
-checked name cursor ls count | cursor < 0 or cursor > count =
+  _checked name cursor ls (L.length ls).
+_checked name cursor ls count | cursor < 0 or cursor > count =
   Err "watch: publication journal cursor invalid (journal truncated)".
-checked name cursor ls count =
-  parseRows name (L.drop cursor ls) Nil count.
-parseRows : String -> (ls : List String | measure ls) -> List Candidate -> Int -> Result (Int, List Candidate) String .
-parseRows name ls acc count = case ls of
+_checked name cursor ls count =
+  _parseRows name (L.drop cursor ls) Nil count.
+_parseRows : String -> (ls : List String | measure ls) -> List Candidate -> Int -> Result (Int, List Candidate) String .
+_parseRows name ls acc count = case ls of
     Nil -> Ok (count, L.reverse acc)
   | line :: rest ->
       (case S.split "\t" line of
@@ -19,9 +19,9 @@ parseRows name ls acc count = case ls of
             if not (String.len n > 0 and String.len version > 0 and String.len to > 0 and String.len path > 0) then
               Err "watch: malformed publication row"
             else if n == name then
-              parseRows name rest (Candidate {name = n, from = from, to = to, version = version} path :: acc) count
+              _parseRows name rest (Candidate {name = n, from = from, to = to, version = version} path :: acc) count
             else
-              parseRows name rest acc count
+              _parseRows name rest acc count
         | _ -> Err "watch: malformed publication row").
 # Post these to MV.eventsPort; the runner delivers them at event boundaries.
 event (Candidate info _) = MV.EReload info.

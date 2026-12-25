@@ -10,10 +10,7 @@ need r = case r of Ok x -> x | Err why -> error why.
 waiter p fd boss self = case p of P.Poller a ->
   _ = need (send a (P.Watch fd (Handle.toReply (Handle.ofSelf self, 7, T.toInt a))));
   _ = need (send boss True);
-  m = receiveFrom self a;
-  (id, note) = m;
-  cancelled = case note of P.Cancelled -> id == 7 | _ -> False;
-  _ = drop m;
+  cancelled = case T.awaitAnswer None (T.me self) a 7 of Ok P.Cancelled -> True | _ -> False;
   _ = need (send boss cancelled);
   Unit.
 one p fd self =

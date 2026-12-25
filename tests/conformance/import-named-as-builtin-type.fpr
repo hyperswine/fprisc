@@ -1,0 +1,17 @@
+# clause: a module may import under the name of a builtin type (`Result = use "std/result".`); in its signatures and constructor fields `Result` and `Option` still mean the builtin types, on both hosts. Regression: Sol refused such a module ("The types Mod.Result and Result do not match").
+M = use "mods/import_as_type".
+Result = use "std/result".
+
+# the same in the program itself, which always worked
+twice : Result Int String -> Result Int String .
+twice r = Result.map (fn n -> n * 2) r.
+
+main =
+  _ = print (M.halfOr 0 10);
+  _ = print (M.halfOr 0 7);
+  _ = print (M.told (M.try 10));
+  _ = print (M.told (M.try 4));
+  _ = print (M.told (M.try 3));
+  _ = print (case M.big (M.try 12) of Some b -> b | None -> 0 - 1);
+  _ = print (Result.withDefault 0 (twice (M.half 8)));
+  print (case twice (M.half 5) of Ok n -> "ok {n}" | Err why -> why).

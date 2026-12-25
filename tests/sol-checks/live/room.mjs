@@ -1,53 +1,38 @@
-// The websocket half of tests/sol-checks/sol-live.sol for sol/examples/live-room.sol:
-// two pages (sessions), joined/left events, a delayed message, structural
-// patches applied as the std/livejs client applies them, and Quit.
-const [port] = process.argv.slice(2);
-const url = `ws://127.0.0.1:${port}/ws?lv=3`;
-const log = [];
-let patches = 0;
-function page(name) {
-  const ws = new WebSocket(url);
-  const st = { s: [], d: [], ws, text: '' };
-  const splice = (arr, [at, n, ins]) => arr.slice(0, at).concat(ins, arr.slice(at + n));
-  ws.onmessage = (e) => {
-    const f = JSON.parse(e.data);
-    if (f.p === 2) { patches++; st.s = splice(st.s, f.s); st.d = splice(st.d, f.d); }
-    else if (f.s) { st.s = f.s; st.d = f.d; }
-    else return;
-    let t = ''; for (let i = 0; i < st.s.length; i++) t += st.s[i] + (i < st.d.length ? st.d[i] : '');
-    st.text = t.replace(/<[^>]*>/g, ' ');
+// The websocket half of tests/sol-checks/sol-live.sol for examples/room.fpr: two
+// pages (sessions), joined and left, a delayed message, a subscription, a frame
+// the codec refuses, and Quit. The count goes on from whatever the store held.
+import { open, pause, run, until } from './page.mjs';
+run(async (port) => {
+  const log = [];
+  const count = (page) => +/Count (-?\d+)/.exec(page.text)[1];
+  const ticks = (page) => +/(\d+) ticks/.exec(page.text)[1];
+  const step = async (cond, what, said) => {
+    try { await until(cond, what); } catch (e) { throw new Error(`${e.message}, after: ${log.join(', ')}`); }
+    if (said) log.push(said);
   };
-  return st;
-}
-const until = (cond, what) => new Promise((ok, no) => {
-  const t0 = Date.now();
-  const tick = () => cond() ? ok() : Date.now() - t0 > 8000 ? no(new Error('timeout: ' + what)) : setTimeout(tick, 20);
-  tick();
-});
-const send = (st, wire) => st.ws.send(JSON.stringify({ msg: wire, arg: '' }));
-(async () => {
-  const a = page('a');
-  await until(() => /session 1; 1 online/.test(a.text), 'a joins'); log.push('a joined');
-  const b = page('b');
-  await until(() => /session 2; 2 online/.test(b.text), 'b joins');
-  await until(() => /session 1; 2 online/.test(a.text), 'a sees b'); log.push('a sees 2 online');
-  send(a, '=["Bump",5]');
-  await until(() => /Count 5\b/.test(b.text), 'bump reaches b'); log.push('count 5 on b');
-  send(a, '=["Later"]');
-  await until(() => /Count 105\b/.test(a.text), 'later'); log.push('count 105 later');
-  send(a, '=["Toggle"]');
-  await until(() => { const m = /(\d+) ticks/.exec(a.text); return m && +m[1] >= 2; }, 'ticks'); log.push('ticker ticks');
-  send(a, '=["Toggle"]');
-  await until(() => !/stop ticking/.test(a.text), 'ticker stops');
-  { const m = /(\d+) ticks/.exec(a.text); const n = m ? +m[1] : -1;
-    await new Promise((ok) => setTimeout(ok, 800));
-    const m2 = /(\d+) ticks/.exec(a.text); if (!m2 || +m2[1] !== n) throw new Error('ticks went on after the subscription ended'); }
+  const a = open(port);
+  await step(() => /session 1; 1 online/.test(a.text), 'a joins', 'a joined');
+  const start = count(a);
+  const b = open(port);
+  await step(() => /session 2; 2 online/.test(b.text), 'b joins');
+  await step(() => /session 1; 2 online.*session 2 came in/.test(a.text), 'a sees b', 'a sees 2 online');
+  a.send('=["Bump",5]');
+  await step(() => count(b) === start + 5, 'bump reaches b', '5 more on b');
+  a.send('=["Later"]');
+  await step(() => count(a) === start + 105, 'later', '100 more later');
+  a.send('=["Toggle"]');
+  await step(() => ticks(a) >= 2, 'ticks', 'ticker ticks');
+  a.send('=["Toggle"]');
+  await step(() => !/stop ticking/.test(a.text), 'the ticker stops');
+  const n = ticks(a);
+  await pause(800);
+  if (ticks(a) !== n) throw new Error('ticks went on after the subscription ended');
   log.push('ticker stopped');
-  send(a, '=["Nope"]');
+  a.send('=["Nope"]');
   b.ws.close();
-  await until(() => /session 1; 1 online/.test(a.text), 'b leaves'); log.push('a sees 1 online');
-  send(a, '=["Stop"]');
-  await new Promise((ok) => { a.ws.onclose = ok; setTimeout(ok, 3000); });
-  console.log(log.join(', ') + (patches > 0 ? ', patches used' : ', no patches'));
-  process.exit(0);
-})().catch((e) => { console.log('FAIL ' + e.message + ' after: ' + log.join(', ')); process.exit(1); });
+  await step(() => /session 1; 1 online.*session 2 left/.test(a.text), 'b leaves', 'a sees 1 online');
+  a.send('=["Stop"]');
+  await step(() => a.closed !== 0, 'the server stops', 'the server stopped');
+  const kinds = Object.entries(a.kinds).filter(([, n]) => n > 0).map(([kind]) => kind);
+  return `${start}: ${log.join(', ')}; ${kinds.join(', ')}`;
+});

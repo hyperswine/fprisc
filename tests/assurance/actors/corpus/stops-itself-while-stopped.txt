@@ -1,0 +1,4 @@
+# Intent: An actor that stopped itself went on when another core had stopped it a moment before.
+Scenario
+  [ Part 0 [TakeFrom 1 Forever, Stop 0, Tell 1 1, Tell 1 2]
+  , Part 0 [Tell 0 3, Stop 0, TakeFrom 0 Forever, TakeFrom 0 Forever] ]

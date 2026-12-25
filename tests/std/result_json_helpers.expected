@@ -5,6 +5,8 @@ PASS R.each ok/err
 PASS R.foldM ok
 PASS R.foldM err
 PASS R.firstErr
+PASS R.unwrap of Ok
+PASS R.context
 PASS J.stringField / stringOr / stringIs
 PASS J.intField / intOr
 PASS J.boolField / boolOr

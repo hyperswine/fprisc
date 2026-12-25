@@ -243,7 +243,7 @@ retry:
   uw tau = __atomic_load_n(&g_tau, __ATOMIC_RELAXED);
   uw total = 0, walked = 0;
   int ordered = FPR_ORDERED_BACKLOG && single_scheduler();
-  if (ordered && h->bl_ordered_ready && a && now - a->ready_at > tau &&
+  if (!FPR_SCHED_RANKED && ordered && h->bl_ordered_ready && a && now - a->ready_at > tau &&
       __atomic_load_n(&a->var, __ATOMIC_ACQUIRE) == ST_READY) {
     /* On a single hart no thief or remote actor can invalidate the scan.
      * Ordinary insertions append the current timestamp. An aged head wins
@@ -254,6 +254,8 @@ retry:
     a = 0;
   }
   int removed = 0;
+  acb_t *ranked = 0, *ranked_prev = 0; /* a probe's choice (sched_probe.h) */
+  uw highest = 0;
   while (a) {
     if (++walked > 1000000) backlog_cycle(h);
     acb_t *nx = a->bl_next;
@@ -281,6 +283,8 @@ retry:
       a = nx;
       continue;
     }
+    uw rank = FPR_SCHED_RANK(h->id, a->id);
+    if (rank > highest) { highest = rank; ranked = a; ranked_prev = prev; }
     uw age = now - a->ready_at;
     if (ordered && (a->prio || (prev && age > now - prev->ready_at))) ordered = 0;
     if (a->prio || age > tau) {
@@ -317,6 +321,7 @@ retry:
   int handoff = !aged && local && h->handoff_run < FPR_LOCAL_HANDOFF;
   acb_t *sel = aged ? aged : handoff ? local : pick;
   acb_t *sp = aged ? aged_prev : handoff ? local_prev : pick_prev;
+  if (ranked) { sel = ranked; sp = ranked_prev; handoff = 0; }
   h->handoff_run = handoff ? h->handoff_run + 1 : 0;
   if (sel) {
     TR(sel, 5);
@@ -559,7 +564,9 @@ static void irq_drain(fpr_hart_t *h) {
  * machine is single-hart -- there tmr_wfi_arm just refuses to arm
  * LATER than the detector's next sample, and the due check runs every
  * loop pass either way. */
+#ifndef FPR_SCHED_PROBE
 __attribute__((weak)) uint64_t hal_mtime(void) { return 0; }
+#endif
 __attribute__((weak)) int hal_timer_native(void) { return 0; }
 
 static acb_t *tmr_act;
@@ -587,10 +594,10 @@ static V a_timer_bind(V av) {
 }
 static V a_timer_arm(V dv) {
   fpr_confined_refuse("Sys.timerArm (the machine's timer)");
-  if (!ISINT(dv)) fpr_cpanic("Sys.timerArm: delta must be an Int (CLINT ticks)");
-  sw d = UNTAG(dv);
+  if (!ISINT(dv) && !(dv && TID(dv) == T_BIGINT)) fpr_cpanic("Sys.timerArm: delta must be an Int (CLINT ticks)");
+  uint64_t d = fpr_count_of_int(dv), now = hal_mtime();
   if (d < 1) d = 1; /* already due: fire on the next drain pass */
-  tmr_dl_set(hal_mtime() + (uint64_t)d);
+  tmr_dl_set(d > UINT64_MAX - now ? UINT64_MAX : now + d);
   if (fpr_hart()->id != fpr_irq_hart)
     hal_ipi_send(fpr_irq_hart); /* wake it to re-arm its mtimecmp */
   return V_UNIT;
@@ -703,7 +710,9 @@ static void ship(acb_t *a) {
  * Runs on the boot stack.  Every actor's block/yield/death switches back
  * here; picking the next actor switches out.  Hart 0 moonlights as the
  * deadlock detector. */
+#ifndef DETECT_TICKS
 #define DETECT_TICKS 300000 /* 30 ms of CLINT time between detector samples */
+#endif
 #ifndef DETECT_QUIET
 #define DETECT_QUIET 8      /* consecutive silent samples before declaring */
 #endif
@@ -764,7 +773,7 @@ static void dl_num(char **p, const char *e, uw u) {
 /* <sys/wait.h> defines WAIT_ANY as a macro (macOS, glibc), and a harness that
  * includes this file after it (tests/check_actor_claim.py) stopped compiling */
 #undef WAIT_ANY
-enum wait_kind { WAIT_ANY = 1, WAIT_FROM, WAIT_RESULT };
+enum wait_kind { WAIT_ANY = 1, WAIT_FROM, WAIT_RESULT, WAIT_ANSWER };
 static void deadlock_dump(void) {
   for (acb_t *a = g_all; a; a = a->all_nx) {
     uint32_t st = __atomic_load_n(&a->var, __ATOMIC_ACQUIRE);
@@ -774,8 +783,10 @@ static void deadlock_dump(void) {
     dl_put(&p, e, a->pin ? " pinned" : " free");
     dl_put(&p, e, st == ST_DEAD ? " DEAD" : (st == ST_READY ? " READY" : " BLOCKED"));
     if (st == ST_BLOCKED) {
-      dl_put(&p, e, a->wait_kind == WAIT_FROM ? " waits from " : (a->wait_kind == WAIT_RESULT ? " waits res" : " waits any"));
+      static const char *const waits[] = {" waits any", " waits any", " waits from ", " waits res", " waits for the answer of "};
+      dl_put(&p, e, waits[a->wait_kind]);
       if (a->wait_kind == WAIT_FROM) dl_num(&p, e, actor_lookup(a->wait_arg)->id);
+      if (a->wait_kind == WAIT_ANSWER) dl_num(&p, e, actor_lookup(*(uw *)a->wait_arg)->id); /* answer_wait_t: the holder first */
     }
     uw held = 0;
     if (a->ch) for (int i = 0; i < MAXSND; i++) if (a->ch[i].sender) held += ch_count(&a->ch[i]);
@@ -943,11 +954,20 @@ static void hart_loop(fpr_hart_t *h) {
       h->current = n;
       h->stk_lo = n->stk_lo; /* the entry check reads the RUNNING actor's segment */
       h->stk_span = n->stk_span;
+      FPR_SCHED_EVENT(FPR_SCHED_RACE, h->id, n->id);
       {
         uint32_t free_ = 0;
         if (!__atomic_compare_exchange_n(&n->running, &free_, (uint32_t)h->id + 1, 0,
-                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+                                         __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE))
           double_run(n, h, free_);
+      }
+      /* Killed since deq looked: the killer saw nobody running it, and has told
+       * its end (kill_native_actor). It must not run after that. */
+      if (!single_scheduler() && __atomic_load_n(&n->var, __ATOMIC_SEQ_CST) == ST_DEAD) {
+        __atomic_store_n(&n->running, 0, __ATOMIC_RELEASE);
+        h->current = 0;
+        reap(n);
+        continue;
       }
       if (n->stack && n->stk_span != ~(uw)0) hal_actor_stack((void *)(n->stk_lo - FPR_STACK_HEADROOM));
 #ifdef FPR_COST_PROBE
@@ -969,6 +989,7 @@ static void hart_loop(fpr_hart_t *h) {
 #if FPR_SENDER_CREDITS
       credit_return(n);
 #endif
+      FPR_SCHED_EVENT(FPR_SCHED_RACE, h->id, n->id);
       __atomic_store_n(&n->running, 0, __ATOMIC_RELEASE); /* saved: it may run elsewhere now */
       if (fpr_hart() != h) hart_reg_lost(h, n);
       fpr_bump_close(h); /* the actor's window, closed whichever way it left */
@@ -1076,7 +1097,7 @@ static inline void resumed(void) {
     h->switched_from = 0;
     __atomic_store_n(&from->running, 0, __ATOMIC_RELEASE);
   }
-  fpr_fuel_set(h, FUEL_QUANTUM); /* fresh slice on resume */
+  fpr_fuel_set(h, FPR_SCHED_SLICE(h->id, FUEL_QUANTUM)); /* fresh slice on resume */
 }
 static void to_sched(void) {
   fpr_hart_t *h = fpr_hart();
@@ -1094,7 +1115,7 @@ void fpr_fuel_exhausted(void) {
 #endif
   h->fuel_preempts++;
   FPR_SCHED_EVENT(FPR_SCHED_FUEL, h->id, h->current->id);
-  fpr_fuel_set(h, FUEL_QUANTUM);
+  fpr_fuel_set(h, FPR_SCHED_SLICE(h->id, FUEL_QUANTUM));
   TR(h->current, 14);
   enq(h, h->current); /* still runnable: back of our own queue */
   to_sched();
@@ -1104,7 +1125,7 @@ void fpr_fuel_exhausted(void) {
 static void trampoline(void) {
   fpr_hart_t *h = fpr_hart();
   acb_t *a = h->current;
-  fpr_fuel_set(h, FUEL_QUANTUM);
+  fpr_fuel_set(h, FPR_SCHED_SLICE(h->id, FUEL_QUANTUM));
   if (a->entry == 0) {          /* actor 0: main itself */
     V r = fpr_fn_main();
 #ifdef FPR_POSIX_EMBED
@@ -1130,9 +1151,9 @@ static void trampoline(void) {
    * A pool-local or by-value result is a no-op. */
   fpr_rx_release(a, 0);
   fpr_arc_decref(r);
+  (void)ends_itself(a, 0);
   __atomic_store_n(&a->var, ST_DEAD, __ATOMIC_SEQ_CST);
-  wake_watchers(a);
-  to_sched();
+  to_sched(); /* the hart loop reaps it, and tells its watchers */
   fpr_cpanic("actors: dead actor resumed");
 }
 

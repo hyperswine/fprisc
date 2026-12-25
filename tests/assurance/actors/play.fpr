@@ -1,0 +1,284 @@
+# Intent: acts out actor scenarios and says what each actor saw.
+#
+# A scenario gives each of its actors a script. An actor does its steps in order
+# with std/typedactor and tells home what came of each. What may come of them, and
+# why, is the model's to know (ActorModel.hs): this file decides nothing.
+profile base.
+T = use "std/typedactor". Result = use "std/result".
+A = use "std/actor".
+L = use "std/list".
+J = use "std/json".
+S = use "std/string".
+
+# ---- scripts --------------------------------------------------------------------
+# The same declarations as in ActorModel.hs. They come as JSON, a scenario a line,
+# after a number of its own.
+
+# What the actor that gets a request does with it, in this order. At the end of the
+# list it answers. First k: tells the asker the number k. Pass i: hands it on to actor
+# i, with the rest. Keep: until a step of its own. Drop: never answers. Aside: has a new
+# actor answer. Boom: fails.
+Hop = Type (First Int | Pass Int | Keep | Drop | Aside | Boom).
+Wait = Type (Forever | Glance | Within Int).
+# the five calls: call, callSure, callUntil, callWithin, callVia
+How = Type (Plain | Sure | Until Int | Relay Int | Via Int).
+# Actors are numbered from 0. Every other number is a message's own.
+Step = Type (Tell Int Int | TellSure Int Int | Fill Int Int Int | Take Wait | TakeFrom Int Wait
+  | Call How Int (List Hop) Int | CallAll Int (List Int) (List Hop) Int | Side Int Int | Answer | Hand Int (List Hop)
+  | Stop Int | Fail Int | End Int Int | Rest | Work Int | Tidy | Serve | Finish Int).
+# a mailbox for so many messages a sender (0: the usual one), and the script
+Part = Type (Part Int (List Step)).
+Scenario = Type (Scenario (List Part)).
+
+# ---- one actor ---------------------------------------------------------------------
+# Every message and every answer brings a list along, short or long, that its number
+# decides: whoever gets it sees whether it is still whole (`whole`).
+Msg = Type (Peers (List (Actor Msg)) | Note Int (List Int) | Ask (List Hop) Int Int (Reply Answered) | Done).
+Answered = Type (Answered Int (List Int)).
+# a request kept for later: its number, who asked, and its Reply
+Kept = Type (Kept Int Int (T.Later Answered)).
+# where it says what it saw, which actor it is, everybody's address, and the bench's `going`
+Place = Type (Place (Actor String) Int (List (Actor Msg)) (Unit -> Unit)).
+
+say : Self Msg -> Place -> String -> Unit .
+say self at text = case at of Place home _ _ going -> _ = going Unit; case T.tellSure (T.me self) home text of
+    Ok u -> u
+  | Err why -> error "nobody to tell: {why}".
+number : Place -> Int .
+number at = case at of Place _ who _ _ -> who.
+peer : Place -> Int -> Actor Msg .
+peer at i = case at of Place _ _ all _ -> all ! i.
+body : Int -> List Int .
+body n = L.range n (n + (if n % 7 == 0 then 40 else n % 4) - 1).
+whole : Int -> List Int -> String .
+whole n ns = if ns == body n then "{n}" else "garbled {n}".
+note : Int -> Msg .
+note n = Note n (body n).
+# the answer to request n names the actor that gives it
+answerOf : Place -> Int -> Answered .
+answerOf at n = k = 10 * n + number at; Answered k (body k).
+
+met : Self Msg -> Place -> List Kept -> Msg -> List Kept .
+met self at kept m = case m of
+    Note n ns -> _ = say self at (whole n ns); kept
+  | Ask way from n r -> asked self at kept way from n r
+  | Done -> _ = say self at "done"; kept
+  | Peers all -> _ = say self at "peers"; kept.
+asked : Self Msg -> Place -> List Kept -> (way : List Hop | measure way) -> Int -> Int -> Reply Answered -> List Kept .
+asked self at kept way from n r = case way of
+    Nil -> _ = say self at "asked {n}: {T.reply r (answerOf at n)}"; kept
+  | hop :: rest -> case hop of
+        First k -> _ = T.tell (peer at from) (note k); asked self at kept rest from n r
+      | Pass i -> _ = T.passOn (T.me self) r (peer at i) (fn r -> Ask rest from n r); _ = say self at "passed {n}"; kept
+      | Keep -> _ = say self at "kept {n}"; L.append kept [Kept n from (T.later r)]
+      | Drop -> _ = T.unanswered r; _ = say self at "dropped {n}"; kept
+      | Aside -> answer = answerOf at n; _ = T.answerAside (T.me self) r (fn _ -> answer); _ = say self at "aside {n}"; kept
+      | Boom -> _ = T.unanswered r; error "asked {n}".
+
+untilIn : Int -> Int .
+untilIn ms = A.nowMs Unit + ms.
+# what is said when a deadline has passed; it has not when this says `early`
+due : Int -> String -> String .
+due deadline text = if A.nowMs Unit >= deadline then text else "early {text}".
+called : Self Msg -> Place -> How -> Int -> List Hop -> Int -> String .
+called self at how i way n =
+  who = number at;
+  me = T.me self;
+  a = peer at i;
+  case how of
+      Plain -> told (T.call me a (fn r -> Ask way who n r))
+    | Sure -> told (T.callSure me a (fn r -> Ask way who n r))
+    | Until ms ->
+        deadline = untilIn ms;
+        timed deadline (T.callUntil deadline me a (fn r -> Ask way who n r))
+    | Relay ms ->
+        deadline = untilIn ms;
+        timed deadline (T.callWithin ms me a (fn r -> Ask way who n r))
+    | Via ms ->
+        deadline = untilIn ms;
+        line = T.openSession me;
+        answer = T.callVia line deadline me a (fn r -> Ask way who n r);
+        _ = T.closeSession line;
+        timed deadline answer.
+told : Result Answered String -> String .
+told answer = case answer of
+    Err why -> "Err {why}"
+  | Ok (Answered k ns) -> "Ok {whole k ns}".
+timed : Int -> Result Answered String -> String .
+timed deadline answer = case answer of
+    Err why -> if S.startsWith "deadline" why then due deadline (told answer) else told answer
+  | Ok _ -> told answer.
+allTold : Int -> Result (List Answered) String -> String .
+allTold deadline answers = case answers of
+    Err why -> timed deadline (Err why)
+  | Ok all -> "Ok [{strJoin ", " (L.map (fn a -> case a of Answered k ns -> whole k ns) all)}]".
+taken : Self Msg -> Place -> List Kept -> Option Msg -> List Kept .
+taken self at kept got = case got of
+    None -> _ = say self at "-"; kept
+  | Some m -> met self at kept m.
+heard : Self Msg -> Place -> List Kept -> Result Msg String -> List Kept .
+heard self at kept got = case got of
+    Err why -> _ = say self at why; kept
+  | Ok m -> met self at kept m.
+# how many of the numbers from n on were taken by actor i's mailbox
+filled : Actor Msg -> Int -> Int -> Int .
+filled a k n = List.len (L.filter (fn j -> T.tell a (note (n + j)) == Ok Unit) (L.range 0 (k - 1))).
+attend : Self Msg -> Place -> List Kept -> List Kept .
+attend self at kept = Sys.loop kept (fn kept -> case T.take self of
+    Done -> _ = say self at "done"; (False, kept)
+  | Note n ns -> (True, met self at kept (Note n ns))
+  | Peers all -> (True, met self at kept (Peers all))
+  | Ask way from n r -> (True, asked self at kept way from n r)).
+spin : Place -> Int -> Int .
+spin at n = case at of Place _ _ _ going -> Sys.loop (n, 1) (fn st ->
+  (i, x) = st;
+  _ = if i % 64 == 0 then going Unit else Unit;
+  (i > 0, (i - 1, (x * 31 + i) % 1009))) |> second.
+second : (a, b) -> b .
+second p = case p of (_, b) -> b.
+
+act : Self Msg -> Place -> List Kept -> Step -> List Kept .
+act self at kept step = case step of
+    Tell i n -> _ = say self at "{T.tell (peer at i) (note n)}"; kept
+  | TellSure i n -> _ = say self at "{T.tellSure (T.me self) (peer at i) (note n)}"; kept
+  | Finish i -> _ = say self at "{T.tell (peer at i) Done}"; kept
+  | Fill i k n -> _ = say self at "sent {filled (peer at i) k n}"; kept
+  | Take w -> (case w of
+        Forever -> met self at kept (T.take self)
+      | Glance -> taken self at kept (T.takeNow self)
+      | Within ms ->
+          deadline = untilIn ms;
+          case T.takeUntil self deadline of
+              None -> _ = say self at (due deadline "-"); kept
+            | Some m -> met self at kept m)
+  | TakeFrom i w -> (case w of
+        Forever -> heard self at kept (T.takeFrom self (peer at i))
+      | Glance -> heard self at kept (T.takeFromNow self (peer at i))
+      | Within ms ->
+          deadline = untilIn ms;
+          case T.takeFromUntil self (peer at i) deadline of
+              Err why -> _ = say self at (if why == "deadline" then due deadline why else why); kept
+            | Ok m -> met self at kept m)
+  | Call how i way n -> _ = say self at (called self at how i way n); kept
+  | CallAll ms them way n ->
+      who = number at;
+      deadline = untilIn ms;
+      _ = say self at (allTold deadline (T.callEachWithin ms (T.me self) (L.map (fn i -> peer at i) them) (fn r -> Ask way who n r))); kept
+  | Side k n ->
+      mine = T.address self;
+      _ = say self at "{T.aside (T.me self) (fn _ -> _ = T.tell mine (note k); n)}"; kept
+  | Answer -> (case kept of
+        Nil -> kept
+      | Kept n _ r :: rest -> _ = say self at "answered {n}: {T.reply (T.now r) (answerOf at n)}"; rest)
+  | Hand i way -> (case kept of
+        Nil -> kept
+      | Kept n from r :: rest ->
+          _ = T.passOn (T.me self) (T.now r) (peer at i) (fn r -> Ask way from n r);
+          _ = say self at "passed {n}"; rest)
+  | Stop i -> _ = T.stop (peer at i); kept
+  | Fail n -> error "failed {n}"
+  | End i ms ->
+      deadline = untilIn ms;
+      _ = say self at (if T.awaitEnd deadline (T.any (peer at i)) then "True" else due deadline "False"); kept
+  | Rest -> _ = T.pause self; kept
+  | Work n -> _ = say self at (if spin at n < 0 then "?" else ""); kept
+  | Tidy -> kept
+  | Serve -> attend self at kept.
+
+# Everything that is used after a step is in the loop's state, so that `Tidy` can
+# empty the actor's heap under it. It starts when home says so, which is after
+# everybody has the addresses.
+life : (Unit -> Unit) -> Actor String -> Int -> List Step -> Self Msg -> Unit .
+life going home who steps self =
+  all = case fromHome self home of
+      Peers all -> all
+    | Note _ _ -> error "a note for the addresses"
+    | Done -> error "done for the addresses"
+    | Ask _ _ _ r -> _ = T.unanswered r; error "a request for the addresses";
+  _ = case fromHome self home of
+      Done -> Unit
+    | Peers _ -> error "the addresses twice"
+    | Note _ _ -> error "a note for the start"
+    | Ask _ _ _ r -> _ = T.unanswered r; error "a request for the start";
+  _ = Sys.loop (Place home who all going, Nil, steps) (fn st -> case st of
+      (_, _, Nil) -> (False, st)
+    | (at, kept, step :: rest) ->
+        next = (at, act self at kept step, rest);
+        (True, case step of Tidy -> tidied self next | _ -> next));
+  Unit.
+fromHome : Self Msg -> Actor String -> Msg .
+fromHome self home = case T.takeFrom self home of
+    Ok m -> m
+  | Err why -> error "nothing from home: {why}".
+tidied : Self Msg -> (Place, List Kept, List Step) -> (Place, List Kept, List Step) .
+tidied self st = case T.tidy self (st, A.Tidy 0 0) of (kept, _) -> kept.
+
+# ---- one run -------------------------------------------------------------------------
+started : Int -> (Self Msg -> Unit) -> Actor Msg .
+started room f = if room == 0 then T.start f else T.startWith (A.Static room) f.
+
+# Everything an actor said and how it ended, or `stuck` when it still runs at the
+# deadline; the last word first.
+heardFrom : Self String -> Int -> Actor Msg -> List String .
+heardFrom home deadline a = Sys.loop Nil (fn said -> case T.takeFromUntil home a deadline of
+    Ok text -> (True, if text == "" then said else text :: said)
+  | Err why -> (False, (if why == "deadline" then "stuck" else why) :: said)).
+stuck : List String -> Bool .
+stuck said = case said of
+    word :: _ -> word == "stuck"
+  | Nil -> False.
+# gone, with whatever it still said
+ended : Self String -> Actor Msg -> Unit .
+ended home a =
+  _ = T.stop a;
+  Sys.loop Unit (fn _ -> case T.takeFrom home a of Ok _ -> (True, Unit) | Err _ -> (False, Unit)).
+
+# What each actor said, in the script's order: `;` between two sayings, `|` between
+# two actors, and a last word when somebody spoke after its end. `patience` is how
+# long a run may take before an actor that has not ended counts as stuck.
+run : Self String -> (Unit -> Unit) -> Int -> Scenario -> String .
+run home going patience scenario = case scenario of Scenario parts ->
+  back = T.address home;
+  cast = L.map (fn p -> case p of (who, Part room steps) -> started room (life going back who steps)) (L.zip (L.range 0 (List.len parts - 1)) parts);
+  _ = L.each (fn a -> Result.unwrap (T.tell a (Peers cast))) cast;
+  _ = L.each (fn a -> _ = T.tell a Done; Unit) cast;
+  deadline = untilIn patience;
+  said = L.map (fn a -> heardFrom home deadline a) cast;
+  late = if L.any stuck said then _ = L.each (fn a -> ended home a) cast; "" else (case T.takeNow home of
+      None -> ""
+    | Some text -> "|after its end: {text}");
+  "{strJoin "|" (L.map (fn words -> strJoin ";" (L.reverse words)) said)}{late}".
+
+# What a host has for a run: `begin` takes the run's number and chooses its schedule,
+# `trace` is a digest of that schedule, `settle` waits until every deadline of the run
+# has passed, `living` counts the actors there are, and `going` is called whenever a
+# script goes on, which an actor that only waits for room in a mailbox does not.
+Bench = Type (Bench (Int -> Unit) (Unit -> Int) (Unit -> Unit) (Unit -> Int) (Unit -> Unit)).
+# Every scenario of the text so many times: "SCENARIO RUN TRACE OUTCOME", a line each.
+# A scenario's number and the run's decide the schedule, whatever else is played (in a
+# number that is small on a 32-bit machine too). A line more says how many actors a scenario left behind, if any: the library starts
+# some for a request, and each has to end.
+# `home` has a growing mailbox, so that no actor waits to be heard.
+plays : Bench -> Int -> String -> Int -> Int -> Unit .
+plays bench patience text from times = T.withMailbox (fn main ->
+  stage = T.startWith (A.Dynamic 64) (fn home -> played home bench patience text from times);
+  case T.takeFrom main stage of
+      Ok u -> u
+    | Err why -> if why == "dead actor" then Unit else error why).
+played : Self String -> Bench -> Int -> String -> Int -> Int -> Unit .
+played home bench patience text from times = case bench of Bench begin trace settle living going ->
+  L.each (fn line -> case numbered line of (i, scenario) ->
+    before = living Unit;
+    _ = L.each (fn n ->
+      _ = begin ((1000003 * n + i) % 1073741789);
+      seen = run home going patience scenario;
+      _ = print "{i} {n} {trace Unit} {seen}";
+      settle Unit) (L.range from (from + times - 1));
+    left = living Unit - before;
+    if left > 0 then print "{i} {from + times - 1} 0 left behind: {left}" else Unit) (L.filter (fn l -> l != "") (S.lines text)).
+numbered : String -> (Int, Scenario) .
+numbered line = case S.indexOf " " line of
+    None -> error "a scenario without a number"
+  | Some i -> case J.decode @Scenario.codec (S.dropLeft (i + 1) line) of
+        Ok s -> (parseInt (S.left i line), s)
+      | Err why -> error "not a scenario: {why}".

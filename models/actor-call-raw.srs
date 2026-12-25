@@ -1,0 +1,5 @@
+# Intent: a raw reply with no id (sendAwaitUntil): the next message from the service is the answer.
+# Expected: answerIsToThisCall VIOLATED. std/actor.fpr says the raw form is only for a receiver that
+# retires on timeout: "otherwise its late reply could answer a future call".
+import "actor-call-common.srs".
+wait2 S Q (r1::R) G sys --> done S Q R wrong sys.  [staleTaken]

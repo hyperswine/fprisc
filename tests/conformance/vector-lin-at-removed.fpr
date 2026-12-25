@@ -1,0 +1,9 @@
+# clause: audit N5 (15 Dec 2026). `Vector.Lin.at` was a second name of
+# `Vector.Lin.get`, with the same type and the same code. It is unbound now, not
+# aliased, and the refusal names what to write. Catches a host that still
+# knows the old name.
+main =
+  v = Vector.Lin.fromList [1, 2, 3];
+  (x, v2) = Vector.Lin.at 1 v;
+  _ = Vector.Lin.free v2;
+  print x.

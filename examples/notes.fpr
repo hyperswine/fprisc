@@ -1,0 +1,108 @@
+#!/usr/bin/env -S fpr run
+# notes.fpr -- a shared list of notes: a page anyone may read, and an API.
+#
+#   fpr run examples/notes.fpr PORT STORE [NAME=PUBLIC-KEY ...]
+#
+#   http://127.0.0.1:PORT/            the page, which follows every change
+#   http://127.0.0.1:PORT/api/v1/     the API's reference; client.fpr beside it
+#
+# The people named on the command line may add notes and remove their own, with
+# requests signed by their Ed25519 keys; everyone may read.  tests/api/calls.fpr
+# is a program that does.
+#
+# Intent: the smallest app with each part of std/api in it -- typed reads and
+# writes, a refinement, a sum type, a default, a limit -- and the server
+# tests/sol-checks/api.sol calls with the client the API makes for itself.
+profile extbase.
+
+Mvu = use "std/mvu".
+Live = use "std/live".
+Api = use "std/api".
+UI = use "std/ui".
+G = use "std/view".
+LJ = use "std/livejs".
+L = use "std/list".
+M = use "std/sortedmap".
+O = use "std/option".
+S = use "std/string".
+Program = use "std/program".
+
+# ---- what the API takes and answers ------------------------------------------------
+Text = Refine (t : String | len t >= 1 and len t <= 200).
+Page = Refine (n : Int | n >= 1).
+Colour = Type (Plain | Red | Mixed Int Int).
+Order = Type (Newest | Oldest).
+Note = Record { id : Int, by : String, text : String, colour : Colour }.
+Notes = Record { notes : List Note, total : Int }.
+Left = Record { left : Int }.
+
+# ---- the app -----------------------------------------------------------------------
+# These are made by the API's writes, as session 0.  A page can send any message
+# its codec can read, so `update` takes them from no other session.
+Msg = Type (Add String String Colour | Remove Int).
+# `notes` is newest first
+Model = Record { notes : List Note, next : Int, keys : M.SortedMap String String }.
+
+update : Live.Ev Msg -> Model -> (Model, List (Live.Cmd Msg)) .
+update ev m = case ev of
+    Live.Msg 0 (Add by text colour) -> ({ m | notes = { id = m.next, by = by, text = text, colour = colour } :: m.notes, next = m.next + 1 }, Nil)
+  | Live.Msg 0 (Remove id) -> ({ m | notes = L.filter (fn n -> n.id != id) m.notes }, Nil)
+  | _ -> (m, Nil).
+
+# ---- its endpoints -----------------------------------------------------------------
+perPage = 20.
+listed : (Order, Int) -> Model -> O.Option Notes .
+listed asked m = case asked of (order, page) ->
+  sorted = (case order of Newest -> m.notes | Oldest -> L.reverse m.notes);
+  O.Some { notes = L.take perPage (L.drop (perPage * (page - 1)) sorted), total = L.length m.notes }.
+
+one : Int -> Model -> O.Option Note .
+one id m = L.find (fn n -> n.id == id) m.notes.
+
+add asked by m = case asked of (text, colour) ->
+  Api.Done [Add by.who text colour] (fn after -> case after.notes of
+      newest :: _ -> newest
+    | Nil -> { id = 0, by = by.who, text = text, colour = colour }).
+
+remove id by m = case one id m of
+    O.None -> Api.Refuse 404 "no such note"
+  | O.Some n -> if n.by != by.who then Api.Refuse 403 "the note is {n.by}'s"
+      else Api.Done [Remove id] (fn after -> { left = L.length after.notes }).
+
+routes = [
+  Api.costs @listed.cost (Api.read "notes" "The notes, 20 to a page."
+    (Api.pair (Api.query "order" "which come first" (O.Some Newest) @Order.codec)
+              (Api.query "page" "the page" (O.Some 1) @Page.codec)) @Notes.codec listed),
+  Api.costs @one.cost (Api.read "notes/:id" "One note." (Api.capture "id" "its number" @Int.codec) @Note.codec one),
+  Api.costs @add.cost (Api.limit 5 600 (Api.write "notes" "Add a note."
+    (Api.pair (Api.body "text" "what it says" O.None @Text.codec)
+              (Api.body "colour" "how it looks" (O.Some Plain) @Colour.codec)) @Note.codec add)),
+  Api.costs @remove.cost (Api.write "notes/:id/remove" "Remove a note of your own."
+    (Api.capture "id" "its number" @Int.codec) @Left.codec remove) ].
+
+# ---- the page ----------------------------------------------------------------------
+tree : Model -> G.Node .
+tree m = UI.page UI.day { UI.stack | gap = 3, pad = 4 } [
+  UI.label { UI.txt | size = UI.Title } "Notes ({L.length m.notes})",
+  UI.vstack { UI.stack | gap = 1 } (L.map (fn n -> UI.text UI.txt "{n.id}. {n.text} ({n.by})") (L.take 50 m.notes)) ].
+
+# The audience is the address people know the API by.  Requests are signed for it,
+# whatever address and port this program itself has behind it.
+app cfg keys =
+  site = Api.site "Notes" "https://notes.example" (fn key m -> M.get key m.keys);
+  spec = { init = { notes = Nil, next = 1, keys = keys }, codec = @Msg, update = update, subs = fn m -> Nil,
+           fields = [Live.field Live.Always @Model.notes, Live.field Live.Always @Model.next],
+           project = (fn sid m -> m), same = (fn a b -> a.notes == b.notes),
+           view = (fn sid m cache -> (G.renderStyled (tree m), cache)), css = (fn m -> ""), cache = Unit };
+  Mvu.run (Live.driver (Live.options (Live.WithWrites Api.ledger (Api.serving site routes)) cfg spec O.None O.None O.None)) (Live.application spec).
+
+keyOf arg = case S.split "=" arg of
+    [name, key] -> O.Some (key, name)
+  | _ -> O.None.
+
+main = case Program.args Unit of
+    port :: store :: people -> (case S.toInt port of
+        Err why -> Program.fail 2 why
+      | Ok p -> app { Live.routedDefaults | port = p, title = "Notes", store = store, script = LJ.src Unit }
+                  (M.fromList S.compare (L.filterMap keyOf people)))
+  | _ -> Program.fail 2 "usage: notes PORT STORE [NAME=PUBLIC-KEY ...]".

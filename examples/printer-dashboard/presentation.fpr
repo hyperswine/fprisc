@@ -90,13 +90,21 @@ alertLine tone = [text 12, oneLine, u [G.Display G.Block, G.Width (G.Pct 100), G
     G.Foreground (if tone == "error" or tone == "warning" then G.Rgb 76 48 39 else G.Rgb 122 133 127)],
   G.focus [G.OutlineWidth (p 3), G.OutlineColour (G.Rgb 212 157 105), G.OutlineOffset (p 2)]].
 # The bell in the card head, with a count when something wants attention.
-bell active = [text 12, u [G.FontFamily G.SystemFont, G.Cursor G.PointerCursor, G.FontWeight 700, G.PaddingY (p 6), G.PaddingX (p 9), G.Radius (p 6), G.WhiteSpace G.NoWrapSpace,
+bell active = [text 12, u [G.Display G.Flex, G.AlignItems G.AlignCenter, G.Gap (p 5), G.FontFamily G.SystemFont, G.Cursor G.PointerCursor, G.FontWeight 700, G.PaddingY (p 6), G.PaddingX (p 9), G.Radius (p 6), G.WhiteSpace G.NoWrapSpace,
     G.BorderWidth (p 1), G.BorderStyle G.SolidBorder,
     G.BorderColour (if active then G.Rgb 236 218 191 else G.Rgb 208 213 203),
     G.Background (if active then G.Rgb 255 245 232 else G.ThemeColour G.Card),
     G.Foreground (if active then G.Rgb 150 97 49 else G.Rgb 122 133 127)],
   G.focus [G.OutlineWidth (p 3), G.OutlineColour (G.Rgb 212 157 105), G.OutlineOffset (p 2)]].
-headRight = [flex, u [G.Gap (p 8), G.AlignItems G.AlignStart, G.FlexShrink 0]].
+# The bell itself: a line drawing on a 24-unit square, in the colour of the button's text, so it
+# looks the same on every device (an emoji bell is each system's own picture). Dome, then clapper.
+bellIcon = G.El "svg" [G.Att "viewBox" "0 0 24 24", G.Att "aria-hidden" "true", G.Att "focusable" "false",
+    u [G.Width (p 14), G.Height (p 14), G.FlexShrink 0, G.Display G.Block]]
+  (L.map (fn d -> G.El "path" [G.Att "d" d, G.Att "fill" "none", G.Att "stroke" "currentColor", G.Att "stroke-width" "2",
+      G.Att "stroke-linecap" "round", G.Att "stroke-linejoin" "round"] Nil)
+    ["M6 9a6 6 0 0 1 12 0c0 5 2 6.5 2 8H4c0-1.5 2-3 2-8z", "M10 20.5a2.2 2.2 0 0 0 4 0"]).
+# The bell and the status box are stretched to one height, the taller of the two.
+headRight = [flex, u [G.Gap (p 8), G.AlignItems G.AlignStretch, G.FlexShrink 0]].
 # A popup: a dimmed page with one scrolling box in the middle.
 backdrop = [u [G.Position G.Fixed, G.Top (p 0), G.Left (p 0), G.Right (p 0), G.Bottom (p 0), G.ZIndex 50, G.Padding (p 18),
   G.Background (G.RgbaPercent 24 32 28 45), G.AlignItems G.AlignCenter, G.JustifyContent G.JustifyCenter]].
@@ -127,3 +135,11 @@ printerAlerts = [u [G.MarginTop (p 12), G.Padding (p 12), G.Radius (p 8), G.Back
 alertList = [u [G.PaddingLeft (p 0), G.MarginTop (p 8)]].
 printerAlert = [u [G.Display G.Block, G.Padding (p 10), G.MarginBottom (p 8), G.Radius (p 6), G.FontSize (p 12), G.WordWrap G.WrapAnywhere]].
 alertTone severity = [u [G.Background (if severity == "error" then G.Rgb 255 234 230 else if severity == "warning" then G.Rgb 255 243 220 else G.Rgb 232 239 245), G.Foreground (G.Rgb 76 48 39)]].
+# The book's sections (queue, spools and alerts, history): a heading, then tiles
+# four to a row, each with a square bed preview.
+section = [u [G.MarginTop (p 34)]].
+tiles = [grid 4, u [G.Gap (p 16), G.MarginTop (p 12)], G.narrow [G.GridColumns 2]].
+tile = [border, u [G.Radius (p 12), G.Padding (p 12), G.MinWidth (p 0), G.Background (G.ThemeColour G.Card)]].
+thumb = [u [G.Display G.Block, G.Width (G.Pct 100), G.AspectRatio 1 1, G.ObjectFit G.Contain, G.Radius (p 8), G.Background (G.Rgb 240 240 234), G.MarginBottom (p 8)]].
+noThumb = [muted, text 11, u [G.Display G.Flex, G.AlignItems G.AlignCenter, G.JustifyContent G.JustifyCenter, G.Width (G.Pct 100), G.AspectRatio 1 1, G.Radius (p 8), G.Background (G.Rgb 240 240 234), G.MarginBottom (p 8)]].
+resultTone result = u [G.Foreground (if result == "finished" then green else if result == "failed" then G.Rgb 176 64 48 else dim)].

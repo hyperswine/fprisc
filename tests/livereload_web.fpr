@@ -66,7 +66,8 @@ main =
   cfg = { Live.defaults | port = port, title = "LiveReload Test", store = storePath, journal = False, script = LJ.src Unit };
   spec = { init = { count = 0, viewMod = Option.None, reloadHash = "", refusals = 0, notice = B.noticeInit True 60000 },
            update = update, subs = subs, fields = Nil, codec = codec,
-           project = project, same = (fn a b -> a == b), cache = Unit, view = view, css = (fn p -> "") };
+           # Count stays fixed across adoption. Only a forced render can expose the new label.
+           project = project, same = (fn a b -> a.count == b.count), cache = Unit, view = view, css = (fn p -> "") };
   reloadCfg = { name = "view", bind = bindView, onAdopted = Adopted, onRefused = Refused };
   _ = Mvu.run (Live.driver (Live.withReload reloadCfg (Live.projected cfg Nil (fn p -> Unit) spec))) (Live.application spec);
   0.

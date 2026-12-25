@@ -1,0 +1,4 @@
+# clause: declaration formers, section 5. A number other than 1 is refused in
+# the old place too, with the same words.
+Token 2 = Type (Token Int).
+main = print 1.

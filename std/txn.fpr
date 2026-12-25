@@ -7,30 +7,42 @@ Decision = Type (Retry | RetryAfter Int | Stop).
 Fail = Effect { raise : Failure -> Decision }.
 choose : Failure -> Decision | effect Fail .
 choose failure = perform Fail.raise failure.
-backoffSteps : (k : Int | measure k) -> Int -> Int | pure .
-backoffSteps k ms = if k <= 0 then ms else backoffSteps (k - 1) (ms * 2).
+_backoffSteps : (k : Int | measure k) -> Int -> Int | pure .
+_backoffSteps k ms = if k <= 0 then ms else _backoffSteps (k - 1) (ms * 2).
 backoff : Int -> Int | pure .
-backoff k = if k >= 7 then 1000 else backoffSteps k 10.
+backoff k = if k >= 7 then 1000 else _backoffSteps k 10.
 fixed (RolledBack cause k left) = case cause of
     C.Conflict -> RetryAfter (backoff k)
   | C.Refused why -> Stop.
 ResultOf a = Type (Committed a (List String) | GaveUp Failure | Interrupted Failure String).
 run : (n : Int | n > 0) -> (Int -> C.Log -> (Result a C.Cause, C.Log) | pure) -> (Failure -> Decision | pure) -> (Int -> Result Unit String | effect IO) -> C.Owner -> (ResultOf a, C.Owner) | effect IO .
-run n body decide timer owner = loop n 0 body decide timer owner.
-loop : (n : Int | n > 0 and measure n) -> Int -> (Int -> C.Log -> (Result a C.Cause, C.Log) | pure) -> (Failure -> Decision | pure) -> (Int -> Result Unit String | effect IO) -> C.Owner -> (ResultOf a, C.Owner) | effect IO .
-loop n k body decide timer owner =
+run n body decide timer owner =
+  (ended, final) = attempts n 0 (once body) decide timer owner;
+  (case ended of
+      Kept (value, work) -> Committed value work
+    | Failed failure -> GaveUp failure
+    | Cut failure why -> Interrupted failure why, final).
+once : (Int -> C.Log -> (Result a C.Cause, C.Log) | pure) -> Int -> C.Owner -> (Result (a, List String) C.Cause, C.Owner) .
+once body k owner =
   (log, current) = C.begin owner;
   (result, changes) = body k log;
   (outcome, restored) = C.finish result changes current;
+  (case outcome of C.Installed value work -> Ok (value, work) | C.Discarded cause -> Err cause, restored).
+# The policy's loop over any owner: this one, or std/txn/durable's, whose attempt
+# also writes. `try` answers Err only for an attempt that changed nothing.
+Attempts a = Type (Kept a | Failed Failure | Cut Failure String).
+attempts : (n : Int | n > 0 and measure n) -> Int -> (Int -> o -> (Result a C.Cause, o) | effect IO) -> (Failure -> Decision | pure) -> (Int -> Result Unit String | effect IO) -> o -> (Attempts a, o) | effect IO .
+attempts n k try decide timer owner =
+  (outcome, restored) = try k owner;
   case outcome of
-    C.Installed value work -> (Committed value work, restored)
-  | C.Discarded cause ->
+    Ok value -> (Kept value, restored)
+  | Err cause ->
     failure = RolledBack cause k (n - 1);
     decision = decide failure;
-    if n <= 1 then (GaveUp failure, restored) else if decision == Stop then (GaveUp failure, restored) else
+    if n <= 1 then (Failed failure, restored) else if decision == Stop then (Failed failure, restored) else
     waited = (case decision of
         RetryAfter ms -> if ms < 0 then Err "negative delay" else timer (if ms > 1000 then 1000 else ms)
       | _ -> Ok Unit);
     case waited of
-      Err why -> (Interrupted failure why, restored)
-    | Ok _ -> loop (n - 1) (k + 1) body decide timer restored.
+      Err why -> (Cut failure why, restored)
+    | Ok _ -> attempts (n - 1) (k + 1) try decide timer restored.

@@ -41,11 +41,11 @@ at = unlines
 
 expect :: String -> [PreStatus] -> [PreStatus] -> IO ()
 expect label want got = check (label ++ ": got " ++ show (map render got)) (map render got == map render want)
-  where render s = case s of Discharged -> "discharged"; RuntimeCheck -> "check"; BuiltinTrap -> "trap"; Refuted -> "refused"; Unproved -> "unproved"
+  where render s = case s of Discharged -> "discharged"; RuntimeCheck -> "check"; BuiltinTrap -> "trap"; Refuted -> "refused"; Unproved -> "unproved"; IndexTrap -> "open"
 
 main :: IO ()
 main = do
-  let rejected src = not (null (refusals (notes src)))
+  let rejected src = not (null (refusals ChecksAtRunTime (notes src)))
   mapM_ (\src -> check ("expected invalid index: " ++ src) (rejected src))
     [ "f u = [1,2] ! 5."
     , "f u = Vector.get 3 (Vector.fromList [1,2,3])."
@@ -142,7 +142,7 @@ main = do
   expect "a partial application without the count is not proved" [Unproved] (statusOf shifts "value" "I32.shl")
   expect "rotations have no count precondition" [] (statusOf shifts "rot" "I32.rotl")
   check "an unproved builtin precondition is an error"
-    (any ("I32.shl requires" `isInfixOf`) (refusals (notes shifts)))
+    (any ("I32.shl requires" `isInfixOf`) (refusals ChecksAtRunTime (notes shifts)))
 
   -- require: proved, refused, checked, and a fact afterwards
   let req = unlines
@@ -270,6 +270,75 @@ main = do
   expect "a guard list (a conjunction) gives nothing" [RuntimeCheck, RuntimeCheck] (statusOf cash "both" "difference")
   expect "an earlier clause with a constructor pattern gives nothing" [RuntimeCheck, RuntimeCheck] (statusOf cash "shaped" "difference")
 
+  -- a conditional is settled choice by choice, a sum by its terms' bounds,
+  -- and a name defined as a constant is its value
+  let shapes = unlines
+        [ "byte : (n : Int | n >= 0 and n <= 255) -> Int."
+        , "byte n = n."
+        , "clamped x = byte (if x < 0 then 0 else if x > 255 then 255 else x)."
+        , "halfClamped x = byte (if x < 0 then 0 else x)."
+        , "never u = byte (if u == 1 then 300 else 400)."
+        , "picked u =\n  scale = if u == 1 then 2 else if u == 2 then 4 else 8;\n  100 / scale."
+        , "holed u =\n  scale = if u == 1 then 2 else 0;\n  100 / scale."
+        , "nibble : (n : Int | n >= 0 and n <= 15) -> Int."
+        , "nibble n = byte (16 * n + n)."
+        , "wider : (n : Int | n >= 0 and n <= 16) -> Int."
+        , "wider n = byte (16 * n + n)."
+        , "outside n = if n < 0 or n > 255 then 0 else byte n."
+        , "neither n = if n < 0 and n > 255 then 0 else byte n."
+        , "limit = top + 1."
+        , "top = BITSHIFTL 1 8 - 1."
+        , "named n = if n >= 0 and n < limit then byte n else n / limit."
+        , "local n limit = n / limit."
+        , "none = 5 - 5."
+        , "byNone n = n / none."
+        , "circle = ring + 1."
+        , "ring = circle - 1."
+        , "round n = n / circle."
+        ]
+      shape = statusOf shapes
+  expect "each choice is in range" [Discharged] (shape "clamped" "byte")
+  expect "one choice is not" [RuntimeCheck] (shape "halfClamped" "byte")
+  expect "no choice is" [Refuted] (shape "never" "byte")
+  expect "a name chosen from nonzero constants divides" [Discharged] (shape "picked" "(/)")
+  expect "one of them is 0" [BuiltinTrap] (shape "holed" "(/)")
+  expect "17 * 15 is 255" [Discharged] (shape "nibble" "byte")
+  expect "17 * 16 is not" [RuntimeCheck] (shape "wider" "byte")
+  expect "past `a or b`, neither holds" [Discharged] (shape "outside" "byte")
+  expect "past `a and b`, nothing is known" [RuntimeCheck] (shape "neither" "byte")
+  expect "a constant bounds a call" [Discharged] (shape "named" "byte")
+  expect "and divides" [Discharged] (shape "named" "(/)")
+  expect "a parameter of its name does not" [BuiltinTrap] (shape "local" "(/)")
+  expect "a constant 0 is refused" [Refuted] (shape "byNone" "(/)")
+  expect "names defined by each other are no constants" [BuiltinTrap] (shape "round" "(/)")
+
+  -- the built-ins that trap, and the profile with no run-time check
+  -- (v1.0 semantics section 7 rule 3)
+  let builtins = unlines
+        [ "bit a i = I32.testBit a i."
+        , "bitOf a i = if i >= 0 and i < 32 then I32.testBit a i else False."
+        , "unsigned a b = I64.divU a b."
+        , "up a k = BITSHIFTL a k."
+        , "down a = BITSHIFTR a 3."
+        , "asValue = Int.mod."
+        , "quotient a b = a / b."
+        ]
+      strict = refusals ProvedOnly (notes builtins)
+      marked mode = show (snd (applyPreconds M.empty ((preInts ts) {piMark = mode}) ts)) where ts = expanded builtins
+  expect "a bit number is checked at run time" [BuiltinTrap] (statusOf builtins "bit" "I32.testBit")
+  expect "or proved" [Discharged] (statusOf builtins "bitOf" "I32.testBit")
+  expect "a fixed-width divisor" [BuiltinTrap] (statusOf builtins "unsigned" "I64.divU")
+  expect "an Int shift's count" [BuiltinTrap] (statusOf builtins "up" "BITSHIFTL")
+  expect "a literal count" [Discharged] (statusOf builtins "down" "BITSHIFTR")
+  expect "a division as a value" [BuiltinTrap] (statusOf builtins "asValue" "Int.mod")
+  check "above Builtin none of them is refused" (null (refusals ChecksAtRunTime (notes builtins)))
+  check ("Builtin refuses each, but leaves / to its operands' type: " ++ show strict)
+    (length strict == 4 && not (any ("(/)" `isInfixOf`) strict) && all ("in " `isPrefixOf`) strict)
+  check "an open division is marked for inference only when asked"
+    (openDivision `isInfixOf` marked True && not (openDivision `isInfixOf` marked False))
+  check "a refusal names the function to state the precondition on"
+    ("state it as a precondition of quotient" `isInfixOf` divisionRefusal "quotient" "/")
+
   -- validation
   let refusedWith label src needle =
         check (label ++ ": " ++ show (errors src)) (any (needle `isInfixOf`) (errors src))
@@ -287,6 +356,27 @@ main = do
     "Pos = Refine (n : Int | n > 0).\nf : List Pos -> Int.\nf x = 1.\n" "inside a parameter type of f"
   check "a refined alias as a constructor field is allowed (A4)"
     (null (errors "Pos = Refine (n : Int | n > 0).\nW = Type (W Pos | Z).\nmk : Int -> W.\nmk x = W x.\n"))
+  -- the fields that can hold the integer itself: both ends known, inside a
+  -- tagged word. Reading a wider range than the predicate allows is safe, a
+  -- narrower one would let the code generator drop a check that is needed
+  let small = (-(2 ^ (62 :: Int)), 2 ^ (62 :: Int) - 1) :: (Integer, Integer)
+      fieldsOf range predicate =
+        refinedIntFields range (tops ("R = Refine (n : Int | " ++ predicate ++ ").\nW = Type (Z | W String R Int R).\n"))
+      both lo hi = M.fromList [("W", [(1, (lo, hi)), (3, (lo, hi))])]
+      ranges label range predicate want =
+        check ("field range, " ++ label ++ ": " ++ show (fieldsOf range predicate)) (fieldsOf range predicate == want)
+  ranges "two ends" small "n >= 0 and n <= 100" (both 0 100)
+  ranges "strict ends, constant first" small "0 < n and 10 > n" (both 1 9)
+  ranges "one value" small "n == 7" (both 7 7)
+  ranges "a part it does not read leaves the range wider" small "n >= -5 and n <= 5 and n != 0 and n % 2 == 1" (both (-5) 5)
+  ranges "one end" small "n > 0" M.empty
+  ranges "either of two ranges" small "(n >= 0 and n <= 3) or (n >= 90 and n <= 99)" M.empty
+  ranges "no value at all" small "n > 5 and n < 3" M.empty
+  ranges "the whole small range" small "n >= -4611686018427387904 and n <= 4611686018427387903" (uncurry both small)
+  ranges "one past the small range" small "n >= 0 and n <= 4611686018427387904" M.empty
+  ranges "past a 32-bit target's" (-(2 ^ (30 :: Int)), 2 ^ (30 :: Int) - 1) "n >= 0 and n <= 1073741824" M.empty
+  check "a refined String is no integer field"
+    (M.null (refinedIntFields small (tops "Q = Refine (q : String | len q >= 1 and len q <= 9).\nW = Type (W Q).\n")))
   refusedWith "a refined alias inside a constructor field's type is refused"
     "Pos = Refine (n : Int | n > 0).\nW = Type (W (List Pos)).\n" "in a constructor of W"
   refusedWith "a refined alias as a record field is still refused"
@@ -344,4 +434,91 @@ main = do
   expect "a local function of the name is not the contracted one" [] (calls "g u =\n  half n = if n > 9 then n else half (n + 1);\n  half 0.\n")
   expect "nor is a lambda" [] (calls "g u =\n  half = fn n -> if n > 9 then n else half (n + 1);\n  half 0.\n")
   expect "nothing is known of a local function's parameter" [RuntimeCheck] (calls "g n | n > 0 = (go n = half n; go (0 - n)).\ng n = 0.\n")
+  -- What a known value, a literal's length or the tests around it switch off asks
+  -- for nothing, in Builtin either (section 7 rule 2: false where it is reached).
+  let quiet body = refusals ProvedOnly (notes (half ++ body))
+      loud body = refusals ChecksAtRunTime (notes (half ++ body))
+  mapM_ (\(label, body) -> check ("nothing is asked where " ++ label ++ ": " ++ show (quiet body)) (null (quiet body)))
+    [ ("the test is False", "g n = if False then half 0 else n.\n")
+    , ("a constant switches it off", "chunk = 0.\ng n = if chunk > 0 then half chunk else n.\n")
+    , ("a literal is too short", "g n = xs = [n, 2]; if listLen xs == 3 then xs ! 2 else n.\n")
+    , ("two tests contradict each other", "g n = if n > 5 then (if n < 3 then half 0 else n) else n.\n")
+    ]
+  mapM_ (\(label, body) -> check ("refused where " ++ label) (not (null (loud body))))
+    [ ("both tests can hold", "g n = if n > 5 then (if n < 9 then half 0 else n) else n.\n")
+    , ("the literal is that long", "g n = xs = [n, 2, 3]; if listLen xs == 3 then xs ! 3 else n.\n")
+    ]
+  -- NaN is neither below a number nor at least it
+  let floats = "atMost : (a : F64) -> (b : F64 | b <= a) -> Bool.\natMost a b = b <= a.\ng : F64 -> F64 -> Bool.\n"
+      reached body = statusOf (floats ++ body) "g" "atMost"
+  expect "a failed `<` proves nothing of floats" [RuntimeCheck] (reached "g x y = if x < y then False else atMost x y.\n")
+  expect "a float need not be at most itself" [RuntimeCheck] (reached "g x y = atMost x x.\n")
+  expect "a comparison that held does prove" [Discharged] (reached "g x y = if y <= x then atMost x y else False.\n")
+  -- Sol's `List.len` counts with a fold; a `foldl` the program defines may be anything
+  let counting = "count xs = foldl (fn n e -> n + 1) 0 xs.\n" ++ at ++ "g xs i = if i >= 0 and i < count xs then at xs i else 0.\n"
+  expect "a fold that counts is a length" [Discharged] (statusOf counting "g" "at")
+  expect "unless `foldl` is the program's own" [RuntimeCheck] (statusOf (counting ++ "foldl f z xs = z.\n") "g" "at")
+  -- An index is in range where the facts put it there (nothing is noted), refused
+  -- where they put it outside, and a run-time check otherwise. The facts are the
+  -- tests on the way to it, whether an `if`, an arm, or the left of an `and` or `or`.
+  let placed body = let ts = expanded body in
+        [pnStatus n | n <- fst (applyPreconds (preTable ts) (preInts ts) {piMark = True} ts), pnCallee n `elem` ["String.at", "Vector.get", "Vector.set", "(!)"]]
+      places want = mapM_ (\body -> expect ("an index: " ++ body) want (placed body))
+  places []
+    [ "f s = String.len s > 0 and String.at s 0 == 3."
+    , "f s = String.len s == 8 and String.at s 5 == 3 and String.at s 7 == 46."
+    , "f s = String.len s == 0 or String.at s 0 == 3."
+    , "f s = not (String.len s == 0) and String.at s 0 == 3."
+    , "f s = if s == \"\" then 0 else String.at s 0."
+    , "f s = if s != \"\" then String.at s (String.len s - 1) else 0."
+    , "f s =\n  k = String.len s;\n  if k > 0 then String.at s (k - 1) else 0."
+    , "f s i = if i >= 0 and i + 1 < String.len s then String.at s i + String.at s (i + 1) else 0."
+    , "f s = case String.len s of 0 -> 0 | _ -> String.at s 0."
+    , "f s = case String.len s of 0 -> 0 | k -> String.at s (k - 1)."
+    , "f s = case String.len s of 3 -> String.at s 2 | _ -> 0."
+    , "f s = case s of \"\" -> 0 | _ -> String.at s 0."
+    , "f s = case s of \"ab\" -> String.at s 1 | _ -> 0."
+    , "f v = if Vector.len v > 2 then Vector.get 2 v else 0."
+    , "f v i = if i >= 0 and i < Vector.len v then Vector.set i 9 v else v."
+    , "f i = if i >= 0 and i < 3 then [1,2,3] ! i else 0."
+    -- never reached: a length is not negative
+    , "f s = if String.len s < 0 then String.at s 5 else 0."
+    ]
+  places [IndexTrap]
+    [ "f s i = if i < String.len s then String.at s i else 0."
+    , "f s i = if i >= 0 then String.at s i else 0."
+    , "f s t = String.len s > 0 and String.at t 0 == 3."
+    , "f s = case String.len s of 1 -> 0 | _ -> String.at s 0."
+    , "f s = case s of \"a\" -> 0 | _ -> String.at s 0."
+    -- the first arm may be passed over because of its guard
+    , "f s b = case s of \"\" when b -> 0 | _ -> String.at s 0."
+    , "f s b = if not (String.len s == 0 and b) then String.at s 0 else 0."
+    -- another value of the name
+    , "f s =\n  k = String.len s;\n  if k > 0 then (s = \"x\"; String.at s (k - 1)) else 0."
+    , "f s o = if String.len s > 0 then (case o of Some s -> String.at s 0 | None -> 0) else 0."
+    , "f s = if String.len s > 0 then (g s = String.at s 0; g \"\") else 0."
+    ]
+  places [Refuted]
+    [ "f s i = if i >= String.len s then String.at s i else 0."
+    , "f s i = if i < 0 then String.at s i else 0."
+    , "f s = String.at s (String.len s)."
+    , "f s = String.len s > 0 or String.at s 0 == 3."
+    , "f s = case s of \"ab\" -> String.at s 2 | _ -> 0."
+    , "f i = if i > 2 then [1,2,3] ! i else 0."
+    ]
+  check "a refused index says what it needs and what it was given"
+    (refusals ChecksAtRunTime (notes "f s i = if i >= String.len s then String.at s (i + 1) else 0.\ng u = [1,2] ! 5.")
+      == ["in f: String.at requires (i >= 0 and i < len s, given i + 1), which is false here", "in g: (!) requires (i >= 0 and i < 2, given 5), which is false here"])
+  -- the same facts for a divisor and for a contract of the program's own
+  let guarded body = [pnStatus n | n <- notes (half ++ body), pnCaller n == "g"]
+  mapM_ (\body -> expect ("known by the test beside it: " ++ body) [Discharged] (guarded body))
+    [ "g x = x != 0 and 100 / x > 5."
+    , "g x = x == 0 or 100 / x > 5."
+    , "g x = not (x == 0) and 100 / x > 5."
+    , "g x = case x of 0 -> 0 | _ -> 100 / x."
+    , "g x = x > 0 and half x == 3."
+    , "g x = x <= 0 or half x == 3."
+    ]
+  expect "past `x != 0 or`, x is 0" [Refuted] (guarded "g x = x != 0 or 100 / x > 5.")
+  expect "past `x > 1 or`, x may be 0" [BuiltinTrap] (guarded "g x = x > 1 or 100 / x > 5.")
   putStrLn "preconditions: all cases pass"

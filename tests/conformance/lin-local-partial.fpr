@@ -1,6 +1,6 @@
 # clause: v1.0 semantics §10 (linear values). A function that holds a linear value
 # is itself used once: here a local function given only the first of two.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 unbox w = case w of Box n -> n.
 main =
   put w n = unbox w + n;

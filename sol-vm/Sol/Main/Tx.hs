@@ -15,7 +15,7 @@ import Sol.Diagnostic (diagnostic, verbose)
 import qualified Sol.Gpu as Gpu
 import Sol.HandJIT (JitCtx)
 import Sol.Lang (Name, Prog)
-import Sol.Main.Statements (isImmediateStatement, statementIndex, statementLabel)
+import Sol.Main.Statements (immediateMainName, isImmediateStatement, statementIndex, statementLabel)
 import qualified Sol.ScriptIO as ScriptIO
 import Sol.Txn
 import Sol.VM
@@ -83,7 +83,7 @@ runTxAttempts cfg attempt = bracket newTx txCleanup $ \tx -> do
       -- An auto-run `main` that answers an Int ends the run with it as the
       -- exit status, as a native program's main does (std/test's `run`
       -- answers 0 or 1), through the same path as Script.exit.
-      when (n == "main") $ case v of
+      when (n `elem` ["main", immediateMainName]) $ case v of
         VInt k | k > 0 && k <= 255 -> throwIO (ScriptIO.ScriptExit (fromInteger k))
         _ -> pure ()
       forM_ (statementIndex n) $ \i -> modifyIORef' pendingResults ((i, v) :)) `catch` \(ScriptIO.ScriptExit code) -> writeIORef requestedExit (Just code)

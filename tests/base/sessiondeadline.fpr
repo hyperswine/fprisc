@@ -1,7 +1,7 @@
 # A session must never need two free slots to report one failure.
 unsafe program.
 Sys.spawnInbox : Int -> Int -> Int -> (Self q -> a) -> Result (Actor q) String .
-AC = use "std/actor".
+AC = use "std/actor". Result = use "std/result".
 T = use "std/typedactor".
 Ask = Type (Ask Int (Reply Int)).
 check yes why = if yes then Unit else error "sessiondeadline: {why}".
@@ -11,7 +11,7 @@ caller parent slots filled self =
   me = T.me self;
   session = T.openSession me;
   target = spawn service;
-  _ = if filled then T.tellOrDie (T.address self) 73 else Unit;
+  _ = if filled then Result.unwrap (T.tell (T.address self) 73) else Unit;
   start = AC.nowMs Unit;
   answer = T.callVia session (start + 40) me target (Ask (if filled then 0 else 120000));
   _ = check (answer == (if slots == 2 then Ok 42 else Err "deadline exceeded (outcome unknown)")) "wrong outcome";
@@ -19,7 +19,7 @@ caller parent slots filled self =
   _ = if filled then check (T.take self == 73) "lost unrelated message" else Unit;
   _ = check (T.callVia session (AC.nowMs Unit + 500) me target (Ask 0) == Ok 42) "reuse";
   _ = T.closeSession session;
-  T.tellOrDie parent 1.
+  Result.unwrap (T.tell parent 1).
 run self slots filled = case Sys.spawnInbox (0 - 1) slots 1048576 (caller (T.address self) slots filled) of
     Err why -> error why
   | Ok child -> case receiveFromUntil self child (AC.nowMs Unit + 1000) of

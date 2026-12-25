@@ -51,15 +51,13 @@ void fpr_logput(int sev, const char *b, uw n) {
   /* echo, prefixed -- the console remains the zeroth debugging tool */
   static const char *pre[LOG_SEVS] = {"[log] ", "[warn] ", "[ERR] ", "[host] "};
   fpr_lock(&fpr_con_lock);
-  if (supp_note) {
-    const char *s = "[log] (console echo suppressed ";
-    for (const char *c = s; *c; c++) hal_putc(*c);
-    char db[24]; int di = 23; uw u = supp_note;
-    if (u == 0) db[di--] = '0';
-    while (u) { db[di--] = '0' + (u % 10); u /= 10; }
-    for (int j = di + 1; j <= 23; j++) hal_putc(db[j]);
-    s = " line(s); rings intact)\n";
-    for (const char *c = s; *c; c++) hal_putc(*c);
+  if (supp_note) { /* about the log, not output of the program's own */
+    static const char head[] = "[log] (console echo suppressed ", tail[] = " line(s); rings intact)\n";
+    char db[24]; unsigned di = sizeof db; uw u = supp_note;
+    do { db[--di] = (char)('0' + (u % 10)); u /= 10; } while (u);
+    hal_diag_bytes(head, sizeof head - 1);
+    hal_diag_bytes(db + di, sizeof db - di);
+    hal_diag_bytes(tail, sizeof tail - 1);
   }
   void (*out)(const char *, uw) = sev == 1 || sev == 2 ? hal_diag_bytes : hal_console_bytes;
   static const uw prefix_len[LOG_SEVS] = {6, 7, 6, 7};
@@ -296,11 +294,14 @@ V fpr_prim_fn_String_x2elen(V s) {
 
 /* ! : list lookup, 0-based */
 V fpr_prim_fn__x21(V xs, V iv) {
-  sw i = UNTAG(iv);
+  sw i = ISINT(iv) ? UNTAG(iv) : -1; /* no list is as long as an Int past the small range */
   V c = xs;
   for (;;) {
-    if (i < 0 || !ISPTR(c) || TID(c) != T_LIST || ((hdr_t *)c)->var != 1)
-      fpr_trap_num("!: index out of range (", UNTAG(iv), ")");
+    if (i < 0 || !ISPTR(c) || TID(c) != T_LIST || ((hdr_t *)c)->var != 1) {
+      char buf[96]; char *p = put_str(buf, "!: index out of range (");
+      p = put_str(put_int(p, iv), ")");
+      fpr_trap_n(buf, (uw)(p - buf));
+    }
     V *f = (V *)((char *)c + 8);
     if (i == 0) return f[0];
     c = f[1];
@@ -311,7 +312,7 @@ V fpr_prim_fn__x21(V xs, V iv) {
 V fpr_prim_fn_strcat(V a, V b) {
   str_t *x = (str_t *)a, *y = (str_t *)b;
   if (ISINT(a) || ISINT(b) || x->tid != T_STR || y->tid != T_STR)
-    fpr_trap("strcat: not strings");
+    fpr_trap("String.cat: not strings");
   if (!x->len || !y->len) {
     str_t *piece = x->len ? x : y;
     if (!piece->len) return (V)&empty_string;
@@ -321,7 +322,7 @@ V fpr_prim_fn_strcat(V a, V b) {
   }
   if (x->len > ~(uw)0 - sizeof(str_t) ||
       y->len > ~(uw)0 - sizeof(str_t) - x->len)
-    fpr_trap("strcat: size overflow");
+    fpr_trap("String.cat: size overflow");
   str_t *s = (str_t *)fpr_alloc(sizeof(str_t) + x->len + y->len);
   s->tid = T_STR;
   s->var = 0;
@@ -347,14 +348,13 @@ void fpr_render_to_uart(V v) {
 /* string helpers exposed through the fpr_g_ contract (0-based) */
 static V g_charAt(V s, V i) {
   str_t *t = (str_t *)s;
-  if (ISINT(s) || t->tid != T_STR) fpr_trap("charAt: not a string");
-  sw k = UNTAG(i);
-  if (k < 0 || (uw)k >= t->len) fpr_trap_range("charAt: index out of range", k, t->len);
-  return TAG(t->bytes[k]);
+  if (ISINT(s) || t->tid != T_STR) fpr_trap("String.at: not a string");
+  if (!ISINT(i) || UNTAG(i) < 0 || (uw)UNTAG(i) >= t->len) fpr_trap_index("String.at: index out of range", i, t->len);
+  return TAG(t->bytes[UNTAG(i)]);
 }
 static V g_strlen(V s) {
   str_t *t = (str_t *)s;
-  if (ISINT(s) || t->tid != T_STR) fpr_trap("strlen: not a string");
+  if (ISINT(s) || t->tid != T_STR) fpr_trap("String.len: not a string");
   return TAG(t->len);
 }
 
@@ -363,11 +363,10 @@ static V g_strlen(V s) {
 /* the Int's bounds on this word, as primitives: a 63-bit literal is refused
  * where the Int is narrower, and a module cannot name a prelude constant */
 static V g_chr(V c) {
-  if (!ISINT(c)) fpr_trap("chr: not an Int");
   /* chr makes ONE BYTE; a value outside 0..255 used to be truncated
    * silently (chr 1114112 was a replacement character) */
-  if (UNTAG(c) < 0 || UNTAG(c) > 255)
-    fpr_trap_num("chr: ", UNTAG(c), " is not a byte (0..255); chr makes one byte, String.fromCodes makes UTF-8");
+  if (!ISINT(c) || UNTAG(c) < 0 || UNTAG(c) > 255)
+    trap_int("String.fromCode: ", c, " is not a byte (0..255)");
   return (V)&byte_strings[(uw)UNTAG(c)];
 }
 

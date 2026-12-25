@@ -18,12 +18,12 @@ Ord = use "order".
 Version = Record { parts : List Int, tag : String, text : String }.
 Pin = Record { exact : Bool, version : Version }.
 
-isTagChar : Int -> Bool .
-isTagChar c = S.isDigit c or S.isAlpha c or c == 45 or c == 46.
+_isTagChar : Int -> Bool .
+_isTagChar c = S.isDigit c or S.isAlpha c or c == 45 or c == 46.
 
-validTag : String -> Bool .
-validTag "" = True.
-validTag t = S.allChars isTagChar t and (t |> S.split "." |> L.all (fn p -> String.len p > 0)).
+_validTag : String -> Bool .
+_validTag "" = True.
+_validTag t = S.allChars _isTagChar t and (t |> S.split "." |> L.all (fn p -> String.len p > 0)).
 
 versionParser : String -> P.Parser Version .
 versionParser text =
@@ -33,8 +33,8 @@ versionParser text =
   |> P.skip (P.char 46) |> P.andMap P.natNoLeadZero
   |> P.andMap (P.withDefault "" (
        P.char 45
-       |> P.andThen (fn u -> P.takeWhile1 isTagChar "prerelease tag")
-       |> P.check (fn tag -> if validTag tag then Ok tag else Err "invalid prerelease tag"))).
+       |> P.andThen (fn u -> P.takeWhile1 _isTagChar "prerelease tag")
+       |> P.check (fn tag -> if _validTag tag then Ok tag else Err "invalid prerelease tag"))).
 
 parse : String -> Result Version String .
 parse text =
@@ -76,47 +76,47 @@ compare a b = case listCompare a.parts b.parts of
       if a.tag == b.tag then Ord.Equal
       else if a.tag == "" then Ord.Greater
       else if b.tag == "" then Ord.Less
-      else tagCompare (S.split "." a.tag) (S.split "." b.tag)
+      else _tagCompare (S.split "." a.tag) (S.split "." b.tag)
   | other -> other.
 
 # Numeric prerelease identifiers sort numerically, not lexically (rc.10 > rc.2).
-trimZero : String -> String .
-trimZero s = trimZeroGo s (String.len s).
+_trimZero : String -> String .
+_trimZero s = _trimZeroGo s (String.len s).
 
-trimZeroGo : String -> (rem : Int | measure rem) -> String .
-trimZeroGo s rem =
+_trimZeroGo : String -> (rem : Int | measure rem) -> String .
+_trimZeroGo s rem =
   if rem <= 1 then s
-  else if String.len s > 1 and S.startsWith "0" s then trimZeroGo (S.dropLeft 1 s) (rem - 1)
+  else if String.len s > 1 and S.startsWith "0" s then _trimZeroGo (S.dropLeft 1 s) (rem - 1)
   else s.
 
-numericTag : String -> String -> Ord.Ordering .
-numericTag x y =
-  a = trimZero x;
-  b = trimZero y;
+_numericTag : String -> String -> Ord.Ordering .
+_numericTag x y =
+  a = _trimZero x;
+  b = _trimZero y;
   if String.len a < String.len b then Ord.Less
   else if String.len a > String.len b then Ord.Greater
   else Ord.string a b.
 
-allDigits : String -> Bool .
-allDigits s = String.len s > 0 and S.allChars S.isDigit s.
+_allDigits : String -> Bool .
+_allDigits s = String.len s > 0 and S.allChars S.isDigit s.
 
-tagPartCompare : String -> String -> Ord.Ordering .
-tagPartCompare x y | allDigits x and allDigits y = numericTag x y.
-tagPartCompare x _ | allDigits x = Ord.Less.
-tagPartCompare _ y | allDigits y = Ord.Greater.
-tagPartCompare x y = Ord.string x y.
+_tagPartCompare : String -> String -> Ord.Ordering .
+_tagPartCompare x y | _allDigits x and _allDigits y = _numericTag x y.
+_tagPartCompare x _ | _allDigits x = Ord.Less.
+_tagPartCompare _ y | _allDigits y = Ord.Greater.
+_tagPartCompare x y = Ord.string x y.
 
-tagCompare : (a : List String | measure a) -> List String -> Ord.Ordering .
-tagCompare a b = case a of
+_tagCompare : (a : List String | measure a) -> List String -> Ord.Ordering .
+_tagCompare a b = case a of
     Nil -> (case b of Nil -> Ord.Equal | _ -> Ord.Less)
   | x :: xs -> (case b of
       Nil -> Ord.Greater
-    | y :: ys -> (case tagPartCompare x y of
-        Ord.Equal -> tagCompare xs ys
+    | y :: ys -> (case _tagPartCompare x y of
+        Ord.Equal -> _tagCompare xs ys
       | order -> order)).
 
-series : Version -> List Int .
-series v = case v.parts of
+_series : Version -> List Int .
+_series v = case v.parts of
     0 :: minor :: _ -> [0, minor]
   | major :: _ -> [major]
   | Nil -> Nil.
@@ -125,12 +125,12 @@ series v = case v.parts of
 satisfies : Pin -> Version -> Bool .
 satisfies pin v | pin.exact = v.text == pin.version.text.
 satisfies pin v =
-  sameList (series v) (series pin.version)
+  _sameList (_series v) (_series pin.version)
   and (v.tag == "" or pin.version.tag != "")
   and notLess (compare v pin.version).
 
-sameList : List Int -> List Int -> Bool .
-sameList a b = case listCompare a b of Ord.Equal -> True | _ -> False.
+_sameList : List Int -> List Int -> Bool .
+_sameList a b = case listCompare a b of Ord.Equal -> True | _ -> False.
 
 notLess : Ord.Ordering -> Bool .
 notLess Ord.Less = False.

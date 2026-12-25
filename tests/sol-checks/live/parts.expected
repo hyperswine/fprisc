@@ -1,0 +1,26 @@
+GET /: 200 text/html; charset=utf-8, at /, /
+GET /first: 200 text/html; charset=utf-8, at /first, /first
+GET /first?q=1: 200 text/html; charset=utf-8, at /first?q=1, /first?q=1
+GET /first?: 200 text/html; charset=utf-8, at /first, /first
+GET /missing/here: 404 text/html; charset=utf-8, at /missing/here, /missing/here
+a: at /first?q=1; 1 here; count 0; now 0; spans 0 count
+a's title: at /first?q=1
+a's mirror: {"sync":{"every":250,"msg":"*[\"Mirror\"]"}}
+b: at /; 2 here; count 0; now 0; spans 0 count
+b's title: at /
+a got {"nav":"/away"}
+a got {"detail":"to everyone","emit":"shout"}
+b got {"detail":"to everyone","emit":"shout"}
+a got {"detail":"{\"draft\":\"typed\"}","emit":"locals"}
+b got {"detail":"to b","emit":"shout"}
+b got {"url":"/second"}, then: at /second; 2 here; count 0; now 0; spans 0 count
+both got [{"url":"/third?x=1"},{"url":"/third?x=1"}]
+a's title: at /back
+asked
+200 True
+second
+saved not saved
+mirrored seen
+refused 1
+counted to 20
+a: at /back; 1 here; count 21; now N; spans 1 count asked 200 True second saved not saved mirrored seen refused 1

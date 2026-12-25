@@ -1,0 +1,107 @@
+# liveparts.fpr -- every part of std/live that examples/room.fpr does not use:
+# routes with their titles and statuses, Navigate, Visit, Emit, setClient,
+# SyncClientState, Run, http, Latest, Cancel, WriteFile, Now, Took, a field
+# written at most every so often, the journal and its replay.
+#
+#   fpr sol tests/mvu/liveparts.fpr PORT STORE FILE      from source, by Sol
+#   fpr run tests/mvu/liveparts.fpr PORT STORE FILE      compiled
+#
+# Intent: std/live (std/live.fpr) and Sol's own (sol/lib/live.sol) are two
+# servers of one meaning. tests/sol-checks/sol-live.sol runs this program on
+# each and drives both with tests/sol-checks/live/parts.mjs: a part that means
+# something else in one of them shows as two different transcripts.
+profile extbase.
+
+Mvu = use "std/mvu".
+Live = use "std/live".
+UI = use "std/ui".
+G = use "std/view".
+LJ = use "std/livejs".
+L = use "std/list".
+O = use "std/option".
+S = use "std/string".
+Program = use "std/program".
+
+# what a page asks for, then the answers its commands bring back
+Msg = Type (Go String | Jump String | Walk Int String | Shout Int String | Draft String
+          | Ask | Fetch String | Race | Forget | Save String | Clock | Count | Mirror String | Stop
+          | Answer String | Saved Bool | At Int | Cost Int).
+
+Place = Record { sid : Int, path : String }.
+Model = Record { places : List Place, said : List String, count : Int, now : Int, spans : Int }.
+# what one session is shown
+Page = Record { place : String, room : Model }.
+
+fresh : Model .
+fresh = { places = Nil, said = Nil, count = 0, now = 0, spans = 0 }.
+
+sidOf p = p.sid.
+nowhere sid = { sid = sid, path = "" }.
+move sid path m = { m | places = Live.sessionPut sidOf { sid = sid, path = path } m.places }.
+say line m = { m | said = line :: m.said }.
+
+update : String -> Live.Ev Msg -> Model -> (Model, List (Live.Cmd Msg)) .
+update file ev m = case ev of
+    Live.Joined sid -> (move sid "/" m, Nil)
+  | Live.Left sid -> ({ m | places = Live.sessionDrop sidOf sid m.places }, Nil)
+  | Live.Refused sid _ -> (say "refused {sid}" m, Nil)
+  | Live.Msg sid msg -> (case msg of
+        Go path -> (move sid path m, Nil)
+      | Jump url -> (m, [Live.Navigate sid url])
+      | Walk who url -> (m, [Live.Visit who url])
+      | Shout who text -> (m, [Live.Emit who "shout" text])
+      | Draft text -> (m, [Live.setClient sid [("draft", text)]])
+      | Ask -> (m, [Live.Run (fn u -> Answer "asked")])
+      | Fetch url -> (m, [Live.http { method = "GET", url = url, headers = Nil, body = "" } heard])
+        # only the last of a key's answers may arrive
+      | Race -> (m, [Live.Latest "race" 1 (fn u -> Answer "first"), Live.Latest "race" 2 (fn u -> Answer "second")])
+      | Forget -> (m, [Live.Latest "gone" 1 (fn u -> Answer "never"), Live.Cancel "gone"])
+      | Save text -> (m, [Live.WriteFile file text saved, Live.WriteFile "{file}/no/such/place" text saved])
+      | Clock -> (m, [Live.Now At, Live.Took Cost])
+      | Count -> ({ m | count = m.count + 1 }, Nil)
+      | Mirror text -> (say "mirrored {text}" m, Nil)
+      | Stop -> (m, [Live.Quit])
+      | Answer text -> (say text m, Nil)
+      | Saved ok -> (say (if ok then "saved" else "not saved") m, Nil)
+      | At seconds -> ({ m | now = seconds }, Nil)
+      | Cost us -> ({ m | spans = m.spans + (if us >= 0 then 1 else 0) }, Nil)).
+
+saved res = case res of Ok _ -> Saved True | Err _ -> Saved False.
+heard res = case res of
+    Ok answer -> Answer "{answer.status} {S.contains "<title>at /served</title>" answer.body}"
+  | Err _ -> Answer "no answer".
+
+codec = @Msg.
+
+tree : Page -> G.Node .
+tree p = UI.page UI.day { UI.stack | gap = 2, pad = 4 } (
+  UI.text UI.txt "at {p.place}; {L.length p.room.places} here; count {p.room.count}; now {p.room.now}; spans {p.room.spans}"
+  :: UI.button UI.btn [G.send codec Count] "count"
+  :: L.map (fn line -> UI.text UI.txt line) (L.reverse p.room.said)).
+
+project : Int -> Model -> Page .
+project sid m = { place = (Live.sessionGet sidOf nowhere sid m.places).path, room = m }.
+
+spec file = { init = fresh, codec = codec, update = update file,
+              subs = (fn m -> [Live.SyncClientState 250 (Mirror "")]),
+              fields = [Live.field (Live.AtMostEvery 400) @Model.count],
+              project = project, same = (fn a b -> a == b),
+              view = (fn sid p cache -> (G.renderStyled (tree p), cache)), css = (fn p -> ""), cache = Unit,
+              route = Go, title = (fn p -> "at {p.place}"),
+              status = (fn p -> if S.startsWith "/missing" p.place then 404 else 200) }.
+
+argAt : Int -> String -> String .
+argAt i fallback = O.withDefault fallback (L.head (L.drop i (Program.args Unit))).
+
+main = case S.toInt (argAt 0 "0") of
+    Err why -> Program.fail 2 "liveparts: the port: {why}"
+  | Ok port ->
+      store = argAt 1 "liveparts.kvlog";
+      app = spec (argAt 2 "liveparts.txt");
+      config = { Live.routedDefaults | port = port, title = "Parts", store = store, script = LJ.src Unit, body = UI.body };
+      ended = Mvu.run (Live.driver (Live.withStatus config app)) (Live.application app);
+      _ = print ended;
+      # the journal alone rebuilds the model
+      (case Live.replay app store of
+          Ok m -> _ = print "replayed: count {m.count}, {L.length m.places} here, said {strJoin ", " (L.reverse m.said)}"; 0
+        | Err why -> _ = print "replay: {why}"; 1).

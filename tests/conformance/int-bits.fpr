@@ -1,0 +1,13 @@
+# clause: v1.0 core spec §1.9 -- an Int is an endless row of bits: `bit ops` are two's complement without a top
+# One bit of an Int was once one bit of the machine's word: `BITSET 0 62`
+# answered a negative number, `BITSET 0 63` answered 0, and a number past 2^62
+# was "not an Int". Both hosts said the same, so only fixed answers show it.
+same : a -> a .
+same v = v.
+row : Int -> Int -> Unit .
+row v k = print "{v} {k}: {BITSET v (same k)} {BITCLEAR v (same k)} {BITTEST v (same k)} {BITMASK (same 3) (same k)} {BITMASK (same k) (same 2)}".
+main =
+  _ = List.fold (fn _ k -> List.fold (fn _ v -> row v k) Unit [0, 5, -1, -4611686018427387904, 1208925819614629174706184, -1180591620717411303427]) Unit [0, 3, 61, 62, 63, 64, 100];
+  # a count no word holds: every bit is past it
+  _ = print "{BITSHIFTR 5 (same (10 ^ 30))} {BITSHIFTR (-5) (same (10 ^ 30))} {BITTEST 5 (same (10 ^ 30))} {BITTEST (-5) (same (10 ^ 30))} {BITSET (-5) (same (10 ^ 30))} {BITCLEAR 5 (same (10 ^ 30))}";
+  0.

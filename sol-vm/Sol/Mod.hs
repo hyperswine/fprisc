@@ -28,7 +28,7 @@ import Control.Monad (filterM)
 import Data.Bits (xor)
 import Data.Char (ord)
 import Data.List (foldl', isPrefixOf, isSuffixOf, partition)
-import Home (inAliases, inHome, inPackages, underHome)
+import Home (fprHome, inAliases, inHome, inPackages, underHome)
 import Blake3 (PinForm (..), moduleHashHex, pinForm, showModuleHash)
 import Modules (legacyPinMessage)
 import Frontend.Parser (programWith)
@@ -38,9 +38,9 @@ import Sol.Lang (STop)
 import Sol.Txn (childCommitMarker, ProcessSpec(..), RetryPolicy, retryPolicyName, runProcessSpec)
 import Sol.Cache (cachedModule)
 import Numeric (showHex)
-import System.Directory (doesFileExist)
+import System.Directory (canonicalizePath, doesFileExist)
 import System.Environment (getExecutablePath)
-import System.FilePath ((</>))
+import System.FilePath (takeFileName, (</>))
 import Text.Megaparsec (parse)
 import Frontend.Diagnostics (renderParseFailure)
 
@@ -79,20 +79,44 @@ parseCachedSource path src = do
     Left e -> Left (renderParseFailure path src e)
     Right tops -> Right (hashAST tops, tops)
 
+-- Modules of the toolchain that a program Sol runs gets another version of:
+-- the native one is made of actors over sockets, and the VM's is a library on
+-- its own server. The two have the same names and the same meaning, so an app
+-- runs in Sol while it is written and compiles from the same source. This is a
+-- list, not a rule about folders: sol/lib/http.sol, say, is another library
+-- than std/http.fpr, not another version of it.
+standIns :: [(FilePath, FilePath)]
+standIns = [("std/live.fpr", "sol/lib/live.sol"), ("std/apihttp.fpr", "sol/lib/apihttp.sol")]
+
+-- what a program gets for the file its `use` found: the file, unless it is the
+-- toolchain's own and has a stand-in
+standIn :: FilePath -> IO FilePath
+standIn path = case [(own, sol) | (own, sol) <- standIns, takeFileName own == takeFileName path] of
+  [] -> pure path
+  (own, sol) : _ -> do
+    home <- fprHome
+    same <- (==) <$> canonicalizePath path <*> canonicalizePath (home </> own)
+    there <- doesFileExist (home </> sol)
+    pure (if same && there then home </> sol else path)
+
 -- "name", "name#hash", "dir/name#hash", "name.sol#hash" — resolved
 -- relative to the importing script's directory.  An extensionless spec
 -- is LANGUAGE-MATCHED: the importer's own extension is tried first,
 -- the sibling second (an .fpr program's `use "../std/std"` finds
 -- std.fpr even though a std.sol sits beside it, and a .sol script's
 -- finds std.sol) -- one grammar, two file suffixes, no shadowing.
-resolveModule :: String -> FilePath -> String -> IO (Either String (FilePath, String, Bool))
+--
+-- The answer: the file, its hash, (whether the spec was pinned, the hash a pin
+-- of it holds), and, parsed, its definitions. The two hashes differ for a
+-- stand-in only: a pin names the module the program asked for.
+resolveModule :: String -> FilePath -> String -> IO (Either String (FilePath, String, (Bool, String)))
 resolveModule prefExt baseDir spec =
   fmap (fmap (\(p, h, pin, _) -> (p, h, pin))) (resolveModuleParsed prefExt baseDir spec)
 
-resolveModuleParsed :: String -> FilePath -> String -> IO (Either String (FilePath, String, Bool, [STop]))
+resolveModuleParsed :: String -> FilePath -> String -> IO (Either String (FilePath, String, (Bool, String), [STop]))
 resolveModuleParsed = resolveModuleParsedWith (\_ _ -> pure ())
 
-resolveModuleParsedWith :: (FilePath -> String -> IO ()) -> String -> FilePath -> String -> IO (Either String (FilePath, String, Bool, [STop]))
+resolveModuleParsedWith :: (FilePath -> String -> IO ()) -> String -> FilePath -> String -> IO (Either String (FilePath, String, (Bool, String), [STop]))
 resolveModuleParsedWith record prefExt baseDir spec = do
   let (name, hashPart) = break (== '#') spec
       wantRaw = drop 1 hashPart
@@ -127,17 +151,23 @@ resolveModuleParsedWith record prefExt baseDir spec = do
     PinLegacy old | pinned -> pure (Left ("use: \"" ++ spec ++ "\" pins #" ++ old ++ ", a pre-1.0 module hash: " ++ legacyPinMessage))
     PinBad bad | pinned -> pure (Left ("use: \"" ++ spec ++ "\": #" ++ bad ++ " is not a module hash (a pin is `#b3:` and 32 hex digits)"))
     _ -> parseModuleSourceWith record path
-  pure $ case r of
-    Left e -> Left e
+  case r of
+    Left e -> pure (Left e)
     Right (p, h, tops)
       | pinned && h /= wantHash ->
-          Left
+          pure $ Left
             ( "use: hash mismatch for " ++ name
                 ++ ":\n  pinned  #" ++ showModuleHash wantHash
                 ++ "\n  on disk #" ++ showModuleHash h
                 ++ "\n(the module's AST changed since it was pinned)"
             )
-      | otherwise -> Right (p, h, pinned, tops)
+      | otherwise -> do
+          -- a pin names the module as it is compiled, so it was checked
+          -- against that one; the stand-in comes with the toolchain
+          stood <- standIn p
+          if stood == p
+            then pure (Right (p, h, (pinned, h), tops))
+            else fmap (\(q, g, ts) -> (q, g, (pinned, h), ts)) <$> parseModuleSourceWith record stood
 
 -- spawn `sol <path>` with `str x` on stdin; capture stdout. Hash
 -- re-verified so a pinned module can never run drifted code.

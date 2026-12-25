@@ -1,6 +1,6 @@
 # clause: v1.0 semantics §10 (linear values). What a function that a call gave back
 # hands on holds what it was given: `h` is the closure over `w`, called twice.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 unbox w = case w of Box n -> n.
 mkOps k = { tag = fn f -> (f, k) }.
 main =

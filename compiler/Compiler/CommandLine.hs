@@ -1,8 +1,11 @@
 -- Command-line syntax and host/target resolution. Environment modes have a
 -- separate typed owner in Compiler.Options; Compile consumes both products.
-module Compiler.CommandLine (CompileArguments(..), usesRawAbi, parseCompileArguments) where
+module Compiler.CommandLine (CompileArguments(..), usesRawAbi, parseCompileArguments, retiredOptions) where
 import Codegen (Target,rv32,rv64,tgtName)
+import Core.Syntax (Name)
 import Data.List (isPrefixOf)
+import Data.Map.Strict (Map)
+import Frontend.Paths (CostText)
 import Frontend.ProjectProfile (parseProfileString)
 import qualified System.Info
 
@@ -43,6 +46,9 @@ data CompileArguments = CompileArguments
     oCost :: Bool, -- --cost: print every root function's work/alloc equations (Cost.hs), then continue
     oEditorJSON :: Bool, -- versioned editor report, never executes or emits code
     oCheckOnly :: Bool, -- check libraries/modules without an executable entry point
+    oQuiet :: Bool, -- --quiet: refusals and warnings only, without the checker's notes (`fpr build`, `fpr check`)
+    oCommitted :: Bool, -- set by `fpr commit`, not a flag: the root's own bounds must hold for every Int, not only small ones
+    oCosts :: Maybe (Map Name CostText), -- not a flag: what the first pass found for the program's `@f.cost` literals (Compile.compileWithReport)
     oDepfile :: Maybe FilePath, -- native assembly dependencies in Make format
     oManifest :: Maybe FilePath, -- --manifest=FILE: judge the root functions against a target manifest (Manifest.hs)
     oStackReport :: Bool, -- --stack-report: emit physical native stack facts
@@ -53,11 +59,22 @@ data CompileArguments = CompileArguments
     oRemarks :: Maybe String -- advisory reporting; validated separately, never a codegen/cache option
   }
 
+-- Spellings that 1.0 no longer takes, and what to write instead. For the refusal
+-- only: none of them does anything (docs/2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md N3).
+retiredOptions :: [(String, String)]
+retiredOptions =
+  [ ("--profile=bare-metal", "--system=bare-metal"),
+    ("--profile=bare-metal-builtin", "--system=bare-metal --profile=builtin"),
+    ("--profile=qos-native", "--system=qos-native"),
+    ("--profile=qos-portable", "--system=qos-portable"),
+    ("--target=riscv32imc", "--target=rv32"),
+    ("--target", "--target=NAME")
+  ]
+
 parseCompileArguments :: [String] -> CompileArguments
 parseCompileArguments = resolveHost . foldl step defaults . targetArgs
   where
     targetArgs ("--trace-fn" : name : rest) = ("--trace-fn=" ++ name) : targetArgs rest
-    targetArgs ("--target" : "riscv32imc" : rest) = "--target=riscv32imc" : targetArgs rest
     targetArgs (arg : rest) = arg : targetArgs rest
     targetArgs [] = []
     defaults = CompileArguments
@@ -68,13 +85,7 @@ parseCompileArguments = resolveHost . foldl step defaults . targetArgs
         oQosApp=False, oQosSingle=False, oPlugin=False, oRvv=False,
         oStdCheck=False, oSol=False, oPrelude=Nothing, oNoSafety=False,
         oFiles=[], oForeign=[], oNoInline=False, oCallables=Nothing, oCost=False,
-        oEditorJSON=False, oCheckOnly=False, oDepfile=Nothing, oManifest=Nothing, oStackBudget=Nothing, oHeapBudget=Nothing, oStackReport=False, oWcetFacts=Nothing, oTraceFn=Nothing, oRemarks=Nothing }
-    -- profile aliases: the AOT profiles resolved to their
-    -- default ISA for this build.  bare-metal -> rv64 (QEMU virt);
-    -- qos-native -> rv64 .qa is built by tools, so the alias maps the
-    -- codegen the same way; qos-portable -> qx64 (x86-64 build host).
-    -- hosted-bytecode is NOT an fprc target: that profile is the sol
-    -- executable (fp-risc/sol).
+        oEditorJSON=False, oCheckOnly=False, oQuiet=False, oCommitted=False, oCosts=Nothing, oDepfile=Nothing, oManifest=Nothing, oStackBudget=Nothing, oHeapBudget=Nothing, oStackReport=False, oWcetFacts=Nothing, oTraceFn=Nothing, oRemarks=Nothing }
     -- the SYSTEM: where the program runs (docs/2026-09-19-PROFILES.md).  bare-metal
     -- and qos-native are rv64 (QEMU virt, the board); qos-portable is
     -- an x86-64 QOS app image; posix is an executable for the host this
@@ -99,11 +110,6 @@ parseCompileArguments = resolveHost . foldl step defaults . targetArgs
     -- (docs/2026-12-03-EFFECTS-PROFILE-GATING-PROPOSAL.md §1)
     step o ('-' : '-' : 'p' : 'r' : 'o' : 'f' : 'i' : 'l' : 'e' : '=' : v)
       | ',' `elem` v, Right (lang, features) <- parseProfileString v = o {oProfileFlag = Just lang, oFeaturesFlag = features}
-    -- the 1.x spellings, kept: a system and (for builtin) a profile at once
-    step o "--profile=bare-metal-builtin" = (step o "--system=bare-metal") {oProfileFlag = Just "builtin"}
-    step o "--profile=bare-metal" = step o "--system=bare-metal"
-    step o "--profile=qos-native" = step o "--system=qos-native"
-    step o "--profile=qos-portable" = step o "--system=qos-portable"
     step o "--arc" = o {oArcFlag = True}
     step o "--callables" = o {oCallables=Just "summary"}
     step o a | "--callables=" `isPrefixOf` a = o {oCallables=Just (drop (length "--callables=") a)}
@@ -119,8 +125,8 @@ parseCompileArguments = resolveHost . foldl step defaults . targetArgs
     step o "--stdcheck" = o {oStdCheck = True}
     step o "--editor-json" = o {oEditorJSON = True, oCheckOnly = True}
     step o "--check-only" = o {oCheckOnly = True}
+    step o "--quiet" = o {oQuiet = True}
     step o "--sol" = o {oSol = True}
-    step o "--target=riscv32imc" = step o "--target=rv32"
     step o "--target=rv32" = o {oTarget = rv32, oTargetFlag = True}
     step o "--target=rv64" = o {oTarget = rv64, oTargetFlag = True}
     step o "--target=a64" = o {oTarget = rv64, oA64 = True, oTargetFlag = True} -- direct typed ELF output

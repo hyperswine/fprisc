@@ -1,0 +1,21 @@
+# clause: S7 an actor that stops on a failure leaves its reason to whoever waits on it, `Err "dead actor: why"`; one that returned leaves `Err "dead actor"` (Sol gave no reason, so a supervisor took a crash for a return)
+T = use "std/typedactor".
+Q = Type (Get (Reply Int)).
+why r = case r of Ok _ -> "ok" | Err text -> text.
+main = T.withMailbox (fn self -> (
+  returned = T.start (fn me -> 0);
+  failed = T.start (fn me -> error "boom");
+  waiting = T.start (fn me -> (_ = T.take me; 0));
+  _ = print (why (T.takeFrom self returned));
+  _ = print (why (T.takeFrom self failed));
+  # asked again, and through the other two ways of asking
+  _ = print (why (T.takeFromNow self failed));
+  _ = print (why (T.takeFromUntil self failed 0));
+  _ = T.stop waiting;
+  _ = print (why (T.takeFrom self waiting));
+  # a caller hears why its service failed
+  service = T.start (fn me -> case T.take me of Get r -> error "asked too much");
+  _ = print (why (T.call (T.me self) service Get));
+  # work done aside
+  print (why (T.aside (T.me self) (fn me -> 7 / (List.len [1] - 1))))
+  )).

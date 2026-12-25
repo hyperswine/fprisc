@@ -9,6 +9,7 @@ O = use "std/os".
 MV = use "std/gameframe".
 AC = use "std/actor".
 T = use "std/typedactor".
+R = use "std/result".
 
 C = use "std/reloadcatalog".
 Candidate = C.Candidate.
@@ -29,35 +30,37 @@ watch path name cursor port me =
   _ = Sys.loop cursor (fn cur ->
     _ = Sys.sleepUs 100000;
     result = poll path name cur;
-    next = deliver port cur result;
+    next = _deliver port cur result;
     _ = drop result;
     (True, next));
   Unit.
-deliver port cursor result = case result of
+_deliver port cursor result = case result of
     Err why -> cursor
-  | Ok pair -> deliverPair port pair.
-deliverPair port pair =
+  | Ok pair -> _deliverPair port pair.
+_deliverPair port pair =
   (cursor, candidates) = pair;
-  _ = forward port candidates;
+  _ = _forward port candidates;
   cursor.
-forward : Actor (MV.PortQ MV.Ev) -> (candidates : List Candidate | measure candidates) -> Unit .
-forward port candidates = case candidates of
+_forward : Actor (MV.PortQ MV.Ev) -> (candidates : List Candidate | measure candidates) -> Unit .
+_forward port candidates = case candidates of
     Nil -> Unit
-  | c :: rest -> sendCandidate port c >> forward port rest.
-sendCandidate port candidate = case candidate of
-  C.Candidate info path -> _ = AC.sendOrDie port (MV.Put (MV.EReload (MV.copyReload info))); Unit.
+  | c :: rest -> _sendCandidate port c >> _forward port rest.
+# A notice that cannot be delivered ends the watcher with the reason: a runner
+# that is gone or full would otherwise lose a reload and nobody would hear of it.
+_sendCandidate port candidate = case candidate of
+  C.Candidate info path -> R.unwrap (R.context "watch: reload notice" (T.tell port (MV.Put (MV.EReload (MV.copyReload info))))).
 # Resolve the image only after the runner receives the notification. Keep
 # module name + identity scoped, and refuse a missing/malformed publication.
 imageFor path name hash = case poll path name 0 of
     Err why -> Err why
-  | Ok pair -> findImage hash pair.
-findImage hash pair = (cursor, candidates) = pair; findCandidate hash candidates.
-findCandidate : String -> (candidates : List Candidate | measure candidates) -> Result String String .
-findCandidate hash candidates = case candidates of
+  | Ok pair -> _findImage hash pair.
+_findImage hash pair = (cursor, candidates) = pair; _findCandidate hash candidates.
+_findCandidate : String -> (candidates : List Candidate | measure candidates) -> Result String String .
+_findCandidate hash candidates = case candidates of
     Nil -> Err "watch: image not published"
   | C.Candidate info path :: rest -> (if info.to == hash
       then Ok path
-      else findCandidate hash rest).
+      else _findCandidate hash rest).
 
 # Pass this starter to MV.runWatched; the runner owns both worker and port.
 watchFrom path name cursor me port = Ok (T.any (AC.spawnWith (AC.Dynamic 64) (watch path name cursor port))).
@@ -67,7 +70,7 @@ session u = Sys.env "FPR_RELOAD_JOURNAL".
 # Bootstrap from one snapshot: its cursor preserves commits arriving afterward.
 latest path name = case poll path name 0 of
     Err why -> Err why
-  | Ok pair -> latestPair pair.
-latestPair pair = (cursor, candidates) = pair; case L.reverse candidates of
+  | Ok pair -> _latestPair pair.
+_latestPair pair = (cursor, candidates) = pair; case L.reverse candidates of
     Nil -> Err "watch: module not published"
   | candidate :: rest -> Ok (cursor, candidate).

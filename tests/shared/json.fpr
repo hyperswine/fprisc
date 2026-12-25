@@ -5,6 +5,8 @@
 # character per UTF-8 byte.
 Json = use "std/json".
 O = use "std/option".
+L = use "std/list".
+S = use "std/string".
 # raw UTF-8 keys and values, \u escapes of 2, 3 and 4 bytes (a surrogate pair),
 # a control escape, and keys whose byte order is their code-point order
 text = "\{\"z\": \"raw é€😀\", \"é\": \"\\u00e9\\u20ac\\ud83d\\ude00\", \"a\": [\"\\u0001\\t\", \"日本\"], \"😀\": 1}".
@@ -23,4 +25,8 @@ main =
         print "roundtrip {(case Json.parse (Json.render v) of Ok w -> Json.equal v w | Err _ -> False)}");
   _ = print (show (Json.parse "\"\\u00e9\""));
   # an error after a multi-byte character: the column counts bytes on both sides
-  print (show (Json.parse "\{\"é\" 1}")).
+  _ = print (show (Json.parse "\{\"é\" 1}"));
+  # numbers: only text an Integer prints again is one, and a long one takes about
+  # a second. Read digit by digit, a request's megabyte of them took minutes.
+  _ = print "{L.map (fn t -> case Json.parse t of Ok (Json.Integer n) -> "{n}" | Ok (Json.Real r) -> "real {r}" | _ -> "?") ["0", "-0", "-7", "007", "4611686018427387904", "-4611686018427387905", "1.50"]}";
+  print "a million digits: {case Json.parse (S.repeat 1000000 "7") of Ok (Json.Integer n) -> n % 1000000007 == 816811285 | _ -> False}".

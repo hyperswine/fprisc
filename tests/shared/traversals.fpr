@@ -2,8 +2,9 @@ L = use "std/list".
 R = use "std/result".
 O = use "std/option".
 S = use "std/string".
+Math = use "std/math".
 
-Token 1 = Type (Token Int).
+Token = Type 1 (Token Int).
 advance (Token n) x = (Token (n + x), n).
 untilThree (Token n) x = if x == 3 then L.Stop (Token n) else L.Continue (Token (n + x)).
 visit x =
@@ -35,4 +36,9 @@ main =
   _ = checkIt (S.lines "" == [] and S.words "" == []);
   _ = checkIt (S.lines "α\r\n\nβ\n" == ["α","","β"]);
   _ = checkIt (S.words "  α\t β\r\n γ " == ["α","β","γ"]);
+  # neighbouring Fibonacci numbers take Euclid the most steps: 199 here, where a
+  # limit of 128, enough for 63-bit numbers, answered 1304969544928657
+  (fib, next) = L.fold (fn p i -> case p of (x, y) -> (y, x + y)) (0, 1) (L.range 1 200);
+  _ = checkIt (Math.gcd fib next == 1 and Math.gcd (6 * fib) (0 - 4 * next) == 2 and Math.gcd next fib == 1);
+  _ = checkIt (Math.gcd 0 0 == 0 and Math.gcd (3 * fib) 0 == 3 * fib and Math.gcd 0 (0 - 5) == 5 and Math.gcd 12 18 == 6);
   print "traversals ok".

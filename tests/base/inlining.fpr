@@ -48,7 +48,7 @@ wide : F64 -> F64.
 wide x = identity (x + 1.25).
 narrow : F32 -> F32.
 narrow x = identity (x + 1.25f).
-Token 1 = Type Int.
+Token = Type 1 Int.
 linear n = case identity (Token n) of Token x -> x.
 
 main =

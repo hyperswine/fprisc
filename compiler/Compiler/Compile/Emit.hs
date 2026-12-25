@@ -39,7 +39,7 @@ import Compiler.Compile.Support (arities, bindNames, fst3, nativeSummary, phaseT
 import Compiler.Compile.Tables (renderRootTables)
 import Compiler.Compile.Target (TargetConfig (..), buildTargetConfig)
 import Compiler.Compile.TypedReport (checkBuiltinWidth, directCheck, prepareTypedInput, reportTurns, reportTypedLowering)
-import Compiler.DataLayout (constructorStubs)
+import Compiler.DataLayout (FieldStore, constructorStubs)
 import qualified Compiler.CallableReport as CallableReport
 import qualified Compiler.Native.Core as NativeCore
 import qualified Compiler.Native.Exports as Exports
@@ -115,7 +115,7 @@ data EmitInputs = EmitInputs
     eiConsAll :: M.Map Name (Int, Int, Int),
     eiShapes :: M.Map [Name] Int,
     eiRawAll :: M.Map (Int, Int) (Integer, Integer, Integer),
-    eiI64All :: M.Map Name [Int],
+    eiFieldStores :: M.Map Name [(Int, FieldStore)],
     eiPreludeEmitted :: Bool,
     eiUnitsEmitted :: Bool,
     eiAllCons :: S.Set Name,
@@ -166,7 +166,7 @@ emitNative ei = do
       consAll = eiConsAll ei
       shapes = eiShapes ei
       rawAll = eiRawAll ei
-      i64All = eiI64All ei
+      storesAll = eiFieldStores ei
       preludeEmitted = eiPreludeEmitted ei
       unitsEmitted = eiUnitsEmitted ei
       allCons = eiAllCons ei
@@ -426,7 +426,7 @@ emitNative ei = do
       prefix (Linked.DependencyArtifact h) = "$specaux.u" ++ take 12 h ++ "."
       prefix Linked.RootArtifact = error "native link: root is not an imported artifact"
       applyReport = writeApplyReport diagnostic opts
-      erasedConstructorStubs = constructorStubs consAll i64All
+      erasedConstructorStubs = constructorStubs consAll storesAll
       emitUnit pathBase ext artifact = do
         let placed = artifactRegions (Linked.artifactId artifact)
             exps = Linked.artifactExports artifact
@@ -631,13 +631,13 @@ wcetFacts measures preTab tops interfaces root units = Wcet.Facts (map (function
     patternName i = \case PVar v -> v; PSig v _ -> v; _ -> "_" ++ show i
 
 -- Only lookups that can start at the image's own table (-1) observe it:
--- the prelude's modResolve/modHas (FPRLive resolve probes), Mod.fn, and
+-- the prelude's _modResolve/_modHas (FPRLive resolve probes), Mod.fn, and
 -- a row reader called from anywhere except the prelude helpers that
--- read attached plugin tables only (modFindAt, modFind, modCompatAt and
+-- read attached plugin tables only (_modFindAt, _modFind, _modCompatAt and
 -- their row walkers).
 findImageTableReaders :: M.Map Name (S.Set Name) -> S.Set Name -> [Name]
 findImageTableReaders nativeGraph nativeReach =
-  filter (`S.member` nativeReach) ["modResolve", "modResolveFrom", "modHas", "modHasFrom", "Mod.fn"]
+  filter (`S.member` nativeReach) ["_modResolve", "_modResolveFrom", "_modHas", "_modHasFrom", "Mod.fn"]
     ++ [ n
          | n <- S.toList nativeReach,
            S.notMember (liftedOwner n) attachedTableHelpers,
@@ -648,7 +648,7 @@ findImageTableReaders nativeGraph nativeReach =
     liftedOwner n = if "$typed_lifted_" `isPrefixOf` n then reverse (takeWhile (/= '.') (reverse n)) else n
     modRowReaders = [prefix ++ field | prefix <- ["Mod.", "BaseHost."],
                      field <- ["rows", "rowName", "rowHash", "rowIface", "rowFn", "rowArity"]]
-    attachedTableHelpers = S.fromList ["modMiss", "modRow", "modRowIn", "modHit", "modFindAt", "modFind", "modFindDown", "modCompatAt", "modCompatRows", "modCompatRow", "modCompatMatch", "modResolveFrom", "modHasFrom"]
+    attachedTableHelpers = S.fromList ["_modMiss", "_modRow", "_modRowIn", "_modHit", "_modFindAt", "_modFind", "_modFindDown", "_modCompatAt", "_modCompatRows", "_modCompatRow", "_modCompatMatch", "_modResolveFrom", "_modHasFrom"]
 
 -- Conservative source edges: every name spelled anywhere in a checked
 -- (operator-resolved) unit definition that is itself a unit definition.

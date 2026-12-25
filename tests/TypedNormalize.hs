@@ -38,7 +38,7 @@ checkNormalization compile=do
          "poly n = ident x = x; alias = ident; (alias n,ident True).",
          "escaped n = alias = n; fn x -> alias + x.",
          "shadow n = old = n; hidden = 9; (old,hidden).",
-         "Token 1 = Type Int.","linear n = a = Token n; alias = a; alias.",
+         "Token = Type 1 Int.","linear n = a = Token n; alias = a; alias.",
          "vec input = alias = input; (n,next) = Vector.Lin.len alias; (n,next).",
          "mapped input = a = Vector.Lin.map (fn x -> x + 1) input; b = Vector.Lin.map (fn x -> x * 2) a; Vector.Lin.free b."]
       names=S.fromList ["simple","alias","sink","first","second","order","dead","caf","cafOK","deadCaf","once","deadAlloc","captured","matched","poly","escaped","shadow","linear","vec","mapped"]

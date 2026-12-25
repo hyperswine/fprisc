@@ -3,8 +3,9 @@
 #
 #   Poller = use "std/poller".
 #   p = Poller.start Unit
-#   Poller.await fd p          # this actor sleeps -- really sleeps, in its mailbox --
-#                              # until fd has something to read
+#   Poller.awaitResult fd p    # this actor sleeps -- really sleeps, in its mailbox --
+#                              # until fd has something to read: Ok, or Err when
+#                              # the poller was stopped meanwhile
 #
 # A hart is a thread many actors share, so no actor may wait inside the kernel.
 # Without a poller every waiting actor polls ITS descriptor on a timer: a
@@ -13,7 +14,10 @@
 # their mailboxes, which costs nothing, and ONE actor makes ONE poll(2) over
 # everything being waited for.
 #
-# `await` is one-shot, like EPOLLONESHOT: the poller tells you once and forgets
+# (`await`, which stopped the caller instead of answering Err, was removed with
+# the other panic twins on 25 December 2026: docs/2026-12-25-STD-ERROR-POLICY.md.)
+#
+# A wait is one-shot, like EPOLLONESHOT: the poller tells you once and forgets
 # the descriptor; you read, and ask again when you next want to wait.  It is
 # level-triggered underneath, so data that arrived before you asked is not
 # missed.  A descriptor that has gone bad counts as ready: the read says why.
@@ -41,7 +45,7 @@ Poller = Type (Poller (Actor Req)).
 # Stop is owner-coordinated: all registration sends must finish before stop,
 # with no new waits or concurrent stops afterward. Existing waits are cancelled. Discard the Poller after stop; do not kill its actor.
 # A Watch is answered when its descriptor is readable, or the poller stops, so
-# its Reply is kept for a later turn (T.later): `notify` and `cancel` take it out
+# its Reply is kept for a later turn (T.later): `_notify` and `_cancel` take it out
 # of the map as they answer it.
 Req = Type (Watch Int (Reply Note) | Woke | Stop (Reply Unit) | WakerStopped).
 Note = Type (Readable | Cancelled).
@@ -49,28 +53,28 @@ Note = Type (Readable | Cancelled).
 Waker = Type (Waker Int (Actor Int)).
 
 start : Unit -> Poller .
-start u = Poller (T.startWith (A.Dynamic 256) begin).
+start u = Poller (T.startWith (A.Dynamic 256) _begin).
 
-begin : Self Req -> Unit .
-begin me = case OS.watchOpen Unit of
+_begin : Self Req -> Unit .
+_begin me = case OS.watchOpen Unit of
     Err why ->
       _ = Sys.stderr "poller: no watcher ({why}); polling on a timer instead\n";
-      loop me None (M.empty Ord.int) 100
+      _loop me None (M.empty Ord.int) 100
   | Ok irq ->
-      w = T.start (waker (T.address me) irq);
+      w = T.start (_waker (T.address me) irq);
       _ = T.unanswered (T.takeFrom me w);   # its first word, Woke: the interrupt is bound
-      loop me (Some (Waker irq w)) (M.empty Ord.int) 100.
+      _loop me (Some (Waker irq w)) (M.empty Ord.int) 100.
 
-waker : Actor Req -> Int -> Self Int -> Unit .
-waker poller irq self =
+_waker : Actor Req -> Int -> Self Int -> Unit .
+_waker poller irq self =
   _ = Sys.irqBind irq self;
   _ = T.tellSure (T.me self) poller Woke;
-  waking poller irq self.
-waking : Actor Req -> Int -> Self Int -> Unit .
-waking poller irq self =
+  _waking poller irq self.
+_waking : Actor Req -> Int -> Self Int -> Unit .
+_waking poller irq self =
   _ = Sys.loop Unit (fn _ ->
     if T.take self == 0 then
-      _ = unbind irq;
+      _ = _unbind irq;
       _ = T.tellSure (T.me self) poller WakerStopped;
       (False, Unit)
     else
@@ -78,57 +82,57 @@ waking poller irq self =
       _ = T.tellSure (T.me self) poller Woke;
       (True, Unit));
   Unit.
-unbind irq = _ = Sys.loop Unit (fn _ -> if Sys.irqUnbind irq then (False, Unit) else _ = Sys.sleepUs 1000; (True, Unit)); Unit.
+_unbind irq = _ = Sys.loop Unit (fn _ -> if Sys.irqUnbind irq then (False, Unit) else _ = Sys.sleepUs 1000; (True, Unit)); Unit.
 
 # All waiters for a descriptor are retained, including simultaneous readers.
-add fd who owners = M.insert fd (T.later who :: M.getOr Nil fd owners) owners.
-tell : Self Req -> (people : List (T.Later Note) | measure people) -> Note -> Unit .
-tell me people note = case people of
+_add fd who owners = M.insert fd (T.later who :: M.getOr Nil fd owners) owners.
+_tell : Self Req -> (people : List (T.Later Note) | measure people) -> Note -> Unit .
+_tell me people note = case people of
     Nil -> Unit
-  | who :: rest -> _ = T.replySure (T.me me) (T.now who) note; tell me rest note.
-notify : Self Req -> (ready : List Int | measure ready) -> M.SortedMap Int (List (T.Later Note)) -> M.SortedMap Int (List (T.Later Note)) .
-notify me ready owners = case ready of
+  | who :: rest -> _ = T.replySure (T.me me) (T.now who) note; _tell me rest note.
+_notify : Self Req -> (ready : List Int | measure ready) -> M.SortedMap Int (List (T.Later Note)) -> M.SortedMap Int (List (T.Later Note)) .
+_notify me ready owners = case ready of
     Nil -> owners
   | fd :: rest ->
-      _ = tell me (M.getOr Nil fd owners) Readable;
-      notify me rest (M.remove fd owners).
-cancel : Self Req -> (entries : List (Int, List (T.Later Note)) | measure entries) -> Unit .
-cancel me entries = case entries of
+      _ = _tell me (M.getOr Nil fd owners) Readable;
+      _notify me rest (M.remove fd owners).
+_cancel : Self Req -> (entries : List (Int, List (T.Later Note)) | measure entries) -> Unit .
+_cancel me entries = case entries of
     Nil -> Unit
-  | (_, people) :: rest -> _ = tell me people Cancelled; cancel me rest.
+  | (_, people) :: rest -> _ = _tell me people Cancelled; _cancel me rest.
 
 # Host watcher blocks in receive; fallback polls only while descriptors exist.
-loop me waker owners0 wait0 =
+_loop me waker owners0 wait0 =
   _ = Sys.loop (owners0, wait0) (fn st ->
     (owners, wait) = st;
-    if isNone waker and not (M.isEmpty owners) then
+    if _isNone waker and not (M.isEmpty owners) then
       case T.takeNow me of
-        Some m -> dispatchAndDrain me waker owners m
+        Some m -> _dispatchAndDrain me waker owners m
       | None ->
-          fresh = notify me (OS.poll (M.keys owners)) owners;
+          fresh = _notify me (OS.poll (M.keys owners)) owners;
           _ = Sys.sleepUs wait;
           (True, (fresh, if wait >= 5000 then 5000 else wait * 2))
-    else dispatchAndDrain me waker owners (T.take me));
+    else _dispatchAndDrain me waker owners (T.take me));
   Unit.
-isNone waker = case waker of None -> True | Some _ -> False.
+_isNone waker = case waker of None -> True | Some _ -> False.
 
-dispatchOne me waker owners m = case m of
+_dispatchOne me waker owners m = case m of
     Stop who ->
-      _ = cancel me (M.entries owners);
-      _ = shutdown me waker who;
+      _ = _cancel me (M.entries owners);
+      _ = _shutdown me waker who;
       (False, owners)
-  | Watch fd who -> (True, add fd who owners)
-  | Woke -> (True, case waker of None -> owners | Some (Waker irq _) -> notify me (OS.watchTake irq) owners)
+  | Watch fd who -> (True, _add fd who owners)
+  | Woke -> (True, case waker of None -> owners | Some (Waker irq _) -> _notify me (OS.watchTake irq) owners)
   | WakerStopped -> (True, owners).
 
-dispatchAndDrain me waker owners0 m0 =
-  (keepGoing, owners1) = dispatchOne me waker owners0 m0;
+_dispatchAndDrain me waker owners0 m0 =
+  (keepGoing, owners1) = _dispatchOne me waker owners0 m0;
   if not keepGoing then (False, (owners1, 100)) else
   (stillGoing, finalOwners) = Sys.loop (True, owners1) (fn cur ->
     (_, own) = cur;
     case T.takeNow me of
       Some m ->
-        (ok, own2) = dispatchOne me waker own m;
+        (ok, own2) = _dispatchOne me waker own m;
         (ok, (ok, own2))
     | None -> (False, (True, own)));
   if not stillGoing then (False, (finalOwners, 100)) else
@@ -137,28 +141,28 @@ dispatchAndDrain me waker owners0 m0 =
 
 # Quiesce delivery and unbind before the IRQ slot can be reused. Drain queued
 # Watches and Wokes during this handshake so the waker cannot block sending.
-shutdown me waker who = case waker of
-    None -> finish me who
+_shutdown me waker who = case waker of
+    None -> _finish me who
   | Some (Waker irq w) ->
       _ = OS.watchArm irq Nil;
       _ = T.tellSure (T.me me) w 0;
-      retiring me irq who.
-retiring me irq who =
+      _retiring me irq who.
+_retiring me irq who =
   _ = Sys.loop Unit (fn _ -> case T.take me of
       WakerStopped -> (False, Unit)
     | Watch _ client -> _ = T.replySure (T.me me) client Cancelled; (True, Unit)
     | Woke -> (True, Unit)
-    | Stop client -> stopTwice client);
-  _ = closeWatcher irq;
-  finish me who.
-stopTwice : Reply Unit -> (Bool, Unit) .
-stopTwice client = _ = T.unanswered client; error "Poller.stop: concurrent stops are not supported".
-closeWatcher irq = _ = Sys.loop Unit (fn _ -> if OS.watchClose irq then (False, Unit) else _ = Sys.sleepUs 1000; (True, Unit)); Unit.
-finish me who =
+    | Stop client -> _stopTwice client);
+  _ = _closeWatcher irq;
+  _finish me who.
+_stopTwice : Reply Unit -> (Bool, Unit) .
+_stopTwice client = _ = T.unanswered client; error "Poller.stop: concurrent stops are not supported".
+_closeWatcher irq = _ = Sys.loop Unit (fn _ -> if OS.watchClose irq then (False, Unit) else _ = Sys.sleepUs 1000; (True, Unit)); Unit.
+_finish me who =
   _ = Sys.loop Unit (fn _ -> case T.takeNow me of
       Some m -> (case m of
           Watch _ client -> _ = T.replySure (T.me me) client Cancelled; (True, Unit)
-        | Stop client -> stopTwice client
+        | Stop client -> _stopTwice client
         | Woke -> (True, Unit)
         | WakerStopped -> (True, Unit))
     | None -> (False, Unit));
@@ -170,10 +174,6 @@ awaitResult fd p = case p of Poller a ->
   case T.callSure (T.current Unit) a (Watch fd) of
     Ok Readable -> Ok Unit
   | _ -> Err "poller stopped".
-
-# Compatibility API: cancellation is explicit failure, never fake readiness.
-await : Int -> Poller -> Unit .
-await fd p = case awaitResult fd p of Ok u -> u | Err why -> error why.
 
 # The owner must ensure all registration sends have completed and prevent new
 # waits/concurrent stops before this call. Existing waits may finish normally

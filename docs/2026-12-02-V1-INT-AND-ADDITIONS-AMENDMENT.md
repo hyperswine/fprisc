@@ -82,7 +82,7 @@ Decided (A10.3): a field whose declared type is a **bounded refined `Int`** is s
 
 This needs refined types to be legal in fields, which they are not today *(run)*: `R = Type (R { k : Pos })` is refused with "a refined type can only be a parameter's type (nothing checks it there)". Making them legal means a check where the record is built: proved, refused when provably false, or one blamed run-time check, the same three outcomes as a call.
 
-*Status (9 Dec 2026):* constructor fields are built ([refined fields](2026-12-09-REFINED-FIELDS.md)): the field takes the base type, construction is proved, refused or one blamed check, and a pattern that binds the field knows the predicate. Record (`Shape`) fields are refused in 1.0, with a message that points to a constructor field (decided by Jack, 9 Dec). Raw storage is not built.
+*Status (9 Dec 2026):* constructor fields are built ([refined fields](2026-12-09-REFINED-FIELDS.md)): the field takes the base type, construction is proved, refused or one blamed check, and a pattern that binds the field knows the predicate. Record (`Shape`) fields are refused in 1.0, with a message that points to a constructor field (decided by Jack, 9 Dec). *24 Dec 2026:* raw storage is built for Base on 64-bit hosts, the programs that store `I64` fields raw ([refined fields](2026-12-09-REFINED-FIELDS.md#raw-storage-of-a-bounded-field-24-december-2026)).
 
 ### A5. Results
 
@@ -162,7 +162,7 @@ The core spec's status was last brought up to date on 26 November. These are the
 
 | Addition | Page | Touches |
 |---|---|---|
-| Preconditions rule: proved is free, provably false is refused (`1 / 0`, a literal violating a user precondition), unproved is one blamed check | [conformance and defects](2026-11-26-V1-CONFORMANCE-AND-DEFECTS.md) | §1.9 says "not implemented": **stale**. Refusal of unproved obligations in Builtin and bounded units is unverified. |
+| Preconditions rule: proved is free, provably false is refused (`1 / 0`, a literal violating a user precondition), unproved is one blamed check | [conformance and defects](2026-11-26-V1-CONFORMANCE-AND-DEFECTS.md) | Updated 24 Dec: unproved obligations are refused in Builtin and in functions with a time budget ([proved preconditions](2026-12-24-PROVED-PRECONDITIONS.md)). |
 | `len` as a precondition atom for `List` and `String`; predicates may name earlier and later parameters; difference reasoning (`i + 1 <= n`) | [offsets and len](2026-11-30-PRECONDITION-OFFSETS-AND-LEN.md), [gaps and std](2026-11-30-PRECONDITION-GAPS-AND-STD.md) | Q11 is **done for `List` and `String`**. `Vector.len` is not an atom (a `Vector` is linear). |
 | `require cond "msg"` in a body; refined aliases `Pos = Type (n : Int \| n > 0)`; predicates on `I32`/`I64` parameters | [require, aliases, widths](2026-11-30-PRECONDITION-REQUIRE-ALIASES-WIDTHS.md) | New surface the spec and the semantics draft do not have. `require` is a reserved name. Part A (A4, A5) proposes extending aliases. |
 | A proved predicate is a trusted fact in an ordinary build and a trap in a check build (`FPR_ASSUME_CHECK=1`) | [assume facts](2026-12-01-ASSUME-FACTS.md) | A **trust rule** the semantics draft needs: a function called from outside the program by symbol is not checked. |

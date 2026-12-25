@@ -42,8 +42,15 @@ and fuel exhaustion. Ordinary builds expand them to nothing and have no
 observer state, clocks or branches. The harness checks that their callback
 symbol is absent from each ordinary executable. Instrumented builds use a
 distinct compiler wrapper/cache key with `FPR_SCHED_PROBE` defined for both
-the runtime and fixture HAL; a final-link-only `--cflag` would not instrument
-the cached runtime.
+the runtime and fixture HAL. (Since 25 December 2026
+`fpr build --cflag -DFPR_SCHED_PROBE` does it: a probe build hands all its `-D`
+flags to the runtime. Other `--cflag`s still reach only the program's own C files
+and the link.) The same define lets a probe choose the schedule, the clock and the
+hart an actor starts on, and calls it wherever two harts may meet
+(`FPR_SCHED_RACE`: about to block, to wake or stop an actor, to take one up or let it
+go), so that it can pause there. The [actor check](2026-12-25-ACTOR-SCENARIOS.md)
+does all of this. Ordinary builds have the same instructions with and without these
+hooks.
 
 The observer in `tests/base/scheduler_probe.c` uses fixed per-actor counters,
 an owner-hart dispatch timestamp, monotonic clocks and atomics. It does not

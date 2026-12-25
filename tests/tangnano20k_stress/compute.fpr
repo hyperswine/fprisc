@@ -1,4 +1,6 @@
 profile builtin.
+# Builtin has no run-time check for a zero divisor: the caller proves it
+rem : Int -> (b : Int | b != 0) -> Int .
 rem a b = a - (a / b) * b.
 loop n state acc = case n == 0 of True -> acc | False ->
   next = rem (state * 109 + 89) 65521;

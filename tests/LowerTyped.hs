@@ -364,23 +364,23 @@ main = do
       pairPat = Pattern pairTy "(element,nextHandle)" (TuplePattern
         [Pattern tInt "element" (Bind element), Pattern vecTy "nextHandle" (Bind nextHandle)])
       readBody = ex tInt (LetPattern pairPat
-        (ex pairTy (VectorReadPair Read.At [int 0] (local handle))) (local element))
+        (ex pairTy (VectorReadPair Read.Get [int 0] (local handle))) (local element))
       readFn = Function "readVector" [handle] readBody
       -- a read of a Vector Int carries its element in its name (Core.VectorRead)
-      readCore = CLet "saved" (CVar "handle") (CLet "read" (app "$vec.at.int" [CInt 0,CVar "saved"])
+      readCore = CLet "saved" (CVar "handle") (CLet "read" (app "$vec.get.int" [CInt 0,CVar "saved"])
         (CLet "element" (CVar "read") (CLet "nextHandle" (CVar "saved") (CVar "element"))))
   let readProg = M.singleton "readVector" (["handle"], readCore)
-      hal = M.insert "$vec.at.int" (Lower.Prim 2 (Just "fpr_g_vec_at") Nothing) (foreignEntries rv64)
+      hal = M.insert "$vec.get.int" (Lower.Prim 2 (Just "fpr_g_vec_get") Nothing) (foreignEntries rv64)
       readErased = Lower.lowerFn m2Policy readProg M.empty hal "readVector" (["handle"],normIn (S.singleton "handle") readCore)
       readTyped = Typed.lowerFn Typed.allRewrites m2Policy layout readProg M.empty hal readFn
   check ("pair-free vector access agrees and preserves the read: " ++ show (readErased,readTyped))
     (case (readErased,readTyped) of (Right a,Right b) -> a == b; _ -> False)
   check "a pair-free read cannot escape its binding"
     (isLeft (planCore Typed.allRewrites layout (Function "badVector" [handle]
-      (ex pairTy (VectorReadPair Read.At [int 0] (local handle))))))
+      (ex pairTy (VectorReadPair Read.Get [int 0] (local handle))))))
   check "vector read with the wrong index arity refuses"
     (isLeft (planCore Typed.allRewrites layout (readFn {functionBody=ex tInt (LetPattern pairPat
-      (ex pairTy (VectorReadPair Read.At [] (local handle))) (local element))})))
+      (ex pairTy (VectorReadPair Read.Get [] (local handle))) (local element))})))
   let builder = Function "vectorBuilder" [] (ex (TFn tInt vecTy)
         (VectorBuild BuildEmpty (ex (TLayout tInt) (LayoutLiteral ""))))
   check "vector layout and builder plan agree" (case planCore Typed.allRewrites layout builder of

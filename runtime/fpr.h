@@ -54,6 +54,14 @@ enum {
   T_PVEC = 9010,
 };
 
+/* The two messages only a waiting caller reads (std/typedactor, the prelude's
+ * `ask`): a pair whose variant says what it is. FPR_ANSWER is (request id, the
+ * answer), FPR_MOVED is (request id, the actor that has the request now). A
+ * program's own pairs are all variant 0, so an ordinary message is never read as
+ * an answer, whatever its type, nor an answer as a message (actors_api.inc,
+ * Handle.await). Every other reader of cells sees a pair. */
+enum { FPR_ANSWER = 1, FPR_MOVED = 2 };
+
 typedef struct { volatile uw v; } fpr_lock_t; /* the spinlock (actors.c fpr_lock); declared here for the hart's backlog lock */
 typedef struct { uint32_t tid, var; } __attribute__((aligned(8))) hdr_t;
 typedef struct { uint32_t tid, var; uw fn, arity, nargs, args[]; } __attribute__((aligned(8))) pap_t;
@@ -77,6 +85,21 @@ V fpr_f32_from_bits32(uint32_t bits);
 #define TAG(n) ((V)((((uw)(n)) << 1) | 1))
 #define UNTAG(v) (((sw)(v)) >> 1)
 #define ISINT(v) ((v) & 1)
+/* An Int has no largest value: one past the small range is a cell, and UNTAG of
+ * it is that cell's address. Where only the sign matters, or where nothing
+ * reaches the end of the small range (a position in a text, a length, a time to
+ * wait), read it with fpr_int_negative and fpr_int_near, below. */
+#define INT_MIN_TAGGED (-((sw)1 << (sizeof(sw) * 8 - 2)))
+#define INT_MAX_TAGGED (((sw)1 << (sizeof(sw) * 8 - 2)) - 1)
+static inline int fpr_int_negative(V n) { return ISINT(n) ? UNTAG(n) < 0 : ((hdr_t *)n)->var != 0; }
+static inline sw fpr_int_near(V n) {
+  return ISINT(n) ? UNTAG(n) : ((hdr_t *)n)->var ? INT_MIN_TAGGED : INT_MAX_TAGGED;
+}
+/* A clock counts in 64 bits on every board, and a 32-bit word holds eighteen minutes
+ * of microseconds: an Int that is this count, and the count of an Int (0 for one below
+ * 0, the last count there is for one past it). bigint.inc */
+V fpr_int_of_count(uint64_t n);
+uint64_t fpr_count_of_int(V n);
 /* v1.0 §1.3 / Q12: 010 small immediates: (payload << 8) | (code << 3) | 2.
  * Heap pointers are 8-aligned (low 3 bits 000) and non-null. */
 #define ISIMM(v) (((v) & 7u) == 2u)
@@ -321,11 +344,11 @@ void fpr_bkt_put(void **b);
  * size (actors.c, actor_value). v9: the kernel says whether it numbers its
  * handles, so one image runs under kernels of one hart or many; v8: numbered
  * handles and lookup_actor, one RV32 hart only. */
-#define FPR_PLANE_ACTORS_ABI 9u
+#define FPR_PLANE_ACTORS_ABI 11u /* v11: answers carry a mark (await_answer, drop_late) */
 V fpr_current_handle(void);
 uw fpr_retire_process(uw pid);
 #else
-#define FPR_PLANE_ACTORS_ABI 7u /* v7: deadline receives (receive_until, receive_from_until); v6: packed integer-pair send; v5: fused flat-string send; v4: recyclable actor execution state; v3: opt-in transactional spawn_inbox; v2: receive_from_now */
+#define FPR_PLANE_ACTORS_ABI 10u /* v10: answers carry a mark (await_answer, drop_late); 8 and 9 were the numbered-handle table's; v7: deadline receives (receive_until, receive_from_until); v6: packed integer-pair send; v5: fused flat-string send; v4: recyclable actor execution state; v3: opt-in transactional spawn_inbox; v2: receive_from_now */
 #endif
 #ifdef FPR_COMPACT_CELLS
 #define FPR_PLANE_MEMORY_ABI 7u /* v7: as v6, with compact cells (v5: as v4) */
@@ -358,6 +381,8 @@ typedef struct fpr_plane_actors {
   V (*send_int_pair)(V target, V left, V right);
   V (*receive_until)(V me, V deadline_ms);           /* v7: Some message | None at the deadline */
   V (*receive_from_until)(V me, V from, V deadline_ms); /* v7: Ok | Err deadline | Err dead actor */
+  V (*await_answer)(V me, V holder, V id, V deadline); /* v10, v11: Handle.await */
+  V (*drop_late)(V id);                                /* v10, v11: Handle.dropLate */
 #ifdef FPR_PROCESS_HANDLES
   struct fpr_acb *(*lookup_actor)(V handle);
   uw numbered;                        /* v9: process actors are named by number, not address */
@@ -1211,9 +1236,12 @@ void fpr_trap(const char *msg) __attribute__((noreturn));
 void fpr_cpanic_num(const char *pre, sw n, const char *post) __attribute__((noreturn)); /* pre, the number, post */
 void fpr_trap_num(const char *pre, sw n, const char *post) __attribute__((noreturn));  /* the same, as a trap */
 void fpr_trap_range(const char *what, sw k, uw len) __attribute__((noreturn));        /* an index past the end */
+void fpr_trap_index(const char *what, V k, uw len) __attribute__((noreturn));         /* the same, of an Int of any size */
 void fpr_int_overflow_kernel(void) __attribute__((noreturn)); /* a vector kernel's Int overflow trap */
 void fpr_div_zero_kernel(void) __attribute__((noreturn));
 /* exact Int band/bor/bxor, including T_BIGINT (two's-complement infinite) */
+V fpr_prim_fn__x2b(V a, V b); /* + and - on Ints of any size (prims.inc) */
+V fpr_prim_fn__x2d(V a, V b);
 V fpr_int_band(V a, V b);
 V fpr_int_shl(V a, V k);
 V fpr_int_shr(V a, V k);

@@ -1,0 +1,87 @@
+# One source, run natively and as Sol (tests/sol-checks/std-shared.sol): what a
+# std/live server writes of a model and how it comes back (std/livefields), in
+# the lines both servers' stores are made of (std/kvlines).
+# It catches a field that is written when nothing changed, too often or not at
+# all, an element of a collection that is lost, moved or raised from the dead,
+# and a store that one server writes and the other cannot read.
+profile extbase.
+
+DF = use "std/livefields".
+KL = use "std/kvlines".
+D = use "std/decode".
+J = use "std/json".
+L = use "std/list".
+M = use "std/sortedmap".
+O = use "std/option".
+Ord = use "std/order".
+S = use "std/string".
+
+Item = Record { id : Int, name : String }.
+Model = Record { count : Int, note : String, items : List Item, hidden : Int }.
+blank : Model .
+blank = { count = 0, note = "", items = Nil, hidden = 0 }.
+item id name = { id = id, name = name }.
+
+# the count at once; the note at most every 100 ms; an item under a key each
+fields : Unit -> List (Int, DF.Field Model) .
+fields u = [ (0, DF.field @Model.count),
+             (100, DF.custom @Model.note (fn text -> J.object [("text", J.Text text)]) (D.field "text" D.string)),
+             (0, DF.each @Model.items (fn i -> str i.id) (fn a b -> Ord.int a.id b.id)) ].
+
+# a store is its text: every record is appended, and the last of a key counts
+storeOf : String -> DF.Store .
+storeOf text =
+  (recs, _) = KL.read text;
+  last = L.fold (fn m rec -> (_, key, v) = rec; M.insert key v m) (M.empty S.compare) recs;
+  DF.Store (fn key -> M.get key last) (fn u -> M.keys last).
+linesOf : Int -> List (String, J.Value) -> String .
+linesOf at recs = strJoin "" (L.map (fn rec -> (key, v) = rec; KL.line at key v) recs).
+
+shown m = "count {m.count}, note {m.note}, hidden {m.hidden}, items {strJoin " " (L.map (fn i -> "{i.id}:{i.name}") m.items)}".
+restored text = case DF.restore (fields Unit) (storeOf text) blank of Ok m -> shown m | Err why -> "refused: {why}".
+
+# one event at `now` ms: its records go to the store, and what must be asked
+# again later is said
+event : Int -> Model -> (String, M.SortedMap String (O.Option Int, Model, Bool)) -> (String, M.SortedMap String (O.Option Int, Model, Bool)) .
+event now m st =
+  (text, saved) = st;
+  (recs, calls, saved2) = DF.persist (fields Unit) m now saved;
+  wrote = linesOf now recs;
+  _ = print "{now} ms: {if wrote == "" then "nothing\n" else wrote}{strJoin "" (L.map (fn c -> (key, ms) = c; "   again in {ms} ms for {key}\n") calls)}";
+  (String.cat text wrote, saved2).
+
+main =
+  m0 = { blank | items = [item 1 "one", item 2 "two"] };
+  # an empty store is given the whole model once
+  start = linesOf 0 (DF.begin (fields Unit) (storeOf "") m0);
+  _ = print "an empty store is given:\n{start}";
+  _ = print "and then, by a restart:\n{linesOf 5 (DF.begin (fields Unit) (storeOf start) m0)}";
+  st0 = (start, DF.fresh (fields Unit) blank m0);
+  # an event that changes no durable field writes nothing
+  st1 = event 10 { m0 | hidden = 1 } st0;
+  m1 = { m0 | count = 5, note = "a" };
+  st2 = event 20 m1 st1;
+  # inside the note's window: the count goes, the note waits
+  m2 = { m1 | count = 6, note = "ab" };
+  st3 = event 50 m2 st2;
+  m3 = { m2 | note = "abc" };
+  st4 = event 60 m3 st3;
+  # the call it asked for has come: the newest note is written, once
+  (text4, saved4) = st4;
+  st5 = event 120 m3 (text4, DF.settled "model.note" saved4);
+  # one element changed, one gone, one new, the rest untouched
+  m4 = { m3 | items = [item 2 "TWO", item 3 "three"] };
+  st6 = event 130 m4 st5;
+  # stopping writes what a window still holds back
+  m5 = { m4 | note = "last" };
+  (text7, saved7) = event 140 m5 st6;
+  end = linesOf 150 (DF.flush (fields Unit) m5 saved7);
+  _ = print "stopping writes:\n{end}";
+  whole = String.cat text7 end;
+  _ = print "back: {restored whole}";
+  # a line cut short by a crash costs that line; a value of the wrong type is refused by name
+  torn = String.cat whole "\{\"k\":\"model.count\",\"t\":9";
+  (_, bad) = KL.read torn;
+  _ = print "torn: {bad} unreadable, {restored torn}";
+  _ = print (restored (String.cat whole (KL.line 160 "model.count" (J.Text "six"))));
+  0.

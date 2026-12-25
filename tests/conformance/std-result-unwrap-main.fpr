@@ -1,0 +1,8 @@
+# clause: std error policy (25 Dec 2026): Result.unwrap in the main actor ends the program with the reason and a failing exit; what was printed before it stays printed.
+R = use "std/result".
+half : Int -> Result Int String .
+half n = if n % 2 == 0 then Ok (n / 2) else Err "{n} is odd".
+main =
+  _ = print (R.unwrap (half 8));
+  _ = print (R.unwrap (R.context "halving" (half 3)));
+  print "not reached".

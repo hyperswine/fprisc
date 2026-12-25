@@ -6,7 +6,7 @@
 # tests/sol-checks/region-close.sol compares the output.
 text : (Int, String) -> Vector 1 String -> (Bool, (Int, String), Vector 1 String) .
 text (n, last) v =
-  (old, v) = Vector.Lin.at (n % 7) v;
+  (old, v) = Vector.Lin.get (n % 7) v;
   v = Vector.Lin.set (n % 8) "{last}!" v;
   v = Vector.Lin.set ((n + 3) % 8) last v;
   v = Vector.Lin.set ((n + 5) % 8) old v;

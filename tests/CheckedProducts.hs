@@ -30,7 +30,7 @@ bridge :: Callback.CallbackMode -> (S.Set String -> Either String TypedDesugar.S
 bridge mode select=do
   state<-get
   selected<-either error pure (select (M.keysSet (Legacy.dCons state)))
-  output<-either error pure (compileSelection mode (Layouts (Legacy.dCons state) (Legacy.dShapes state) (Legacy.dI64 state)) selected)
+  output<-either error pure (compileSelection mode (Layouts (Legacy.dCons state) (Legacy.dShapes state) (Legacy.dStores state)) selected)
   modify (\s->s {Legacy.dJoins=S.toList (nativeJoins output)++Legacy.dJoins s})
   pure (Desugared output)
 

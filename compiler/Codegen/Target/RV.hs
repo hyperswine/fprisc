@@ -751,6 +751,8 @@ rvSelectInstr ctx (Instr result op) = case op of
 rvSelectValue :: RVSelCtx -> VReg -> Op -> S ()
 rvSelectValue ctx d = \case
   OAddress v -> emit (plain (O.RV R.Move) [anyV d] [anyV (vreg v)])
+  OWordOfInt v -> emit (plain (O.RV R.Move) [anyV d] [anyV (vreg v)])
+  OIntOfWord _ _ v -> emit (plain (O.RV R.Move) [anyV d] [anyV (vreg v)])
   OVectorView {} -> lift (Left "internal: a vector view reached selection unexpanded")
   OIndex a i -> do
     offset <- fresh

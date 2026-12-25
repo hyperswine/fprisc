@@ -1,5 +1,9 @@
 # Sol serves whole std/live apps: commands, subscriptions, sessions, durable state, patches (27 November)
 
+**Replaced 24 December 2026** by [One Live app, run by Sol or
+compiled](2026-12-24-ONE-LIVE-APP-SOL-AND-NATIVE.md): `Live.serveApp` and
+`sol/examples/live-room.sol` are gone, and what "Not here" lists is there now.
+
 Kind: delivery record. Branch `sol-live-app`. It follows
 [SOL-VIEW-DRIVER](2026-11-27-SOL-VIEW-DRIVER.md), whose `Live.serve` serves one shared page with
 snapshots and no effects. The owner asked for the rest of `std/live`'s features.

@@ -60,7 +60,7 @@ import Sol.Specialize (specializeFunctions)
 import Numeric (showHex)
 import Compiler.Compile.Support (impureViewPrimitives)
 import Effects (EffectEnv (..), EffectResult, checkEffectsIn, formatMutationReport, solPrimitiveClasses, effectDiagnostics, formatBlockRequirements, formatCapabilityReport, formatEffectsReport, formatPlanReport, formatRequirementsReport, fileHasEffects, lowerEffectsTraced)
-import Precond (applyPreconds, expandRefined, preInts, preTable, refinedCtors, refinedErrors, refinedTable, refusals, validatePre, validatePreUses)
+import Precond (PreInts (..), Tier (..), applyPreconds, expandRefined, plainName, preInts, preTable, refinedCtors, refinedErrors, refinedTable, refusals, shownName, validatePre, validatePreUses)
 import Safety (checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
 import Sol.Bytecode
 import Sol.Cache (Prepared (..), cached, cachedPrelude, checkedLibraries, phase, phaseIO, recordCheckedLibraries)
@@ -95,7 +95,7 @@ import Struct (erasePSig, expandStructs, sigTable, specialize, structTable)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesFileExist, getCurrentDirectory, getTemporaryDirectory, removeFile)
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
-import System.FilePath ((</>), dropExtension, takeDirectory, takeExtension)
+import System.FilePath ((</>), dropExtension, takeBaseName, takeDirectory, takeExtension)
 import System.IO (hPutStrLn, hSetEncoding, mkTextEncoding, stderr, stdin, stdout)
 import System.IO.Error (ioeGetErrorString, isUserError)
 import System.IO.Unsafe (unsafeInterleaveIO)
@@ -186,6 +186,7 @@ runFileWith report editor as0 = do
   (mode, traceTarget, resumeMode, retryPolicy, path, scriptArgs) <- case parseRetryPolicy configured >>= \policy -> parseSolArgs ModeRun Nothing False policy as' of
     Right options -> pure options
     Left why -> diagnostic why >> exitFailure >> pure (ModeRun, Nothing, False, GuardedRetry, "", [])
+  writeIORef Hal.scriptName (takeBaseName path)
   cwd <- getCurrentDirectory
   cliGrants <- either (\why -> diagnostic why >> exitFailure >> pure []) pure (mapM (Cap.parseGrant cwd) allowed)
   fileGrants <- if sandbox || not (null allowed) then pure [] else Cap.projectGrants path >>= either (\why -> diagnostic why >> exitFailure >> pure []) pure
@@ -296,6 +297,12 @@ endLinksOnAbort act = act `catch` \(e :: SomeException) -> do
     _ -> Serial.endAllLinks
   throwIO e
 
+-- | Sol derives no costs: `@f.cost` of one of these functions says so, and any
+-- other path of that form is a file's.
+solCosts :: [STop] -> Costs
+solCosts tops = Costs (\n -> if S.member n defined then Just notAnalysed else Nothing) True
+  where defined = S.fromList [n | TBind n _ _ _ <- tops]
+
 runEffectInspection :: Editor.Report -> FilePath -> (FilePath -> EffectResult -> [STop] -> [STop] -> String) -> IO ()
 runEffectInspection report path formatter = do
   src <- readFile path >>= evaluate . force
@@ -310,9 +317,9 @@ runEffectInspection report path formatter = do
   isTrusted <- unsafeInterleaveIO trustedLibraryChecker
   expanded <- expandUsesWith report 8 "" isTrusted trustRef seenRef stampsRef (takeExtension path) (takeDirectory path) utops
   ptops <- preludeTops
-  let (ptopsAll, utopsCore) = resolveCoreBuiltins ptops expanded
+  let (ptopsAll, utopsCore) = resolveCoreBuiltins (M.keysSet halArities) ptops expanded
       utopsX1 = aliasStructRefs utopsCore
-      (_, utopsXP) = expandPathLits (shapeTyTable utopsX1) (typeTyTable utopsX1) utopsX1
+      (_, utopsXP) = expandPathLits (solCosts utopsX1) (shapeTyTable utopsX1) (typeTyTable utopsX1) utopsX1
       nLib = length expanded - length utops
       userRaw = drop nLib utopsXP
       sigs = sigTable (ptopsAll ++ utopsXP)
@@ -323,7 +330,7 @@ runEffectInspection report path formatter = do
       (_, userTopsExp) = expandRefined refined ctorRefs <$> expandStructs sigs userRaw
   trustedNames <- readIORef trustRef
   let trustedForEffects = trustedNames <> S.fromList [n | TBind n _ _ _ <- ptopsExp]
-      userNames = S.fromList [m | TBind m _ _ _ <- utops]
+      userNames = rootFunctions utopsCore
   plain <- plainNames utops
   let effRes = checkEffectsIn solImpurePrimitives (EffectEnv (`S.member` trustedForEffects) (`S.notMember` userNames) plain (`M.lookup` solPrimitiveClasses)) (map evalForSafety (ptopsExp ++ topsExp))
   putStr (formatter path effRes topsExp userTopsExp)
@@ -554,8 +561,8 @@ compilePreparedSession session path src ptops utops expanded trusted = do
       full = compileScript SliceNone path src ptops utops expanded trusted
       computeLibShapes :: [STop] -> [STop]
       computeLibShapes ctxTops =
-        let (_, libX) = expandPathLits (shapeTyTable libPart) (typeTyTable libPart) (aliasStructRefs libPart)
-            (_, ctxX) = expandPathLits (shapeTyTable ctxTops) (typeTyTable ctxTops) (aliasStructRefs ctxTops)
+        let (_, libX) = expandPathLits (solCosts libPart) (shapeTyTable libPart) (typeTyTable libPart) (aliasStructRefs libPart)
+            (_, ctxX) = expandPathLits (solCosts ctxTops) (shapeTyTable ctxTops) (typeTyTable ctxTops) (aliasStructRefs ctxTops)
          in orderedShapes (collectShapes (snd (expandStructs (sigTable (ptops ++ ctxX)) libX)))
       -- the verdict: do the libraries compile ON THEIR OWN? A library that
       -- passes alone passes inside any program: a program only adds
@@ -706,7 +713,9 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   noteRef <- newIORef []
   let note msg = modifyIORef' noteRef (msg :) >> diagnostic msg
   let sources=M.singleton path src
-      anchors=M.unions [bindAnchors path src utops, evalAnchors path src, statementAnchors path src]
+      own=bindAnchors path src utops
+      -- (a name of the runtime's that the script defines is `Main.NAME` from here on)
+      anchors=M.unions [own, M.mapKeys ("Main." ++) own, evalAnchors path src, statementAnchors path src]
       anchored=map (anchorMsg sources anchors)
       anchoredDiagnostics=map (SourceDiagnostic.renderSourceDiagnostic sources anchors)
   Editor.context report sources anchors
@@ -715,7 +724,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   -- canonical spliced name, so field calls hit the flat globals and
   -- struct-literal call sites still monomorphize. (Targets that are types
   -- or constructors keep the existing TAlias behavior untouched.)
-  let (ptopsAll, utopsCore) = resolveCoreBuiltins ptopsAll0 utopsX0'
+  let (ptopsAll, utopsCore) = resolveCoreBuiltins (M.keysSet halArities) ptopsAll0 utopsX0'
       utopsX1 = aliasStructRefs utopsCore
       -- a top-level definition JOINS the prelude's definition or signature of
       -- the same name (all clauses of one name are one function): it never
@@ -749,7 +758,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   -- program's declared shapes and desugar to {get,set,segs} records,
   -- bare @Shape to the flattened schema; sol file-path literals
   -- (lowercase / '/' roots) pass through untouched.
-  let (pathErrs, utopsXP) = expandPathLits (shapeTyTable utopsX1) (typeTyTable utopsX1) utopsX1
+  let (pathErrs, utopsXP) = expandPathLits (solCosts utopsX1) (shapeTyTable utopsX1) (typeTyTable utopsX1) utopsX1
   unless (null pathErrs) $ do
     Editor.legacy report "path-literal" pathErrs
     diagnostic "=== PATH LITERALS: ERRORS ==="
@@ -811,7 +820,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       rootNames = S.fromList [m | TBind m _ _ _ <- topsExp0]
       isTrustedForEffects n = S.member n trustedForEffects || (rootTrusted && S.member n rootNames)
       -- the script's own functions have their contracts inferred; a library's must declare them
-      userNames = S.fromList [m | TBind m _ _ _ <- utops]
+      userNames = rootFunctions utopsCore
   plain <- plainNames utops
   let effRes = checkEffectsIn solImpurePrimitives (EffectEnv isTrustedForEffects (`S.notMember` userNames) plain (`M.lookup` solPrimitiveClasses)) (map evalForSafety (ptopsExp0 ++ topsExp0))
       -- the pass always runs for a script: `| pure` / `IO` contracts need no
@@ -834,12 +843,14 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
     diagnostic "=== PRECONDITION: ERRORS ==="
     mapM_ (diagnostic . ("  * " ++)) (anchored contractErrors)
     exitFailure
-  let (preNotes, checkedTops) = applyPreconds contracts (preInts (ptopsExp ++ topsExp)) (ptopsExp ++ topsExp)
-      refused = refusals preNotes
+  ownNames <- readIORef moduleNames
+  let shown n = M.findWithDefault (shownName n) (plainName n) ownNames
+      (preNotes, checkedTops) = applyPreconds contracts (preInts (ptopsExp ++ topsExp)) {piShown = shown} (ptopsExp ++ topsExp)
+      refused = refusals ChecksAtRunTime preNotes
   unless (null refused) $ do
     Editor.legacy report "precondition" refused
     diagnostic "=== PRECONDITION: ERRORS ==="
-    mapM_ (diagnostic . ("  * " ++)) refused
+    mapM_ (diagnostic . ("  * " ++)) (anchored refused)
     exitFailure
 
   -- gradual boundary: `# sol:notypes` in a file header opts the run out
@@ -853,9 +864,16 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       -- so checked evidence owns every `>` / `>!` / `x = >` statement.
       -- The incremental REPL session keeps TEval until T9.
       (inferInput, preEvalNames) = case session of
-        Nothing -> numberEvals checkedTops
+        Nothing -> immediateMain (takeExtension path == ".fpr") (numberEvals checkedTops)
         Just _ -> (checkedTops, [])
   when pragmaNoTypes $ note "[sol] types: skipped (# sol:notypes pragma)"
+  -- The VM has no cost model, so a bound here is only a comment. Saying so
+  -- beats a reader taking it for a checked one
+  -- (docs/2026-12-12-WCET-TARGET-MANIFEST-INTENT.md, G4).
+  let unchecked = [n ++ " (" ++ intercalate ", " kinds ++ ")"
+                  | TSig n _ pres <- utops, let kinds = [k | Just ('$' : k, _) <- pres, k `elem` ["work", "alloc", "live", "size"]], not (null kinds)]
+  unless (null unchecked) $
+    note ("warning: bounds not checked by Sol: " ++ intercalate ", " unchecked ++ "; compile natively to check them (fpr check on a .fpr file)")
   showTypes <- (== Just "1") <$> lookupEnv "SOL_TYPES"
   candidateRef <- newIORef Nothing
   (combined, linsigs, uses, typedPayload) <-
@@ -865,7 +883,8 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
         previous <- maybe (pure Nothing) readIORef session
         -- Diagnose a misspelled root type before inference treats it as
         -- an opaque type and blames a later argument.
-        checkUnknownTypes report path src utops utopsX1 checkedTops ptopsAll
+        places <- readIORef modulePlaces
+        checkUnknownTypes report path src utops [(m, ((place ++ ".") ++)) | (m, place) <- M.toList places] utopsX1 checkedTops ptopsAll
         -- Floats are F64 as native has them (docs/2026-11-27-SOL-F64.md);
         -- mixing Int and F64 is a type error, in scripts and the REPL alike.
         let (result, candidate, reused) = case session of
@@ -895,7 +914,10 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
           mapM_ (diagnostic . ("  * " ++)) (anchoredDiagnostics terrs)
           mapM_ diagnostic (oldHandleNote terrs)
           exitFailure
-        -- non-fatal inference findings (refutable block lets in 0.18)
+        -- non-fatal inference findings (a definition named toString, 25 Dec
+        -- 2026; refutable block lets in 0.18): said, and in the editor's
+        -- report with their severity
+        Editor.diagnostics report "reserved-name" (inferenceWarnings result)
         mapM_ (diagnostic . ("warning: " ++)) (anchoredDiagnostics (inferenceWarnings result))
         let namedHoles = [(n, t) | (n, t) <- holes, not (null n)]
         unless (null namedHoles) $ do
@@ -993,7 +1015,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       -- and a script's implicit main have no consumer after they return.
       keptSlots = S.fromList (M.elems (statementResults' typed))
       -- A portable entry with a Unit parameter runs on native as well.
-      exits = if null evalNames && takeExtension path == ".fpr" then ["main"] else mainRoot
+      exits = if null (filter (/= immediateMainName) evalNames) && takeExtension path == ".fpr" then ["main"] else mainRoot
       discarded = exits ++ [n | (i,n) <- zip [0..] evalNames, S.notMember i keptSlots]
       li = li0 {liDiscarded = S.fromList discarded,
                 liSigs = liSigs li0 `M.union` inferred
@@ -1093,7 +1115,7 @@ solImpurePrimitives =
         "NativeGit.headLater", "NativeGit.tagAt", "NativeGit.pushLater",
         "NativeArchive.afterCommit", "Host.snapshot", "Proc.later", "Proc.query",
         "Proc.queryReplayable", "Proc.afterCommit", "timeNow", "use", "run",
-        "View.serve", "View.live", "View.liveApp", "Env.get", "Env.all",
+        "View.serve", "View.liveApp", "Env.get", "Env.all",
         "Fs.cwd", "Fs.home", "Fs.tempDir", "Script.exit", "Script.args",
         "Script.name", "IO.print", "IO.eprint", "IO.readAll", "Defer.run", "Plan.record", "Http.get", "Http.head", "Fs.copyNew", "Fs.renameNew", "Proc.runUndoable"
       ]

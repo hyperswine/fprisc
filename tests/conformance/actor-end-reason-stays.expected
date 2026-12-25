@@ -1,0 +1,3 @@
+returned: dead actor, and after a stop: dead actor
+failed: dead actor: on its own, and after a stop: dead actor: on its own
+stopped: dead actor: killed, and after a stop: dead actor: killed

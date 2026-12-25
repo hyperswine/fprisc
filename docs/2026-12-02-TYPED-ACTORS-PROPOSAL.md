@@ -208,6 +208,12 @@ different `q` or none (`Me`). `awaitReply` reads it with an internal
 constructor. This one audited site in `std/actor` replaces an unchecked cast
 at every `receive`. Mark it `unsafe` and comment it as the only one.
 
+> **Corrected 25 December 2026.** The argument misses a case: the callee can
+> `tell` its caller something else before it answers, when the request carries
+> the caller's address. The cast then read that message as `(id, r)`. An answer
+> is now marked as one in the mailbox, and only the wait for it takes it
+> ([typed actors, T4](2026-12-13-TYPED-ACTORS-T4.md), last change).
+
 **`Reply` is affine, not linear.** A server that never replies leaves the
 caller to its deadline or to `dead actor`, as today. Making `Reply` linear
 (must answer exactly once) is attractive, but it fights `serve`'s

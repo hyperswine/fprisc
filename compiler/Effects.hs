@@ -82,6 +82,7 @@ import Frontend.Linearity (shapeOfTyIn)
 import Frontend.Normalize (effectiveFeatures, fileFeatures)
 import Frontend.Paths (shapeTyTable)
 import Data.List (foldl', intercalate, isInfixOf, isPrefixOf, nub, sort, (\\))
+import Data.Functor.Const (Const (..))
 import qualified Data.Map.Strict as M
 import Data.Sequence (Seq (..))
 import qualified Data.Sequence as Seq
@@ -93,6 +94,7 @@ import Diagnostic.Syntax
     diagnostic,
     diagnosticBody,
     inDefinition,
+    unhashed,
   )
 import Frontend.Syntax
   ( SExpr (..),
@@ -106,7 +108,7 @@ import Frontend.Syntax
     Ty (..),
     mapGuardE,
   )
-import Frontend.Traverse (bindingScope, bindsFunction, patVars, sFree, transformEP, unmark)
+import Frontend.Traverse (bindingScope, bindsFunction, isFallthrough, patVars, sFree, scopedChildren, transformEP, unmark)
 import Ownership.Shape (isLin, writtenName)
 
 data EffectContract = EffectContract
@@ -993,7 +995,7 @@ lambdaExitErrors contracts hofMap tops
   | S.null exiting = []
   | otherwise = concat [topErrs fn ps gs b | TBind fn ps gs b <- tops] ++ concat [walk "<eval>" False S.empty S.empty e | TEval e <- tops]
   where
-    exiting = collectExitingEffects tops
+    exiting = collectExitingEffects contracts tops
     exitParams :: M.Map Name (S.Set Int)
     exitParams =
       M.fromList
@@ -1015,8 +1017,14 @@ lambdaExitErrors contracts hofMap tops
              ++ "', and exit cannot leave a function value: handle '" ++ displayName eff
              ++ "' inside the lambda, make it a named function, or pass it to an effectful traversal (std/effect)"))
       ]
-    -- inLam: inside a lambda lowered as an ordinary function value;
-    -- handled: the effects handled inside that lambda
+    refuseExit fn =
+      [ inDefinition fn (diagnostic EffectError Nothing
+          "'exit' inside a lambda or a local function would leave only that function: write it in the handler arm itself, or give a value back and exit there")
+      ]
+    -- inLam: inside a lambda or a local function, lowered as an ordinary
+    -- function value; handled: the effects handled inside it, and `ownArm`
+    -- where the handler arm an `exit` belongs to is inside it too
+    ownArm = "exit#"
     walk :: Name -> Bool -> S.Set Name -> S.Set Name -> SExpr -> [Diagnostic]
     walk fn inLam handled bound expr = case expr of
       SMark _ e -> go e
@@ -1025,7 +1033,7 @@ lambdaExitErrors contracts hofMap tops
           ++ concatMap go as
       SHandle arms b ->
         let handled' = if inLam then S.union handled (S.fromList (map shEffect arms)) else handled
-         in walk fn inLam handled' bound b ++ concat [walk fn inLam handled (S.union bound (S.fromList (concatMap patVars (shPats a)))) (shBody a) | a <- arms]
+         in walk fn inLam handled' bound b ++ concat [walk fn inLam (S.insert ownArm handled) (S.union bound (S.fromList (concatMap patVars (shPats a)))) (shBody a) | a <- arms]
       SLam ps b -> walk fn True S.empty (S.union bound (S.fromList ps)) b
       SDelay b -> walk fn True S.empty bound b
       SForce a -> go a
@@ -1040,7 +1048,7 @@ lambdaExitErrors contracts hofMap tops
       SApp a b -> go a ++ go b
       SVar v | inLam, S.notMember v bound, not (S.null (exitingOf v)) -> nameErr v
       SWith _ p n b -> go p ++ walk fn inLam handled (S.insert n bound) b
-      SExit e -> go e
+      SExit e -> (if inLam && S.notMember ownArm handled then refuseExit fn else []) ++ go e
       SStage l b -> go l ++ go b
       SBlock ss e ->
         let (errs, bound') = foldl' stmt ([], bound) ss
@@ -1061,54 +1069,44 @@ lambdaExitErrors contracts hofMap tops
         nameErr v = concat [refuse fn v e | e <- take 1 (unhandled v)]
         callErr f = if inLam then nameErr f else []
         stmt (errs, b) st = case st of
-          SBind n ps e -> (errs ++ walk fn inLam handled (bindingScope b n ps e) e, S.insert n b)
+          SBind n ps e
+            -- the arms or clauses after a guard are part of the body
+            | null ps || isFallthrough n -> (errs ++ walk fn inLam handled (bindingScope b n ps e) e, S.insert n b)
+            | otherwise -> (errs ++ walk fn True S.empty (bindingScope b n ps e) e, S.insert n b)
           SBindPat p e -> (errs ++ walk fn inLam handled b e, S.union b (S.fromList (patVars p)))
           SUnit e -> (errs ++ walk fn inLam handled b e, b)
 
 --------------------------------------------------------------------------------
--- Detect which effects have at least one `exit` in any handler across the program
+-- Which effects can end the computation that performs them
 --------------------------------------------------------------------------------
 
-collectExitingEffects :: [STop] -> S.Set Name
-collectExitingEffects = foldl' S.union S.empty . map topExits
+-- An effect exits when some handler's arm for it uses `exit`, and also when the
+-- arm performs an effect that exits, itself or in a function it calls: in
+--   handle Quit.quit d -> exit d in { handle Ask.ask v -> perform Quit.quit v in { .. } }
+-- `perform Ask.ask 1` may leave both handlers. Only the arm's own effect counts
+-- (review bug 7: a resuming effect handled beside an exiting one was marked
+-- exiting too), over every handler of the program.
+collectExitingEffects :: M.Map Name EffectContract -> [STop] -> S.Set Name
+collectExitingEffects contracts tops = grow (S.fromList [eff | (eff, True, _) <- arms])
   where
-    topExits = \case
-      TBind _ _ gs b -> foldl' S.union (exprExits b) (map guardExits gs)
-      TEval e -> exprExits e
-      _ -> S.empty
-    guardExits = \case
-      GBool e -> exprExits e
-      GPat _ e -> exprExits e
-    exprExits = \case
-      SMark _ e -> exprExits e
-      SHandle arms b ->
-        -- only the effects whose own arm exits (review bug 7: a resuming
-        -- effect handled beside an exiting one was marked exiting too)
-        let here = S.fromList [shEffect a | a <- arms, exprHasExit (shBody a)]
-         in S.unions (here : exprExits b : map (exprExits . shBody) arms)
-      SWith _ p _ b -> exprExits p `S.union` exprExits b
-      SPerform _ _ _ as -> S.unions (map exprExits as)
-      SExit e -> exprExits e
-      SStage l b -> exprExits l `S.union` exprExits b
-      SApp a b -> exprExits a `S.union` exprExits b
-      SLam _ e -> exprExits e
-      SDelay e -> exprExits e
-      SForce e -> exprExits e
-      SBlock ss e -> S.unions (exprExits e : map stmtExits ss)
-      SCase x arms -> S.unions (exprExits x : map (exprExits . snd) arms)
-      SBin _ a b -> exprExits a `S.union` exprExits b
-      SUnary _ a -> exprExits a
-      SProj e _ -> exprExits e
-      SRec fs -> S.unions (map (exprExits . snd) fs)
-      SUpd m as -> S.unions (exprExits m : map (exprExits . snd) as)
-      STup es -> S.unions (map exprExits es)
-      SList es -> S.unions (map exprExits es)
-      SStrI segs -> S.unions [exprExits e | SegExpr e <- segs]
-      _ -> S.empty
-    stmtExits = \case
-      SBind _ _ e -> exprExits e
-      SBindPat _ e -> exprExits e
-      SUnit e -> exprExits e
+    grow known = if S.isSubsetOf more known then known else grow (S.union known more)
+      where more = S.fromList [eff | (eff, _, performed) <- arms, not (S.null (S.intersection known performed))]
+    arms = concat [concatMap handlers (b : map guardExpr gs) | TBind _ _ gs b <- tops] ++ concat [handlers e | TEval e <- tops]
+    guardExpr = \case GBool e -> e; GPat _ e -> e
+    handlers = \case
+      SHandle as b -> [(shEffect a, exprHasExit (shBody a), outward (S.fromList (concatMap patVars (shPats a))) (shBody a)) | a <- as]
+        ++ concatMap (handlers . shBody) as ++ handlers b
+      e -> ofParts (const handlers) S.empty e
+    -- the effects an expression performs and does not handle itself; a function
+    -- it names counts as called
+    outward bound = \case
+      SPerform _ eff _ as -> S.insert eff (foldMap (outward bound) as)
+      SHandle as b -> (outward bound b `S.difference` S.fromList (map shEffect as))
+        <> mconcat [outward (S.union bound (S.fromList (concatMap patVars (shPats a)))) (shBody a) | a <- as]
+      SVar f | S.notMember f bound -> maybe S.empty ecEffects (M.lookup f contracts)
+      e -> ofParts outward bound e
+    ofParts :: Monoid m => (S.Set Name -> SExpr -> m) -> S.Set Name -> SExpr -> m
+    ofParts f bound = getConst . scopedChildren (\scope e -> Const (f scope e)) id bound
 
 -- Does an expression contain `SExit` belonging to the IMMEDIATELY enclosing
 -- handler (i.e. not inside a nested `SHandle` arm)?
@@ -1671,11 +1669,9 @@ duplicates :: Ord a => [a] -> [a]
 duplicates xs =
   sort [x | (x, n) <- M.toList (M.fromListWith (+) [(a, 1 :: Int) | a <- xs]), n > 1]
 
+-- a name as its module writes it, for messages, traces and the printed plan
 displayName :: Name -> String
-displayName n =
-  case break (== '@') n of
-    (base, '@' : h) | not (null h) -> base ++ "@" ++ take 8 h
-    _ -> n
+displayName = unhashed
 
 -- For site collection only: a block-local name bound to a lambda, a local
 -- function, a named function or a partial application is replaced by its
@@ -1861,7 +1857,7 @@ data CheckCtx = CheckCtx
 buildCheckCtx :: S.Set Name -> EffectEnv -> [STop] -> CheckCtx
 buildCheckCtx impurePrims env tops0 =
   let tops = restoreGetCalls (desugarHandledParams tops0)
-      exitingSet = collectExitingEffects tops
+      exitingSet = collectExitingEffects allContracts tops
       coeffDecls = [(n, t) | TCoeffect n t <- tops]
       effDecls = [(n, ops) | TEffect n ops <- tops]
       coeffMap = M.fromList coeffDecls
@@ -2408,11 +2404,11 @@ checkLocalSite ctx fn pureLocals baseC baseE isPure = \case
                   propC = if S.null allowCVars then S.intersection reqC allowCConc else reqC
                   propE = if S.null allowEVars then S.intersection reqE allowEConc else reqE
                   missingCErrs =
-                    [ inDefinition fn (diagnostic EffectError Nothing (mkMissingMsg ctx "coeffect" c callee Nothing isPure))
+                    [ inDefinition fn (diagnostic EffectError Nothing (mkMissingMsg ctx "coeffect" c availC callee Nothing isPure))
                       | c <- S.toList (propC `S.difference` availC)
                     ]
                   missingEErrs =
-                    [ inDefinition fn (diagnostic EffectError Nothing (mkMissingMsg ctx "effect" e callee Nothing isPure))
+                    [ inDefinition fn (diagnostic EffectError Nothing (mkMissingMsg ctx "effect" e availE callee Nothing isPure))
                       | e <- S.toList (propE `S.difference` availE)
                     ]
                   -- a `| pure` callee may call its callback: the
@@ -2440,44 +2436,57 @@ describeCaps cs es =
 -- the checker cannot follow. Nothing when it is pure. The walk goes
 -- into each helper once (visitHelper).
 argImpurity :: CheckCtx -> S.Set Name -> ArgSummary -> Maybe String
-argImpurity ctx pureLocals a = evalState (argImpurityIn ctx pureLocals a) S.empty
+argImpurity ctx pureLocals a = evalState (argImpurityIn ctx pureLocals (S.empty, S.empty) a) S.empty
 
-argImpurityIn :: CheckCtx -> S.Set Name -> ArgSummary -> State (S.Set Name) (Maybe String)
-argImpurityIn ctx pureLocals = \case
+-- The coeffects and effects that the callback itself provides and handles
+-- around the point looked at. A callback that handles what it performs is as
+-- pure as one that performs nothing.
+type Settled = (S.Set Name, S.Set Name)
+
+argImpurityIn :: CheckCtx -> S.Set Name -> Settled -> ArgSummary -> State (S.Set Name) (Maybe String)
+argImpurityIn ctx pureLocals settled = \case
   ArgOther -> pure (Just "the checker cannot show that it is pure (pass a named function or a lambda)")
   ArgLocal v
     | S.member v pureLocals -> pure Nothing
     | otherwise -> pure (Just ("the checker cannot show that the local '" ++ v ++ "' is pure (declare that parameter `(a -> b | pure)`, or pass a named function or a lambda)"))
-  ArgVar target -> refImpurity ctx pureLocals target
-  ArgLam lamSites -> sitesImpurity ctx pureLocals lamSites
+  ArgVar target -> refImpurity ctx pureLocals settled target
+  ArgLam lamSites -> sitesImpurity ctx pureLocals settled lamSites
 
 -- a local or computed callback passed on inside a helper or a
 -- lambda came from upstream: its own call site is checked
-nestedImpurity :: CheckCtx -> S.Set Name -> ArgSummary -> State (S.Set Name) (Maybe String)
-nestedImpurity ctx pureLocals = \case
+nestedImpurity :: CheckCtx -> S.Set Name -> Settled -> ArgSummary -> State (S.Set Name) (Maybe String)
+nestedImpurity ctx pureLocals settled = \case
   ArgLocal _ -> pure Nothing
   ArgOther -> pure Nothing
-  a -> argImpurityIn ctx pureLocals a
+  a -> argImpurityIn ctx pureLocals settled a
 
-refImpurity :: CheckCtx -> S.Set Name -> Name -> State (S.Set Name) (Maybe String)
-refImpurity ctx pureLocals target
+refImpurity :: CheckCtx -> S.Set Name -> Settled -> Name -> State (S.Set Name) (Maybe String)
+refImpurity ctx pureLocals (provided, handled) target
   | S.member target (ccImpurePrims ctx) = pure (Just ("it reaches the impure primitive '" ++ displayName target ++ "'"))
   | Just c <- M.lookup target (ccContracts ctx), ecPure c = pure Nothing
   | Just c <- M.lookup target (ccContracts ctx), ecIO c = pure (Just ("'" ++ displayName target ++ "' declares IO"))
-  | Just c <- M.lookup target (ccAllContracts ctx), not (S.null (ecEffects c)) || not (S.null (ecCoeffects c)) =
-      pure (Just ("'" ++ displayName target ++ "' requires " ++ describeCaps (ecCoeffects c) (ecEffects c)))
-  | Just nextSites <- M.lookup target (ccSiteMap ctx) = visitHelper target (sitesImpurity ctx pureLocals nextSites)
+  | not (S.null unprovided) || not (S.null unhandled) =
+      pure (Just ("'" ++ displayName target ++ "' requires " ++ describeCaps unprovided unhandled))
+  -- a helper's body is walked once, so what it may need there is what its own
+  -- contract says; every call was held to that contract just above
+  | Just nextSites <- M.lookup target (ccSiteMap ctx) = visitHelper target (sitesImpurity ctx pureLocals needs nextSites)
   | otherwise = pure Nothing
+  where
+    needs = maybe (S.empty, S.empty) (\c -> (ecCoeffects c, ecEffects c)) (M.lookup target (ccAllContracts ctx))
+    unprovided = fst needs `S.difference` provided
+    unhandled = snd needs `S.difference` handled
 
-sitesImpurity :: CheckCtx -> S.Set Name -> [Site] -> State (S.Set Name) (Maybe String)
-sitesImpurity ctx pureLocals = firstFound . map (siteImpurity ctx pureLocals)
+sitesImpurity :: CheckCtx -> S.Set Name -> Settled -> [Site] -> State (S.Set Name) (Maybe String)
+sitesImpurity ctx pureLocals settled = firstFound . map (siteImpurity ctx pureLocals settled)
 
-siteImpurity :: CheckCtx -> S.Set Name -> Site -> State (S.Set Name) (Maybe String)
-siteImpurity ctx pureLocals = \case
-  SiteRef _ _ t -> refImpurity ctx pureLocals t
-  SiteGet _ c -> pure (Just ("it reads the coeffect '" ++ displayName c ++ "'"))
-  SitePerform _ _ _ eff op _ -> pure (Just ("it performs '" ++ displayName eff ++ "." ++ op ++ "'"))
-  SiteCall _ _ t args -> firstFound (refImpurity ctx pureLocals t : [nestedImpurity ctx pureLocals a | (_, a) <- args])
+siteImpurity :: CheckCtx -> S.Set Name -> Settled -> Site -> State (S.Set Name) (Maybe String)
+siteImpurity ctx pureLocals (provided, handled) = \case
+  SiteRef p h t -> refImpurity ctx pureLocals (provided <> p, handled <> h) t
+  SiteGet p c | S.notMember c (provided <> p) -> pure (Just ("it reads the coeffect '" ++ displayName c ++ "'"))
+  SitePerform _ _ h eff op _ | S.notMember eff (handled <> h) -> pure (Just ("it performs '" ++ displayName eff ++ "." ++ op ++ "'"))
+  SiteCall p h t args ->
+    let here = (provided <> p, handled <> h)
+     in firstFound (refImpurity ctx pureLocals here t : [nestedImpurity ctx pureLocals here a | (_, a) <- args])
   _ -> pure Nothing
 
 -- The calls a body makes, nearest first. A helper's own calls join the end of
@@ -2493,11 +2502,11 @@ bfsCheck ctx fn baseC baseE isChecked isPure seen ((via, provC, handE, target) :
           missingC = S.toList (ecCoeffects calleeC `S.difference` availC)
           missingE = S.toList (ecEffects calleeC `S.difference` availE)
           cErrs =
-            [ inDefinition fn (diagnostic EffectError Nothing (mkMissingMsg ctx "coeffect" c target via isPure))
+            [ inDefinition fn (diagnostic EffectError Nothing (mkMissingMsg ctx "coeffect" c availC target via isPure))
               | c <- missingC
             ]
           eErrs =
-            [ inDefinition fn (diagnostic EffectError Nothing (mkMissingMsg ctx "effect" e target via isPure))
+            [ inDefinition fn (diagnostic EffectError Nothing (mkMissingMsg ctx "effect" e availE target via isPure))
               | e <- missingE
             ]
        in cErrs ++ eErrs ++ bfsCheck ctx fn baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) rest
@@ -2518,8 +2527,10 @@ bfsCheck ctx fn baseC baseE isChecked isPure seen ((via, provC, handE, target) :
 
 -- an inferred callee names where the requirement comes from, as an
 -- unchecked helper used to: "required by ORIGIN via FIRST-HOP"
-mkMissingMsg :: CheckCtx -> String -> Name -> Name -> Maybe Name -> Bool -> String
-mkMissingMsg ctx kind cap callee via pureFn =
+-- Two modules may each declare the same name: when the other one is in scope, the
+-- message says that it is not the one that is missing.
+mkMissingMsg :: CheckCtx -> String -> Name -> S.Set Name -> Name -> Maybe Name -> Bool -> String
+mkMissingMsg ctx kind cap inScope callee via pureFn =
   let path = if M.member callee (ccInferredContracts ctx) then chainOf ctx callee cap else []
       origin = if null path then callee else last path
       firstHop = case (via, path) of
@@ -2529,9 +2540,11 @@ mkMissingMsg ctx kind cap callee via pureFn =
       loc = case firstHop of
         Nothing -> "required by '" ++ displayName origin ++ "'"
         Just v -> "required by '" ++ displayName origin ++ "' via '" ++ displayName v ++ "'"
+      another = if any (\c -> c /= cap && displayName c == displayName cap) (S.toList inScope)
+        then "; the '" ++ displayName cap ++ "' in scope here is another module's" else ""
    in if pureFn
         then "function declared '| pure' cannot require " ++ kind ++ " '" ++ displayName cap ++ "' (" ++ loc ++ ")"
-        else "missing " ++ kind ++ " '" ++ displayName cap ++ "' (" ++ loc ++ ")"
+        else "missing " ++ kind ++ " '" ++ displayName cap ++ "' (" ++ loc ++ ")" ++ another
 
 mkImpureMsg :: Name -> Maybe Name -> String
 mkImpureMsg prim via =
@@ -3082,7 +3095,7 @@ exprMayExit ctx exitCbs bs = \case
   where
     stmtMay = \case
       SBind _ [] e -> exprMayExit ctx exitCbs bs e
-      SBind {} -> False
+      SBind n ps e -> isFallthrough n && exprMayExit ctx exitCbs (bs `S.union` S.fromList ps) e
       SBindPat _ e -> exprMayExit ctx exitCbs bs e
       SUnit e -> exprMayExit ctx exitCbs bs e
 
@@ -3246,6 +3259,11 @@ lowerExitE ctx exitCbs tagIn cEnv eEnv bs e0 = case e0 of
         evalListExit ctx exitCbs tagIn cEnv eEnv bs (h : args) $ \case
           (h' : args') -> pure (SApp (SVar "Ok") (foldl' SApp h' args'))
           [] -> pure (SApp (SVar "Ok") (SVar "Unit"))
+  -- the right side runs only when the left one leaves the answer open
+  SBin "and" a b ->
+    lowerExitE ctx exitCbs tagIn cEnv eEnv bs (SCase a [(PCon "True" [], b), (PCon "False" [], SVar "False")])
+  SBin "or" a b ->
+    lowerExitE ctx exitCbs tagIn cEnv eEnv bs (SCase a [(PCon "True" [], SVar "True"), (PCon "False" [], b)])
   SBin op a b ->
     evalListExit ctx exitCbs tagIn cEnv eEnv bs [a, b] $ \[a', b'] ->
       pure (SApp (SVar "Ok") (SBin op a' b'))
@@ -3301,6 +3319,13 @@ lowerExitStmts ctx exitCbs tagIn cEnv eEnv bs (SBind n [] rhs : rest) fin
       rhs' <- lowerPureE ctx cEnv eEnv (bindingScope bs n [] rhs) rhs
       cont <- lowerExitStmts ctx exitCbs tagIn cEnv eEnv (S.insert n bs) rest fin
       pure (SBlock [SBind n [] rhs'] cont)
+-- what a guard falls through to answers as the body around it does, and every
+-- use of it is a call
+lowerExitStmts ctx exitCbs tagIn cEnv eEnv bs (SBind n ps rhs : rest) fin | isFallthrough n = do
+  let bs1 = S.insert n bs
+  rhs' <- lowerExitE ctx exitCbs tagIn cEnv eEnv (bs1 `S.union` S.fromList ps) rhs
+  cont <- lowerExitStmts ctx (M.insert n (length ps) exitCbs) tagIn cEnv eEnv bs1 rest fin
+  pure (SBlock [SBind n ps rhs'] cont)
 lowerExitStmts ctx exitCbs tagIn cEnv eEnv bs (SBind n ps rhs : rest) fin = do
   let bs1 = S.insert n bs
   rhs' <- lowerPureE ctx cEnv eEnv (bs1 `S.union` S.fromList ps) rhs

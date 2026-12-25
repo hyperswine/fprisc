@@ -1,0 +1,8 @@
+# clause: v1.0 effects (3 Dec 2026), review bug 1: `exit` leaves the handler, so
+# it is refused in a lambda or a local function, where it would only end that
+# function. It used to be accepted and give 71.
+profile base, effects.
+effect Ask { ask1 : Int -> Int }.
+answer : Int -> Int .
+answer t = handle Ask.ask1 n -> (other u = exit 70; other 0) in { perform Ask.ask1 t + 1 }.
+main = print "{answer 3}".

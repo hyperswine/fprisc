@@ -92,7 +92,7 @@ static V g_strCompare(V av, V bv) {
   return TAG(c);
 }
 /* ---- byte scans behind std/string ------------------------------------------
- * std/string's charFrom, wordEnd and digitsGo were byte loops in FP-RISC: a
+ * std/string's _charFrom, _wordEnd and _digitsGo were byte loops in FP-RISC: a
  * charAt, a compare and a fuel tick a byte.  These answer the same, byte for
  * byte, trap for trap: the loops read s only at i < n, so a scan that reaches
  * the end of the String before n traps where charAt would have (index =
@@ -100,7 +100,7 @@ static V g_strCompare(V av, V bv) {
  * is one pass over at most len s bytes (Cost.hs primCostOf: work 1 + len s,
  * no allocation). */
 static str_t *scan_str(V sv) {
-  if (ISINT(sv) || TID(sv) != T_STR) fpr_trap("charAt: not a string");
+  if (ISINT(sv) || TID(sv) != T_STR) fpr_trap("String.at: not a string");
   return (str_t *)sv;
 }
 /* Byte scans a word at a time (64-bit little-endian, the cell's bytes on
@@ -180,44 +180,44 @@ static uw scan_space(const uint8_t *p, uw i, uw end) {
   }
   return end;
 }
-/* strFindByte s c i n (std/string charFrom): where byte c first occurs at or
+/* strFindByte s c i n (std/string _charFrom): where byte c first occurs at or
  * after i (before n), or -1 */
 static V g_strFindByte(V sv, V cv, V iv, V nv) {
-  sw i = UNTAG(iv), n = UNTAG(nv), c = UNTAG(cv);
+  sw i = fpr_int_near(iv), n = fpr_int_near(nv), c = fpr_int_near(cv);
   if (i >= n) return TAG(-1);
   str_t *s = scan_str(sv);
-  if (i < 0) fpr_trap_range("charAt: index out of range", i, s->len);
+  if (i < 0) fpr_trap_index("String.at: index out of range", iv, s->len);
   uw end = (uw)n < s->len ? (uw)n : s->len;
   if (c >= 0 && c <= 255) {
     uw k = scan_byte(s->bytes, (uw)i, end, (uint8_t)c);
     if (k < end) return TAG((sw)k);
   }
-  if ((uw)n > s->len) fpr_trap_range("charAt: index out of range", (sw)s->len, s->len);
+  if ((uw)n > s->len) fpr_trap_range("String.at: index out of range", (sw)s->len, s->len);
   return TAG(-1);
 }
-/* strFindSpace s pos n (std/string wordEnd): the first byte at or after pos
+/* strFindSpace s pos n (std/string _wordEnd): the first byte at or after pos
  * (before n) that isSpace holds for (32, or 9..13), or n */
 static V g_strFindSpace(V sv, V posv, V nv) {
-  sw pos = UNTAG(posv), n = UNTAG(nv);
+  sw pos = fpr_int_near(posv), n = fpr_int_near(nv);
   if (pos >= n) return nv;
   str_t *s = scan_str(sv);
-  if (pos < 0) fpr_trap_range("charAt: index out of range", pos, s->len);
+  if (pos < 0) fpr_trap_index("String.at: index out of range", posv, s->len);
   uw end = (uw)n < s->len ? (uw)n : s->len;
   uw k = scan_space(s->bytes, (uw)pos, end);
   if (k < end) return TAG((sw)k);
-  if ((uw)n > s->len) fpr_trap_range("charAt: index out of range", (sw)s->len, s->len);
+  if ((uw)n > s->len) fpr_trap_range("String.at: index out of range", (sw)s->len, s->len);
   return nv;
 }
-/* strDigits s i n (std/string digitsGo s i n 0): the decimal digits of
+/* strDigits s i n (std/string _digitsGo s i n 0): the decimal digits of
  * [i, n) accumulated NEGATIVELY (so the most negative Int is reachable),
  * or 1 at a byte that is not a digit, or 2 when the value would pass the
- * Int.  The same tests, in the same order, as digitsGo's FP-RISC. */
+ * Int.  The same tests, in the same order, as _digitsGo's FP-RISC. */
 static V g_strDigits(V sv, V iv, V nv) {
-  sw i = UNTAG(iv), n = UNTAG(nv), acc = 0;
+  sw i = fpr_int_near(iv), n = fpr_int_near(nv), acc = 0;
   if (i >= n) return TAG(0);
   str_t *s = scan_str(sv);
-  if (i < 0) fpr_trap_range("charAt: index out of range", i, s->len);
-  const sw lo = -((sw)1 << (sizeof(sw) * 8 - 2)), lo10 = lo / 10; /* intMin Unit (INT_MIN_TAGGED, below) */
+  if (i < 0) fpr_trap_index("String.at: index out of range", iv, s->len);
+  const sw lo = INT_MIN_TAGGED, lo10 = lo / 10; /* intMin Unit */
   /* acc is never above 0 (it starts there and only goes down), so of the
    * range tests only acc < (intMin + d) / 10 can fail, and only once acc is
    * at or below intMin / 10 */
@@ -228,7 +228,7 @@ static V g_strDigits(V sv, V iv, V nv) {
     if (acc <= lo10 && acc < (lo + d) / 10) return TAG(2);
     acc = acc * 10 - d;
   }
-  if ((uw)n > s->len) fpr_trap_range("charAt: index out of range", (sw)s->len, s->len);
+  if ((uw)n > s->len) fpr_trap_range("String.at: index out of range", (sw)s->len, s->len);
   return TAG(acc);
 }
 /* $fnIs f g: f is the function value g -- the same code, nothing captured
@@ -242,8 +242,10 @@ static V g_fn_is(V f, V g) {
 }
 /* ---- nodeGet / nodeWith / nodeSet: a constructor cell read and written
  * by field NUMBER (std/hashmap's trie node: sixteen children, the one to
- * take chosen by four bits of a hash).  A cell is its header word and then
- * its fields, a word each.  nodeGet i x reads field i.  nodeWith n i x v is
+ * take chosen by four bits of a hash).  A cell is its 8-byte header, which is
+ * two words on a 32-bit target, and then its fields, a word each: counting the
+ * header as one word there puts a child over the constructor number, which only
+ * a walker (a send, a region's copy) reads.  nodeGet i x reads field i.  nodeWith n i x v is
  * a fresh copy of x, a cell of n fields, with field i replaced: the
  * persistent update.  nodeSet i x v stores into x itself and answers x: the
  * compiler puts it where it has shown x has one holder (Reuse's owned maps),
@@ -269,9 +271,10 @@ static inline void node_check(const char *who, V i, V x) {
   (void)x;
 #endif
 }
+static inline V *node_fields(V x) { return (V *)((char *)x + sizeof(hdr_t)); }
 static V g_nodeGet(V i, V x) {
   node_check("nodeGet: not a constructor cell, or field number out of range", i, x);
-  return ((V *)x)[1 + UNTAG(i)];
+  return node_fields(x)[UNTAG(i)];
 }
 static V g_nodeWith(V n, V i, V x, V v) {
   node_check("nodeWith: not a constructor cell, or field number out of range", i, x);
@@ -279,16 +282,17 @@ static V g_nodeWith(V n, V i, V x, V v) {
 #ifdef FPR_NODE_CHECK
   if ((uw)UNTAG(n) != fpr_layout_fields(TID(x), ((hdr_t *)x)->var)) fpr_cpanic("nodeWith: field count is not the cell's");
 #endif
-  uw words = 1 + (uw)UNTAG(n);
-  V c = fpr_alloc(8 * words);
+  uw fields = (uw)UNTAG(n);
+  V c = fpr_alloc(sizeof(hdr_t) + fields * sizeof(V));
+  *(hdr_t *)c = *(hdr_t *)x;
   /* a word loop: freestanding images link no memcpy */
-  for (uw w = 0; w < words; w++) ((V *)c)[w] = ((V *)x)[w];
-  ((V *)c)[1 + UNTAG(i)] = v;
+  for (uw f = 0; f < fields; f++) node_fields(c)[f] = node_fields(x)[f];
+  node_fields(c)[UNTAG(i)] = v;
   return c;
 }
 static V g_nodeSet(V i, V x, V v) {
   node_check("nodeSet: not a constructor cell, or field number out of range", i, x);
-  ((V *)x)[1 + UNTAG(i)] = v;
+  node_fields(x)[UNTAG(i)] = v;
   return x;
 }
 static V g_arcLive(V d) {
@@ -580,7 +584,7 @@ static inline V apply2(V f, V a, V b) { return fpr_apply2(f, a, b); }
 /* A comparator called n log n times is resolved ONCE: when it is a function
  * value that takes exactly two more arguments and holds at most two, its
  * code pointer and captured arguments are kept and every comparison is a
- * direct call (std/map's `linByKey cmp` holds one).  Anything else goes
+ * direct call (std/map's `_linByKey cmp` holds one).  Anything else goes
  * through fpr_apply2 each time.  The callee's entry tick charges its fuel
  * either way, exactly as callf's call does. */
 typedef struct { V f; uw fn, held; V c0, c1; } call2_t;
@@ -838,8 +842,29 @@ void fpr_trap_range(const char *what, sw k, uw len) {
   p = put_str(p, ", length "); p = put_dec(p, (sw)len); p = put_str(p, ")");
   fpr_trap_n(buf, (uw)(p - buf));
 }
-#define INT_MIN_TAGGED (-((sw)1 << (sizeof(sw) * 8 - 2)))
-#define INT_MAX_TAGGED (((sw)1 << (sizeof(sw) * 8 - 2)) - 1)
+/* An index is an Int, and an Int has no largest value: one past the small range
+ * is past every end.  It is the same refusal, with the same words, and never the
+ * address of its cell; only the end of a very long number is left out. */
+static str_t *bi_to_str(const bigint_t *b);
+static char *put_int(char *p, V k) {
+  if (ISINT(k)) return put_dec(p, UNTAG(k));
+  const str_t *s = bi_to_str((const bigint_t *)k);
+  uw n = s->len <= 48 ? s->len : 45;
+  for (uw i = 0; i < n; i++) *p++ = (char)s->bytes[i];
+  return n == s->len ? p : put_str(p, "...");
+}
+static void trap_int(const char *before, V k, const char *after) __attribute__((noreturn));
+static void trap_int(const char *before, V k, const char *after) {
+  char buf[256]; char *p = buf;
+  p = put_str(p, before); p = put_int(p, k); p = put_str(p, after);
+  fpr_trap_n(buf, (uw)(p - buf));
+}
+void fpr_trap_index(const char *what, V k, uw len) {
+  char buf[192]; char *p = buf;
+  p = put_str(p, what); p = put_str(p, " ("); p = put_int(p, k);
+  p = put_str(p, ", length "); p = put_dec(p, (sw)len); p = put_str(p, ")");
+  fpr_trap_n(buf, (uw)(p - buf));
+}
 static int fits_int(sw n) { return ((sw)((uw)n << 1) >> 1) == n; }
 static void int_overflow(const char *op, sw a, sw b) __attribute__((noreturn));
 static void int_overflow(const char *op, sw a, sw b) {

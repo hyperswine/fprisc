@@ -44,7 +44,8 @@ type), scopes, semantic keywords and both TextMate grammars.
 ## Not in this change
 
 - **The linearity move** (decision 4: `Handle 1 = Type Int.` becomes
-  `Handle = Type 1 Int.`) is a separate change.
+  `Handle = Type 1 Int.`) is a separate change. It landed on 25 December
+  ([delivery](2026-12-25-LINEAR-MARK-AFTER-TYPE.md)).
 - **Refine's growth** (§11): results landed separately (#182, A5), and fields,
   `Pos.check`/`Pos.must` and the rest are still to do.
 - **QOS** converts its own 10 shape declarations in 8 files when it next bumps

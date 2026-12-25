@@ -1,0 +1,18 @@
+Err deadline exceeded (outcome unknown)
+Ok 1
+Err deadline exceeded (outcome unknown)
+Ok 2
+Err deadline exceeded (outcome unknown)
+Ok 3
+take
+takeNow
+Some takeUntil
+Ok takeFrom
+takeFromNow
+Ok takeFromUntil
+receiveFrom
+Err deadline exceeded (outcome unknown)
+Ok done
+Ok Err deadline exceeded (outcome unknown), the state
+Ok [1, 2, 3, 4, 5]
+Ok 100

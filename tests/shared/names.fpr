@@ -1,0 +1,11 @@
+# One source, run natively and as Sol (tests/sol-checks/std-shared.sol): a module
+# that defines a name the language has too keeps it to itself. std/wire has a
+# `str` of its own, and std/json, which it uses, means the language's: until 24
+# December 2026 Sol gave std/json the wrong one, so std/wire did not load unless
+# the script had used std/json before it.
+Wire = use "std/wire".
+Json = use "std/json".
+main =
+  _ = print (Json.render (Json.object [("n", Json.Integer 3), ("s", Json.Text (str 4))]));
+  _ = print "{Wire.isStream "not one"} {str (1, True)}";
+  0.

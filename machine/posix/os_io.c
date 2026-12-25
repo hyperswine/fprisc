@@ -384,6 +384,7 @@ static V h_write(V fdv, V datav) {
 FPR_FN_CSTACK(fpr_g_Os_x2ewrite, h_write, 2);
 
 static V h_seek(V fdv, V offv) {
+  if (!ISINT(offv)) return os_err("position outside host range");
   off_t at = lseek(want_fd(fdv, "Os.seek: the stream is not an Int"), (off_t)UNTAG(offv), SEEK_SET);
   return at < 0 ? os_errno() : os_ok(TAG((sw)at));
 }

@@ -1,0 +1,21 @@
+# clause: semantics §10 "An actor that stops itself ends there, with the same reason"
+# Also when it is the actor itself: whoever waits for its end can tell that from an
+# actor that has done its work and returned. Nothing after the `kill` happens.
+T = use "std/typedactor".
+A = use "std/actor".
+run : Actor String -> Int -> Self Int -> Unit .
+run home how self = case how of
+    0 -> _ = T.tell home "returns"; Unit
+  | 1 -> _ = T.tell home "stops itself"; _ = T.stop (T.address self); _ = T.tell home "and goes on"; Unit
+  | _ -> _ = T.tell home "fails"; error "on purpose".
+main = T.withMailbox (fn self ->
+  _ = print (Sys.loop (0, Nil) (fn st -> (how, seen) = st;
+    if how > 2 then (False, st) else
+    a = T.start (run (T.address self) how);
+    said = T.takeFrom self a;
+    first = T.takeFrom self a;
+    again = T.takeFrom self a;
+    (True, (how + 1, (said, first, again) :: seen))));
+  # a call hears the same
+  b = T.start (fn mine -> _ = T.unanswered (T.take mine); T.stop (T.address mine));
+  print "{T.call (T.me self) b (fn r -> r)}").

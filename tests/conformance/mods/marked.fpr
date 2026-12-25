@@ -1,0 +1,7 @@
+# Intent: a module with a marked helper, for tests/conformance/names-marked.fpr.
+# `public` is this module's surface; `_helper` is its own, and says so by its name.
+_helper : Int -> Int .
+_helper x = x * 2.
+
+public : Int -> Int .
+public x = _helper x + 1.

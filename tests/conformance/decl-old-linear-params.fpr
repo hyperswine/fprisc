@@ -1,0 +1,4 @@
+# clause: declaration formers, decision 4. Type parameters stay before `=`:
+# the rewrite printed for the old spelling keeps them, in their order.
+Pair 1 a b = Type (Pair a b).
+main = print 1.

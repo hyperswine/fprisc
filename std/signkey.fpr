@@ -23,12 +23,12 @@
 # std/view's open wires (the page supplies the last fields):
 #   found pub        the page's key, in hex ("" none): when the page connects,
 #                    and after Create, a restored key file and Forget
-#   signed pub sig   the signature (hex) of `prefix ++ message` for a Sign order
+#   signed pub sig   the signature (hex) of `_prefix ++ message` for a Sign order
 #   failed why       an order failed: "unsupported", "no key", or the browser's words
 #
 # ORDERS go to the page as Live.Emit sid "signkey" (order o):
 #   Create            a new key, replacing the page's key
-#   Sign message      sign `prefix ++ message` (UTF-8)
+#   Sign message      sign `_prefix ++ message` (UTF-8)
 #   Save name file    download the key file `file`: JSON {v, algorithm, name, public, private}
 #   Forget            delete the page's key
 #
@@ -45,7 +45,7 @@ Ed = use "std/ed25519".
 S = use "std/string".
 L = use "std/list".
 
-prefix = "fpr-signkey/v1\n".
+_prefix = "fpr-signkey/v1\n".
 
 Engine = Record { store : String, found : String, signed : String, failed : String }.
 
@@ -81,7 +81,7 @@ verify publicHex message signatureHex = case E.fromHex publicHex of
     Err _ -> False
   | Ok key -> (case E.fromHex signatureHex of
       Err _ -> False
-    | Ok sig -> Ed.verify key (String.cat prefix message) sig).
+    | Ok sig -> Ed.verify key (String.cat _prefix message) sig).
 
 # plain Ed25519 over bytes: a 32-byte key, a 64-byte signature
 verifyBytes : String -> String -> String -> Bool .
@@ -94,134 +94,134 @@ validPublic publicHex = String.len publicHex == 64 and S.toLower publicHex == pu
 script : Engine -> String .
 script e =
   if e.store == "" then error "Keys.script: the store has no name"
-  else JS.program [JS.Strict, JS.Do (JS.Call (JS.Function Nil (configNode e :: engineNodes Unit)) Nil)].
+  else JS.program [JS.Strict, JS.Do (JS.Call (JS.Function Nil (_configNode e :: _engineNodes Unit)) Nil)].
 
-configNode : Engine -> JS.Statement .
-configNode e = JS.Const "SIGNKEY" (JS.Object [("store", JS.Text e.store), ("found", JS.Text e.found),
-  ("signed", JS.Text e.signed), ("failed", JS.Text e.failed), ("prefix", JS.Text prefix)]).
+_configNode : Engine -> JS.Statement .
+_configNode e = JS.Const "SIGNKEY" (JS.Object [("store", JS.Text e.store), ("found", JS.Text e.found),
+  ("signed", JS.Text e.signed), ("failed", JS.Text e.failed), ("prefix", JS.Text _prefix)]).
 
-n x = JS.Name x.
-t x = JS.Text x.
-f o x = JS.Field o x.
-call g args = JS.Call g args.
-m o x args = JS.Call (JS.Field o x) args.
-fn0 body = JS.Function Nil body.
-fn1 a body = JS.Function [a] body.
-ret x = JS.Return x.
-aw x = JS.Await x.
-subtle = f (n "crypto") "subtle".
-doM o x args = JS.Do (m o x args).
-bin op a b = JS.Binary op a b.
-throws why = JS.Throw (JS.New (n "Error") [t why]).
+_n x = JS.Name x.
+_t x = JS.Text x.
+_f o x = JS.Field o x.
+_call g args = JS.Call g args.
+_m o x args = JS.Call (JS.Field o x) args.
+_fn0 body = JS.Function Nil body.
+_fn1 a body = JS.Function [a] body.
+_ret x = JS.Return x.
+_aw x = JS.Await x.
+_subtle = _f (_n "crypto") "subtle".
+_doM o x args = JS.Do (_m o x args).
+_bin op a b = JS.Binary op a b.
+_throws why = JS.Throw (JS.New (_n "Error") [_t why]).
 
 # bytes (an ArrayBuffer or Uint8Array) as lower-case hex
-jsHex u = JS.Define "hex" ["buf"] [ret (m (call (f (n "Array") "from") [JS.New (n "Uint8Array") [n "buf"],
-  fn1 "b" [ret (m (m (n "b") "toString" [JS.Number 16]) "padStart" [JS.Number 2, t "0"])]]) "join" [t ""])].
+_jsHex u = JS.Define "hex" ["buf"] [_ret (_m (_call (_f (_n "Array") "from") [JS.New (_n "Uint8Array") [_n "buf"],
+  _fn1 "b" [_ret (_m (_m (_n "b") "toString" [JS.Number 16]) "padStart" [JS.Number 2, _t "0"])]]) "join" [_t ""])].
 
 # base64 (or base64url) text as bytes
-jsBytes u = JS.Define "bytes" ["text"] [ret (call (f (n "Uint8Array") "from") [
-  call (n "atob") [m (m (n "text") "replace" [JS.Pattern "-" "g", t "+"]) "replace" [JS.Pattern "_" "g", t "/"]],
-  fn1 "c" [ret (m (n "c") "charCodeAt" [JS.Number 0])]])].
+_jsBytes u = JS.Define "bytes" ["text"] [_ret (_call (_f (_n "Uint8Array") "from") [
+  _call (_n "atob") [_m (_m (_n "text") "replace" [JS.Pattern "-" "g", _t "+"]) "replace" [JS.Pattern "_" "g", _t "/"]],
+  _fn1 "c" [_ret (_m (_n "c") "charCodeAt" [JS.Number 0])]])].
 
 # the database, opened (and made) for one transaction
-jsDb u = JS.Define "db" [] [ret (JS.New (n "Promise") [JS.Function ["res", "rej"] [
-  JS.Const "r" (m (n "indexedDB") "open" [f (n "SIGNKEY") "store", JS.Number 1]),
-  JS.Assign (f (n "r") "onupgradeneeded") (fn0 [doM (f (n "r") "result") "createObjectStore" [t "keys"]]),
-  JS.Assign (f (n "r") "onsuccess") (fn0 [JS.Do (call (n "res") [f (n "r") "result"])]),
-  JS.Assign (f (n "r") "onerror") (fn0 [JS.Do (call (n "rej") [f (n "r") "error"])])]])].
+_jsDb u = JS.Define "db" [] [_ret (JS.New (_n "Promise") [JS.Function ["res", "rej"] [
+  JS.Const "r" (_m (_n "indexedDB") "open" [_f (_n "SIGNKEY") "store", JS.Number 1]),
+  JS.Assign (_f (_n "r") "onupgradeneeded") (_fn0 [_doM (_f (_n "r") "result") "createObjectStore" [_t "keys"]]),
+  JS.Assign (_f (_n "r") "onsuccess") (_fn0 [JS.Do (_call (_n "res") [_f (_n "r") "result"])]),
+  JS.Assign (_f (_n "r") "onerror") (_fn0 [JS.Do (_call (_n "rej") [_f (_n "r") "error"])])]])].
 
 # one transaction on the "keys" store; act(store) answers a request or nothing
-jsTx u = JS.AsyncDefine "tx" ["mode", "act"] [
-  JS.Const "d" (aw (call (n "db") [])),
-  ret (JS.New (n "Promise") [JS.Function ["res", "rej"] [
-    JS.Const "x" (m (n "d") "transaction" [t "keys", n "mode"]),
-    JS.Const "q" (call (n "act") [m (n "x") "objectStore" [t "keys"]]),
-    JS.Assign (f (n "x") "oncomplete") (fn0 [doM (n "d") "close" [],
-      JS.Do (call (n "res") [JS.Choose (n "q") (f (n "q") "result") (n "undefined")])]),
-    JS.Assign (f (n "x") "onerror") (fn0 [doM (n "d") "close" [], JS.Do (call (n "rej") [f (n "x") "error"])])]])].
+_jsTx u = JS.AsyncDefine "tx" ["mode", "act"] [
+  JS.Const "d" (_aw (_call (_n "db") [])),
+  _ret (JS.New (_n "Promise") [JS.Function ["res", "rej"] [
+    JS.Const "x" (_m (_n "d") "transaction" [_t "keys", _n "mode"]),
+    JS.Const "q" (_call (_n "act") [_m (_n "x") "objectStore" [_t "keys"]]),
+    JS.Assign (_f (_n "x") "oncomplete") (_fn0 [_doM (_n "d") "close" [],
+      JS.Do (_call (_n "res") [JS.Choose (_n "q") (_f (_n "q") "result") (_n "undefined")])]),
+    JS.Assign (_f (_n "x") "onerror") (_fn0 [_doM (_n "d") "close" [], JS.Do (_call (_n "rej") [_f (_n "x") "error"])])]])].
 
-jsTell u = JS.Define "tell" ["msg", "args"] [doM (n "document") "dispatchEvent" [JS.New (n "CustomEvent") [t "live:send",
-  JS.Object [("detail", JS.Object [("msg", n "msg"), ("arg", m (n "JSON") "stringify" [n "args"])])]]]].
+_jsTell u = JS.Define "tell" ["msg", "args"] [_doM (_n "document") "dispatchEvent" [JS.New (_n "CustomEvent") [_t "live:send",
+  JS.Object [("detail", JS.Object [("msg", _n "msg"), ("arg", _m (_n "JSON") "stringify" [_n "args"])])]]]].
 
-jsSupported u = JS.Define "supported" [] [ret (bin JS.And (bin JS.And (f (n "globalThis") "isSecureContext")
-  (JS.OptionalField (f (n "globalThis") "crypto") "subtle")) (f (n "globalThis") "indexedDB"))].
+_jsSupported u = JS.Define "supported" [] [_ret (_bin JS.And (_bin JS.And (_f (_n "globalThis") "isSecureContext")
+  (JS.OptionalField (_f (_n "globalThis") "crypto") "subtle")) (_f (_n "globalThis") "indexedDB"))].
 
-jsKeep u = JS.AsyncDefine "keep" ["key", "pub"] [
-  JS.Do (JS.AssignValue (n "held") (JS.Object [("key", n "key"), ("public", n "pub")])),
-  JS.Do (aw (call (n "tx") [t "readwrite", fn1 "s" [ret (m (n "s") "put" [n "held", t "key"])]])),
-  JS.Do (call (n "tell") [f (n "SIGNKEY") "found", JS.Array [n "pub"]])].
+_jsKeep u = JS.AsyncDefine "keep" ["key", "pub"] [
+  JS.Do (JS.AssignValue (_n "held") (JS.Object [("key", _n "key"), ("public", _n "pub")])),
+  JS.Do (_aw (_call (_n "tx") [_t "readwrite", _fn1 "s" [_ret (_m (_n "s") "put" [_n "held", _t "key"])]])),
+  JS.Do (_call (_n "tell") [_f (_n "SIGNKEY") "found", JS.Array [_n "pub"]])].
 
-jsCreate u = JS.AsyncDefine "create" [] [
-  JS.Const "pair" (aw (m subtle "generateKey" [t "Ed25519", JS.Boolean True, JS.Array [t "sign", t "verify"]])),
-  JS.Do (aw (call (n "keep") [f (n "pair") "privateKey", call (n "hex") [aw (m subtle "exportKey" [t "raw", f (n "pair") "publicKey"])]]))].
+_jsCreate u = JS.AsyncDefine "create" [] [
+  JS.Const "pair" (_aw (_m _subtle "generateKey" [_t "Ed25519", JS.Boolean True, JS.Array [_t "sign", _t "verify"]])),
+  JS.Do (_aw (_call (_n "keep") [_f (_n "pair") "privateKey", _call (_n "hex") [_aw (_m _subtle "exportKey" [_t "raw", _f (_n "pair") "publicKey"])]]))].
 
-jsSign u = JS.AsyncDefine "sign" ["message"] [
-  JS.If (JS.Unary JS.Not (n "held")) [throws "no key"] [],
-  JS.Const "sig" (aw (m subtle "sign" [t "Ed25519", f (n "held") "key",
-    m (JS.New (n "TextEncoder") []) "encode" [bin JS.Add (f (n "SIGNKEY") "prefix") (n "message")]])),
-  JS.Do (call (n "tell") [f (n "SIGNKEY") "signed", JS.Array [f (n "held") "public", call (n "hex") [n "sig"]]])].
+_jsSign u = JS.AsyncDefine "sign" ["message"] [
+  JS.If (JS.Unary JS.Not (_n "held")) [_throws "no key"] [],
+  JS.Const "sig" (_aw (_m _subtle "sign" [_t "Ed25519", _f (_n "held") "key",
+    _m (JS.New (_n "TextEncoder") []) "encode" [_bin JS.Add (_f (_n "SIGNKEY") "prefix") (_n "message")]])),
+  JS.Do (_call (_n "tell") [_f (_n "SIGNKEY") "signed", JS.Array [_f (_n "held") "public", _call (_n "hex") [_n "sig"]]])].
 
-jsSave u = JS.AsyncDefine "save" ["name", "file"] [
-  JS.If (JS.Unary JS.Not (n "held")) [throws "no key"] [],
-  JS.Const "pk" (JS.New (n "Uint8Array") [aw (m subtle "exportKey" [t "pkcs8", f (n "held") "key"])]),
-  JS.Const "text" (m (n "JSON") "stringify" [JS.Object [("v", JS.Number 1), ("algorithm", t "Ed25519"), ("name", n "name"),
-    ("public", f (n "held") "public"), ("private", call (n "btoa") [call (f (n "String") "fromCharCode") [JS.Spread (n "pk")]])]]),
-  JS.Do (m (n "pk") "fill" [JS.Number 0]),
-  JS.Const "a" (m (n "document") "createElement" [t "a"]),
-  JS.Assign (f (n "a") "href") (m (n "URL") "createObjectURL" [JS.New (n "Blob") [JS.Array [n "text"], JS.Object [("type", t "application/json")]]]),
-  JS.Assign (f (n "a") "download") (n "file"),
-  doM (f (n "document") "body") "appendChild" [n "a"],
-  doM (n "a") "click" [],
-  doM (n "a") "remove" [],
-  JS.Do (call (n "setTimeout") [fn0 [doM (n "URL") "revokeObjectURL" [f (n "a") "href"]], JS.Number 1000])].
+_jsSave u = JS.AsyncDefine "save" ["name", "file"] [
+  JS.If (JS.Unary JS.Not (_n "held")) [_throws "no key"] [],
+  JS.Const "pk" (JS.New (_n "Uint8Array") [_aw (_m _subtle "exportKey" [_t "pkcs8", _f (_n "held") "key"])]),
+  JS.Const "text" (_m (_n "JSON") "stringify" [JS.Object [("v", JS.Number 1), ("algorithm", _t "Ed25519"), ("name", _n "name"),
+    ("public", _f (_n "held") "public"), ("private", _call (_n "btoa") [_call (_f (_n "String") "fromCharCode") [JS.Spread (_n "pk")]])]]),
+  JS.Do (_m (_n "pk") "fill" [JS.Number 0]),
+  JS.Const "a" (_m (_n "document") "createElement" [_t "a"]),
+  JS.Assign (_f (_n "a") "href") (_m (_n "URL") "createObjectURL" [JS.New (_n "Blob") [JS.Array [_n "text"], JS.Object [("type", _t "application/json")]]]),
+  JS.Assign (_f (_n "a") "download") (_n "file"),
+  _doM (_f (_n "document") "body") "appendChild" [_n "a"],
+  _doM (_n "a") "click" [],
+  _doM (_n "a") "remove" [],
+  JS.Do (_call (_n "setTimeout") [_fn0 [_doM (_n "URL") "revokeObjectURL" [_f (_n "a") "href"]], JS.Number 1000])].
 
-jsRestore u = JS.AsyncDefine "restore" ["text"] [
+_jsRestore u = JS.AsyncDefine "restore" ["text"] [
   JS.Let "j" JS.Null,
-  JS.Try [JS.Do (JS.AssignValue (n "j") (m (n "JSON") "parse" [n "text"]))] "_e" [throws "not a key file"] [],
-  JS.If (bin JS.Or (bin JS.Or (JS.Unary JS.Not (n "j")) (bin JS.NotEqual (f (n "j") "v") (JS.Number 1)))
-          (bin JS.Or (bin JS.NotEqual (f (n "j") "algorithm") (t "Ed25519")) (bin JS.NotEqual (JS.Unary JS.TypeOf (f (n "j") "private")) (t "string"))))
-    [throws "not a key file"] [],
-  JS.Const "key" (aw (m subtle "importKey" [t "pkcs8", call (n "bytes") [f (n "j") "private"], t "Ed25519", JS.Boolean True, JS.Array [t "sign"]])),
-  JS.Const "pub" (call (n "hex") [call (n "bytes") [f (aw (m subtle "exportKey" [t "jwk", n "key"])) "x"]]),
-  JS.If (bin JS.And (f (n "j") "public") (bin JS.NotEqual (f (n "j") "public") (n "pub"))) [throws "the key file does not match its public key"] [],
-  JS.Do (aw (call (n "keep") [n "key", n "pub"]))].
+  JS.Try [JS.Do (JS.AssignValue (_n "j") (_m (_n "JSON") "parse" [_n "text"]))] "_e" [_throws "not a key file"] [],
+  JS.If (_bin JS.Or (_bin JS.Or (JS.Unary JS.Not (_n "j")) (_bin JS.NotEqual (_f (_n "j") "v") (JS.Number 1)))
+          (_bin JS.Or (_bin JS.NotEqual (_f (_n "j") "algorithm") (_t "Ed25519")) (_bin JS.NotEqual (JS.Unary JS.TypeOf (_f (_n "j") "private")) (_t "string"))))
+    [_throws "not a key file"] [],
+  JS.Const "key" (_aw (_m _subtle "importKey" [_t "pkcs8", _call (_n "bytes") [_f (_n "j") "private"], _t "Ed25519", JS.Boolean True, JS.Array [_t "sign"]])),
+  JS.Const "pub" (_call (_n "hex") [_call (_n "bytes") [_f (_aw (_m _subtle "exportKey" [_t "jwk", _n "key"])) "x"]]),
+  JS.If (_bin JS.And (_f (_n "j") "public") (_bin JS.NotEqual (_f (_n "j") "public") (_n "pub"))) [_throws "the key file does not match its public key"] [],
+  JS.Do (_aw (_call (_n "keep") [_n "key", _n "pub"]))].
 
-jsForget u = JS.AsyncDefine "forget" [] [
-  JS.Do (JS.AssignValue (n "held") JS.Null),
-  JS.Do (aw (call (n "tx") [t "readwrite", fn1 "s" [ret (m (n "s") "delete" [t "key"])]])),
-  JS.Do (call (n "tell") [f (n "SIGNKEY") "found", JS.Array [t ""]])].
+_jsForget u = JS.AsyncDefine "forget" [] [
+  JS.Do (JS.AssignValue (_n "held") JS.Null),
+  JS.Do (_aw (_call (_n "tx") [_t "readwrite", _fn1 "s" [_ret (_m (_n "s") "delete" [_t "key"])]])),
+  JS.Do (_call (_n "tell") [_f (_n "SIGNKEY") "found", JS.Array [_t ""]])].
 
 # an order, after the stored key is read; a failure is told, never thrown
-jsRun u = JS.AsyncDefine "run" ["act"] [
-  JS.Try [JS.If (JS.Unary JS.Not (call (n "supported") [])) [throws "unsupported"] [],
-          JS.Do (aw (n "ready")), JS.Do (aw (call (n "act") []))]
-    "e" [JS.Do (call (n "tell") [f (n "SIGNKEY") "failed", JS.Array [call (n "String") [bin JS.Or (JS.OptionalField (n "e") "message") (n "e")]]])] []].
+_jsRun u = JS.AsyncDefine "run" ["act"] [
+  JS.Try [JS.If (JS.Unary JS.Not (_call (_n "supported") [])) [_throws "unsupported"] [],
+          JS.Do (_aw (_n "ready")), JS.Do (_aw (_call (_n "act") []))]
+    "e" [JS.Do (_call (_n "tell") [_f (_n "SIGNKEY") "failed", JS.Array [_call (_n "String") [_bin JS.Or (JS.OptionalField (_n "e") "message") (_n "e")]]])] []].
 
-jsLoad u = JS.Const "ready" (call (JS.AsyncFunction Nil [JS.Try
-  [JS.If (call (n "supported") []) [JS.Do (JS.AssignValue (n "held") (bin JS.Or (aw (call (n "tx") [t "readonly", fn1 "s" [ret (m (n "s") "get" [t "key"])]])) JS.Null))] []]
-  "_e" [JS.Do (JS.AssignValue (n "held") JS.Null)] []]) []).
+_jsLoad u = JS.Const "ready" (_call (JS.AsyncFunction Nil [JS.Try
+  [JS.If (_call (_n "supported") []) [JS.Do (JS.AssignValue (_n "held") (_bin JS.Or (_aw (_call (_n "tx") [_t "readonly", _fn1 "s" [_ret (_m (_n "s") "get" [_t "key"])]])) JS.Null))] []]
+  "_e" [JS.Do (JS.AssignValue (_n "held") JS.Null)] []]) []).
 
-jsOrders u = doM (n "document") "addEventListener" [t "live:signkey", fn1 "e" [
+_jsOrders u = _doM (_n "document") "addEventListener" [_t "live:signkey", _fn1 "e" [
   JS.Let "o" JS.Null,
-  JS.Try [JS.Do (JS.AssignValue (n "o") (m (n "JSON") "parse" [f (n "e") "detail"]))] "_e" [JS.ReturnVoid] [],
-  JS.If (bin JS.Or (JS.Unary JS.Not (n "o")) (bin JS.NotEqual (JS.Unary JS.TypeOf (n "o")) (t "object"))) [JS.ReturnVoid] [],
-  JS.Do (call (n "run") [JS.AsyncFunction Nil [
-    JS.If (bin JS.Equal (f (n "o") "op") (t "create")) [JS.Do (aw (call (n "create") []))]
-    [JS.If (bin JS.Equal (f (n "o") "op") (t "sign")) [JS.Do (aw (call (n "sign") [call (n "String") [f (n "o") "message"]]))]
-    [JS.If (bin JS.Equal (f (n "o") "op") (t "save")) [JS.Do (aw (call (n "save") [call (n "String") [f (n "o") "name"], call (n "String") [f (n "o") "file"]]))]
-    [JS.If (bin JS.Equal (f (n "o") "op") (t "forget")) [JS.Do (aw (call (n "forget") []))] []]]]]])]].
+  JS.Try [JS.Do (JS.AssignValue (_n "o") (_m (_n "JSON") "parse" [_f (_n "e") "detail"]))] "_e" [JS.ReturnVoid] [],
+  JS.If (_bin JS.Or (JS.Unary JS.Not (_n "o")) (_bin JS.NotEqual (JS.Unary JS.TypeOf (_n "o")) (_t "object"))) [JS.ReturnVoid] [],
+  JS.Do (_call (_n "run") [JS.AsyncFunction Nil [
+    JS.If (_bin JS.Equal (_f (_n "o") "op") (_t "create")) [JS.Do (_aw (_call (_n "create") []))]
+    [JS.If (_bin JS.Equal (_f (_n "o") "op") (_t "sign")) [JS.Do (_aw (_call (_n "sign") [_call (_n "String") [_f (_n "o") "message"]]))]
+    [JS.If (_bin JS.Equal (_f (_n "o") "op") (_t "save")) [JS.Do (_aw (_call (_n "save") [_call (_n "String") [_f (_n "o") "name"], _call (_n "String") [_f (_n "o") "file"]]))]
+    [JS.If (_bin JS.Equal (_f (_n "o") "op") (_t "forget")) [JS.Do (_aw (_call (_n "forget") []))] []]]]]])]].
 
-jsConnected u = doM (n "document") "addEventListener" [t "live:connected", fn0 [
-  JS.Do (call (n "run") [JS.AsyncFunction Nil [JS.Do (call (n "tell") [f (n "SIGNKEY") "found",
-    JS.Array [JS.Choose (n "held") (f (n "held") "public") (t "")]])]])]].
+_jsConnected u = _doM (_n "document") "addEventListener" [_t "live:connected", _fn0 [
+  JS.Do (_call (_n "run") [JS.AsyncFunction Nil [JS.Do (_call (_n "tell") [_f (_n "SIGNKEY") "found",
+    JS.Array [JS.Choose (_n "held") (_f (_n "held") "public") (_t "")]])]])]].
 
-jsImport u = doM (n "document") "addEventListener" [t "change", fn1 "e" [
-  JS.Const "el" (f (n "e") "target"),
-  JS.If (bin JS.Or (JS.Unary JS.Not (n "el")) (JS.Unary JS.Not (JS.OptionalField (n "el") "matches"))) [JS.ReturnVoid] [],
-  JS.If (bin JS.Or (JS.Unary JS.Not (m (n "el") "matches" [t "input[data-signkey-import]"])) (JS.Unary JS.Not (JS.OptionalField (f (n "el") "files") "length"))) [JS.ReturnVoid] [],
-  JS.Const "file" (JS.Index (f (n "el") "files") (JS.Number 0)),
-  JS.Assign (f (n "el") "value") (t ""),
-  JS.Do (call (n "run") [JS.AsyncFunction Nil [JS.Do (aw (call (n "restore") [aw (m (n "file") "text" [])]))]])]].
+_jsImport u = _doM (_n "document") "addEventListener" [_t "change", _fn1 "e" [
+  JS.Const "el" (_f (_n "e") "target"),
+  JS.If (_bin JS.Or (JS.Unary JS.Not (_n "el")) (JS.Unary JS.Not (JS.OptionalField (_n "el") "matches"))) [JS.ReturnVoid] [],
+  JS.If (_bin JS.Or (JS.Unary JS.Not (_m (_n "el") "matches" [_t "input[data-signkey-import]"])) (JS.Unary JS.Not (JS.OptionalField (_f (_n "el") "files") "length"))) [JS.ReturnVoid] [],
+  JS.Const "file" (JS.Index (_f (_n "el") "files") (JS.Number 0)),
+  JS.Assign (_f (_n "el") "value") (_t ""),
+  JS.Do (_call (_n "run") [JS.AsyncFunction Nil [JS.Do (_aw (_call (_n "restore") [_aw (_m (_n "file") "text" [])]))]])]].
 
-engineNodes u = [JS.Let "held" JS.Null, jsHex u, jsBytes u, jsDb u, jsTx u, jsTell u, jsSupported u, jsKeep u,
-  jsCreate u, jsSign u, jsSave u, jsRestore u, jsForget u, jsLoad u, jsRun u, jsOrders u, jsConnected u, jsImport u].
+_engineNodes u = [JS.Let "held" JS.Null, _jsHex u, _jsBytes u, _jsDb u, _jsTx u, _jsTell u, _jsSupported u, _jsKeep u,
+  _jsCreate u, _jsSign u, _jsSave u, _jsRestore u, _jsForget u, _jsLoad u, _jsRun u, _jsOrders u, _jsConnected u, _jsImport u].

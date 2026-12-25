@@ -1,0 +1,8 @@
+# clause: types: a type that the named module does not declare is refused by name; the prelude's type of that name needs no module
+profile base.
+T = use "std/typedactor".
+to : T.Actor Int -> Int -> Int .
+to a n = case T.tell a n of _ -> n.
+later : T.Later Int -> Int .
+later l = 1.
+main = print 1.

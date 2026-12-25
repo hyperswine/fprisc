@@ -2,6 +2,8 @@
 
 Kind: intent. Nothing here is implemented: no compiler, runtime, Sol or test code changes in this page's PR. It scopes the real fix for the defect that [#200](https://github.com/hyperswine/fprisc/pull/200) only refuses, in the design Jack gave on 15 December. Facts about this repository are checked against `origin/main` at `d2cfc345` (#200 and #201 merged). Native behaviour was reproduced with the compiler built from #200's head (`73e24009`); the Sol output that predates #200 was reproduced with a build of `c77365b4`. Anything not run is marked **not probed**. The decisions for Jack are in §13; nothing in §11 starts until the ones marked **blocks** are made.
 
+**Status (25 December 2026):** Q9 is built as recommended. A definition of `toString` that the search of §4.4 would pick (a function of one argument to `String`, at the top level or inside a body) gets a warning that names its type, natively, in Sol and in the editor. The program is accepted and prints what it printed. Held by `tests/sol-checks/reserved-names.sol` and the conformance case `names-tostring-reserved`. The rest of Phase 0 (the local render and `==` refusal, Sol's float format) and Phases 1 to 5 are not built.
+
 Jack's words, which this page follows:
 
 > string interpolation is meant to be quite simple and use something like row polymorphism and a resolution profile (the default profile is just a simple search based on most recently defined) to find some function toString : Int → String or the thing you're using. I.e. {toString : MyType → String | r} gets unified through the most recently defined scheme based on lexical scoping.
@@ -256,7 +258,7 @@ Phases 0 to 2 can each land alone and change nothing a correct program prints. T
 | Q6 | **A variable never fixed** (`print []`): error, or the generic render? | The generic render with a remark: no value of that type exists, so it is never reached. | |
 | Q7 | **Sol's generic float render:** change `renderNum` to `dtoa d 15` so `show (0.1 + 0.2)` is `0.3` in Sol as natively? It changes Sol output. | Yes, before the freeze (semantics §5 fixes 15 digits; Q6 parity). Check `sol/lib` and the web examples for code that relies on the long form (not done). | **blocks** Phase 0(b) |
 | Q8 | **How the requirement is written** in an interface and an error: `needs {toString : a -> String | r}`, or another form? Is it ever written in a signature? | Show it exactly as inferred, as above; never required in a written signature; a written signature must be no more general than the inferred one. | **blocks** Phase 1 |
-| Q9 | **Reserve `toString` now** (a warning on a definition of that name whose type matches `T -> String`), or pick a different name? | Warn now, in 1.0, and keep the name you chose. | **blocks** the freeze |
+| Q9 | **Reserve `toString` now** (a warning on a definition of that name whose type matches `T -> String`), or pick a different name? | Warn now, in 1.0, and keep the name you chose. **Built 25 Dec as recommended** (`reserveToString` in `compiler/Infer.hs`). It was not a recorded decision: if another name is chosen, the warning moves with one string. | **blocks** the freeze |
 | Q10 | **1.0 or 1.x?** | Phase 0 and Q9 in 1.0; the rest in 1.x (§12). Amend Q2's text when it lands. | **blocks** planning |
 | Q11 | **A non-default profile** in 1.0? | No: ship the default only, and reserve the word. | |
 

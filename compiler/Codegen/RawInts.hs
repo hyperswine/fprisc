@@ -707,6 +707,7 @@ sinkScalarsWith summary = fn {fnBlocks = [final M.! bId b | b <- fnBlocks fn]}
     (final, _) = foldl' step (byId0, uses0) order
     scalar = \case
       OConstInt _ -> True; OTag _ -> True; OUntag _ -> True; OArithU {} -> True; OBit {} -> True
+      OWordOfInt _ -> True; OIntOfWord {} -> True
       OCmp {} -> True; ONot _ -> True; OFloatOfInt _ -> True; OBits _ -> True
       OI64Arith {} -> True; OI64Bit {} -> True; OI64Cmp {} -> True
       _ -> False

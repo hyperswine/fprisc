@@ -107,19 +107,19 @@
       ]
     },
     "typeDecl": {
-      "match": "^([A-Z][A-Za-z0-9_']*)\\s*(1)?\\s*(?:[a-z_][A-Za-z0-9_']*\\s+)*(=)\\s*(Type|Sig|Struct|Layout|Effect|Coeffect|Record|Refine)\\b",
+      "match": "^(_?[A-Z][A-Za-z0-9_']*)\\s*(?:[a-z_][A-Za-z0-9_']*\\s+)*(=)\\s*(Type|Sig|Struct|Layout|Effect|Coeffect|Record|Refine)\\b(?:\\s+(1)\\b)?",
       "captures": {
         "1": {
           "name": "entity.name.type.fpr"
         },
         "2": {
-          "name": "storage.modifier.linear.fpr"
-        },
-        "3": {
           "name": "keyword.operator.assignment.fpr"
         },
-        "4": {
+        "3": {
           "name": "storage.type.fpr"
+        },
+        "4": {
+          "name": "storage.modifier.linear.fpr"
         }
       }
     },
@@ -161,7 +161,7 @@
       "name": "storage.type.fpr"
     },
     "constructor": {
-      "match": "\\b[A-Z][A-Za-z0-9_']*\\b",
+      "match": "\\b_?[A-Z][A-Za-z0-9_']*\\b",
       "name": "entity.name.type.constructor.fpr"
     },
     "number": {
@@ -173,7 +173,7 @@
       "name": "keyword.operator.fpr"
     },
     "qualified": {
-      "match": "\\b([A-Z][A-Za-z0-9_']*)\\.([a-z_][A-Za-z0-9_']*)",
+      "match": "\\b(_?[A-Z][A-Za-z0-9_']*)\\.([a-z_][A-Za-z0-9_']*)",
       "captures": {
         "1": {
           "name": "entity.name.namespace.fpr"
@@ -280,7 +280,7 @@
       ]
     },
     "effectKeywordDecl": {
-      "match": "^(effect|coeffect)\\s+([A-Z][A-Za-z0-9_']*)",
+      "match": "^(effect|coeffect)\\s+(_?[A-Z][A-Za-z0-9_']*)",
       "captures": {
         "1": {
           "name": "storage.type.effect.fpr"

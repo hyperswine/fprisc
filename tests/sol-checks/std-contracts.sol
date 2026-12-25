@@ -2,7 +2,9 @@
 # (port of the retired tests/reliability/std_contracts.py). Every std module that
 # declares `| work f <= ...` or `| alloc f <= ...` is imported into one generated
 # program built with `fpr build --cost` (compiler/Cost.hs). A declared bound that
-# is not PROVEN fails, naming the function, declared and derived values.
+# is not PROVEN fails, naming the function, declared and derived values. The
+# functions below compute on Ints of any size, so theirs hold only while those
+# stay small (CONDITIONAL); any other bound that comes to need that fails too.
 # Declarations looser than a constant derived bound are counted as slack.
 # (The Python --fix rewrite mode is not ported.)
 H = use "helpers".
@@ -30,8 +32,10 @@ dedup rows seen = case rows of
 stem p = String.slice p 4 (String.len p - 4).
 importLine (i, p) = "M{i} = use \"std/{stem p}\".\n".
 topLevel p = p != "" and not (String.contains "/" (String.slice p 4 (String.len p))).
-drifted (n, k, d, e, s) = s != "PROVEN".
-loose (n, k, d, e, s) = s == "PROVEN" and digits d and digits e and parseInt d > parseInt e.
+onInts = ["abs","clamp","clampInt","int","isEven","max","min","mod","quot","rem","_remNeg"].
+conditional (n, k, d, e, s) = s == "CONDITIONAL" and List.has n onInts.
+drifted row = (n, k, d, e, s) = row; s != "PROVEN" and not (conditional row).
+loose row = (n, k, d, e, s) = row; not (drifted row) and digits d and digits e and parseInt d > parseInt e.
 describe (n, k, d, e, s) = print "DRIFT {k} {n}: declared <= {d}, derived {e} ({s})".
 >! work = tempDir "fpr-contracts"; root = H.root Unit;
   ProcessResult gcode listing gerr = H.call ["grep","-l","-E","\\|[[:space:]]*(work|alloc) ","-r","--include=*.fpr","std"] [] 30000;
@@ -48,8 +52,8 @@ describe (n, k, d, e, s) = print "DRIFT {k} {n}: declared <= {d}, derived {e} ({
   bad = List.filter drifted seen;
   slack = List.len (List.filter loose seen);
   _ = List.map describe bad;
-  nb = List.len seen; nm = List.len mods; nd = List.len bad;
-  _ = print "std contracts: {nb} declared bounds in {nm} modules, {nd} drifted, {slack} with slack";
+  nb = List.len seen; nm = List.len mods; nd = List.len bad; ni = List.len (List.filter conditional seen);
+  _ = print "std contracts: {nb} declared bounds in {nm} modules, {nd} drifted, {ni} while Ints stay small, {slack} with slack";
   if bad != [] then error "std contracts drifted"
   else if code != 0 then _ = print report; error "std contracts: build failed (exit {code}) without a contract drift"
   else Unit.

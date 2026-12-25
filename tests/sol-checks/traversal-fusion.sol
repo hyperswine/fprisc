@@ -14,7 +14,7 @@ probe root work label lib fused =
   rest = String.slice dump (at + 16) (String.len dump);
   next = String.indexOf "typed-ir: | fn " rest;
   body = if next < 0 then rest else String.slice rest 0 next;
-  _ = (if String.contains "call rangeGo@" body == fused then error "{label}: unexpected range materialization {body}" else Unit);
+  _ = (if String.contains "call _rangeGo@" body == fused then error "{label}: unexpected range materialization {body}" else Unit);
   ProcessResult status stdout stderr = H.call ["{root}/fpr","run",src] env 120000;
   if status == 0 and stdout == "1\n2\n3\n[1, 2, 3]\n" then Unit else error "{label}: {stdout}{stderr}".
 # Verify takeWhile / concatMap / zipWith / zip fusion rules eliminate
@@ -100,8 +100,8 @@ checkChain root work =
   _ = checkSingle "f_zw_mapl_safe";
   _ = checkSingle "f_zw_mapr_safe";
   _ = checkSingle "f_zip_map_safe";
-  _ = (if not (String.contains "lengthZipWithGo@" (fnBody "f_len_zw_safe")) then error "f_len_zw_safe did not fuse" else Unit);
-  _ = (if not (String.contains "lengthZipWithGo@" (fnBody "f_len_zip")) then error "f_len_zip did not fuse" else Unit);
+  _ = (if not (String.contains "_lengthZipWithGo@" (fnBody "f_len_zw_safe")) then error "f_len_zw_safe did not fuse" else Unit);
+  _ = (if not (String.contains "_lengthZipWithGo@" (fnBody "f_len_zip")) then error "f_len_zip did not fuse" else Unit);
   ProcessResult status stdout stderr = H.call ["{root}/fpr","run",src] env 120000;
   expected = "10\n4\n[1, 2]\n[10, 20, 30]\n[(1, 1), (2, 2), (3, 3)]\n[2, 4, 6]\n15\n6\n[2, 2, 3, 3]\n[2, 4, 3, 6]\n[3, 6, 6, 9]\n[3, 3, 4]\n140\n2\n3\n[11, 41, 91]\n[11, 22]\n[11, 22]\n[((1, 1), 10), ((2, 2), 20)]\n";
   if status == 0 and stdout == expected then Unit else error "chains runtime mismatch: {stdout}{stderr}".

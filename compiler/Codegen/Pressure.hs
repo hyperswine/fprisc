@@ -47,6 +47,7 @@ clobbersRegisters inlineFloats = \case
   ONullary {} -> False; OString {} -> False; OBoxedFloat {} -> False; OBigInt {} -> False
   OAddress {} -> False; OVectorView {} -> False; OIndex {} -> False; OIndexByte {} -> False; OLoad {} -> False; OLoadByte {} -> False
   OStore {} -> False; OSetField {} -> False; OField {} -> False; OTag {} -> False; OUntag {} -> False
+  OWordOfInt {} -> False; OIntOfWord {} -> False
   OBoolOf {} -> False; OTruth {} -> False; ONot {} -> False; OIsInt {} -> False
   OTagTest {} -> False; OVariantTest {} -> False; OVariantOf {} -> False; OSymbol {} -> False; OFunValue {} -> False
   OBit {} -> False; OCmp {} -> False; OBits {} -> False

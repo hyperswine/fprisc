@@ -1,7 +1,7 @@
 {-# LANGUAGE LambdaCase #-}
 
 -- StdBridge.hs — the seam between the FP-RISC frontend and the StdCheck
--- proof engine (`fprc --stdcheck file.fpr`).
+-- proof engine (`fpr stdcheck file.fpr`).
 --
 -- WHAT THIS IS: the PoC of "std is provable" wired to the REAL parser.
 -- StdCheck.hs is the engine (interval abstract domain, conservative
@@ -36,7 +36,7 @@ module StdBridge (runStdCheck) where
 
 import Control.Monad.State.Strict
 import Data.Char (toLower)
-import Data.List (isInfixOf, nub)
+import Data.List (isInfixOf, nub, partition)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Core.Syntax (Name)
@@ -46,6 +46,7 @@ import Precond (splitMeasure)
 import Safety (Measure (..), MeasureKind (..), recursionChecks)
 import Productivity (ProductivityResult (..))
 import qualified Diagnostic.Syntax as Diagnostic
+import System.IO (hPutStrLn, stderr)
 
 -- | True when every obligation was proven or guarded; the caller turns
 -- False into a non-zero exit so a proof failure fails the build.
@@ -163,18 +164,19 @@ runStdCheck tops0 = do
         | otherwise = f
       prog = map demote (M.elems okDefs) ++ externs ++ failedStubs
 
-  mapM_
-    (\(n, err) -> putStrLn ("std: " ++ n ++ ": NOT in the checkable fragment (" ++ err ++ ")" ++ if declaredSafe n then "  <-- signed Int function: this is an error" else "  (inferred unsafe, opaque cost)"))
-    failed
-  mapM_ (putStrLn . ("productive producer: " ++)) (S.toAscList (prodVerified productivity))
-  mapM_ putStrLn ["structural descent: " ++ n ++ " on " ++ arg
-                 | (n, Measure {mKind = MStructural arg}) <- M.toAscList measures]
-  mapM_ putStrLn recursionErrors
-  case recursionErrors ++ [n | (n, _) <- failed, declaredSafe n] of
-    (_ : _) -> putStrLn "stdcheck: FAILED (recursion or signed fragment obligations)" >> pure False
+  let outside why (n, err) = "std: " ++ n ++ ": NOT in the checkable fragment (" ++ err ++ ")  " ++ why
+      (signed, inferred) = partition (declaredSafe . fst) failed
+      -- the report is stdout's; a refusal leaves that empty, as the compiler's do
+      refused verdict errs = False <$ mapM_ (hPutStrLn stderr) (errs ++ ["stdcheck: " ++ verdict])
+  case map (outside "<-- signed Int function: this is an error") signed ++ recursionErrors of
+    errs@(_ : _) -> refused "FAILED (recursion or signed fragment obligations)" errs
     [] -> case SC.compile prog of
-      Left errs -> mapM_ (putStrLn . SC.showErr) errs >> putStrLn "stdcheck: FAILED" >> pure False
+      Left errs -> refused "FAILED" (map SC.showErr errs)
       Right c -> do
+        mapM_ (putStrLn . outside "(inferred unsafe, opaque cost)") inferred
+        mapM_ (putStrLn . ("productive producer: " ++)) (S.toAscList (prodVerified productivity))
+        mapM_ putStrLn ["structural descent: " ++ n ++ " on " ++ arg
+                       | (n, Measure {mKind = MStructural arg}) <- M.toAscList measures]
         putStr (SC.report [f | f <- prog, M.member (SC.fName f) okDefs] c)
         True <$ putStrLn "stdcheck: OK — every obligation above is either PROVEN or carries an inserted DYNAMIC check; ω terms mark exactly where unsafe cost enters."
 
@@ -399,7 +401,7 @@ canonicalParams clauses =
     arity = case clauses of [] -> 0; (p : _) -> length p
     pick i = case [n | ps <- clauses, PVar n <- [ps !! i]] of
       (n : _) -> n
-      [] -> "_p" ++ show i
+      [] -> "$p" ++ show i
 
 --------------------------------------------------------------------------
 -- the whole-file bridge + driver

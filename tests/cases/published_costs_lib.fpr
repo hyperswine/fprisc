@@ -1,0 +1,5 @@
+# Intent: a module's function has a cost under the module's name and, in the
+# module, under its own (tests/cases/published_costs.fpr).
+last : (xs : List String | measure xs) -> String -> String .
+last xs x = case xs of Nil -> x | y :: rest -> last rest y.
+ownCost = @last.cost.

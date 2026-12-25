@@ -168,7 +168,8 @@ paths t = do
       assumed = fmap (M.keys . bnAssumes)
       fastOnly = Right (Just (2 * add + branch + jump))
   check "a slow path is left out by name" (cost (run [rare IntNotSmall] (rareAt ".Lr" 7)) == fastOnly && assumed (run [rare IntNotSmall] (rareAt ".Lr" 7)) == Right [SmallInts])
-  check "and division also assumes no trap" (assumed (run [rare IntNotSmallOrZero] (rareAt ".Lr" 7)) == Right [SmallInts, NoTrap])
+  -- Builtin refuses a divisor it does not prove nonzero, so that trap needs no assumption
+  check "a division's slow path is only the wide one" (assumed (run [rare IntNotSmallOrZero] (rareAt ".Lr" 7)) == Right [SmallInts])
   check "a label that calls something else is priced" (assumed (run [rare IntNotSmall] (rareAt ".Lr" 8)) == Right [])
   check "without the fact it is priced" (reason "recursion" (run [] (rareAt ".Lr" 7)))
   check "== on parameters that are Ints" (assumed (run [rare (EqNotSmall [0])] (rareAt ".Lr" 7)) == Right [SmallInts])
@@ -183,4 +184,6 @@ paths t = do
   -- traps
   let trap = [f, ([], "beq x10,x0," ++ to 3), ret, ([], "addi x10,x0,7"), ([], "jal x1," ++ to 6), ret, (["fpr_panic"], "jal x0," ++ to 6)]
   check "a trap is not a path" (cost (run [] trap) == Right (Just (add + branch + jump)) && assumed (run [] trap) == Right [NoTrap])
+  let zeroDivisor = [f, ([], "beq x10,x0," ++ to 3), ret, ([], "jal x1," ++ to 4), (["fpr_div_zero_kernel"], "jal x0," ++ to 4)]
+  check "a zero divisor is not reachable" (assumed (run [] zeroDivisor) == Right [])
   check "a function that always traps" (fmap bnLine (run [] [f, ([], "jal x1," ++ to 2), (["fpr_panic"], "addi x10,x10,1")]) == Right Nothing)

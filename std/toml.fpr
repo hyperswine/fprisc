@@ -18,248 +18,248 @@ R = use "result".
 S = use "string".
 
 parse : String -> Result J.Value String .
-parse s = doc s 0 (String.len s * 2 + 2) Nil (J.Object (M.empty S.compare)) Nil.
+parse s = _doc s 0 (String.len s * 2 + 2) Nil (J.Object (M.empty S.compare)) Nil.
 
-lineOf s i = lineGo s 0 i 1.
-lineGo : String -> Int -> (rem : Int | measure rem) -> Int -> Int .
-lineGo s k rem n =
+_lineOf s i = _lineGo s 0 i 1.
+_lineGo : String -> Int -> (rem : Int | measure rem) -> Int -> Int .
+_lineGo s k rem n =
   if rem <= 0 then n
-  else lineGo s (k + 1) (rem - 1) (if String.at s k == 10 then n + 1 else n).
+  else _lineGo s (k + 1) (rem - 1) (if String.at s k == 10 then n + 1 else n).
 
-fail s i why = Err "line {lineOf s i}: {why}".
-at s i = if i >= String.len s then 0 else String.at s i.
+_fail s i why = Err "line {_lineOf s i}: {why}".
+_at s i = if i >= String.len s then 0 else String.at s i.
 
 # spaces and tabs
-blank s i = blankGo s i (String.len s - i).
-blankGo : String -> Int -> (rem : Int | measure rem) -> Int .
-blankGo s i rem =
+_blank s i = _blankGo s i (String.len s - i).
+_blankGo : String -> Int -> (rem : Int | measure rem) -> Int .
+_blankGo s i rem =
   if rem <= 0 then i
-  else if String.at s i == 32 or String.at s i == 9 then blankGo s (i + 1) (rem - 1)
+  else if String.at s i == 32 or String.at s i == 9 then _blankGo s (i + 1) (rem - 1)
   else i.
 
-toEol s i = toEolGo s i (String.len s - i).
-toEolGo : String -> Int -> (rem : Int | measure rem) -> Int .
-toEolGo s i rem =
+_toEol s i = _toEolGo s i (String.len s - i).
+_toEolGo : String -> Int -> (rem : Int | measure rem) -> Int .
+_toEolGo s i rem =
   if rem <= 0 then i
   else if String.at s i == 10 then i
-  else toEolGo s (i + 1) (rem - 1).
+  else _toEolGo s (i + 1) (rem - 1).
 
 # blank lines and comment lines
-gap s i = gapGo s i (String.len s - i + 1).
-gapGo : String -> Int -> (fuel : Int | measure fuel) -> Int .
-gapGo s i fuel =
+_gap s i = _gapGo s i (String.len s - i + 1).
+_gapGo : String -> Int -> (fuel : Int | measure fuel) -> Int .
+_gapGo s i fuel =
   if fuel <= 0 then i
   else
-    j = blank s i;
-    c = at s j;
-    if c == 35 then gapGo s (toEol s j) (fuel - 1)
-    else if c == 10 or c == 13 then gapGo s (j + 1) (fuel - 1)
+    j = _blank s i;
+    c = _at s j;
+    if c == 35 then _gapGo s (_toEol s j) (fuel - 1)
+    else if c == 10 or c == 13 then _gapGo s (j + 1) (fuel - 1)
     else j.
 
 # after a value: blanks, an optional comment, then a newline or the end
-lineEnd s i =
-  j = blank s i;
-  k = if at s j == 35 then toEol s j else j;
+_lineEnd s i =
+  j = _blank s i;
+  k = if _at s j == 35 then _toEol s j else j;
   if k >= String.len s then Ok k
   else if String.at s k == 10 then Ok (k + 1)
-  else if String.at s k == 13 and at s (k + 1) == 10 then Ok (k + 2)
-  else fail s k "expected the end of the line".
+  else if String.at s k == 13 and _at s (k + 1) == 10 then Ok (k + 2)
+  else _fail s k "expected the end of the line".
 
 # ---- the document ---------------------------------------------------------------
 # path: the current table; defined: header paths seen ([a.b] once each)
-doc : String -> Int -> (fuel : Int | measure fuel) -> List String -> J.Value -> List String -> Result J.Value String .
-doc s i fuel path root defined =
-  if fuel <= 0 then fail s i "document too complex"
+_doc : String -> Int -> (fuel : Int | measure fuel) -> List String -> J.Value -> List String -> Result J.Value String .
+_doc s i fuel path root defined =
+  if fuel <= 0 then _fail s i "document too complex"
   else
-    j = gap s i;
+    j = _gap s i;
     if j >= String.len s then Ok root
-    else if String.at s j == 91 then header s j (fuel - 1) root defined
-    else pair s j (fuel - 1) path root defined.
+    else if String.at s j == 91 then _header s j (fuel - 1) root defined
+    else _pair s j (fuel - 1) path root defined.
 
-header : String -> Int -> (fuel : Int | measure fuel) -> J.Value -> List String -> Result J.Value String .
-header s i fuel root defined =
-  if fuel <= 0 then fail s i "document too complex"
-  else if at s (i + 1) == 91 then
-    keyPath s (blank s (i + 2)) Nil
+_header : String -> Int -> (fuel : Int | measure fuel) -> J.Value -> List String -> Result J.Value String .
+_header s i fuel root defined =
+  if fuel <= 0 then _fail s i "document too complex"
+  else if _at s (i + 1) == 91 then
+    _keyPath s (_blank s (i + 2)) Nil
     |> R.andThen (fn kp ->
         (ks, k) = kp;
-        if not (at s k == 93 and at s (k + 1) == 93) then fail s k "expected ']]'"
-        else lineEnd s (k + 2) |> R.andThen (fn next ->
-          update root ks (appendTable ks)
-          |> R.mapError (fn e -> "line {lineOf s i}: {e}")
-          |> R.andThen (fn r -> doc s next (fuel - 1) ks r defined)))
+        if not (_at s k == 93 and _at s (k + 1) == 93) then _fail s k "expected ']]'"
+        else _lineEnd s (k + 2) |> R.andThen (fn next ->
+          _update root ks (_appendTable ks)
+          |> R.mapError (fn e -> "line {_lineOf s i}: {e}")
+          |> R.andThen (fn r -> _doc s next (fuel - 1) ks r defined)))
   else
-    keyPath s (blank s (i + 1)) Nil
+    _keyPath s (_blank s (i + 1)) Nil
     |> R.andThen (fn kp ->
         (ks, k) = kp;
-        if at s k != 93 then fail s k "expected ']'"
-        else lineEnd s (k + 1) |> R.andThen (fn next ->
+        if _at s k != 93 then _fail s k "expected ']'"
+        else _lineEnd s (k + 1) |> R.andThen (fn next ->
           dotted = S.join "." ks;
-          if L.member dotted defined then fail s i "table [{dotted}] is defined twice"
-          else update root ks (openTable ks)
-            |> R.mapError (fn e -> "line {lineOf s i}: {e}")
-            |> R.andThen (fn r -> doc s next (fuel - 1) ks r (dotted :: defined)))).
+          if L.member dotted defined then _fail s i "table [{dotted}] is defined twice"
+          else _update root ks (_openTable ks)
+            |> R.mapError (fn e -> "line {_lineOf s i}: {e}")
+            |> R.andThen (fn r -> _doc s next (fuel - 1) ks r (dotted :: defined)))).
 
 # [[a]]: a new table at the end of the array a
-appendTable _ O.None = Ok (J.Sequence [J.Object (M.empty S.compare)]).
-appendTable _ (O.Some (J.Sequence xs)) = Ok (J.Sequence (L.append xs [J.Object (M.empty S.compare)])).
-appendTable ks (O.Some _) = Err "{S.join "." ks} is not an array of tables".
+_appendTable _ O.None = Ok (J.Sequence [J.Object (M.empty S.compare)]).
+_appendTable _ (O.Some (J.Sequence xs)) = Ok (J.Sequence (L.append xs [J.Object (M.empty S.compare)])).
+_appendTable ks (O.Some _) = Err "{S.join "." ks} is not an array of tables".
 
 # [a]: the table a, created if missing (it may already exist implicitly)
-openTable _ O.None = Ok (J.Object (M.empty S.compare)).
-openTable _ (O.Some (J.Object m)) = Ok (J.Object m).
-openTable ks (O.Some _) = Err "{S.join "." ks} is not a table".
+_openTable _ O.None = Ok (J.Object (M.empty S.compare)).
+_openTable _ (O.Some (J.Object m)) = Ok (J.Object m).
+_openTable ks (O.Some _) = Err "{S.join "." ks} is not a table".
 
-pair : String -> Int -> (fuel : Int | measure fuel) -> List String -> J.Value -> List String -> Result J.Value String .
-pair s i fuel path root defined =
-  if fuel <= 0 then fail s i "document too complex"
+_pair : String -> Int -> (fuel : Int | measure fuel) -> List String -> J.Value -> List String -> Result J.Value String .
+_pair s i fuel path root defined =
+  if fuel <= 0 then _fail s i "document too complex"
   else
-    keyPath s i Nil
+    _keyPath s i Nil
     |> R.andThen (fn kp ->
         (ks, k) = kp;
-        if at s k != 61 then fail s k "expected '=' after the key"
-        else value s (blank s (k + 1)) |> R.andThen (fn va ->
+        if _at s k != 61 then _fail s k "expected '=' after the key"
+        else _value s (_blank s (k + 1)) |> R.andThen (fn va ->
           (v, after) = va;
-          lineEnd s after |> R.andThen (fn next ->
-            update root (L.append path ks) (fresh ks v)
-            |> R.mapError (fn e -> "line {lineOf s i}: {e}")
-            |> R.andThen (fn r -> doc s next (fuel - 1) path r defined)))).
+          _lineEnd s after |> R.andThen (fn next ->
+            _update root (L.append path ks) (_fresh ks v)
+            |> R.mapError (fn e -> "line {_lineOf s i}: {e}")
+            |> R.andThen (fn r -> _doc s next (fuel - 1) path r defined)))).
 
-fresh _ v O.None = Ok v.
-fresh ks _ (O.Some _) = Err "key {S.join "." ks} is defined twice".
+_fresh _ v O.None = Ok v.
+_fresh ks _ (O.Some _) = Err "key {S.join "." ks} is defined twice".
 
 # Update the value at a key path; f sees the old value, if any.  The tables
 # on the way are created; the last table of an array of tables is entered.
-update : J.Value -> (ks : List String | measure ks) -> (O.Option J.Value -> Result J.Value String) -> Result J.Value String .
-update t ks f = case t of
+_update : J.Value -> (ks : List String | measure ks) -> (O.Option J.Value -> Result J.Value String) -> Result J.Value String .
+_update t ks f = case t of
     J.Object m -> (case ks of
         Nil -> Err "empty key"
       | k :: Nil -> f (M.get k m) |> R.map (fn v -> J.Object (M.insert k v m))
       | k :: rest -> (case M.get k m of
-          O.None -> update (J.Object (M.empty S.compare)) rest f |> R.map (fn v -> J.Object (M.insert k v m))
-        | O.Some (J.Object c) -> update (J.Object c) rest f |> R.map (fn v -> J.Object (M.insert k v m))
-        | O.Some (J.Sequence xs) -> (case lastSplit xs of
+          O.None -> _update (J.Object (M.empty S.compare)) rest f |> R.map (fn v -> J.Object (M.insert k v m))
+        | O.Some (J.Object c) -> _update (J.Object c) rest f |> R.map (fn v -> J.Object (M.insert k v m))
+        | O.Some (J.Sequence xs) -> (case _lastSplit xs of
             O.None -> Err "{k} is an empty array"
           | O.Some (front, J.Object c) ->
-              update (J.Object c) rest f
+              _update (J.Object c) rest f
               |> R.map (fn v -> J.Object (M.insert k (J.Sequence (L.append front [v])) m))
           | O.Some _ -> Err "{k} is not a table")
         | O.Some _ -> Err "{k} is not a table"))
   | _ -> Err "not a table".
 
-lastSplit : (xs : List a | measure xs) -> O.Option (List a, a) .
-lastSplit xs = case xs of
+_lastSplit : (xs : List a | measure xs) -> O.Option (List a, a) .
+_lastSplit xs = case xs of
     Nil -> O.None
   | x :: Nil -> O.Some (Nil, x)
-  | x :: r -> lastSplit r |> O.map (fn p -> (front, l) = p; (x :: front, l)).
+  | x :: r -> _lastSplit r |> O.map (fn p -> (front, l) = p; (x :: front, l)).
 
 # ---- keys -------------------------------------------------------------------------
-keyPath : String -> Int -> List String -> Result (List String, Int) String .
-keyPath s i acc = keyPathGo s i (String.len s - i + 1) acc.
+_keyPath : String -> Int -> List String -> Result (List String, Int) String .
+_keyPath s i acc = _keyPathGo s i (String.len s - i + 1) acc.
 
-keyPathGo : String -> Int -> (fuel : Int | measure fuel) -> List String -> Result (List String, Int) String .
-keyPathGo s i fuel acc =
-  if fuel <= 0 then fail s i "key path too deep"
+_keyPathGo : String -> Int -> (fuel : Int | measure fuel) -> List String -> Result (List String, Int) String .
+_keyPathGo s i fuel acc =
+  if fuel <= 0 then _fail s i "key path too deep"
   else
-    keyPart s i |> R.andThen (fn kj ->
+    _keyPart s i |> R.andThen (fn kj ->
       (k, j) = kj;
-      n = blank s j;
-      if at s n == 46 then keyPathGo s (blank s (n + 1)) (fuel - 1) (k :: acc)
+      n = _blank s j;
+      if _at s n == 46 then _keyPathGo s (_blank s (n + 1)) (fuel - 1) (k :: acc)
       else Ok (L.reverse (k :: acc), n)).
 
-keyPart : String -> Int -> Result (String, Int) String .
-keyPart s i = case at s i of
-    34 -> basicString s (i + 1) Nil
-  | 39 -> literalString s (i + 1)
+_keyPart : String -> Int -> Result (String, Int) String .
+_keyPart s i = case _at s i of
+    34 -> _basicString s (i + 1) Nil
+  | 39 -> _literalString s (i + 1)
   | _ ->
-      j = bareEnd s i (String.len s - i);
-      if j == i then fail s i "expected a key" else Ok (String.sub s i (j - i), j).
+      j = _bareEnd s i (String.len s - i);
+      if j == i then _fail s i "expected a key" else Ok (String.sub s i (j - i), j).
 
-bareEnd : String -> Int -> (rem : Int | measure rem) -> Int .
-bareEnd s i rem =
+_bareEnd : String -> Int -> (rem : Int | measure rem) -> Int .
+_bareEnd s i rem =
   if rem <= 0 then i
-  else if bareChar (String.at s i) then bareEnd s (i + 1) (rem - 1)
+  else if _bareChar (String.at s i) then _bareEnd s (i + 1) (rem - 1)
   else i.
 
-bareChar c = (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or S.isDigit c or c == 95 or c == 45.
+_bareChar c = (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or S.isDigit c or c == 95 or c == 45.
 
 # ---- values -----------------------------------------------------------------------
-value : String -> Int -> Result (J.Value, Int) String .
-value s i = valueGo s i (String.len s * 2 + 2).
+_value : String -> Int -> Result (J.Value, Int) String .
+_value s i = _valueGo s i (String.len s * 2 + 2).
 
-valueGo : String -> Int -> (fuel : Int | measure fuel) -> Result (J.Value, Int) String .
-valueGo s i fuel =
-  if fuel <= 0 then fail s i "value nested too deeply"
-  else case at s i of
+_valueGo : String -> Int -> (fuel : Int | measure fuel) -> Result (J.Value, Int) String .
+_valueGo s i fuel =
+  if fuel <= 0 then _fail s i "value nested too deeply"
+  else case _at s i of
       34 ->
-        if at s (i + 1) == 34 and at s (i + 2) == 34 then fail s i "multi-line strings are not supported in this file"
-        else basicString s (i + 1) Nil |> R.map (fn tj -> (t, j) = tj; (J.Text t, j))
+        if _at s (i + 1) == 34 and _at s (i + 2) == 34 then _fail s i "multi-line strings are not supported in this file"
+        else _basicString s (i + 1) Nil |> R.map (fn tj -> (t, j) = tj; (J.Text t, j))
     | 39 ->
-        if at s (i + 1) == 39 and at s (i + 2) == 39 then fail s i "multi-line strings are not supported in this file"
-        else literalString s (i + 1) |> R.map (fn tj -> (t, j) = tj; (J.Text t, j))
-    | 91 -> items s (gap s (i + 1)) (fuel - 1) Nil
-    | 123 -> inline s (blank s (i + 1)) (fuel - 1) (J.Object (M.empty S.compare)) True
-    | _ -> scalar s i.
+        if _at s (i + 1) == 39 and _at s (i + 2) == 39 then _fail s i "multi-line strings are not supported in this file"
+        else _literalString s (i + 1) |> R.map (fn tj -> (t, j) = tj; (J.Text t, j))
+    | 91 -> _items s (_gap s (i + 1)) (fuel - 1) Nil
+    | 123 -> _inline s (_blank s (i + 1)) (fuel - 1) (J.Object (M.empty S.compare)) True
+    | _ -> _scalar s i.
 
-items : String -> Int -> (fuel : Int | measure fuel) -> List J.Value -> Result (J.Value, Int) String .
-items s i fuel acc =
-  if fuel <= 0 then fail s i "array too complex"
-  else if at s i == 93 then Ok (J.Sequence (L.reverse acc), i + 1)
-  else if i >= String.len s then fail s i "unterminated array"
-  else valueGo s i (fuel - 1) |> R.andThen (fn vj ->
+_items : String -> Int -> (fuel : Int | measure fuel) -> List J.Value -> Result (J.Value, Int) String .
+_items s i fuel acc =
+  if fuel <= 0 then _fail s i "array too complex"
+  else if _at s i == 93 then Ok (J.Sequence (L.reverse acc), i + 1)
+  else if i >= String.len s then _fail s i "unterminated array"
+  else _valueGo s i (fuel - 1) |> R.andThen (fn vj ->
     (v, j) = vj;
-    k = gap s j;
-    case at s k of
-        44 -> items s (gap s (k + 1)) (fuel - 1) (v :: acc)
+    k = _gap s j;
+    case _at s k of
+        44 -> _items s (_gap s (k + 1)) (fuel - 1) (v :: acc)
       | 93 -> Ok (J.Sequence (L.reverse (v :: acc)), k + 1)
-      | _ -> fail s k "expected ',' or ']' in the array").
+      | _ -> _fail s k "expected ',' or ']' in the array").
 
-inline : String -> Int -> (fuel : Int | measure fuel) -> J.Value -> Bool -> Result (J.Value, Int) String .
-inline s i fuel t first =
-  if fuel <= 0 then fail s i "inline table too complex"
-  else if at s i == 125 then
-    if first then Ok (t, i + 1) else fail s i "expected a key after ','"
-  else keyPath s i Nil |> R.andThen (fn kp ->
+_inline : String -> Int -> (fuel : Int | measure fuel) -> J.Value -> Bool -> Result (J.Value, Int) String .
+_inline s i fuel t first =
+  if fuel <= 0 then _fail s i "inline table too complex"
+  else if _at s i == 125 then
+    if first then Ok (t, i + 1) else _fail s i "expected a key after ','"
+  else _keyPath s i Nil |> R.andThen (fn kp ->
     (ks, k) = kp;
-    if at s k != 61 then fail s k "expected '=' after the key"
-    else valueGo s (blank s (k + 1)) (fuel - 1) |> R.andThen (fn vj ->
+    if _at s k != 61 then _fail s k "expected '=' after the key"
+    else _valueGo s (_blank s (k + 1)) (fuel - 1) |> R.andThen (fn vj ->
       (v, j) = vj;
-      update t ks (fresh ks v)
-      |> R.mapError (fn e -> "line {lineOf s i}: {e}")
+      _update t ks (_fresh ks v)
+      |> R.mapError (fn e -> "line {_lineOf s i}: {e}")
       |> R.andThen (fn t2 ->
-          n = blank s j;
-          case at s n of
-              44 -> inline s (blank s (n + 1)) (fuel - 1) t2 False
+          n = _blank s j;
+          case _at s n of
+              44 -> _inline s (_blank s (n + 1)) (fuel - 1) t2 False
             | 125 -> Ok (t2, n + 1)
-            | _ -> fail s n "expected ',' or '}' in the inline table"))).
+            | _ -> _fail s n "expected ',' or '}' in the inline table"))).
 
 # after the opening quote
-basicString : String -> Int -> List String -> Result (String, Int) String .
-basicString s i acc = basicStringGo s i (String.len s - i + 1) acc.
+_basicString : String -> Int -> List String -> Result (String, Int) String .
+_basicString s i acc = _basicStringGo s i (String.len s - i + 1) acc.
 
-basicStringGo : String -> Int -> (fuel : Int | measure fuel) -> List String -> Result (String, Int) String .
-basicStringGo s i fuel acc =
-  if fuel <= 0 then fail s i "string too long"
-  else if i >= String.len s then fail s i "unterminated string"
+_basicStringGo : String -> Int -> (fuel : Int | measure fuel) -> List String -> Result (String, Int) String .
+_basicStringGo s i fuel acc =
+  if fuel <= 0 then _fail s i "string too long"
+  else if i >= String.len s then _fail s i "unterminated string"
   else case String.at s i of
       34 -> Ok (acc |> L.reverse |> S.concat, i + 1)
-    | 10 -> fail s i "unterminated string"
-    | 92 -> escape s (i + 1) |> R.andThen (fn tj -> (t, j) = tj; basicStringGo s j (fuel - 1) (t :: acc))
+    | 10 -> _fail s i "unterminated string"
+    | 92 -> _escape s (i + 1) |> R.andThen (fn tj -> (t, j) = tj; _basicStringGo s j (fuel - 1) (t :: acc))
     | c ->
-        if c < 32 and c != 9 then fail s i "control character in a string"
+        if c < 32 and c != 9 then _fail s i "control character in a string"
         else
-          j = plainEnd s i (String.len s - i);
-          basicStringGo s j (fuel - 1) (String.sub s i (j - i) :: acc).
+          j = _plainEnd s i (String.len s - i);
+          _basicStringGo s j (fuel - 1) (String.sub s i (j - i) :: acc).
 
-plainEnd : String -> Int -> (rem : Int | measure rem) -> Int .
-plainEnd s i rem =
+_plainEnd : String -> Int -> (rem : Int | measure rem) -> Int .
+_plainEnd s i rem =
   if rem <= 0 then i
   else
     c = String.at s i;
     if c == 34 or c == 92 or (c < 32 and c != 9) then i
-    else plainEnd s (i + 1) (rem - 1).
+    else _plainEnd s (i + 1) (rem - 1).
 
-escape s i = case at s i of
+_escape s i = case _at s i of
     98  -> Ok (String.fromCode 8, i + 1)
   | 116 -> Ok (String.fromCode 9, i + 1)
   | 110 -> Ok (String.fromCode 10, i + 1)
@@ -268,79 +268,79 @@ escape s i = case at s i of
   | 101 -> Ok (String.fromCode 27, i + 1)
   | 34  -> Ok ("\"", i + 1)
   | 92  -> Ok ("\\", i + 1)
-  | 117 -> unicode s (i + 1) 4
-  | 85  -> unicode s (i + 1) 8
-  | _   -> fail s i "invalid escape in a string".
+  | 117 -> _unicode s (i + 1) 4
+  | 85  -> _unicode s (i + 1) 8
+  | _   -> _fail s i "invalid escape in a string".
 
-unicode s i n = case hexValue s i n 0 of
-    O.None -> fail s i "invalid \\u escape"
+_unicode s i n = case _hexValue s i n 0 of
+    O.None -> _fail s i "invalid \\u escape"
   | O.Some cp ->
-      if cp > 1114111 or (cp >= 55296 and cp <= 57343) then fail s i "invalid code point"
+      if cp > 1114111 or (cp >= 55296 and cp <= 57343) then _fail s i "invalid code point"
       else Ok (J.utf8 cp, i + n).
 
-hexValue : String -> Int -> (n : Int | measure n) -> Int -> O.Option Int .
-hexValue s i n acc =
+_hexValue : String -> Int -> (n : Int | measure n) -> Int -> O.Option Int .
+_hexValue s i n acc =
   if n <= 0 then O.Some acc
-  else case hexDigit (at s i) of
+  else case _hexDigit (_at s i) of
       O.None -> O.None
-    | O.Some d -> hexValue s (i + 1) (n - 1) (acc * 16 + d).
+    | O.Some d -> _hexValue s (i + 1) (n - 1) (acc * 16 + d).
 
-hexDigit c | c >= 48 and c <= 57 = O.Some (c - 48).
-hexDigit c | c >= 97 and c <= 102 = O.Some (c - 87).
-hexDigit c | c >= 65 and c <= 70 = O.Some (c - 55).
-hexDigit _ = O.None.
+_hexDigit c | c >= 48 and c <= 57 = O.Some (c - 48).
+_hexDigit c | c >= 97 and c <= 102 = O.Some (c - 87).
+_hexDigit c | c >= 65 and c <= 70 = O.Some (c - 55).
+_hexDigit _ = O.None.
 
-literalString s i = litGo s i i (String.len s - i).
-litGo : String -> Int -> Int -> (rem : Int | measure rem) -> Result (String, Int) String .
-litGo s start i rem =
-  if rem <= 0 then fail s i "unterminated string"
+_literalString s i = _litGo s i i (String.len s - i).
+_litGo : String -> Int -> Int -> (rem : Int | measure rem) -> Result (String, Int) String .
+_litGo s start i rem =
+  if rem <= 0 then _fail s i "unterminated string"
   else if String.at s i == 39 then Ok (String.sub s start (i - start), i + 1)
-  else if String.at s i == 10 then fail s i "unterminated string"
-  else litGo s start (i + 1) (rem - 1).
+  else if String.at s i == 10 then _fail s i "unterminated string"
+  else _litGo s start (i + 1) (rem - 1).
 
-scalar s i =
-  j = tokenEnd s i (String.len s - i);
+_scalar s i =
+  j = _tokenEnd s i (String.len s - i);
   t = String.sub s i (j - i);
   case t of
       "true"  -> Ok (J.Boolean True, j)
     | "false" -> Ok (J.Boolean False, j)
-    | ""      -> fail s i "expected a value"
-    | _ -> case integer t of
+    | ""      -> _fail s i "expected a value"
+    | _ -> case _integer t of
         O.Some n -> Ok (J.Integer n, j)
-      | O.None -> fail s i "unsupported value {t}: this file takes strings, integers, booleans, arrays and tables (no floats or dates)".
+      | O.None -> _fail s i "unsupported value {t}: this file takes strings, integers, booleans, arrays and tables (no floats or dates)".
 
-tokenEnd : String -> Int -> (rem : Int | measure rem) -> Int .
-tokenEnd s i rem =
+_tokenEnd : String -> Int -> (rem : Int | measure rem) -> Int .
+_tokenEnd s i rem =
   if rem <= 0 then i
-  else if tokenChar (String.at s i) then tokenEnd s (i + 1) (rem - 1)
+  else if _tokenChar (String.at s i) then _tokenEnd s (i + 1) (rem - 1)
   else i.
-tokenChar c = bareChar c or c == 43 or c == 46 or c == 58.
+_tokenChar c = _bareChar c or c == 43 or c == 46 or c == 58.
 
 # TOML integers: [+-]digits with single underscores between digits and no
 # leading zero; 0x 0o 0b unsigned forms
-integer "" = O.None.
-integer t | S.startsWith "0x" t = radix (String.sub t 2 (String.len t - 2)) 16.
-integer t | S.startsWith "0o" t = radix (String.sub t 2 (String.len t - 2)) 8.
-integer t | S.startsWith "0b" t = radix (String.sub t 2 (String.len t - 2)) 2.
-integer t | String.at t 0 == 45 = decimal (String.sub t 1 (String.len t - 1)) |> O.map (fn n -> 0 - n).
-integer t | String.at t 0 == 43 = decimal (String.sub t 1 (String.len t - 1)).
-integer t = decimal t.
+_integer "" = O.None.
+_integer t | S.startsWith "0x" t = _radix (String.sub t 2 (String.len t - 2)) 16.
+_integer t | S.startsWith "0o" t = _radix (String.sub t 2 (String.len t - 2)) 8.
+_integer t | S.startsWith "0b" t = _radix (String.sub t 2 (String.len t - 2)) 2.
+_integer t | String.at t 0 == 45 = _decimal (String.sub t 1 (String.len t - 1)) |> O.map (fn n -> 0 - n).
+_integer t | String.at t 0 == 43 = _decimal (String.sub t 1 (String.len t - 1)).
+_integer t = _decimal t.
 
-decimal "" = O.None.
-decimal t | String.len t > 1 and String.at t 0 == 48 = O.None.
-decimal t = radix t 10.
+_decimal "" = O.None.
+_decimal t | String.len t > 1 and String.at t 0 == 48 = O.None.
+_decimal t = _radix t 10.
 
-radix "" _ = O.None.
-radix t _ | String.at t 0 == 95 or String.at t (String.len t - 1) == 95 = O.None.
-radix t base = radixGo t 0 (String.len t) base 0 False.
+_radix "" _ = O.None.
+_radix t _ | String.at t 0 == 95 or String.at t (String.len t - 1) == 95 = O.None.
+_radix t base = _radixGo t 0 (String.len t) base 0 False.
 
-radixGo : String -> Int -> (rem : Int | measure rem) -> Int -> Int -> Bool -> O.Option Int .
-radixGo t i rem base acc under =
+_radixGo : String -> Int -> (rem : Int | measure rem) -> Int -> Int -> Bool -> O.Option Int .
+_radixGo t i rem base acc under =
   if rem <= 0 then O.Some acc
   else if String.at t i == 95 then
-    if under then O.None else radixGo t (i + 1) (rem - 1) base acc True
-  else case hexDigit (String.at t i) of
+    if under then O.None else _radixGo t (i + 1) (rem - 1) base acc True
+  else case _hexDigit (String.at t i) of
       O.None -> O.None
     | O.Some d ->
         if d >= base or acc > 230584300921369395 then O.None
-        else radixGo t (i + 1) (rem - 1) base (acc * base + d) False.
+        else _radixGo t (i + 1) (rem - 1) base (acc * base + d) False.

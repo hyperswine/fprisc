@@ -1,0 +1,8 @@
+# clause: audit N5 (15 Dec 2026). `Vector.Lin.put` was a second name of
+# `Vector.Lin.set`. It is unbound now, not aliased, and the refusal names what
+# to write.
+main =
+  v = Vector.Lin.put 1 9 (Vector.Lin.fromList [1, 2, 3]);
+  (x, v2) = Vector.Lin.get 1 v;
+  _ = Vector.Lin.free v2;
+  print x.

@@ -1,0 +1,6 @@
+# clause: v1.0 patterns A (2 Dec 2026), `when`: a guarded arm does not count as
+# covering, and the arms before it do. Here only `Bar` is left over.
+Shape = Type (Dot | Bar Int | Tag String).
+area : Shape -> Int .
+area s = case s of Dot -> 0 | Bar n when n > 0 -> n | Tag t -> String.len t.
+main = print "{area Dot}".

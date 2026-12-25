@@ -57,7 +57,7 @@ main =
   victim = spawn confused;
   _ = send (Handle.toActor (Handle.ofActor victim)) 42;
   confusion = T.withMailbox (fn self -> endedBy self victim);
-  _ = check "a type confusion ends the actor: {confusion}" (has "strlen: not a string" confusion);
+  _ = check "a type confusion ends the actor: {confusion}" (has "String.len: not a string" confusion);
   # a process of five actors, ended whole
   root = Sys.spawnApp (fn s -> crowd s 4);
   _ = Sys.sleepUs 50000;

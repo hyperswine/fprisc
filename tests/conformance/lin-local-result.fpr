@@ -1,6 +1,6 @@
 # clause: v1.0 semantics §10 (linear values). The linear value that a local
 # function answers is used exactly once too.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 unbox w = case w of Box n -> n.
 main =
   make n = Box (n + 1);

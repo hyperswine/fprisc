@@ -96,6 +96,14 @@ api =
   , ("Env.set", 2, "String -> String -> Result Unit String")
   , ("Env.unset", 1, "String -> Result Unit String")
   , ("Script.exit", 1, "Int -> Unit")
+  -- this process under the compiled programs' names (compiler/Infer/Builtins.hs),
+  -- which is what std/program is made of: a portable program finds its
+  -- arguments, its streams and its exit in Sol too
+  , ("Sys.args", 1, "Unit -> List String")
+  , ("Sys.name", 1, "Unit -> String")
+  , ("Sys.exit", 1, "Int -> a")
+  , ("Sys.stderr", 1, "String -> Unit")
+  , ("Sys.readLine", 1, "Unit -> Result String String")
   , ("Script.abort", 1, "Int -> Unit")
   , ("Script.replayable", 1, "(Unit -> a) -> a")
   -- work that lands after the statement commits (mutation classes, stage 2)
@@ -316,7 +324,7 @@ encodeUtf8 s
          | otherwise = BS.unpack (TE.encodeUtf8 (T.singleton c))
 
 -- The error names the first byte that does not start a well-formed sequence,
--- the message native's Utf8.decode gives (core/prelude.fpr utf8BadAt).
+-- the message native's Utf8.decode gives (core/builtin.fpr _utf8BadAt).
 decodeUtf8 :: BS.ByteString -> Either String String
 decodeUtf8 b = either (const (Left ("invalid UTF-8 at byte " ++ show (utf8BadAt b)))) (Right . T.unpack) (TE.decodeUtf8' b)
 

@@ -47,13 +47,14 @@ squash l = String.join " " (String.words l).
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-result-sizes";
   _ = List.map (fn c -> (name, source) = c; (code, out, err, exe) = build root work name source False;
-      must "{name} must be refused with COST: ERRORS (exit {code})" (code != 0 and String.contains "COST: ERRORS" out) (out + err))
+      must "{name} must be refused with COST: ERRORS (exit {code})" (code != 0 and String.contains "COST: ERRORS" err) (out + err))
     [("forged-string-size", strings 0 " | alloc combine <= 64"), ("false-recursive-invariant", duplicate)];
   _ = print "Forged size annotation and false recursive size invariant refused PASS";
   failed = List.concat (List.map (fn c -> (label, size) = c; (code, out, err, exe) = build root work label (strings size " | alloc combine <= 80") True;
       _ = must "{label}: build exit {code}" (code == 0) (out + err);
       lines = List.map squash (String.lines out);
-      _ = must "{label}: combine alloc <= 80 not derived 80 PROVEN" (List.any (fn l -> String.contains "combine: declared alloc <= 80 derived 80 PROVEN" l) lines) out;
+      # each `make n` is a substring: no longer than n, nor than the 8 bytes it reads
+      _ = must "{label}: combine alloc <= 80 not PROVEN from the substrings" (List.any (fn l -> String.contains "combine: declared alloc <= 80 derived 2·min(8, max(0, n)) + 64 PROVEN" l) lines) out;
       _ = must "{label}: make size <= {size} not verified size <= 8" (List.any (fn l -> String.contains "make: declared size <= {size} verified size <= 8" l) lines) out;
       execute root work label exe True "16\n") [("false-annotation", 0), ("correct-annotation", 8)]);
   _ = print "Actual substring upper bounds compose independently of annotation text on 1/4 harts{if failed == [] then " PASS" else " (allocation counters differ)"}";

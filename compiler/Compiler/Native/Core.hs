@@ -2,7 +2,7 @@
 -- The native erasure boundary. Checked semantic programs remain owned
 -- through layout/closing; only this adapter publishes erased Core downstream.
 module Compiler.Native.Core
-  (NativeCore,compileSelection,compileSelectionBase,compileSelectionArc,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,mapLookupsNative,localProductsNative,localPacksNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,ownedMapsNativePrograms,ownedListsNativePrograms,productReturnsNativePrograms,variantReturnsNativePrograms,reuseNativePrograms,callRegionsNative,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeTypeSpecNotes,nativeTypeInstances,arcProjection,
+  (NativeCore,compileSelection,compileSelectionBase,compileSelectionArc,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,mapLookupsNative,localProductsNative,localPacksNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,ownedMapsNativePrograms,ownedListsNativePrograms,unusedCodeNativePrograms,productReturnsNativePrograms,variantReturnsNativePrograms,reuseNativePrograms,callRegionsNative,nativeProgram,nativeProgramWith,nativeJoins,nativeClosed,nativeConstructors,nativeTypeSpecNotes,nativeTypeInstances,arcProjection,
    CheckedDefinition,nativeDefinitions,checkedOwner,checkedFunction,checkedContracts,withErasureLayout,nativeTypeInstanceDeclarations) where
 import qualified Compiler.Native.TypeLayout as Layout
 import Core.Opt.Representation (Requirements,separateRequirements,applyRequirements)
@@ -28,6 +28,7 @@ import Compiler.DataLayout
 import Frontend.Desugar.Typed
 import Control.Monad.State.Strict
 import Control.Monad (unless)
+import qualified Data.Map.Lazy as Lazy
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Type.Syntax (Type,Scheme)
@@ -64,6 +65,14 @@ data NativeCore=NativeCore
 
 nativeProgram :: NativeCore -> Prog
 nativeProgram=ordinary . nativeProjection
+-- | The erased program over again, with an annotation applied where each checked
+-- expression erases. For an analysis that needs types `nativeProgram` has lost:
+-- its copy is its own, and a definition is erased only when it is asked for.
+nativeProgramWith :: (T.TypeContext -> T.Expr -> Core -> Core) -> NativeCore -> Prog
+nativeProgramWith annotation native=Lazy.mapWithKey (\name entry->either error id (eraseDefinitionWith annotate closed name entry)) (nativeDefinitions native)
+  where
+    closed=nativeClosed native
+    annotate=annotation (programTypes (closedInput closed))
 nativeJoins :: NativeCore -> S.Set Name
 nativeJoins = M.keysSet . M.filter checkedJoin . nativeDefinitions
 -- Local instances and declarations share the checked catalog with imports.
@@ -248,6 +257,13 @@ productReturnsNativePrograms planned most inputs=do
   outputs<-replaceChangedPrograms inputs stepped
   pure (outputs,made)
 
+-- Nothing where all code is in use.
+unusedCodeNativePrograms :: Ord key => S.Set String -> M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (Maybe NativeCore),Int)
+unusedCodeNativePrograms kept inputs=do
+  (stepped,dropped)<-unusedCodePrograms kept (M.map (\(elided,core)->(elided,nativeClosed core)) inputs)
+  outputs<-replaceChangedPrograms inputs stepped
+  pure (outputs,dropped)
+
 -- Nothing when no twin was made.
 variantReturnsNativePrograms :: Ord key => S.Set String -> Int -> M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (Maybe NativeCore),Int)
 variantReturnsNativePrograms planned most inputs=do
@@ -302,18 +318,19 @@ eraseRequirements uniform closed entries=M.map separate <$> eraseDefinitionsWith
           Just rep->CRequireRep rep
 
 eraseDefinitionsWith :: (T.Expr -> Core -> Core) -> ClosedProgram -> M.Map Name CheckedDefinition -> Either String Prog
-eraseDefinitionsWith annotation closed entries=do
-  -- ClosedProgram's producers already verify every changed graph. Erasure
-  -- checks each expression/interface through eraseFunctionWith below.
-  M.traverseWithKey one entries
+eraseDefinitionsWith annotation closed=M.traverseWithKey (eraseDefinitionWith annotation closed)
+
+-- ClosedProgram's producers already verify every changed graph. Erasure
+-- checks each expression/interface through eraseFunctionWith below.
+eraseDefinitionWith :: (T.Expr -> Core -> Core) -> ClosedProgram -> Name -> CheckedDefinition -> Either String ErasedEntry
+eraseDefinitionWith annotation closed name entry=
+  withErasureLayout closed prefix "native Core: erasure manufactured an implicit join"
+    S.empty (T.functionParameters fn) (T.functionBody fn) $ \layout ->
+      eraseFunctionAnnotated annotation (checkedContracts entry) types layout fn
   where
-    input=closedInput closed;types=programTypes input
-    one name entry=do
-      let fn=checkedFunction entry
-          prefix="$typed.erase."++show (length name)++"."++name++"."
-      withErasureLayout closed prefix "native Core: erasure manufactured an implicit join"
-        S.empty (T.functionParameters fn) (T.functionBody fn) $ \layout ->
-          eraseFunctionAnnotated annotation (checkedContracts entry) types layout fn
+    types=programTypes (closedInput closed)
+    fn=checkedFunction entry
+    prefix="$typed.erase."++show (length name)++"."++name++"."
 
 -- A closed graph has already lifted its joins. Ordinary emission, region
 -- emission and the logical proof need the same physical layouts and hygiene.
@@ -331,7 +348,7 @@ withErasureLayout closed prefix implicitJoin extra parameters body erase =
     constructor n=case M.lookup n (constructorLayouts layouts) of
       Just c->Just c
       Nothing->wideTup n
-    layout=Layout fresh constructor (shapeLayouts layouts) (\_ _ _->lift (Left implicitJoin)) (i64Fields layouts)
+    layout=Layout fresh constructor (shapeLayouts layouts) (\_ _ _->lift (Left implicitJoin)) (storedFields layouts)
 
 noLambda :: Core -> Bool
 noLambda e=case e of

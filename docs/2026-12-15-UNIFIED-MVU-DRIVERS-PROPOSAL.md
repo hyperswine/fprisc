@@ -475,3 +475,5 @@ keep building at every step.
    is pure and loadable in Sol (like `std/ui` and `std/view`), `sol/lib/live.sol`
    can expose the same `Live.driver` over `Mvu.run`, letting the same `App`
    definition run in Sol during development and compile natively for deployment.
+   **Done, 24 December:** [One Live app, run by Sol or
+   compiled](2026-12-24-ONE-LIVE-APP-SOL-AND-NATIVE.md).

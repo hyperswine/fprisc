@@ -1,7 +1,10 @@
 # WCET from a target timing manifest: intent (12 December 2026)
 
-Kind: intent. Nothing here is implemented: no compiler, runtime or test code
-changes in this page's PR. It plans the work the
+Kind: intent. **Status, 24 December: Phase 0 is implemented**, following the
+recommendations of D1 and D3 to D7 ([cost verdicts](2026-12-24-COST-VERDICTS.md),
+[proved preconditions](2026-12-24-PROVED-PRECONDITIONS.md)); cycle bounds took
+their first step in [`fpr wcet`](2026-12-12-FPR-WCET.md). Sections 3 and 4
+describe the compiler before that. This page plans the work the
 [10 December WCET review](2026-12-10-WCET-REVIEW.md) ranked (F1 to F7) and
 binds its last step (F7) to a concrete, machine-readable hardware model:
 the `schema_version: 1` timing manifest of
@@ -442,6 +445,7 @@ Every phase is one or more small PRs that merge on their own and leave the
 tree green. Sizes are the review's S, M, L.
 
 **Phase 0: stop saying "PROVEN" for things that are not (no manifest).**
+Done 24 December ([cost verdicts](2026-12-24-COST-VERDICTS.md)).
 
 - 0a (S, then M): G1 and G2 pricing in `primCostOf`; verdict per D1; the
   census first: run every declared bound in `tests/`, `std/` and `examples/`
@@ -500,7 +504,8 @@ local-memory placement, and the undercount negative test fails as it should.
 
 ## 8. Decisions for Jack
 
-Each has a recommendation; none is made.
+Each has a recommendation. Phase 0 follows those of D1 and D3 to D7; the rest are
+open.
 
 **D1. Verdict for plain-`Int` arithmetic under a declared bound (Phase 0a).**
 (a) UNPROVED, refused, "unbounded Int" (what the review's F1 and the core spec

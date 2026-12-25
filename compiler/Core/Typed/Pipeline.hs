@@ -2,7 +2,7 @@
 -- Native semantic passes operate on a complete owned program before erasure.
 -- Layout authority stays attached to the closed product it helped construct.
 module Core.Typed.Pipeline
-  (ClosedProgram,TypedPass(..),runTypedPasses,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,mapLookupsProgram,localProductsProgram,localPacksProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,ownedMapsPrograms,ownedListsPrograms,productReturnsPrograms,variantReturnsPrograms,reusePrograms,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
+  (ClosedProgram,TypedPass(..),runTypedPasses,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,mapLookupsProgram,localProductsProgram,localPacksProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,ownedMapsPrograms,ownedListsPrograms,productReturnsPrograms,variantReturnsPrograms,reusePrograms,unusedCodePrograms,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
 import qualified Core.Typed.Syntax as D
 import Core.Typed.Program
 import Core.Typed.Syntax
@@ -31,7 +31,8 @@ import qualified Core.Typed.OwnedLists as OwnedLists
 import qualified Core.Region.Flow as RegionFlow
 import Core.Typed.Verify (sameType)
 import Type.Syntax (Scheme)
-import Core.Typed.Walk (allBinders,referencedGlobals,reachableTwins)
+import Core.Typed.Walk (allBinders,referencedCode,referencedGlobals,reachableTwins)
+import Core.Reachability (reachableFrom)
 import Core.Identity (distinctBinderIds)
 import Compiler.DataLayout
 import Control.Monad.State.Strict
@@ -555,6 +556,32 @@ returnPrograms kind plan inputs = case map snd (M.elems inputs) of
           pure (Just output)) redirected
       pure (outputs,made)
 
+-- Private code that nothing in the image reaches any more. A pass that gives a call a
+-- copy of its own, or a function a twin, leaves what was called before where it stood:
+-- it is dropped here, so that no later pass works on it and no program carries it.
+-- `kept`: names that a plan for a later stage refers to. The count is the entries.
+unusedCodePrograms :: Ord key => S.Set String -> M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int)
+unusedCodePrograms kept inputs=do
+  let owned=M.map (\(elided,p)->M.withoutKeys (closedDefinitions p) elided) inputs
+      definitions=concatMap M.elems (M.elems owned)
+      codes=M.unions (map closedCode definitions)
+      reached=S.toList . referencedCode
+      live=reachableFrom (maybe [] (reached . codeBody) . (`M.lookup` codes)) S.empty
+        ([key | key@(CodeId name)<-M.keys codes,name `S.member` kept]++concatMap (reached . functionBody . closedRoot) definitions)
+      unused=(S.\\ live) . M.keysSet . closedCode
+      without types f=rewriteClosedWithOrigins types (\root own origins->
+        pure (root,M.restrictKeys own live,M.restrictKeys origins live)) f
+  outputs<-M.traverseWithKey (\key defs->do
+    let (_,p)=inputs M.! key
+        shrinking=M.filter (not . S.null . unused) defs
+    if M.null shrinking then pure Nothing else do
+      smaller<-traverse (without (programTypes (closedInput p))) shrinking
+      let output=ClosedProgram (closedInput p) (closedLayouts p) (smaller `M.union` closedDefinitions p)
+            (closedDecisions p) (M.keysSet smaller)
+      verifyLinkedStep output
+      pure (Just output)) owned
+  pure (outputs,sum (map (S.size . unused) definitions))
+
 -- Field workers are private entries of the definition they serve. The pass
 -- sees the whole image: a product built at a call in one artifact is a
 -- reason for a worker in another, and that call then reaches the worker.
@@ -574,9 +601,9 @@ ownedMapsPrograms inputs=case map snd (M.elems inputs) of
         types=programTypes (closedInput base)
         namespace=programNamespace (closedInput base)
         current=M.unions (M.elems owned)
-        -- std/sortedmap, and std/map: the module whose insGo builds with `pair`
+        -- std/sortedmap, and std/map: the module whose _insGo builds with `_pair`
         hashes=MapLookups.stdMapHashes (M.keysSet current) `S.union`
-          S.fromList [h | n<-M.keys current,("insGo",'@':h)<-[break (=='@') n],M.member ("pair@"++h) current]
+          S.fromList [h | n<-M.keys current,("_insGo",'@':h)<-[break (=='@') n],M.member ("_pair@"++h) current]
         nothing=(M.map (const Nothing) inputs,0,[])
     if S.null hashes then pure nothing else do
       let definitions=M.fromList [(name,closedRoot f) | (name,f)<-M.toList current,M.null (closedCode f)]
@@ -596,12 +623,12 @@ ownedMapsPrograms inputs=case map snd (M.elems inputs) of
           entries=[(name,e) | sitable,(name,f)<-M.toList current,e<-OwnedMaps.entriesOf f]
           arity=length . OwnedMaps.entryParameters
           -- tree walkers (std/sortedmap), in two rounds: round 0 builds
-          -- sub-walkers (popMin, joinRight, joinLeft, insGo) that do not
-          -- call glue/join; round 1 builds remGo, altGo, splitGo with
-          -- round 0's twins in scope so inlined glue/join call them.
+          -- sub-walkers (_popMin, _joinRight, _joinLeft, _insGo) that do not
+          -- call _glue/_join; round 1 builds _remGo, _altGo, _splitGo with
+          -- round 0's twins in scope so inlined _glue/_join call them.
           subHelperCalls name e=any (\c->case c of
             FieldWorkers.DefinitionCallee n->case break (=='@') n of
-              (b,'@':h)->(b=="glue" || b=="join") && S.member h hashes
+              (b,'@':h)->(b=="_glue" || b=="_join") && S.member h hashes
               _->False
             _->False) (S.toList (fst (summaryOf name e)))
           mapWalkerRound known pred'=[(name,OwnedMaps.entryCallee e,OwnedMaps.Twin slot (codeId code) (arity e) (OwnedMaps.walkerContract hashes e),code)

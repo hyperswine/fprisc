@@ -1,6 +1,6 @@
 # clause: v1.0 semantics §10 (linear values; decided 26 Nov 2026). `send` copies a
 # message, so one that holds an owner is moved with sendLinear instead.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 W = Type (W Box).
 free w = case w of W (Box n) -> n.
 main = a = spawn (fn self -> free (receive self)); _ = send a (W (Box 3)); Unit.

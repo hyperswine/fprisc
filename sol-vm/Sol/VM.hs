@@ -28,7 +28,7 @@ import qualified Control.Concurrent
 import Control.Concurrent.MVar (putMVar)
 import Sol.Parallel (parallelBudget, parallelLease)
 import Control.Exception (finally, mask, onException)
-import Control.Monad (foldM, unless, when)
+import Control.Monad (foldM, unless, void, when)
 import Data.Array ((!), bounds, listArray)
 import qualified Data.Map.Lazy as ML
 import Data.Array.IO (IOArray, newArray, readArray, writeArray)
@@ -60,6 +60,7 @@ import Data.Bits (xor)
 import qualified Data.ByteString as BS
 import Data.Word (Word8)
 import Sol.Web
+import Sol.WebLive
 import System.Environment (lookupEnv)
 import System.Exit (exitSuccess)
 import System.IO (hFlush, hPutStrLn, stderr, stdout)
@@ -184,7 +185,8 @@ execFnTail env name args = case vmTab env of
           Nothing -> execFnRaw env name args
       _ -> execFnRaw env name args
   where
-    asI (VInt i) = Just (fromIntegral i :: Int64)
+    -- a larger Int has no key here: its low 64 bits are another number's
+    asI (VInt i) | fitsI64Val i = Just (fromInteger i :: Int64)
     asI _ = Nothing
 
 execFn :: VMEnv -> Name -> [Value] -> IO Value
@@ -234,7 +236,8 @@ execFn env name args = case vmTab env of
               writeIORef tref t' {ttMiss = ttMiss t' + 1, ttEvict = ttEvict t' + ev, ttTick = ttTick t' + 1, ttMap = M.insert key (v, ttTick t') m1}
               pure v
       | otherwise = execFnRaw env name args
-    asI (VInt i) = Just (fromIntegral i :: Int64)
+    -- a larger Int has no key here: its low 64 bits are another number's
+    asI (VInt i) | fitsI64Val i = Just (fromInteger i :: Int64)
     asI _ = Nothing
 
 -- Specialization leaves tiny callbacks such as identity and flipped Cons.
@@ -680,8 +683,8 @@ arith ONe a b = fmap (vBool . not) (veqIO globalBst a b)
 -- Numeric contagion: an inexact operand lifts the whole operation. Int/Int
 -- stays quot (above); any VNum in the pair means true real arithmetic.
 arith op (VNum a) (VNum b) = arithN op a b
-arith op (VNum a) (VInt b) = arithN op a (fromIntegral b)
-arith op (VInt a) (VNum b) = arithN op (fromIntegral a) b
+arith op (VNum a) (VInt b) = arithN op a (intToDouble b)
+arith op (VInt a) (VNum b) = arithN op (intToDouble a) b
 arith op a b = vmPanic ("arith " ++ show op ++ ": bad operands " ++ show (a, b))
 
 arithN :: ArithOp -> Double -> Double -> IO Value
@@ -756,14 +759,15 @@ builtinArities =
       [ ("myself", 1), ("spawn", 1), ("send", 2), ("sendLinear", 2), ("sendFrozen", 2), ("receive", 1), ("receiveFrom", 2), ("receiveFromRes", 2), ("receiveFromNow", 2), ("receiveUntil", 2), ("receiveFromUntil", 3), ("Sys.nextId", 1), ("Sys.actorAccept", 2), ("Sys.actorAccepts", 1),
         ("spawnCap", 3), ("spawnCapOn", 4), ("spawnOn", 2), ("spawnHeap", 2), ("Sys.spawnApp", 1), ("timeNow", 1),
         ("Handle.toActor", 1), ("Handle.ofActor", 1), ("Handle.toSelf", 1), ("Handle.ofSelf", 1), ("Handle.toMe", 1), ("Handle.ofMe", 1), ("Handle.toAny", 1), ("Handle.ofAny", 1), ("Handle.toMailbox", 1), ("Handle.ofMailbox", 1), ("Handle.toReply", 1), ("Handle.ofReply", 1), ("Handle.message", 1),
+        ("Handle.answer", 3), ("Handle.moved", 3), ("Handle.await", 4), ("Handle.dropLate", 1),
         ("kill", 1), ("yield", 1), ("drop", 1), ("keep", 1), ("device", 1), ("reg32", 2),
         ("heapUsed", 1),
         ("Sys.poolReset", 1), ("Sys.mtime", 1), ("Sys.uptimeMs", 1), ("Sys.sleepUs", 1), ("Sys.logAt", 2), ("Sys.memStats", 1), ("Sys.memInfo", 1), ("Sys.loop", 2),
-        ("use", 1), ("run", 2), ("View.serve", 5), ("View.live", 5), ("View.liveApp", 6),
+        ("use", 1), ("run", 2), ("View.serve", 5), ("View.liveApp", 10),
         ("Pixel.tint", 3), ("SolPar.listRun", 3), ("SolPar.vectorRun", 3), ("Vector.Lin.new", 1), ("Vector.Lin.range", 2), ("Vector.Lin.mmul", 5), ("Vector.Lin.push", 2), ("Vector.Lin.len", 1), ("Vector.Lin.get", 2),
         ("Vector.Lin.set", 3), ("Vector.Lin.pack", 3), ("Vector.Lin.map", 2), ("Vector.Lin.filter", 2), ("Vector.Lin.fold", 3),
         ("Vector.Lin.toList", 1), ("Vector.Lin.fromList", 1), ("Vector.Lin.free", 1),
-        ("Vector.Lin.at", 2), ("Vector.Lin.dup", 1), ("Vector.Lin.Experimental.iota", 1),
+        ("Vector.Lin.dup", 1), ("Vector.Lin.Experimental.iota", 1),
         ("Vector.fromList", 1), ("Vector.toList", 1), ("Vector.len", 1), ("Vector.get", 2), ("Vector.set", 3), ("Vector.push", 2), ("Vector.map", 2), ("Vector.fold", 3), ("Vector.filter", 2), ("Vector.Lin.freeze", 1),
         ("Vector.Lin.Experimental.zipAdd", 2), ("Vector.Lin.Experimental.zipSub", 2), ("Vector.Lin.Experimental.zipMul", 2), ("Vector.Lin.Experimental.dot", 2), ("Vector.Lin.Experimental.scale", 2),
         ("sortListWith", 2),
@@ -791,7 +795,6 @@ builtinCall env g args
   | M.member g schemeArities = schemeCallWith (vecHooks env) g args
   | g == "use" || g == "run" = modCall env g args
   | g == "View.serve" = viewServe env args
-  | g == "View.live" = viewLive env args
   | g == "View.liveApp" = viewLiveApp env args
   | g == "SolPar.vectorRun" || g == "SolPar.listRun" = parallelChunks env args
   | S.member g actorNames = actorCallWith (apply env) (vmActors env) g args
@@ -861,31 +864,43 @@ viewServe env [VInt port, fi, fu, fv, subsV] =
       }
 viewServe _ _ = vmPanic "View.serve: expected port init update view subs"
 
--- a std/view page on std/live's wire (Web.serveLive owns the socket)
-viewLive :: VMEnv -> [Value] -> IO Value
-viewLive env [VInt port, model, fpage, fstep, fframe] =
-  serveLive (fromIntegral port) model
-    (\m -> apply env fpage m >>= text "page")
-    (\t m -> apply env fstep (VStr t) >>= \f -> apply env f m)
-    (\m -> apply env fframe m >>= text "frame")
-  where
-    text _ (VStr s) = pure s
-    text what v = vmPanic ("View.live: " ++ what ++ " must answer a String, got " ++ render v)
-viewLive _ _ = vmPanic "View.live: expected port model page step frame"
-
+-- A Live app (sol/lib/live.sol builds the arguments, Sol.WebLive owns the
+-- sockets and threads). Every thread of the server gets an environment of its
+-- own: the JIT, GPU and tabling caches have mutable state.
 viewLiveApp :: VMEnv -> [Value] -> IO Value
-viewLiveApp env [VInt port, model, fpage, fstep, fframe, fsubs] =
-  serveApp (fromIntegral port) model
-    (\sid m -> applyN fpage [VInt (fromIntegral sid), m] >>= text "page")
-    (\sid t m -> applyN fstep [VInt (fromIntegral sid), VStr t, m])
-    (\sid proto prev m -> applyN fframe [VInt (fromIntegral sid), VInt (fromIntegral proto), prev, m])
-    (apply env fsubs)
+viewLiveApp env [VStr address, VInt port, state, effects, fready, fpage, finput, fstep, fframe, fsubs] = do
+  wanted <- mapM effect (listItemsV effects)
+  serveLiveApp address (fromIntegral port) state wanted app
+  pure vUnit
   where
-    applyN f [] = pure f
-    applyN f (x : xs) = apply env f x >>= \g -> applyN g xs
-    text _ (VStr s) = pure s
-    text what v = vmPanic ("View.liveApp: " ++ what ++ " must answer a String, got " ++ render v)
-viewLiveApp _ _ = vmPanic "View.liveApp: expected port model page step frame subs"
+    app = do
+      fuel <- newIORef fuelQuantum
+      preempts <- newIORef 0
+      let call = foldM (apply env { vmFuel = fuel, vmPreempts = preempts, vmJit = Nothing, vmGpu = Nothing, vmTab = Nothing })
+          num = VInt . fromIntegral
+      pure LiveApp
+        { liveReady = \bound -> void (call fready [num bound]),
+          livePage = \sid target st -> call fpage [num sid, VStr target, st] >>= \case
+            VData _ _ [VInt status, VStr mime, VStr body] -> pure (fromIntegral status, mime, body)
+            v -> bad "page" v,
+          liveInput = \kind n text -> call finput [num kind, num n, VStr text],
+          liveStep = \event st -> call fstep [event, st] >>= \case
+            VData _ _ [after, asked] -> (,) after <$> mapM effect (listItemsV asked)
+            v -> bad "step" v,
+          liveFrame = \sid shown st -> call fframe [num sid, listV shown, st] >>= \case
+            VData _ _ [frames, now] -> pure ([t | VStr t <- listItemsV frames], now)
+            v -> bad "frame" v,
+          liveSubs = \st -> (\v -> [(fromIntegral ms, name) | VData _ _ [VInt ms, VStr name] <- listItemsV v]) <$> call fsubs [st],
+          liveEvent = \work -> call work [vUnit]
+        }
+    listV = foldr (\x xs -> VData listT 1 [x, xs]) (VData listT 0 [])
+    effect = \case
+      VData _ _ [VInt 0, VInt n, VStr text, _] -> pure (Send (fromIntegral n) text)
+      VData _ _ [VInt 1, VInt ms, _, work] -> pure (Later (fromIntegral ms) work)
+      VData _ _ [VInt 2, _, _, _] -> pure Stop
+      v -> bad "an effect" v
+    bad what v = vmPanic ("View.liveApp: " ++ what ++ " answered " ++ render v)
+viewLiveApp _ _ = vmPanic "View.liveApp: expected address port state effects ready page input step frame subs"
 
 -- ---- content-addressed file modules (Mod.hs does the work) -----------------
 modCall :: VMEnv -> Name -> [Value] -> IO Value
@@ -893,9 +908,9 @@ modCall env "use" [VStr spec] = do
   r <- resolveModule ".sol" (vmBaseDir env) spec
   case r of
     Left e -> vmPanic e
-    Right (p, h, pinned) -> do
+    Right (p, h, (pinned, pin)) -> do
       unless pinned $
-        verbose ("[sol] use: " ++ spec ++ " resolves to " ++ spec ++ "#b3:" ++ h ++ " (pin this)")
+        verbose ("[sol] use: " ++ spec ++ " resolves to " ++ spec ++ "#b3:" ++ pin ++ " (pin this)")
       pure (VMod p h)
 modCall _ "use" [v] = vmPanic ("use: expected a module spec string, got " ++ render v)
 modCall env "run" [VMod p h, x] = do

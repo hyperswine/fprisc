@@ -1,0 +1,5 @@
+# clause: declaration formers, section 5. Linear is the only multiplicity. A
+# number other than 1 after `Type` is refused; before this, `T 2 = Type ...`
+# was accepted and meant an ordinary type.
+Token = Type 2 (Token Int).
+main = print 1.

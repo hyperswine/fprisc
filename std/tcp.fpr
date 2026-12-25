@@ -14,6 +14,8 @@ OS = use "os".
 IO = use "os".
 ST = use "stream".
 PL = use "poller".
+A = use "actor".
+T = use "typedactor".
 
 Listener = Type (Listener Int).
 
@@ -29,16 +31,16 @@ port l = case l of Listener f -> (case OS.localPort f of Ok p -> p | Err _ -> 0)
 
 # the next connection and who it is from
 accept : Listener -> Result (ST.Stream, String) String .
-accept l = case l of Listener f -> acceptGo f 100.
-acceptGo : Int -> Int -> Result (ST.Stream, String) String .
-acceptGo f wait0 =
+accept l = case l of Listener f -> _acceptGo f 100.
+_acceptGo : Int -> Int -> Result (ST.Stream, String) String .
+_acceptGo f wait0 =
   (_, res) = Sys.loop (wait0, Err "again") (fn st ->
     (wait, _) = st;
     if IO.ready f
       then (case OS.accept f of
           Ok (c, peer) -> (False, (100, Ok (ST.Stream c, peer)))
         | Err why -> (if why == "again" then (True, (100, Err why)) else
-            if busy why then _ = shortage why; (True, (100, Err why)) else (False, (wait, Err why))))
+            if _busy why then _ = _shortage why; (True, (100, Err why)) else (False, (wait, Err why))))
       else _ = Sys.sleepUs wait; (True, (if wait >= 4000 then 4000 else wait * 2, Err "again")));
   res.
 
@@ -47,10 +49,10 @@ acceptGo f wait0 =
 # accept loop, so a server that ran out of descriptors under load stopped
 # serving for good.  Said on stderr -- a limit is never silent -- and backed
 # off a little, so a full table is not spun on.
-busy : String -> Bool .
-busy why = strIndexOf "busy: " why == 0.
-shortage : String -> Unit .
-shortage why = _ = Sys.stderr "tcp: accept: {String.sub why 6 (String.len why - 6)} (still serving)\n"; Sys.sleepUs 20000.
+_busy : String -> Bool .
+_busy why = strIndexOf "busy: " why == 0.
+_shortage : String -> Unit .
+_shortage why = _ = Sys.stderr "tcp: accept: {String.sub why 6 (String.len why - 6)} (still serving)\n"; Sys.sleepUs 20000.
 
 stop : Listener -> Result Unit String .
 stop l = case l of Listener f -> IO.close f.
@@ -69,20 +71,102 @@ serve l handler = Sys.loop "" (fn _ -> case accept l of
 # the same server, waiting for connections on a Poller (std/poller.fpr) instead
 # of polling the listener on a timer
 serveOn : PL.Poller -> Listener -> (ST.Stream -> String -> a) -> String .
-serveOn p l handler = case l of Listener f ->
+serveOn p l handler = _acceptOn p l (fn c peer ->
+  _ = spawn (fn self -> _ = handler (ST.Stream c) peer; ST.close (ST.Stream c));
+  Unit).
+
+# accept on the Poller until it fails for good, giving each descriptor to `give`
+_acceptOn : PL.Poller -> Listener -> (Int -> String -> Unit) -> String .
+_acceptOn p l give = case l of Listener f ->
   Sys.loop "" (fn _ ->
     case PL.awaitResult f p of
       Err why -> (False, why)
-    | Ok _ -> (case acceptAll f handler of
+    | Ok _ -> (case _acceptAll f give of
         "" -> (True, "")
       | why -> (False, why))).
 
 # one wake, EVERY connection that is waiting: a burst must not sit in the
 # kernel's backlog (128 on macOS) while we take one per poller turn.  "" = the
 # backlog is empty; anything else is why accepting failed.
-acceptAll : Int -> (ST.Stream -> String -> a) -> String .
-acceptAll f handler = Sys.loop "" (fn _ -> case OS.accept f of
-    Ok (c, peer) ->
-      _ = spawn (fn self -> _ = handler (ST.Stream c) peer; ST.close (ST.Stream c));
-      (True, "")
-  | Err why -> (False, if why == "again" then "" else if busy why then _ = shortage why; "" else why)).
+_acceptAll : Int -> (Int -> String -> Unit) -> String .
+_acceptAll f give = Sys.loop "" (fn _ -> case OS.accept f of
+    Ok (c, peer) -> _ = give c peer; (True, "")
+  | Err why -> (False, if why == "again" then "" else if _busy why then _ = _shortage why; "" else why)).
+
+# ---- connections that share actors --------------------------------------------------
+# Intent: `serveReusing` is serveOn for a server that runs for months.  An actor
+# that ends leaves its control block behind for good (about 900 bytes: a handle
+# to a dead actor must still answer "dead actor", runtime/actors.c), so an actor
+# per connection is a leak per connection.  Here the handler ANSWERS whether its
+# actor may carry another connection, and one that may is kept for the next.
+#
+# Answer True only when nothing can still be sent to this actor: it started no
+# actor that holds its address, and every request it made was answered.  False
+# is always safe -- the actor ends, as serveOn's do.  A handler that fails ends
+# its actor too, and no other connection.
+#
+# One dispatcher owns the idle workers.  A worker takes work only FROM the
+# dispatcher (T.takeFrom), so a message anybody else left in its mailbox is
+# never read as a connection, and it ends when the dispatcher does.  One that
+# finds such a message when its connection is over ends, whatever the handler
+# answered: the next handler must not receive it, and mail that piled up would
+# fill the mailbox the dispatcher sends to.
+Work = Type (Carry Int String | Retire).
+Pool = Type (Serve Int String | Idle (Actor Work) | Shut).
+
+# Idle workers kept.  Each holds a stack; past this a finished worker ends.
+_maxIdle = 64.
+
+serveReusing : PL.Poller -> Listener -> (ST.Stream -> String -> Bool) -> String .
+serveReusing p l handler =
+  me = T.current Unit;
+  pool = T.startWith (A.Dynamic 256) (_dispatching handler (T.anyMe me));
+  why = _acceptOn p l (fn c peer -> case T.tellSure me pool (Serve c peer) of
+      Ok _ -> Unit
+    | Err _ -> _ = ST.close (ST.Stream c); Unit);
+  _ = T.tellSure me pool Shut;   # behind every connection already accepted
+  why.
+
+# Ends on Shut, or within seconds of its server being killed (nobody says Shut
+# then): with nothing to do it looks whether the server is still there.
+_dispatching : (ST.Stream -> String -> Bool) -> AnyActor -> Self Pool -> Unit .
+_dispatching handler server self =
+  _ = Sys.loop (Nil, 0) (fn st ->
+    (idle, n) = st;
+    case T.takeUntil self (A.nowMs Unit + 5000) of
+      None -> (T.alive self server, st)
+    | Some (Serve c peer) -> (True, _carry self handler idle n c peer)
+    | Some (Idle w) ->
+        if n < _maxIdle then (True, (w :: idle, n + 1))
+        else _ = T.tell w Retire; (True, (idle, n))
+    | Some Shut -> (False, st));
+  Unit.
+
+# to the worker idle last (its memory is the warmest), else to a new one.  Never
+# waits: an idle worker has room, so one that refuses has ended or been written
+# to by somebody else, and is stopped rather than allowed to hold up the rest.
+_carry : Self Pool -> (ST.Stream -> String -> Bool) -> (idle : List (Actor Work) | measure idle) -> Int -> Int -> String -> (List (Actor Work), Int) .
+_carry self handler idle n c peer = case idle of
+    Nil -> _ = T.start (_working (T.address self) handler c peer); (Nil, 0)
+  | w :: rest -> (case T.tell w (Carry c peer) of
+        Ok _ -> (rest, n - 1)
+      | Err _ -> _ = T.stop w; _carry self handler rest (n - 1) c peer).
+
+_strayMail : Self Work -> Bool .
+_strayMail self = case T.takeNow self of
+    None -> False
+  | Some m -> _ = T.unanswered m; True.
+
+_working : Actor Pool -> (ST.Stream -> String -> Bool) -> Int -> String -> Self Work -> Unit .
+_working pool handler c0 peer0 self =
+  _ = Sys.loop (c0, peer0) (fn st ->
+    (c, peer) = st;
+    again = handler (ST.Stream c) peer;
+    _ = ST.close (ST.Stream c);
+    if not again or _strayMail self then (False, st) else
+    case T.tellSure (T.me self) pool (Idle (T.address self)) of
+      Err _ -> (False, st)
+    | Ok _ -> (case T.takeFrom self pool of
+          Ok (Carry c2 peer2) -> (True, (c2, keep peer2))
+        | _ -> (False, st)));
+  Unit.

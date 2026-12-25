@@ -1,0 +1,42 @@
+# Intent: a number of any length in std/wire's binary form, written and read in halves
+# past 62 bits. Around each width where a half or a group ends, six numbers are written:
+# the length of their frames and a digest of all the bytes were worked out by a separate
+# encoder (seven bits a byte, the lowest first, the high bit where more follow; Adler-32
+# behind), so a mistake that both hosts share is noticed too. And each number comes back
+# as it was. The last one has a million digits, as a request may hold: a reader that
+# puts it together a group at a time needs a quarter of an hour.
+W = use "std/wire".
+L = use "std/list".
+N = Type (N Int).
+encoded : Int -> String .
+encoded v = W.pickle W.Fast @N.codec (N v).
+digest : String -> Int .
+digest s = List.fold (fn h i -> (h * 31 + String.at s i) % 1000000007) 0 (L.range 0 (String.len s - 1)).
+returns : Int -> Bool .
+returns v = case W.unpickle @N.codec (encoded v) of Ok (N w) -> w == v | Err why -> False.
+around : Int -> List Int .
+around k = p = BITSHIFTL 1 (max0 k); [p - 1, p, 0 - p, 0 - p - 1, p * 5 / 7, 0 - p * 3 / 11 - 1].
+max0 : (k : Int) -> (m : Int | m >= 0) .
+max0 k = if k < 0 then 0 else k.
+row : (Int, Int, Int) -> Unit .
+row want =
+  (k, length, sum) = want;
+  text = strJoin "" (L.map encoded (around k));
+  got = (k, String.len text, digest text);
+  if got != want then error "2 ^ {k}: {got}, want {want}"
+  else if L.all returns (around k) then print "2 ^ {k}: {length} bytes, all six come back"
+  else error "2 ^ {k}: a number did not come back".
+million : Unit -> Unit .
+million u =
+  v = BITSHIFTL 1 3321928 - 98765;
+  if returns v then print "a million digits come back" else error "a million digits did not come back".
+sized = L.each row [
+  (0, 108, 450012685), (6, 108, 151438625), (7, 110, 856664600), (8, 113, 735070370),
+  (55, 150, 836036022), (56, 152, 55908501), (57, 155, 907127744), (61, 156, 976018219),
+  (62, 156, 901486662), (63, 158, 120344824), (64, 161, 774566729), (70, 164, 122597035),
+  (111, 198, 242309305), (112, 200, 333714473), (113, 203, 915763402), (118, 204, 817835870),
+  (119, 206, 450682890), (126, 212, 856316649), (223, 294, 660219630), (224, 296, 898408526),
+  (225, 299, 687151480), (447, 486, 375968562), (448, 488, 869536006), (449, 491, 90290952),
+  (700, 704, 515813545), (1791, 1644, 234535992), (1792, 1646, 918699939), (1793, 1649, 632299744),
+  (3000, 2682, 910581158), (20000, 17255, 272053648)].
+main = _ = sized; million Unit.

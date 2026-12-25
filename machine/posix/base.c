@@ -75,7 +75,7 @@ static V h_name(V u) {
 FPR_FN(fpr_g_Sys_x2ename, h_name, 1);
 
 static V h_exit(V code) {
-  if (!ISINT(code)) fpr_cpanic("Sys.exit: expected an Int");
+  if (!ISINT(code)) fpr_cpanic("Sys.exit: a status is 0..255");
   /* a process status is one byte; 300 used to become 44 without a word */
   if (UNTAG(code) < 0 || UNTAG(code) > 255) fpr_cpanic_num("Sys.exit: status ", UNTAG(code), " is not 0..255");
   hal_poweroff((int)UNTAG(code));
@@ -124,18 +124,12 @@ static V h_stderr(V s) {
 }
 FPR_FN(fpr_g_Sys_x2estderr, h_stderr, 1);
 
-/* monotonic microseconds.  A 64-bit word holds centuries of them; a 32-bit
- * one (rv32) holds a 31-bit Int, so there the count is modulo 2^30
- * (about 18 minutes): right for intervals, which is what it is for */
+/* monotonic microseconds.  A 64-bit word holds centuries of them; on rv32 the
+ * count is a cell after 2^30 (about 18 minutes) */
 static V h_time_us(V u) {
   (void)u;
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
-  uint64_t us = (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
-#if UINTPTR_MAX > 0xffffffffu
-  return TAG((sw)us);
-#else
-  return TAG((sw)(us & 0x3fffffffu));
-#endif
+  return fpr_int_of_count((uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u);
 }
 FPR_FN(fpr_g_Sys_x2etimeUs, h_time_us, 1);

@@ -1,0 +1,138 @@
+# Intent: std/api's own rules, with chosen times and no network. It fails when
+# - a bad argument, an unknown route or a method a route does not take gets
+#   another answer, or a mistake in the routes is not named
+# - the checks of a signed request come in another order (std/api's header)
+# - a limit, a nonce or an idempotency key holds for a longer or a shorter time
+# - a refusal that reached the action does not use up its nonce
+# - the ledger read back from the store's notes is not the one that was kept: a
+#   restart would then forget a request, or remember one that is over
+# tests/sol-checks/api.sol sends real requests to a real server.
+profile extbase.
+Api = use "std/api".
+C = use "std/apiclient".
+E = use "std/encoding".
+Ed = use "std/ed25519".
+J = use "std/json".
+L = use "std/list".
+M = use "std/sortedmap".
+O = use "std/option".
+S = use "std/string".
+
+Page = Refine (n : Int | n >= 1 and n <= 9).
+Text = Refine (t : String | len t >= 1 and len t <= 12).
+Notes = Record { notes : List String, page : Int }.
+Added = Record { count : Int, text : String }.
+
+# ---- the app: a list of notes, and two people --------------------------------
+Msg = Type (Add String | Clear).
+step view msg = case msg of Add t -> {view | notes = L.append view.notes [t]} | Clear -> {view | notes = Nil}.
+start = {notes = ["first"], people = [("a1", "ada"), ("b2", "bob")]}.
+listed page view = if page > 3 then O.None else O.Some {notes = view.notes, page = page}.
+one id view = O.map (fn t -> {count = id, text = t}) (L.get (id - 1) view.notes).
+add text by view =
+  if text == "no" then Api.Refuse 403 "{by.who} may not say no"
+  else Api.Done [Add text] (fn after -> {count = L.length after.notes, text = "{by.who}: {text}"}).
+clear yes by view = Api.Done [Clear] (fn after -> {count = L.length after.notes, text = "cleared"}).
+
+listRoute = Api.read "notes" "All of them." (Api.query "page" "the page" (O.Some 1) @Page.codec) @Notes.codec listed.
+oneRoute = Api.read "notes/:id" "One." (Api.capture "id" "its place" @Int.codec) @Added.codec one.
+addRoute = Api.limit 2 60 (Api.write "notes" "Add one." (Api.body "text" "what it says" O.None @Text.codec) @Added.codec add).
+clearRoute = Api.write "notes/clear" "Remove them." (Api.body "yes" "sure" O.None @Bool.codec) @Added.codec clear.
+
+# ---- reads -------------------------------------------------------------------
+asks = [("GET", "notes", "", ""), ("GET", "notes", "page=2", ""), ("GET", "notes", "page=0", ""), ("GET", "notes", "page=two", ""),
+  ("GET", "notes", "page=4", ""), ("GET", "notes", "pages=2", ""), ("GET", "notes", "page=1&page=2", ""), ("GET", "notes", "", "a body"),
+  ("GET", "notes/1", "", ""), ("GET", "notes/2", "", ""), ("GET", "notes/", "", ""), ("GET", "notes/1/2", "", ""), ("GET", "notes/1", "id=2", ""),
+  ("POST", "notes", "", ""), ("DELETE", "scheme.json", "", ""), ("GET", "nothing", "", "")].
+answer ask = case ask of (method, path, query, body) ->
+  r = Api.dispatch [listRoute, oneRoute] (fn u -> Ok start) {method = method, path = "/api/v1/" + path, query = query, headers = Nil, body = body};
+  allow = (case L.find (fn h -> case h of (k, _) -> k == "allow") r.headers of O.Some (_, v) -> " (allow: {v})" | O.None -> "");
+  print "{method} {path}{if query == "" then "" else "?" + query}: {r.status} {r.body}{allow}".
+
+mistaken what routes = print "{what}: {strJoin "; " (Api.mistakes {title = "", base = "/api/v1", audience = "", window = 0, remember = 0,
+  endpoints = L.map Api.endpoint routes})}".
+
+# ---- writes, one after another -------------------------------------------------
+site = Api.site "Notes" "https://notes.example" (fn key view -> O.map (fn p -> case p of (_, name) -> name) (L.find (fn p -> case p of (k, _) -> k == key) view.people)).
+
+# a request's signature has been checked: here is what the owner of the model does
+# with it at `now`, a moment after it was signed `ago` seconds before
+decide state now what = case (state, what) of ((view, ledger, notes), (route, args, who, nonce, once, ago)) ->
+  ask = {key = who, at = now - ago, nonce = nonce, once = once, request = strJoin "," (L.map (fn p -> case p of (k, v) -> k + "=" + v) args)};
+  case route.act args of
+    Err (why, got) -> _ = print "{now} {who} {nonce}: 400 {why}"; state
+  | Ok act -> (case Api.judged site route ask act now view ledger of (msgs, finish) ->
+      after = L.fold step view msgs;
+      case finish after of (kept, noted, r) ->
+        wait = (case L.find (fn h -> case h of (k, _) -> k == "retry-after") r.headers of O.Some (_, s) -> ", retry after {s}" | O.None -> "");
+        stored = L.append notes (L.map (fn n -> (0, n)) noted);
+        _ = print "{now} {who} {nonce}{if once == "" then "" else " once " + once}: {r.status} {r.body}{wait}{if L.isEmpty noted then "" else " (noted)"}";
+        _ = (if alive now kept == alive now (Api.ledger stored) then Unit else print "  the ledger read back is another");
+        (after, kept, stored)).
+# what of a ledger still counts
+alive now led = here = Api.swept now {led | swept = now - 60}; (M.entries here.seen, M.entries here.answers, M.entries here.recent).
+text s = [("text", J.render (J.Text s))].
+yes = [("yes", "true")].
+story = [
+  (1000, (addRoute, text "one", "a1", "n1", "k1", 0)),
+  # sent again, as after a lost answer; then the key for another request
+  (1001, (addRoute, text "one", "a1", "n1", "k1", 1)),
+  (1002, (addRoute, text "other", "a1", "n2", "k1", 0)),
+  (1003, (addRoute, text "one", "a1", "n1", "", 3)),
+  (1004, (addRoute, text "no", "a1", "n3", "", 0)),
+  (1005, (addRoute, text "no", "a1", "n3", "", 1)),
+  # two a minute, refused ones too, and for each key
+  (1006, (addRoute, text "three", "a1", "n4", "", 0)),
+  (1006, (addRoute, text "bob's", "b2", "n4", "k1", 0)),
+  (1006, (clearRoute, yes, "a1", "n5", "", 0)),
+  (1059, (addRoute, text "three", "a1", "n6", "", 0)),
+  (1060, (addRoute, text "three", "a1", "n6", "", 0)),
+  (1061, (addRoute, text "three", "c3", "n7", "", 0)),
+  (1062, (addRoute, text "far too long for it", "b2", "n8", "", 0)),
+  # someone who caught a request can send it for as long as it is good, and is
+  # refused all that time; its nonce is free again only later
+  (1306, (clearRoute, yes, "a1", "n5", "", 300)),
+  (1307, (clearRoute, yes, "a1", "n5", "", 301)),
+  (1370, (clearRoute, yes, "a1", "n5", "", 0)),
+  # it was in time when it came, and then the turn was a long one
+  (1400, (addRoute, text "late", "b2", "n9", "", 301)),
+  (1400, (addRoute, text "in time", "b2", "n9", "", 300)),
+  # a day later
+  (87400, (addRoute, text "one", "a1", "n1", "k1", 0)),
+  (87401, (addRoute, text "one", "a1", "n1", "k1", 0))].
+
+# ---- the headers -----------------------------------------------------------------
+seed = case E.fromHex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60" of Ok s -> s | Err why -> error why.
+now = 1000000.
+sent = {method = "POST", path = "/api/v1/notes", query = "", body = "\{\"text\":\"hi\"\}",
+  headers = C.signed "https://notes.example" seed (now * 1000000) "k1" "POST" "/api/v1/notes" "\{\"text\":\"hi\"\}"}.
+with name value req = {req | headers = (name, value) :: L.filter (fn h -> case h of (k, _) -> k != name) req.headers}.
+header what req = print "{what}: {case Api.asked site now req of
+    Ok ask -> "taken, signed at {ask.at}, once {ask.once}"
+  | Err (status, why) -> "{status} {why}"}".
+
+main =
+  _ = L.map answer asks;
+  _ = mistaken "none" [listRoute, oneRoute];
+  _ = mistaken "no argument for :id" [Api.read "notes/:id" "" (Api.capture "it" "" @Int.codec) @Added.codec one];
+  _ = mistaken "a name twice" [Api.read "notes" "" (Api.pair (Api.query "n" "" O.None @Int.codec) (Api.query "n" "" O.None @Int.codec)) @Added.codec (fn p v -> O.None)];
+  _ = mistaken "a read with a body" [Api.read "notes" "" (Api.body "n" "" O.None @Int.codec) @Added.codec one];
+  _ = mistaken "one path twice" [oneRoute, Api.read "notes/:n" "" (Api.capture "n" "" @Int.codec) @Added.codec one];
+  _ = L.fold (fn state asked -> case asked of (at, what) -> decide state at what) (start, Api.ledger Nil, Nil) story;
+  _ = header "signed" sent;
+  _ = header "not signed" {sent | headers = Nil};
+  _ = header "a key in capitals" (with "fpr-key" (S.toUpper (Ed.publicKey seed)) sent);
+  _ = header "half a signature" (with "fpr-signature" "abcd" sent);
+  _ = header "a short nonce" (with "fpr-nonce" "abc" sent);
+  _ = header "a key with a space" (with "idempotency-key" "a b" sent);
+  _ = header "no time" (with "fpr-time" "soon" sent);
+  _ = header "signed long ago" (with "fpr-time" "{now - 301}" sent);
+  _ = header "signed ahead" (with "fpr-time" "{now + 301}" sent);
+  _ = header "another time" (with "fpr-time" "{now - 1}" sent);
+  _ = header "another body" {sent | body = "\{\"text\":\"ho\"\}"};
+  _ = header "another path" {sent | path = "/api/v1/notes/1"};
+  _ = header "another query" {sent | query = "page=1"};
+  _ = header "another idempotency key" (with "idempotency-key" "k2" sent);
+  # a size's longest time is never under the time, nor a quarter over it
+  _ = print (L.all (fn us -> top = Api.top (Api.sizeOf us); top >= us and top * 4 <= us * 5 + 4) (L.append (L.range 0 300) [999, 1000, 1023, 1024, 5000000, 86400000000]));
+  0.

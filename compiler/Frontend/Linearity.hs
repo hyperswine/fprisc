@@ -31,7 +31,7 @@ import Frontend.Syntax
       SStmt(SBindPat, SBind, SUnit),
       Seg(SegExpr),
       SExpr(..) )
-import Frontend.Traverse ( bindsFunction, functionKey, isFallthrough, mentioned, sFree, sourceGroups, tellApart, transformE, unmark )
+import Frontend.Traverse ( bindsFunction, functionKey, guardedCase, isCoveredArm, isFallthrough, mentioned, sFree, sourceGroups, tellApart, transformE, unmark )
 import Ownership.Primitives ( callsOnce, givenTo, isListed, renderLinear )
 import Ownership.Shape
 import qualified Data.Map.Lazy as Lazy
@@ -492,7 +492,7 @@ linFunction li env name ps body = (outer, count, LFn (Known asks) (nub (concatMa
         concat [demandOwnership s ("lambda body uses linear capture '" ++ v ++ "' " ++ show k ++ " time(s), expected exactly 1")
           | (v, s) <- captured, let k = M.findWithDefault 0 v cc, k /= 1]
           ++ usedOnce (\p k -> shownParameter p ++ " used " ++ show k ++ " time(s), expected exactly 1") params cc
-    shownParameter p = if take 1 p == "_" then "a parameter written `_`" else "linear variable '" ++ p ++ "'"
+    shownParameter p = if "_$" `isPrefixOf` p then "a parameter written `_`" else "linear variable '" ++ p ++ "'"
     (outer, asked) = foldr place ([], []) (found ++ miscounted)
       where
         place f (out, own) = case f of
@@ -930,13 +930,15 @@ disagreeing :: Cnt -> Cnt -> [Name]
 disagreeing a b = M.keys (disagreeingM a b)
 
 checkArm :: LinInfo -> M.Map Name LShape -> LShape -> (SPat, SExpr) -> LRes
-checkArm li env sshape (p, body) =
-  let binds = bindPat li p sshape
-      env' = M.union (M.fromList binds) env
-      (es, c, s) = linSExpr li env' body
-      errs = maybe [] (usedOnce (\v k -> "linear variable '" ++ v ++ "' bound in pattern used " ++ show k ++ " time(s), expected 1") binds) c
-      c' = fmap (\cc -> foldr M.delete cc (map fst binds)) c
-   in (wildLinErrs li p sshape ++ es ++ errs, c', s)
+checkArm li env sshape (p, body)
+  | isCoveredArm body = linSExpr li env body -- its value went to an earlier arm
+  | otherwise =
+      let binds = bindPat li p sshape
+          env' = M.union (M.fromList binds) env
+          (es, c, s) = linSExpr li env' body
+          errs = maybe [] (usedOnce (\v k -> "linear variable '" ++ v ++ "' bound in pattern used " ++ show k ++ " time(s), expected 1") binds) c
+          c' = fmap (\cc -> foldr M.delete cc (map fst binds)) c
+       in (wildLinErrs li p sshape ++ es ++ errs, c', s)
 
 linBlock :: LinInfo -> M.Map Name LShape -> [SStmt] -> SExpr -> LRes
 linBlock li env [] final = linSExpr li env final
@@ -946,6 +948,12 @@ linBlock li env (SBind n ps rhs : rest) final
       let (e1, c1, s1) = linSExpr li (M.union (M.fromList [(p, LU) | p <- ps]) env) rhs
           (e2, c2, s2) = linBlock li {liFallthrough = M.insert n (c1, s1) (liFallthrough li)} env rest final
        in (e1 ++ e2, c2, s2)
+  -- the scrutinee of a `case` with guards: each guard that fails asks for it again
+  | guardedCase `isPrefixOf` n =
+      let (e1, c1, sh) = linSExpr li env rhs
+          (e2, c2, s2) = linBlock li (M.insert n LU env) rest final
+          again = demandOwnership sh "a `case` with `when` cannot take a linear value, because an arm whose condition fails hands it on to the next arm -- take it apart in a `case` without `when`, then test"
+       in (e1 ++ again ++ e2, plusCnt c1 c2, s2)
   | otherwise =
       let (e1, c1, sh)
             | bindsFunction ps rhs = localFunction li env n ps rhs

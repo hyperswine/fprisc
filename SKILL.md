@@ -61,13 +61,24 @@ main =
 - Every statement in a block binds: discard with `_ = e;`, or chain with `>>`.
 - Strings are UTF-8 bytes (`String.len`, `String.at` count bytes); `"{e}"` interpolates, `\{` is a brace.
 - Cases and clauses must be exhaustive. Constructors are declared `Type (A | B Int)`;
-  `Type (Tok Int)` on `Tok 1 = ...` is linear.
+  `Tok = Type 1 (Tok Int).` is linear (the `1` follows `Type`).
+- Nothing is private. A name with one leading `_` (`_go`, `_Node`) is marked "not
+  for use outside its file", by convention only. Mark your own helpers that way,
+  and do not call a std module's `M._name`: those may change in any release.
+- `toString` is a reserved name. Do not define a `toString : T -> String` unless it
+  is the rendering of `T`: the compiler warns, because a later version will call it
+  when a `T` is put into a string.
 - `List`, `Result` (`Ok`/`Err`) are in the prelude. std modules have their own
   names: `std/list` (`L.sum`, `L.range a b` includes b), `std/string` (`S.trim`),
   `std/option` (`Some`/`None`), `std/map`, `std/file` (`F.readText`), `std/program`
   (`P.args`, `P.fail 2 "msg"`), `std/actor`, `std/jsondoc`, `std/test`, `std/ui`,
   `std/live`. Read the module's header comment in `std/` before using it: names
   from other languages (`String.slice`, `List.range`) are Sol's, not native's.
+- std answers a `Result` when the outside world fails, and has no twin that stops
+  instead (`callOrDie`, `sendOrDie`, `KvLog.put` are gone). To stop on a failure
+  write `Result.unwrap (T.callSure me a q)` with `Result = use "std/result"`;
+  `Result.context "saving" r` puts a label in front of the reason. Do not write
+  `_ = F.writeText ...;` and move on: that throws the failure away.
 
 ## Safety: what the checker asks for
 
@@ -75,7 +86,7 @@ main =
   is proved when `n` decreases and the body stops at `n <= 0`; otherwise declare
   `loop : unsafe Int -> Int .`. Callers (except `main`) must be marked `unsafe`
   too, or the file starts with `unsafe program.`. Prefer `List.map`/folds.
-- **Linear values** (`Vector`, handles, `T 1 = Type ...`) are used exactly once on
+- **Linear values** (`Vector`, handles, `T = Type 1 ...`) are used exactly once on
   every path, in a lambda or a local function too. Thread the new value each
   operation returns. A function that repeats or drops what it is given
   (`fn x -> (x, x)`) takes no linear value, and neither do `==` and `!=`. A type
@@ -122,6 +133,30 @@ not sent; its address is. A `Reply` is answered exactly once on every path; give
 one up with `T.unanswered to`. A handle that lost its type: `T.register
 @Query.mailbox a`, then `T.check @Query.mailbox who`. Values are copied between actors.
 `L.parMap f xs` and `L.parMapReduce` run pure callbacks in parallel, in order.
+
+## Pages and HTTP APIs
+
+`std/live` serves a page from an MVU app; `examples/room.fpr` is one, and also runs in Sol.
+`std/api` answers typed requests beside it; `examples/notes.fpr` has both
+(docs/2026-12-24-TYPED-WRITE-APIS.md):
+
+- An endpoint is data: `Api.read path about input @Answer.codec f`, `Api.write …` with inputs
+  `Api.query`, `capture`, `body`, joined with `pair`. `@T.codec` reads, writes and describes
+  a `T` of `Int`, `String`, `Bool`, lists, tuples, records, sum types and refined aliases;
+  no `Option`.
+- A write's function is pure: `Api.Done messages answer` or `Api.Refuse status why`. The
+  caller signs with an Ed25519 key.
+- The program serves its own reference, OpenAPI 3.1 and `client.fpr`, a typed client.
+- `@f.cost` is the proved cost of function `f` as text (`work`, `alloc`, `status`, `assumes`).
+
+## State that survives a crash
+
+- `std/kvlog`: keys with JSON values in one file. `put`, `tryPutAll` (several, all or none),
+  `toDevice` (also after a loss of power).
+- `std/txn/durable`: the same, when a change goes with something done outside the program (a
+  payment, a mail). `D.step` for what can be undone, `D.finishAfter` for the one command that
+  cannot, `D.defer` for work after the commit; `D.settle` does what is owed, after a crash too.
+  `examples/bookings.fpr`; docs/2026-12-24-DURABLE-TRANSACTIONS.md.
 
 ## Packages
 

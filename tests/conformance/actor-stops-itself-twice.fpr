@@ -1,0 +1,20 @@
+# clause: semantics §10 "An actor that stops itself ends there"
+# Also when another stops it at that moment, on another core: its own stop found it
+# ended already, returned, and it went on to speak.
+T = use "std/typedactor".
+L = use "std/list".
+itself : Actor String -> Self Bool -> Unit .
+itself home me = _ = T.take me; _ = T.stop (T.address me); _ = T.tell home "and goes on"; Unit.
+another : Actor Bool -> Self Bool -> Unit .
+another one me = _ = T.take me; _ = T.stop one; Unit.
+round : Self String -> Int -> Int .
+round self n =
+  one = T.startOn 1 (itself (T.address self));
+  two = T.startOn 0 (another one);
+  _ = T.tell one True;
+  _ = T.tell two True;
+  _ = T.takeFrom self two;
+  case T.takeFrom self one of
+      Ok _ -> 1
+    | Err _ -> 0.
+main = T.withMailbox (fn self -> print "went on after its own stop: {L.sum (L.map (round self) (L.range 1 5000))}").

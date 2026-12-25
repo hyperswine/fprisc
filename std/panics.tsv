@@ -1,0 +1,92 @@
+# std/panics.tsv -- every place where std stops the caller instead of answering
+# (the std error policy, docs/2026-12-25-STD-ERROR-POLICY.md).
+#
+#   MODULE<TAB>FUNCTION<TAB>CALLS<TAB>KIND<TAB>WHEN IT STOPS
+#
+# CALLS counts the calls of the prelude's `error`, and of std/result's `unwrap`,
+# in that top-level definition. tests/sol-checks/std-panics.sol holds this file
+# to std: a stop that is not here, a row with no stop behind it, or a changed
+# count fails the push tier. So a new stop in std is a line added here, with
+# its kind and its reason, where a reviewer sees it.
+#
+# KIND
+#   argument    the caller broke the function's contract: a programming mistake,
+#               named in the message
+#   invariant   a state the module's own code rules out; reaching it is a bug in std
+#   insist      `Result.unwrap`, the one helper that stops on an Err at the
+#               caller's request. No other row may have this kind
+#   runner      a function a program hands itself to (`run`, the live server): it
+#               answers when the program is over, so one that cannot start ends
+#               the program with the reason
+#   escalation  an actor that std started ends itself with the reason, so whoever
+#               supervises it or waits on it hears why
+#   world       a failure of the outside world (a file, another actor) that stops
+#               the caller because the function has no Result form yet. OWED: each
+#               row is to become a Result or be given another kind. The check
+#               holds their number, which may only go down
+actor	boundary	2	invariant	an actor's answer to itself is refused or lost for a reason other than a full mailbox, which its own mailbox cannot give
+api	_shown	1	argument	an API description gives a parameter a default that does not encode
+api	_about	1	argument	an API description that `mistakes` refuses
+browser	onLocals	1	argument	deferred effects asked of a calculation that is not a program
+browser	_subscriptionNodes	1	argument	`Every` with an interval outside 1..2147483647 ms
+browser	_effectNodes	1	argument	`After` with a delay outside 0..2147483647 ms
+browser	_imageHtml	1	argument	an image whose presentation is not static
+clientcalc	noNumber	1	argument	an expression names a number its environment does not have
+clientcalc	_noString	1	argument	an expression names a text its environment does not have
+clientcalc	_noSequence	1	argument	an expression names a sequence its environment does not have
+clientcalc	spaces	1	invariant	the module's own whitespace literal does not parse
+clientcalc	_intGo	1	argument	`At` with an index outside the sequence
+clientcalc	_textGo	1	argument	`PadZero` with a negative width
+clientcalc	_listGo	1	argument	`TakeLast` with a negative count
+clientcalc	_textListGo	2	argument	a text sequence the environment does not have; `TextTakeLast` with a negative count
+clientcalc	astText	1	argument	`PadZero` with a negative width
+clientcalc	astList	1	argument	`TakeLast` with a negative count
+clientcalc	astTexts	1	argument	`TextTakeLast` with a negative count
+game	_effectOf	1	invariant	a command that `flatten` should have taken apart
+game	_settle	2	argument	an application whose task results chain more than 256 deep in one transition
+game	launchWith	1	runner	the driver a program hands itself to cannot start, or its render service is gone
+game	_agree	1	argument	subscriptions that ask for two different tick periods
+game	_addPort	1	argument	subscriptions that name two message ports for one frame
+gameframe	_started	1	runner	`run`, `runLive`, `runWith`, `run2`, `run3`, `game`, `gameLive`: the driver cannot start, or its render service is gone
+javascript	_identifier	1	argument	a name that is not a JavaScript identifier
+javascript	expr	5	argument	a number literal that is not a number, flags that are not regular-expression flags, or an assignment to something that cannot be assigned
+javascript	_statement	1	argument	an assignment to something that cannot be assigned
+kvlog	_ask	1	world	the store's actor did not answer a read (`get`, `keys`, `size`, `history`, `at`): it ended, or its mailbox is full
+live	_reply	1	invariant	a message on session zero that is not the driver's
+live	_liveCommand	1	invariant	a command that `flatten` should have taken apart
+live	_liveSub	1	invariant	a subscription that `flatten` should have taken apart
+live	_startServer	6	runner	the server a program hands itself to cannot open its store, restore its model, make its first save or listen; or its register ended
+live	_processTurn	1	argument	an application whose synchronous commands chain more than 4096 deep in one turn
+live	_ask	1	world	the register did not answer a session within 10 seconds
+media	script	1	argument	a player description that `problems` refuses
+media	choose	3	argument	a bitrate rule names a number, a list or a text the page does not have
+media	timeText	3	argument	a time format names a number, a text or a list the clock does not have
+mqtt	reattach	1	invariant	limits that `create` accepted are refused
+poller	_stopTwice	1	argument	two actors stop one poller at the same time
+readiness	_retiring	1	argument	two actors stop one readiness service at the same time
+reload	bindAt	1	argument	a name the adopted module does not export
+result	unwrap	1	insist	the one helper that stops on an `Err`, at the caller's request
+signkey	script	1	argument	a key script for a store with no name
+sortedmap	_popMin	1	invariant	the least entry of an empty tree, which `remove` never asks for
+std	Std	1	argument	`Std.backoff` with a base or cap that is not positive, or a try before the first
+store	_ask	1	world	the store's actor did not answer
+store	_appendReady	3	world	the log cannot be appended to, or was replaced by a file this store did not write
+store	_appendTo	1	world	the log cannot be appended to
+store	search	1	world	a shard did not answer a search
+supervisor	_restart	1	escalation	a child died more often than its window allows, so the supervisor gives up and ends with the reason
+typedactor	register	1	argument	an actor registered under another message type
+typedactor	_held	1	argument	a request answered by an actor it was not handed to
+typedactor	serveEach	1	invariant	the serving loop ended, which it never does
+view	key	1	argument	`key` on something that is not an element
+view	_goN	1	argument	children given to a void element
+view	_appendFragment	3	invariant	a cached fragment whose static and dynamic parts do not fit together
+view	_onceGo	1	argument	one element with the same attribute twice
+view	_declaration	1	argument	`Prop`, the legacy escape hatch, where typed declarations are required
+view	declCss	8	argument	a declaration with a number outside its range (brightness, grid columns, aspect ratio, transitions, font weight, line height, opacity)
+view	colourCss	3	argument	a colour with a channel outside its range
+view	_themeName	1	argument	a token name that is not lowercase letters, digits and hyphens
+view	_stopsCss	1	argument	a gradient with fewer than two stops
+view	_transformOps	1	argument	`Scale` outside 0..1000 percent
+view	_inlineCss	1	argument	`Prop`, the legacy escape hatch, where typed declarations are required
+view	cacheItem	2	argument	a cache key used twice, or cached output that no longer matches its inputs
+watch	_sendCandidate	1	escalation	the reload watcher cannot tell the runner, so it ends with the reason instead of losing a reload

@@ -1,0 +1,11 @@
+# clause: v1.0 semantics §7 "Diagnostics go to standard error"
+# Of many failures in a row the console shows some, and says how many it left out.
+# That note is the runtime's, and it stood among the program's own output.
+T = use "std/typedactor".
+L = use "std/list".
+lost : Int -> Int .
+lost n = case T.aside (T.current Unit) (fn self -> error "lost {n}") of Ok u -> u | Err why -> 1.
+main =
+  _ = print "before";
+  _ = print "{L.sum (List.map lost (L.range 1 300))} of 300 failed";
+  print "after".

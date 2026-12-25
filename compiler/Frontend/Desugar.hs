@@ -3,14 +3,14 @@
 {-# LANGUAGE LambdaCase, TupleSections #-}
 
 -- Surface-to-Core lowering, data layout and closure/join lifting.
-module Frontend.Desugar (module Frontend.Desugar, builtinCons, fnv32, tidFor, collectCons, collectRawFields, collectI64Fields, collectShapes) where
+module Frontend.Desugar (module Frontend.Desugar, builtinCons, fnv32, tidFor, collectCons, collectRawFields, collectFieldStores, collectShapes) where
 
 import Control.Monad ( when, foldM, unless )
 import Control.Monad.State.Strict
     ( gets, modify, MonadState(put, get), State )
-import Compiler.DataLayout (builtinCons, fnv32, tidFor, collectCons, collectRawFields, collectI64Fields, collectShapes)
+import Compiler.DataLayout (FieldStore, builtinCons, fnv32, tidFor, collectCons, collectRawFields, collectFieldStores, collectShapes)
 import qualified Compiler.DataLayout as DataLayout
-import Frontend.Traverse (sourceGroups)
+import Frontend.Traverse (isCoveredArm, sourceGroups)
 import Core.Syntax ( Prog, Core(..), Name, assumptionText, freeVars )
 import Data.List
     ( foldl', isPrefixOf, nub, sort, sortOn )
@@ -33,9 +33,9 @@ data DEnv = DEnv
     -- Private, saturated control-flow joins; ordinary lifted lambdas are
     -- not joins. Later passes may traverse these within the current turn.
     dJoins :: [Name],
-    -- C6 stage 3c: constructor -> its fields declared I64, which hold the
-    -- integer's raw bits (empty: every I64 field is a box)
-    dI64 :: M.Map Name [Int]
+    -- constructor -> its fields that hold an integer's bits (empty: every
+    -- field holds a value)
+    dStores :: M.Map Name [(Int, FieldStore)]
   }
 
 type D = Control.Monad.State.Strict.State DEnv
@@ -113,7 +113,8 @@ dExpr = \case
         rhs' <- dExpr rhs
         u <- fresh "seq"
         CLet u rhs' <$> go rest
-  SCase scrut arms -> do
+  SCase scrut allArms -> do
+    let arms = filter (not . isCoveredArm . snd) allArms
     s <- fresh "scrut"
     sc' <- dExpr scrut
     body <-
@@ -271,7 +272,7 @@ compileArms scrut arms fallback = go True arms
             if certain
               then case p of
                 PCon c ps -> do
-                  raw <- gets (maybe [] id . M.lookup c . dI64)
+                  raw <- gets (maybe [] id . M.lookup c . dStores)
                   matchFieldsRaw raw scrut ps inner nxt
                 PTup ps -> matchFields scrut ps inner nxt
                 _ -> matchPat scrut p inner nxt
@@ -322,7 +323,7 @@ matchPat scrut p ok fail' = case p of
   PCon c ps -> do
     (tid, var, ar) <- conInfo c
     unless (length ps == ar) $ error ("constructor " ++ c ++ " arity mismatch in pattern")
-    raw <- gets (maybe [] id . M.lookup c . dI64)
+    raw <- gets (maybe [] id . M.lookup c . dStores)
     inner <- matchFieldsRaw raw scrut ps ok fail'
     pure (CIf (CTagEq tid var scrut) inner fail')
   PTup ps -> do
@@ -344,7 +345,7 @@ bindIrrefutable scrut p ok = case p of
   PCon c ps -> do
     (_, _, ar) <- conInfo c
     unless (length ps == ar) $ error ("constructor " ++ c ++ " arity mismatch in pattern")
-    raw <- gets (maybe [] id . M.lookup c . dI64)
+    raw <- gets (maybe [] id . M.lookup c . dStores)
     fieldsIrr raw ps
   PTup ps -> fieldsIrr [] ps
   PInt _ -> refutable
@@ -357,20 +358,20 @@ bindIrrefutable scrut p ok = case p of
         go [] = pure ok
         go ((i, q) : rest) = do
           inner <- go rest
-          let field = if i `elem` raw then DataLayout.i64Load (CProj i scrut) else CProj i scrut
+          let field = maybe id DataLayout.loadField (lookup i raw) (CProj i scrut)
           bindIrrefutable field q inner
 
 matchFields :: Core -> [SPat] -> Core -> Core -> D Core
 matchFields = matchFieldsRaw []
 
--- C6 stage 3c: a field in `raw` holds an I64's bits; its pattern sees a box
-matchFieldsRaw :: [Int] -> Core -> [SPat] -> Core -> Core -> D Core
+-- a field in `raw` holds an integer's bits; its pattern sees the value
+matchFieldsRaw :: [(Int, FieldStore)] -> Core -> [SPat] -> Core -> Core -> D Core
 matchFieldsRaw raw scrut ps ok fail' = go (zip [0 ..] ps)
   where
     go [] = pure ok
     go ((i, p) : rest) = do
       inner <- go rest
-      let field = if i `elem` raw then DataLayout.i64Load (CProj i scrut) else CProj i scrut
+      let field = maybe id DataLayout.loadField (lookup i raw) (CProj i scrut)
       matchPat field p inner fail'
 
 compileTop :: [STop] -> D Prog
@@ -387,7 +388,7 @@ compileTopBy lowerGroup tops = do
 constructorStubs :: D Prog
 constructorStubs = do
   cons <- gets dCons
-  raw <- gets dI64
+  raw <- gets dStores
   pure (DataLayout.constructorStubs cons raw mempty)
 
 -- EVERY clause of a name, in source order, wherever it sits. Inference reads

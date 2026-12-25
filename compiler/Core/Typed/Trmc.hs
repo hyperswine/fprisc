@@ -28,7 +28,7 @@ planTrmc snapshot=TrmcPlan (reverseHelpers snapshot) (close sensitive)
     -- planner. Match the planner's known effects, including indirect calls
     -- and referenced callback bodies; opaque callbacks remain opaque to both.
     sensitive=S.fromList (map RootTarget
-      ["receive","receiveFrom","receiveRes","receiveNow","receiveFromRes","receiveFromNow","receiveUntil","receiveFromUntil",
+      ["receive","receiveFrom","receiveRes","receiveNow","receiveFromRes","receiveFromNow","receiveUntil","receiveFromUntil","Handle.await",
        "Sys.poolReset","Sys.arena","Sys.loop","Sys.loopWith","$receiveLoop","$loopLeave"])
     graph=callbackDependencies (catalogAnalysis snapshot)
     close known=let next=known `S.union` M.keysSet (M.filter (not . S.null . S.intersection known) graph)

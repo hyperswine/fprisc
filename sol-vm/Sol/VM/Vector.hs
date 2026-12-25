@@ -95,13 +95,13 @@ toTyped v0 = do
     isD VNum {} = True
     isD _ = False
     enc JI (VInt i) = fromIntegral i
-    enc _ (VInt i) = d2b (fromIntegral i)
+    enc _ (VInt i) = d2b (intToDouble i)
     enc _ (VNum d) = d2b d
     enc _ _ = 0
 
 valBits :: JTy -> Value -> Int64
 valBits JI (VInt a) = fromIntegral a
-valBits _ (VInt a) = d2b (fromIntegral a)
+valBits _ (VInt a) = d2b (intToDouble a)
 valBits _ (VNum d) = d2b d
 valBits _ _ = 0
 
@@ -309,10 +309,10 @@ vecCallWith vh name args = case (name, args) of
   ("Vector.toList", [VPVec a]) -> pure (foldr (\x acc -> VData listT 1 [x, acc]) (VData listT 0 []) (A.elems a))
   ("Vector.len", [VPVec a]) -> pure (VInt (fromIntegral (length a)))
   ("Vector.get", [VInt i, VPVec a]) -> do
-    pvecIndex "Vector.get" i a
+    vecIndex "Vector.get" i (length a)
     pure (a A.! fromIntegral i)
   ("Vector.set", [VInt i, x, VPVec a]) -> do
-    pvecIndex "Vector.set" i a
+    vecIndex "Vector.set" i (length a)
     pure (VPVec (a A.// [(fromIntegral i, x)]))
   ("Vector.push", [x, VPVec a]) -> pure (pvec (A.elems a ++ [x]))
   ("Vector.map", [f, VPVec a]) -> pvec <$> mapM (vhApply vh f) (A.elems a)
@@ -324,7 +324,15 @@ vecCallWith vh name args = case (name, args) of
   -- bulk construction at NATIVE speed: the push-per-element fill loop is
   -- interpreted bytecode and dominates ML-scale pipelines; range + a
   -- JIT/GPU map is the fast spelling of "generate n samples"
-  ("Vector.Lin.range", [VInt lo, VInt hi]) -> vecRange (fromIntegral lo) (fromIntegral hi)
+  ("Vector.Lin.range", [VInt lo, VInt hi])
+    | hi < lo -> vecRange 0 0
+    | hi - lo >= toInteger (maxBound :: Int) `div` 8 -> vmPanic "Vector.Lin.range: more elements than a vector holds"
+    | fitsI64 lo, fitsI64 hi -> vecRange (fromInteger lo) (fromInteger (hi - lo + 1))
+    | otherwise -> do
+        v <- newVec
+        let VVec r = v
+        forM_ [lo .. hi] (pushVec r . VInt)
+        pure v
   ("Pixel.tint", [VInt tint, VInt weight, v@(VVec r)]) -> do
     when (tint < 0 || tint > 0xffffff || weight < 0 || weight > 255) $
       vmPanic "Pixel.tint: expected RGB24 tint and weight 0..255"
@@ -347,17 +355,21 @@ vecCallWith vh name args = case (name, args) of
       _ -> vmPanic "Pixel.tint: expected unsigned 32-bit pixels"
   ("Vector.Lin.push", [x, VVec r]) -> pushVec r x >> pure (VVec r)
   ("Vector.Lin.len", [VVec r]) -> do n <- lenVec r; pure (VData 4 0 [VInt (fromIntegral n), VVec r])
-  (op, [VInt i, VVec r]) | op == "Vector.Lin.get" || op == "Vector.Lin.at" -> do
-    x <- getVec r (fromIntegral i) -- 0-based like list !
+  ("Vector.Lin.get", [VInt i, VVec r]) -> do
+    lenVec r >>= vecIndex "Vector.Lin.get" i
+    x <- getVec r (fromInteger i) -- 0-based like list !
     pure (VData 4 0 [x, VVec r])
-  ("Vector.Lin.set", [VInt i, x, VVec r]) -> setVec r (fromIntegral i) x >> pure (VVec r)
+  ("Vector.Lin.set", [VInt i, x, VVec r]) -> do
+    lenVec r >>= vecIndex "Vector.Lin.set" i
+    setVec r (fromInteger i) x
+    pure (VVec r)
   -- n bytes from `from` as a string, and the vector back (std/binary's
   -- Bytes.pack; native Vector.pack): each element's low 8 bits is one byte
   ("Vector.Lin.pack", [VInt from, VInt n, VVec r]) -> do
     len <- lenVec r
-    let lo = fromIntegral from; cnt = fromIntegral n
-    when (lo < 0 || cnt < 0 || lo + cnt > len) $
-      vmPanic ("Vector.Lin.pack: range " ++ show lo ++ "+" ++ show cnt ++ " outside a vector of " ++ show len)
+    when (from < 0 || n < 0 || from + n > toInteger len) $
+      vmPanic ("Vector.Lin.pack: range " ++ show from ++ "+" ++ show n ++ " outside a vector of " ++ show len)
+    let lo = fromInteger from; cnt = fromInteger n
     xs <- mapM (getVec r) [lo .. lo + cnt - 1]
     let byte (VInt k) = fromIntegral (k `mod` 256) :: Word8
         byte bad = error ("Vector.Lin.pack: not an Int: " ++ render bad)
@@ -458,7 +470,7 @@ vecCallWith vh name args = case (name, args) of
   ("Vector.Lin.filter", [f, VVec r]) -> vecSchemeWith vh "vecfilter" f Nothing r
   ("Vector.Lin.fold", [f, z, VVec r]) -> vecSchemeWith vh "vecfold" f (Just z) r
   ("Vector.Lin.mmul", [VInt r, VInt k, VInt c, VVec va, VVec vb]) ->
-    vecMatmulWith (vhArith vh) (fromIntegral r) (fromIntegral k) (fromIntegral c) va vb
+    vecMatmulWith (vhArith vh) (nearInt r) (nearInt k) (nearInt c) va vb
   _ -> vmPanic (name ++ ": bad arguments (is the vector argument last?)")
 
 -- ---- native matmul: lib/matrix's cells-column product ----------------------
@@ -714,7 +726,9 @@ vecSchemeWith vh scheme f macc r = do
 pvec :: [Value] -> Value
 pvec xs = VPVec (A.listArray (0, length xs - 1) xs)
 
-pvecIndex :: String -> Integer -> A.Array Int Value -> IO ()
-pvecIndex who i a =
-  when (i < 0 || i >= fromIntegral (length a)) $
-    vmPanic (who ++ ": index out of range: " ++ show i ++ " (length " ++ show (length a) ++ ")")
+-- native's words (runtime/prims.inc fpr_trap_index): a program can read them
+-- as the reason an actor ended
+vecIndex :: String -> Integer -> Int -> IO ()
+vecIndex who i len =
+  when (i < 0 || i >= toInteger len) $
+    vmPanic (who ++ ": index out of range (" ++ shownInt i ++ ", length " ++ show len ++ ")")

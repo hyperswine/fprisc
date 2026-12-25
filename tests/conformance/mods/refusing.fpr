@@ -1,0 +1,14 @@
+# Helper module for `messages-name-functions` and its refusals: what is wrong here is said
+# with the names that stand here.
+profile base, effects.
+Shape = Type (Round Int | Flat).
+below : (n : Int | n < 4) -> Int .
+below n = 4 - n.
+limit = 4.
+within : Int -> Int .
+within n = require (n < limit); limit - n.
+largest : (xs : List Int | listLen xs > 0) -> Int .
+largest xs = List.fold (fn a b -> if a > b then a else b) (xs ! 0) xs.
+effect Ask { ask : Int -> Int }.
+asked : Int -> Int | effect Ask .
+asked n = perform Ask.ask n.

@@ -1,0 +1,4 @@
+# clause: N4 (pre-1.0 audit): `_` does not join digits: `1_000` is refused and not read
+# as the number 1 followed by the name `_000`.
+x = 1_000.
+main = print x.

@@ -1,0 +1,21 @@
+# clause: v1.0 effects (3 Dec 2026): an operation whose handler can `exit` runs
+# exactly where the same program without the exit would run it: not on the side
+# of `and`/`or` that is not needed, and in the arm a guard falls through to.
+profile base, effects.
+effect Ask { ask1 : Int -> Int }.
+Shape = Type (Bar Int | Box Int | Dot).
+
+both : Int -> Int .
+both t = handle Ask.ask1 n -> exit 60 in { if t > 5 and perform Ask.ask1 t > 0 then 1 else 2 }.
+
+either : Int -> Int .
+either t = handle Ask.ask1 n -> exit 60 in { if t < 5 or perform Ask.ask1 t > 0 then 1 else 2 }.
+
+# the operation inside guarded arms, and exits from the handler's own arms
+arms : Shape -> Int .
+arms s = handle Ask.ask1 n -> (case n of 6 when n > 0 -> exit 60 | 7 -> exit 70 | _ -> n * 2) in {
+  (case s of Bar x when x > 5 -> perform Ask.ask1 x | Bar y -> perform Ask.ask1 (y + 1) | Box y when perform Ask.ask1 y > 6 -> y | _ -> 0) + 1 }.
+
+main =
+  print "{both 3} {both 6} {either 3} {either 6}";
+  print "{arms (Bar 3)} {arms (Bar 6)} {arms (Bar 9)} {arms (Box 3)} {arms (Box 4)} {arms (Box 7)} {arms Dot}".

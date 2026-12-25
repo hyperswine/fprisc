@@ -1,0 +1,26 @@
+# clause: an index is in range past the test that puts it there, whether the test is
+# an `if`, an arm, or the left of an `and` or `or` (v1.0 semantics §7). None of these
+# keeps a run-time check, so each must still read the right place.
+first : String -> Int .
+first s = if s == "" then 0 else String.at s 0.
+last : String -> Int .
+last s = k = String.len s; if k > 0 then String.at s (k - 1) else 0.
+dotted : String -> Bool .
+dotted s = String.len s > 1 and String.at s 1 == 46.
+blank : String -> Bool .
+blank s = String.len s == 0 or String.at s 0 == 32.
+pair : String -> Int -> Int .
+pair s i = if i >= 0 and i + 1 < String.len s then String.at s i * 256 + String.at s (i + 1) else 0 - 1.
+ending : String -> Int .
+ending s = case String.len s of 0 -> 0 - 1 | n -> String.at s (n - 1).
+named : String -> Int .
+named s = case s of "ab" -> String.at s 1 | "" -> 0 | _ -> String.at s 0.
+third : List Int -> Int .
+third xs = if List.len xs > 2 then xs ! 2 else 0 - 1.
+middle : Vector Int -> Int .
+middle v = if Vector.len v > 0 then Vector.get (Vector.len v - 1) v else 0 - 1.
+main =
+  _ = print (List.map first ["", "a", "zb"], List.map last ["", "a", "zb"]);
+  _ = print (List.map dotted ["", "a", "a.", "ab."], List.map blank ["", " x", "x "]);
+  _ = print (List.map (pair "abc") [-1, 0, 1, 2, 3], List.map ending ["", "xyz"], List.map named ["", "ab", "ba"]);
+  print (List.map third [[], [1, 2], [1, 2, 3]], List.map (fn xs -> middle (Vector.fromList xs)) [[], [7], [7, 8]]).

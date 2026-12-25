@@ -26,8 +26,8 @@ isEmpty : String -> Bool
   | work isEmpty <= 5 | alloc isEmpty <= 16 .
 isEmpty s = String.len s == 0.
 
-rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = ListCore.revOnto xs acc.
+_rev : (xs : List a | measure xs) -> List a -> List a .
+_rev xs acc = ListCore.revOnto xs acc.
 
 # ---- joining and splitting -------------------------------------------------------
 # one allocation, however many pieces (the strJoin primitive)
@@ -44,30 +44,30 @@ append a b = String.cat a b.
 # the only sensible way: the whole string, unsplit.
 split : String -> String -> List String .
 split sep s | String.len sep == 0 = s :: Nil.
-split sep s | String.len sep == 1 = splitCharGo (String.len s + 1) (String.at sep 0) s 0 (String.len s) Nil.
-split sep s = splitGo (String.len s + 1) sep s 0 Nil.
-# a one-byte separator: a byte scan per piece (charFrom), not a substring
+split sep s | String.len sep == 1 = _splitCharGo (String.len s + 1) (String.at sep 0) s 0 (String.len s) Nil.
+split sep s = _splitGo (String.len s + 1) sep s 0 Nil.
+# a one-byte separator: a byte scan per piece (_charFrom), not a substring
 # search at every position.  The pieces gather in `acc` and every exit is
-# `rev acc`: that is the shape the compiler builds front to back in a loop
+# `_rev acc`: that is the shape the compiler builds front to back in a loop
 # (one cell per piece, no reverse pass, a constant stack).  A piece consed
 # onto the recursive call instead is a native frame per piece.
-splitCharGo : (fuel : Int | measure fuel) -> Int -> String -> Int -> Int -> List String -> List String .
-splitCharGo fuel c s from n acc | fuel <= 0 = rev acc Nil.
-splitCharGo fuel c s from n acc =
-  at = charFrom s c from n;
-  if at < 0 then rev (String.sub s from (n - from) :: acc) Nil
-  else splitCharGo (fuel - 1) c s (at + 1) n (String.sub s from (at - from) :: acc).
+_splitCharGo : (fuel : Int | measure fuel) -> Int -> String -> Int -> Int -> List String -> List String .
+_splitCharGo fuel c s from n acc | fuel <= 0 = _rev acc Nil.
+_splitCharGo fuel c s from n acc =
+  at = _charFrom s c from n;
+  if at < 0 then _rev (String.sub s from (n - from) :: acc) Nil
+  else _splitCharGo (fuel - 1) c s (at + 1) n (String.sub s from (at - from) :: acc).
 # where byte c first occurs at or after i (before n), or -1.  The runtime's
 # strFindByte (runtime.c) scans eight bytes a step; it answers and traps as
 # the byte loop did (String.at s i == c, i from i to n - 1).
-charFrom : String -> Int -> Int -> Int -> Int .
-charFrom s c i n = strFindByte s c i n.
-splitGo : (fuel : Int | measure fuel) -> String -> String -> Int -> List String -> List String .
-splitGo fuel sep s from acc | fuel <= 0 = rev acc Nil.
-splitGo fuel sep s from acc =
+_charFrom : String -> Int -> Int -> Int -> Int .
+_charFrom s c i n = strFindByte s c i n.
+_splitGo : (fuel : Int | measure fuel) -> String -> String -> Int -> List String -> List String .
+_splitGo fuel sep s from acc | fuel <= 0 = _rev acc Nil.
+_splitGo fuel sep s from acc =
   at = strIndexFrom sep s from;
-  if at < 0 then rev (String.sub s from (String.len s - from) :: acc) Nil
-  else splitGo (fuel - 1) sep s (at + String.len sep) (String.sub s from (at - from) :: acc).
+  if at < 0 then _rev (String.sub s from (String.len s - from) :: acc) Nil
+  else _splitGo (fuel - 1) sep s (at + String.len sep) (String.sub s from (at - from) :: acc).
 
 # on "\n"; a trailing newline does not make an empty last line, and "\r\n" ends a line too
 lines : String -> List String .
@@ -76,10 +76,10 @@ lines s = linesGo (String.len s + 1) s 0 Nil.
 # directly in order. Streaming callers use the identity finalizer.
 linesGo : (fuel : Int | measure fuel) -> String -> Int -> List String -> List String .
 linesGo fuel s from acc =
-  scanLines (fn xs -> rev xs Nil) fuel (fn xs x -> x :: xs) s from acc.
-lineAt : String -> Int -> Int -> String .
-lineAt s from end | end > from and String.at s (end - 1) == 13 = String.sub s from (end - 1 - from).
-lineAt s from end = String.sub s from (end - from).
+  _scanLines (fn xs -> _rev xs Nil) fuel (fn xs x -> x :: xs) s from acc.
+_lineAt : String -> Int -> Int -> String .
+_lineAt s from end | end > from and String.at s (end - 1) == 13 = String.sub s from (end - 1 - from).
+_lineAt s from end = String.sub s from (end - from).
 dropCr : String -> String .
 dropCr l | endsWith "\r" l = String.sub l 0 (String.len l - 1).
 dropCr l = l.
@@ -90,11 +90,11 @@ words s = wordsGo (String.len s + 1) s 0 (String.len s) Nil.
 # gathered like split; fuel bounds the steps (each one moves pos on)
 wordsGo : (fuel : Int | measure fuel) -> String -> Int -> Int -> List String -> List String .
 wordsGo fuel s pos n acc =
-  scanWords (fn xs -> rev xs Nil) fuel (fn xs x -> x :: xs) s pos n acc.
+  _scanWords (fn xs -> _rev xs Nil) fuel (fn xs x -> x :: xs) s pos n acc.
 # the first space at or after pos, or n
 # (the runtime's strFindSpace: isSpace (String.at s pos) from pos to n - 1)
-wordEnd : String -> Int -> Int -> Int .
-wordEnd s pos n = strFindSpace s pos n.
+_wordEnd : String -> Int -> Int -> Int .
+_wordEnd s pos n = strFindSpace s pos n.
 
 # ---- streaming: each line or word handed to a step as it is cut -----------------
 # String.foldWords step z s = List.fold step z (String.words s), and
@@ -103,70 +103,70 @@ wordEnd s pos n = strFindSpace s pos n.
 # holds one piece at a time (a 2M-word corpus is no longer 2M cells and
 # strings alive at once). Same pieces, same order, same fuel bound.
 foldWords : (b -> String -> b) -> b -> String -> b .
-foldWords step z s = foldWordsGo (String.len s + 1) step s 0 (String.len s) z.
-foldWordsGo : (fuel : Int | measure fuel) -> (b -> String -> b) -> String -> Int -> Int -> b -> b .
-foldWordsGo fuel step s pos n acc = scanWords (fn x -> x) fuel step s pos n acc.
-scanWords : (b -> c) -> (fuel : Int | measure fuel) -> (b -> String -> b) -> String -> Int -> Int -> b -> c .
-scanWords finish fuel step s pos n acc | fuel <= 0 = finish acc.
-scanWords finish fuel step s pos n acc | pos >= n = finish acc.
-scanWords finish fuel step s pos n acc | isSpace (String.at s pos) = scanWords finish (fuel - 1) step s (pos + 1) n acc.
-scanWords finish fuel step s pos n acc =
-  stop = wordEnd s (pos + 1) n;
-  scanWords finish (fuel - 1) step s stop n (step acc (String.sub s pos (stop - pos))).
+foldWords step z s = _foldWordsGo (String.len s + 1) step s 0 (String.len s) z.
+_foldWordsGo : (fuel : Int | measure fuel) -> (b -> String -> b) -> String -> Int -> Int -> b -> b .
+_foldWordsGo fuel step s pos n acc = _scanWords (fn x -> x) fuel step s pos n acc.
+_scanWords : (b -> c) -> (fuel : Int | measure fuel) -> (b -> String -> b) -> String -> Int -> Int -> b -> c .
+_scanWords finish fuel step s pos n acc | fuel <= 0 = finish acc.
+_scanWords finish fuel step s pos n acc | pos >= n = finish acc.
+_scanWords finish fuel step s pos n acc | isSpace (String.at s pos) = _scanWords finish (fuel - 1) step s (pos + 1) n acc.
+_scanWords finish fuel step s pos n acc =
+  stop = _wordEnd s (pos + 1) n;
+  _scanWords finish (fuel - 1) step s stop n (step acc (String.sub s pos (stop - pos))).
 
 foldLines : (b -> String -> b) -> b -> String -> b .
-foldLines step z s = foldLinesGo (String.len s + 1) step s 0 z.
-foldLinesGo : (fuel : Int | measure fuel) -> (b -> String -> b) -> String -> Int -> b -> b .
-foldLinesGo fuel step s from acc = scanLines (fn x -> x) fuel step s from acc.
-scanLines : (b -> c) -> (fuel : Int | measure fuel) -> (b -> String -> b) -> String -> Int -> b -> c .
-scanLines finish fuel step s from acc | fuel <= 0 = finish acc.
-scanLines finish fuel step s from acc | from >= String.len s = finish acc.
-scanLines finish fuel step s from acc =
-  at = charFrom s 10 from (String.len s);
+foldLines step z s = _foldLinesGo (String.len s + 1) step s 0 z.
+_foldLinesGo : (fuel : Int | measure fuel) -> (b -> String -> b) -> String -> Int -> b -> b .
+_foldLinesGo fuel step s from acc = _scanLines (fn x -> x) fuel step s from acc.
+_scanLines : (b -> c) -> (fuel : Int | measure fuel) -> (b -> String -> b) -> String -> Int -> b -> c .
+_scanLines finish fuel step s from acc | fuel <= 0 = finish acc.
+_scanLines finish fuel step s from acc | from >= String.len s = finish acc.
+_scanLines finish fuel step s from acc =
+  at = _charFrom s 10 from (String.len s);
   end = if at < 0 then String.len s else at;
-  scanLines finish (fuel - 1) step s (end + 1) (step acc (lineAt s from end)).
+  _scanLines finish (fuel - 1) step s (end + 1) (step acc (_lineAt s from end)).
 
 # ---- searching ---------------------------------------------------------------------
 # where `p` first occurs, from 0; `indexFrom i` looks at or after position i
 indexOf : String -> String -> O.Option Int .
-indexOf p s = found (strIndexOf p s).
+indexOf p s = _found (strIndexOf p s).
 indexFrom : Int -> String -> String -> O.Option Int .
-indexFrom i p s = found (strIndexFrom p s i).
-found : Int -> O.Option Int .
-found at | at < 0 = O.None.
-found at = O.Some at.
+indexFrom i p s = _found (strIndexFrom p s i).
+_found : Int -> O.Option Int .
+_found at | at < 0 = O.None.
+_found at = O.Some at.
 
 contains : String -> String -> Bool .
 contains p s = strIndexOf p s >= 0.
 
 startsWith : String -> String -> Bool .
-startsWith p s = String.len p <= String.len s and sameAt p s 0 0 (String.len p).
+startsWith p s = String.len p <= String.len s and _sameAt p s 0 0 (String.len p).
 
 endsWith : String -> String -> Bool .
-endsWith p s = String.len p <= String.len s and sameAt p s (String.len s - String.len p) 0 (String.len p).
+endsWith p s = String.len p <= String.len s and _sameAt p s (String.len s - String.len p) 0 (String.len p).
 
 # p's characters from i on equal s's from off + i on (in place: no substring)
-sameAt : String -> String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> Bool .
-sameAt p s off i n | i >= n = True.
-sameAt p s off i n = if String.at p i != String.at s (off + i) then False else sameAt p s off (i + 1) n.
+_sameAt : String -> String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> Bool .
+_sameAt p s off i n | i >= n = True.
+_sameAt p s off i n = if String.at p i != String.at s (off + i) then False else _sameAt p s off (i + 1) n.
 
 # how many times, not overlapping
 count : String -> String -> Int .
 count p s | String.len p == 0 = 0.
-count p s = countGo (String.len s + 1) p s 0 0.
-countGo : (fuel : Int | measure fuel) -> String -> String -> Int -> Int -> Int .
-countGo fuel p s from n | fuel <= 0 = n.
-countGo fuel p s from n =
+count p s = _countGo (String.len s + 1) p s 0 0.
+_countGo : (fuel : Int | measure fuel) -> String -> String -> Int -> Int -> Int .
+_countGo fuel p s from n | fuel <= 0 = n.
+_countGo fuel p s from n =
   at = strIndexFrom p s from;
-  if at < 0 then n else countGo (fuel - 1) p s (at + String.len p) (n + 1).
+  if at < 0 then n else _countGo (fuel - 1) p s (at + String.len p) (n + 1).
 
 # ---- slicing (positions from 0, clamped) ---------------------------------------------
 # the bytes [from, to): `from` included, `to` not; String.slice 0 (String.length s) s = s
 slice : Int -> Int -> String -> String .
-slice from to s = sliceAt (if from < 0 then 0 else from) to s.
-sliceAt : Int -> Int -> String -> String .
-sliceAt from to s | to <= from = "".
-sliceAt from to s = String.sub s from (to - from).
+slice from to s = _sliceAt (if from < 0 then 0 else from) to s.
+_sliceAt : Int -> Int -> String -> String .
+_sliceAt from to s | to <= from = "".
+_sliceAt from to s = String.sub s from (to - from).
 
 left : Int -> String -> String .
 left n s = String.sub s 0 n.
@@ -192,20 +192,20 @@ trim : String -> String .
 trim s = s |> trimLeft |> trimRight.
 
 trimLeft : String -> String .
-trimLeft s = dropLeft (leadGo s 0 (String.len s)) s.
+trimLeft s = dropLeft (_leadGo s 0 (String.len s)) s.
 # the position of the first non-space byte (n when there is none) = how many lead
-leadGo : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int .
-leadGo s i n | i >= n = i.
-leadGo s i n | isSpace (String.at s i) = leadGo s (i + 1) n.
-leadGo _ i _ = i.
+_leadGo : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int .
+_leadGo s i n | i >= n = i.
+_leadGo s i n | isSpace (String.at s i) = _leadGo s (i + 1) n.
+_leadGo _ i _ = i.
 
 trimRight : String -> String .
-trimRight s = left (trailGo s (String.len s - 1)) s.
+trimRight s = left (_trailGo s (String.len s - 1)) s.
 # one past the last non-space byte = how many to keep
-trailGo : String -> (i : Int | measure i) -> Int .
-trailGo s i | i < 0 = 0.
-trailGo s i | isSpace (String.at s i) = trailGo s (i - 1).
-trailGo _ i = i + 1.
+_trailGo : String -> (i : Int | measure i) -> Int .
+_trailGo s i | i < 0 = 0.
+_trailGo s i | isSpace (String.at s i) = _trailGo s (i - 1).
+_trailGo _ i = i + 1.
 
 # ---- rewriting -----------------------------------------------------------------------
 # every occurrence, left to right, not overlapping
@@ -214,10 +214,10 @@ replace old new s | String.len old == 0 = s.
 replace old new s = strJoin new (split old s).
 
 repeat : Int -> String -> String .
-repeat n s = strJoin "" (repeatGo n s Nil).
-repeatGo : (n : Int | measure n) -> String -> List String -> List String .
-repeatGo n s acc | n <= 0 = acc.
-repeatGo n s acc = repeatGo (n - 1) s (s :: acc).
+repeat n s = strJoin "" (_repeatGo n s Nil).
+_repeatGo : (n : Int | measure n) -> String -> List String -> List String .
+_repeatGo n s acc | n <= 0 = acc.
+_repeatGo n s acc = _repeatGo (n - 1) s (s :: acc).
 
 # to a width, with a pad byte given as a one-byte String: String.padLeft 5 "0" "42"
 padLeft : Int -> String -> String -> String .
@@ -227,7 +227,7 @@ padRight : Int -> String -> String -> String .
 padRight w pad s = String.cat s (repeat (w - String.len s) pad).
 
 reverse : String -> String .
-reverse s = fromCodes (rev (codes s) Nil).
+reverse s = fromCodes (_rev (codes s) Nil).
 
 # ASCII only: a byte outside A-Z / a-z is left alone, so UTF-8 survives
 toUpper : String -> String .
@@ -238,21 +238,21 @@ toLower s = mapCodes (fn c -> if c >= 65 and c <= 90 then c + 32 else c) s.
 
 # ---- bytes ---------------------------------------------------------------------------
 codes : String -> List Int .
-codes s = codesGo s (String.len s - 1) Nil.
-codesGo : String -> (i : Int | measure i) -> List Int -> List Int .
-codesGo s i acc | i < 0 = acc.
-codesGo s i acc = codesGo s (i - 1) (String.at s i :: acc).
+codes s = _codesGo s (String.len s - 1) Nil.
+_codesGo : String -> (i : Int | measure i) -> List Int -> List Int .
+_codesGo s i acc | i < 0 = acc.
+_codesGo s i acc = _codesGo s (i - 1) (String.at s i :: acc).
 
 fromCodes : List Int -> String .
-fromCodes cs = strJoin "" (chrs cs Nil).
-chrs : (cs : List Int | measure cs) -> List String -> List String .
-chrs cs acc = case cs of Nil -> rev acc Nil | c :: r -> chrs r (String.fromCode c :: acc).
+fromCodes cs = strJoin "" (_chrs cs Nil).
+_chrs : (cs : List Int | measure cs) -> List String -> List String .
+_chrs cs acc = case cs of Nil -> _rev acc Nil | c :: r -> _chrs r (String.fromCode c :: acc).
 
 mapCodes : (Int -> Int) -> String -> String .
-mapCodes f s = strJoin "" (mapGo f s (String.len s - 1) Nil).
-mapGo : (Int -> Int) -> String -> (i : Int | measure i) -> List String -> List String .
-mapGo f s i acc | i < 0 = acc.
-mapGo f s i acc = mapGo f s (i - 1) (String.fromCode (f (String.at s i)) :: acc).
+mapCodes f s = strJoin "" (_mapGo f s (String.len s - 1) Nil).
+_mapGo : (Int -> Int) -> String -> (i : Int | measure i) -> List String -> List String .
+_mapGo f s i acc | i < 0 = acc.
+_mapGo f s i acc = _mapGo f s (i - 1) (String.fromCode (f (String.at s i)) :: acc).
 
 isDigit : Int -> Bool
   | work isDigit <= 6 | alloc isDigit <= 16 .
@@ -263,11 +263,11 @@ isAlpha : Int -> Bool
 isAlpha c = (c >= 97 and c <= 122) or (c >= 65 and c <= 90).
 
 allChars : (Int -> Bool) -> String -> Bool .
-allChars pred s = allCharsGo pred s 0 (String.len s).
-allCharsGo : (Int -> Bool) -> String -> Int -> (rem : Int | measure rem) -> Bool .
-allCharsGo pred s i rem =
+allChars pred s = _allCharsGo pred s 0 (String.len s).
+_allCharsGo : (Int -> Bool) -> String -> Int -> (rem : Int | measure rem) -> Bool .
+_allCharsGo pred s i rem =
   if rem <= 0 then True
-  else pred (String.at s i) and allCharsGo pred s (i + 1) (rem - 1).
+  else pred (String.at s i) and _allCharsGo pred s (i + 1) (rem - 1).
 
 # ---- numbers -------------------------------------------------------------------------
 fromInt : Int -> String .
@@ -276,30 +276,54 @@ fromInt n = str n.
 # the WHOLE string must be a decimal integer, with an optional leading "-"
 toInt : String -> Result Int String .
 toInt s =
-  neg = isNeg s;
-  v = toIntGo s neg;
+  neg = _isNeg s;
+  v = _toIntGo s neg;
   if v <= 0 then Ok (if neg then v else 0 - v)
   # past the small range: an Int has any size, so the digits are read
   # exactly once the rest of the string is known to be digits
-  else if v == 2 and digitsLeft s (if neg then 1 else 0) (String.len s - (if neg then 1 else 0)) then Ok (parseInt s)
-  else Err (toIntErr s 1).
-digitsLeft : String -> Int -> (k : Int | measure k) -> Bool .
-digitsLeft s i k | k <= 0 = True.
-digitsLeft s i k | String.at s i >= 48 and String.at s i <= 57 = digitsLeft s (i + 1) (k - 1).
-digitsLeft s i k = False.
-isNeg : String -> Bool .
-isNeg s = String.len s > 0 and String.at s 0 == 45.
-toIntGo : String -> Bool -> Int .
-toIntGo s neg =
+  else if v == 2 and _digitsLeft s (if neg then 1 else 0) (String.len s - (if neg then 1 else 0)) then Ok (if neg then 0 - _longInt s 1 else _longInt s 0)
+  else Err (_toIntErr s 1).
+# The number the digits of s from `at` on write, however many: seventeen at a
+# time, then neighbours joined until one is left.  Adding one digit at a time
+# copies the whole number for each: 200,000 digits, which a request's JSON may
+# hold, took 33 seconds.
+_longInt : String -> Int -> Int .
+_longInt s at =
+  n = String.len s;
+  first = (n - at) % 17;
+  _joined 64 100000000000000000 (_pieces s (at + first) n (if first == 0 then Nil else parseInt (String.sub s at first) :: Nil)).
+# s[i .. n) in pieces of seventeen digits, the lowest first
+_pieces : String -> (i : Int | measure (n - i)) -> (n : Int) -> List Int -> List Int .
+_pieces s i n acc | i >= n = acc.
+_pieces s i n acc = _pieces s (i + 17) n (parseInt (String.sub s i 17) :: acc).
+# each piece is worth `base` times the one before it; 64 rounds halve any list
+_joined : (rounds : Int | measure rounds) -> Int -> List Int -> Int .
+_joined rounds base parts = case parts of
+    Nil -> 0
+  | n :: Nil -> n
+  | _ -> (if rounds <= 0 then 0 else _joined (rounds - 1) (base * base) (_pairs base parts Nil)).
+_pairs : Int -> (parts : List Int | measure parts) -> List Int -> List Int .
+_pairs base parts acc = case parts of
+    lo :: hi :: rest -> _pairs base rest (hi * base + lo :: acc)
+  | last :: Nil -> _rev (last :: acc) Nil
+  | Nil -> _rev acc Nil.
+_digitsLeft : String -> Int -> (k : Int | measure k) -> Bool .
+_digitsLeft s i k | k <= 0 = True.
+_digitsLeft s i k | String.at s i >= 48 and String.at s i <= 57 = _digitsLeft s (i + 1) (k - 1).
+_digitsLeft s i k = False.
+_isNeg : String -> Bool .
+_isNeg s = String.len s > 0 and String.at s 0 == 45.
+_toIntGo : String -> Bool -> Int .
+_toIntGo s neg =
   n = String.len s;
   first = if neg then 1 else 0;
-  v = if first >= n then 1 else digitsGo s first n;
+  v = if first >= n then 1 else _digitsGo s first n;
   min63 = 0 - (2 ^ 62);
   if neg then v else if v == min63 then 2 else v.
 # the failures, apart, so toInt stays small enough to inline (a caller's
 # match on its Ok then needs no box)
-toIntErr : String -> Int -> String .
-toIntErr s _ = "not a number: \"{s}\"".
+_toIntErr : String -> Int -> String .
+_toIntErr s _ = "not a number: \"{s}\"".
 # The digits accumulate NEGATIVELY so the most negative Int is reachable,
 # which leaves the positive answers for the failures, unboxed: 1, not a
 # digit; 2, the value would pass the 63-bit Int (it used to wrap silently:
@@ -310,8 +334,8 @@ toIntErr s _ = "not a number: \"{s}\"".
 #   acc > intMin / 10 -> (acc <= 0 -> next, else 2); acc > 0 -> 2;
 #   acc < (intMin + (c - 48)) / 10 -> 2; else next,
 #   next = the same from i + 1 with acc * 10 - (c - 48), and acc once i >= n.
-digitsGo : String -> Int -> Int -> Int .
-digitsGo s i n = strDigits s i n.
+_digitsGo : String -> Int -> Int -> Int .
+_digitsGo s i n = strDigits s i n.
 
 # ---- ordering ------------------------------------------------------------------------
 compare : String -> String -> Ord.Ordering .

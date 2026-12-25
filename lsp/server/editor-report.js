@@ -18,7 +18,9 @@ function readReport(output, { readText, readOpen, failed }) {
       !Array.isArray(report.diagnostics) || !Array.isArray(report.types)) throw new Error('Unsupported or inconsistent compiler editor report');
   // Version 1 compilers still provide ordinary type hovers. Unknown resource
   // schemas are ignored without discarding valid diagnostics/types.
-  const resourcesSupported = report.editorVersion === 2 && report.resourceVersion === 1 && report.resourceModel === 'native-source-v1';
+  // Resource version 2 adds the status `conditional` and what it assumes; an
+  // extension that reads only version 1 shows no bound rather than a proved one.
+  const resourcesSupported = report.editorVersion === 2 && [1, 2].includes(report.resourceVersion) && report.resourceModel === 'native-source-v1';
   if (resourcesSupported && (!Array.isArray(report.resources) || !['complete', 'budget-limited', 'not-requested', 'check-failed'].includes(report.resourceStatus)))
     throw new Error('Invalid compiler resource report');
   report.resources = resourcesSupported ? report.resources : [];
@@ -95,8 +97,10 @@ function readReport(output, { readText, readOpen, failed }) {
   return { report, texts };
 }
 function validSummary(s) {
-  const bound = (b, unit) => b && b.unit === unit && ['proved', 'unknown'].includes(b.status) &&
-    typeof b.display === 'string' && Array.isArray(b.unknowns) && b.unknowns.every(x => typeof x === 'string') && b.expression && typeof b.expression.op === 'string';
+  const strings = xs => Array.isArray(xs) && xs.every(x => typeof x === 'string');
+  const bound = (b, unit) => b && b.unit === unit && ['proved', 'conditional', 'unknown'].includes(b.status) &&
+    typeof b.display === 'string' && strings(b.unknowns) && (b.assumes === undefined ? b.status !== 'conditional' : strings(b.assumes)) &&
+    b.expression && typeof b.expression.op === 'string';
   const equation = e => e && bound(e.work, 'abstract-operations') && bound(e.allocation, 'requested-cell-bytes');
   return s && s.scope === 'native-source' && s.provenance === 'checked-source-cost-equations' &&
     Array.isArray(s.parameters) && s.parameters.every(x => typeof x === 'string') &&

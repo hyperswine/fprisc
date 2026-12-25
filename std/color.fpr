@@ -16,14 +16,14 @@ S = use "string".
 
 Rgba = Record { r : Int, g : Int, b : Int, a : Int }.
 
-clampByte : Int -> Int .
-clampByte n = M.clamp 0 255 n.
+_clampByte : Int -> Int .
+_clampByte n = M.clamp 0 255 n.
 
 # ---- packing & unpacking (0xAARRGGBB) ---------------------------------------------
 
 rgba : Int -> Int -> Int -> Int -> Int .
 rgba r g b a =
-  (clampByte a * 16777216) + (clampByte r * 65536) + (clampByte g * 256) + clampByte b.
+  (_clampByte a * 16777216) + (_clampByte r * 65536) + (_clampByte g * 256) + _clampByte b.
 
 rgb : Int -> Int -> Int -> Int .
 rgb r g b = rgba r g b 255.
@@ -52,17 +52,17 @@ pack c = rgba c.r c.g c.b c.a.
 # ---- blending & shading -----------------------------------------------------------
 
 # Linear blend between c1 (t = 0) and c2 (t = 255), per channel.
-blendChan : Int -> Int -> Int -> Int .
-blendChan t a b = a + ((b - a) * t) / 255.
+_blendChan : Int -> Int -> Int -> Int .
+_blendChan t a b = a + ((b - a) * t) / 255.
 
 blend : Int -> Int -> Int -> Int .
 blend t c1 c2 =
-  k = clampByte t;
+  k = _clampByte t;
   rgba
-    (blendChan k (red c1) (red c2))
-    (blendChan k (green c1) (green c2))
-    (blendChan k (blue c1) (blue c2))
-    (blendChan k (alpha c1) (alpha c2)).
+    (_blendChan k (red c1) (red c2))
+    (_blendChan k (green c1) (green c2))
+    (_blendChan k (blue c1) (blue c2))
+    (_blendChan k (alpha c1) (alpha c2)).
 
 darken : Int -> Int -> Int .
 darken amount c = blend amount c (rgba 0 0 0 (alpha c)).
@@ -72,19 +72,19 @@ lighten amount c = blend amount c (rgba 255 255 255 (alpha c)).
 
 # ---- hex formatting & parsing -----------------------------------------------------
 
-hexDigit : Int -> String .
-hexDigit d = String.sub "0123456789abcdef" (band d 15) 1.
+_hexDigit : Int -> String .
+_hexDigit d = String.sub "0123456789abcdef" (band d 15) 1.
 
-hexByte : Int -> String .
-hexByte n =
-  b = clampByte n;
-  String.cat (hexDigit (b / 16)) (hexDigit (b - (b / 16) * 16)).
+_hexByte : Int -> String .
+_hexByte n =
+  b = _clampByte n;
+  String.cat (_hexDigit (b / 16)) (_hexDigit (b - (b / 16) * 16)).
 
 toHex : Int -> String .
-toHex c = S.concat ["#", hexByte (red c), hexByte (green c), hexByte (blue c)].
+toHex c = S.concat ["#", _hexByte (red c), _hexByte (green c), _hexByte (blue c)].
 
 toHexRgba : Int -> String .
-toHexRgba c = S.concat ["#", hexByte (red c), hexByte (green c), hexByte (blue c), hexByte (alpha c)].
+toHexRgba c = S.concat ["#", _hexByte (red c), _hexByte (green c), _hexByte (blue c), _hexByte (alpha c)].
 
 hexColorParser : P.Parser Int .
 hexColorParser =

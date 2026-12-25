@@ -1,0 +1,285 @@
+# std/livewire.fpr -- LiveWire: what a Live page and its server say to each
+# other, with no socket in it (ExtBase).
+#
+# Intent: one definition of the document, the frames and the journal's records
+# for both servers of a Live app: std/live (native, actors over std/tcp) and
+# sol/lib/live.sol (the same app run by Sol).  Everything here is a pure function
+# of its arguments, so the two cannot drift apart on the wire or in the store.
+#
+# An app names its events through the module it calls Live (`Live.Msg sid m`),
+# and a module cannot pass on another's constructors.  So each server declares
+# the event type itself and hands its constructors in where an event is made:
+# `event Msg Refused ...` for a page's frame, `replayed Msg Joined Left Refused
+# ...` for a journal record.
+
+ListCore = use "listcore".
+J = use "json".
+JS = use "javascript".
+D = use "decode".
+O = use "option".
+L = use "list".
+G = use "view".
+
+_rev : (xs : List a | measure xs) -> List a -> List a .
+_rev xs acc = ListCore.revOnto xs acc.
+
+# ---- the document --------------------------------------------------------------------------
+# the whole page around one render: `cfg` gives the body's attributes and the
+# script, `css` is the app's stylesheet for what is shown
+document cfg css s d title =
+  strJoin "" ("<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>"
+    :: G.esc title :: "</title><style>" :: G.localCss (G.atomNames (G.localAtoms cfg.body)) :: css
+    :: "</style></head><body" :: G.attrsOf cfg.body :: "><div id=\"lv-root\">" :: firstPaint s d :: "</div><script>"
+    :: _bootstrap s d :: "</script><script>" :: cfg.script :: "</script></body></html>" :: Nil).
+
+_bootstrap statics dynamics = JS.program [JS.Assign (JS.Field (JS.Name "window") "__LV__")
+  (JS.Object [("s", JS.Array (L.map JS.Text statics)), ("d", JS.Array (L.map JS.Text dynamics))])].
+
+# The page as the client script builds it (std/livejs `build`): the statics,
+# and each dynamic escaped in its slot element -- none for the cut mark.  A
+# browser without scripts shows it, and the script's first build finds every
+# node already in place and changes nothing.
+firstPaint : List String -> List String -> String .
+firstPaint s d = strJoin "" (_paintGo s d 0 Nil).
+_paintGo : List String -> List String -> Int -> List String -> List String .
+_paintGo s d i acc =
+  (_, pieces) = L.mapAccum _paintSlot (d, i) s;
+  L.revOnto acc (L.concat pieces).
+
+# Each static fragment consumes at most one dynamic slot, including cuts.
+_paintSlot (d, i) x = case d of
+    Nil -> ((Nil, i + 1), [x])
+  | y :: more -> ((more, i + 1),
+      if y == G.cutMark then [x] else [x, "<span data-slot=\"", str i, "\">", G.esc y, "</span>"]).
+
+# ---- an app's state, per session -------------------------------------------------------------
+# (std/live's `sessionGet` and its companions: a list of records that know their session)
+sessionGet : (a -> Int) -> (Int -> a) -> Int -> List a -> a .
+sessionGet sidOf mk sid xs = O.withDefault (mk sid) (L.find (fn s -> sidOf s == sid) xs).
+sessionPut : (a -> Int) -> a -> List a -> List a .
+sessionPut sidOf s xs =
+  id = sidOf s;
+  s :: L.filter (fn old -> sidOf old != id) xs.
+sessionDrop : (a -> Int) -> Int -> List a -> List a .
+sessionDrop sidOf sid xs = L.filter (fn s -> sidOf s != sid) xs.
+
+# ---- page to server ------------------------------------------------------------------------
+# a query parameter's value, "" when it is absent
+param : String -> List (String, String) -> String .
+param name params = case L.find (fn p -> case p of (k, _) -> k == name) params of
+    O.Some (_, v) -> v
+  | O.None -> "".
+
+# a frame's text field, "" when it is absent
+textField : String -> J.Value -> String .
+textField name v = O.withDefault "" (O.andThen J.asString (J.field name v)).
+
+# A page's frame as an event of the app.  A frame is {"msg": wire, "arg": text}
+# (the client script's shape): what it decodes to is a message of the app's
+# type, or refused.  {"nav": url} is the page's new address (a link, back or
+# forward): with routes, the session's `route url`.
+event : (Int -> m -> e) -> (Int -> String -> e) -> { dec : Wire -> Result m String | r } -> O.Option (String -> m) -> Int -> String -> e .
+event msg refused codec route sid text = case J.parse text of
+    Err why -> refused sid "not JSON: {why}"
+  | Ok v -> (case J.field "nav" v of
+        O.Some nav -> _navEvent msg refused route sid nav
+      | O.None -> (case decodeWire codec (textField "msg" v) (textField "arg" v) of
+            Ok m -> msg sid m
+          | Err why -> refused sid why)).
+_navEvent : (Int -> m -> e) -> (Int -> String -> e) -> O.Option (String -> m) -> Int -> J.Value -> e .
+_navEvent msg refused route sid nav = case route of
+    O.None -> refused sid "this application has no routes"
+  | O.Some f -> (case J.asString nav of
+        O.Some url -> msg sid (f url)
+      | O.None -> refused sid "nav: expected the address as text").
+
+# what a session sent, as a message of this app.  "=" and the JSON of the
+# message is complete; "+" takes the event's argument as its final field (an
+# upload); "*" takes the event's argument, a JSON array of the page's values, as
+# its final fields (View.sendWith, the client-state mirror).  The codec decides:
+# anything it refuses never reaches update.
+decodeWire codec wire arg =
+  kind = String.sub wire 0 1;
+  if kind != "=" and kind != "+" and kind != "*" then Err "not a typed message: {wire}"
+  else (case J.parse (String.sub wire 1 (String.len wire)) of
+        Err why -> Err why
+      | Ok v -> (case kind of
+          "=" -> codec.dec (J.toWire v)
+        | "+" -> codec.dec (_withLast arg (J.toWire v))
+        | _ -> (case J.parse arg of
+              Ok (J.Sequence vs) -> codec.dec (_withArgs (L.map J.toWire vs) (J.toWire v))
+            | Ok _ -> Err "the page's values: expected an array"
+            | Err why -> Err "the page's values: {why}"))).
+_withArgs : List Wire -> Wire -> Wire .
+_withArgs args w = case w of
+    WList xs -> WList (L.append xs args)
+  | WCon n as -> WCon n (L.append as args)
+  | other -> other.
+
+_withLast : String -> Wire -> Wire .
+_withLast arg w = case w of
+    WList xs -> WList (L.append xs (WStr arg :: Nil))
+  | WCon n as -> WCon n (L.append as (WStr arg :: Nil))
+  | other -> other.
+
+# ---- server to page ------------------------------------------------------------------------
+# the document's title
+titleFrame : String -> String .
+titleFrame t = J.render (J.object (("title", J.Text t) :: Nil)).
+# another document
+navFrame : String -> String .
+navFrame url = J.render (J.object (("nav", J.Text url) :: Nil)).
+# the page's address, pushed onto its history; the document stays
+visitFrame : String -> String .
+visitFrame url = J.render (J.object (("url", J.Text url) :: Nil)).
+# an event for the page's own script
+emitFrame : String -> String -> String .
+emitFrame name detail = J.render (J.object (("emit", J.Text name) :: ("detail", J.Text detail) :: Nil)).
+# values for a page's client state, as the detail of the event "locals"
+localsText : List (String, String) -> String .
+localsText kvs = J.render (J.object (L.map (fn kv -> case kv of (k, v) -> (k, J.Text v)) kvs)).
+# how a page is to mirror its client state: how often, and the message to send
+# (without its last field, which the page fills with the record of its client
+# state, as the page holds it)
+syncFrame : { enc : m -> Wire | r } -> Int -> m -> String .
+syncFrame codec ms msg = J.render (J.object (("sync", J.object (("every", J.Integer ms) :: ("msg", J.Text (openWire codec msg)) :: Nil)) :: Nil)).
+openWire codec msg = G.openWire 1 "*" codec msg.
+
+# The frame that takes a page from one render to the next: the dynamics that
+# changed when the statics are the same, else a structural patch or a snapshot.
+# "" when nothing changed.
+change : Int -> List String -> List String -> List String -> List String -> String .
+change proto s d s2 d2 =
+  if s2 == s then (case delta d d2 0 Nil of
+      Nil -> ""
+    | changes -> strJoin "" ("\{\"d\":\{" :: strJoin "," (_rev changes Nil) :: "}}" :: Nil))
+  else structural proto s d s2 d2.
+
+full : List String -> List String -> String .
+full s d = strJoin "" ("\{\"s\":" :: J.render (J.strings s) :: ",\"d\":" :: J.render (J.strings d) :: "}" :: Nil).
+
+# the wire protocol a client asked for: 0 the original (snapshots and text
+# deltas), 2 one structural splice per array, 3 a LIST of them per array
+protocolOf lv = if lv == "3" then 3 else if lv == "2" then 2 else 0.
+
+# v2 structural patches splice the rendered arrays, retaining their common
+# prefix and suffix. Both arrays change atomically on the client. A full
+# snapshot wins when it is smaller, and legacy clients always get snapshots.
+#
+# v3 sends several splices per array (`_splices`): a new card on top of a page
+# that drops its last one is two small splices, where one splice -- common
+# prefix and suffix only -- re-sent every card between them to every tab.
+#
+# The snapshot is the WHOLE page escaped, so it is built only when the patch
+# might lose: escaping never shortens a string, so a patch shorter than the
+# page's raw length is certainly the smaller -- the same choice, without
+# escaping every tab's whole page on every structural change.
+#
+# And a v3 patch that would re-send most of the page (a page turn, a search
+# cleared) is not built at all: when what it inserts is half the page's raw
+# length or more, the snapshot goes -- escaping both would double the work.
+structural : Int -> List String -> List String -> List String -> List String -> String .
+structural proto s d s2 d2 =
+  if proto == 0 then full s2 d2
+  else
+    raw = _rawLength s2 0 + _rawLength d2 0;
+    (if proto >= 3 then
+       ss = _splices s s2;
+       ds = _splices d d2;
+       (if 2 * (_inserted ss 0 + _inserted ds 0) >= raw then full s2 d2
+        else patch = "\{\"p\":3,\"s\":{_multiOf ss},\"d\":{_multiOf ds}}"; _pick patch raw s2 d2)
+     else _pick "\{\"p\":2,\"s\":{_splice s s2},\"d\":{_splice d d2}}" raw s2 d2).
+_pick patch raw s2 d2 = if String.len patch < raw then patch
+  else snapshot = full s2 d2; (if String.len patch < String.len snapshot then patch else snapshot).
+_inserted : (sps : List (Int, Int, List String) | measure sps) -> Int -> Int .
+_inserted sps n = case sps of Nil -> n | (_, _, ins) :: r -> _inserted r (_rawLength ins n).
+_rawLength : (xs : List String | measure xs) -> Int -> Int .
+_rawLength xs n = case xs of Nil -> n | x :: r -> _rawLength r (n + String.len x).
+
+# v3: [[start, deleteCount, [inserted...]], ...], applied in order
+multi : List String -> List String -> String .
+multi old new = _multiOf (_splices old new).
+_multiOf : List (Int, Int, List String) -> String .
+_multiOf sps = strJoin "" ("[" :: strJoin "," (L.map (fn sp -> (case sp of (at, n, ins) -> "[{at},{n},{J.render (J.strings ins)}]")) sps) :: "]" :: Nil).
+
+# Several splices, found greedily.  Past the common prefix, the NEAREST pair of
+# equal elements (within a window of `_resyncWindow` on each side) puts the two
+# arrays back in step: what precedes it on each side is one splice, and the
+# equal run after it is kept.  Each start counts in the array as the splices
+# before it left it.  After `_maxSplices` the rest is one splice -- never wrong,
+# only less small.
+_resyncWindow = 8.
+_maxSplices = 16.
+_splices : List String -> List String -> List (Int, Int, List String) .
+_splices old new = _splicesGo old new 0 _maxSplices Nil.
+_splicesGo : List String -> List String -> Int -> (budget : Int | measure budget) -> List (Int, Int, List String) -> List (Int, Int, List String) .
+_splicesGo old new pos budget acc =
+  k = _common old new 0;
+  o = L.drop k old;
+  n = L.drop k new;
+  at = pos + k;
+  case (o, n) of
+    (Nil, Nil) -> _rev acc Nil
+  | (Nil, _) -> _rev ((at, 0, n) :: acc) Nil
+  | (_, Nil) -> _rev ((at, L.length o, Nil) :: acc) Nil
+  | _ -> (if budget <= 1 then _rev ((at, L.length o, n) :: acc) Nil
+          else (case _resync (L.take (_resyncWindow + 1) o) (L.take (_resyncWindow + 1) n) 1 (2 * _resyncWindow) of
+              O.None -> _rev ((at, L.length o, n) :: acc) Nil
+            | O.Some (i, j) -> _splicesGo (L.drop i o) (L.drop j n) (at + j) (budget - 1) ((at, i, L.take j n) :: acc))).
+
+# the pair (i, j) with o[i] == n[j] and the least i + j (i + j >= 1)
+# (`most` is 2 * _resyncWindow, a parameter so the measure can name it)
+_resync : List String -> List String -> (sum : Int) -> (most : Int | measure (most - sum)) -> O.Option (Int, Int) .
+_resync o n sum most = if sum > most then O.None
+  else (case _diagonal o n sum 0 of O.Some p -> O.Some p | O.None -> _resync o n (sum + 1) most).
+_diagonal : List String -> List String -> (sum : Int) -> (i : Int | measure (sum - i)) -> O.Option (Int, Int) .
+_diagonal o n sum i = if i > sum then O.None
+  else (case (L.head (L.drop i o), L.head (L.drop (sum - i) n)) of
+      (O.Some a, O.Some b) -> (if a == b then O.Some (i, sum - i) else _diagonal o n sum (i + 1))
+    | _ -> _diagonal o n sum (i + 1)).
+
+_splice : List String -> List String -> String .
+_splice old new =
+  prefix = _common old new 0;
+  a = L.drop prefix old;
+  b = L.drop prefix new;
+  suffix = _common (L.reverse a) (L.reverse b) 0;
+  remove = L.length a - suffix;
+  insert = L.take (L.length b - suffix) b;
+  "[{prefix},{remove},{J.render (J.strings insert)}]".
+_common : (a : List String | measure a) -> List String -> Int -> Int .
+_common a b n = case a of
+    Nil -> n
+  | x :: xs -> (case b of Nil -> n | y :: ys -> if x == y then _common xs ys (n + 1) else n).
+
+# "i":"new" for every dynamic that changed, newest first
+delta : List String -> (new : List String | measure new) -> Int -> List String -> List String .
+delta old new i acc = case new of
+    Nil -> acc
+  | n :: nr -> (case old of
+        Nil -> delta Nil nr (i + 1) (strJoin "" (J.quote (str i) :: ":" :: J.quote n :: Nil) :: acc)
+      | o :: more -> delta more nr (i + 1) (if o == n then acc else strJoin "" (J.quote (str i) :: ":" :: J.quote n :: Nil) :: acc)).
+
+# ---- the journal: every event, so the model can be rebuilt from the log alone -----------------
+record : String -> Int -> List (String, J.Value) -> J.Value .
+record kind sid rest = J.object (("e", J.Text kind) :: ("sid", J.Integer sid) :: rest).
+msgRecord : { enc : m -> Wire | r } -> Int -> m -> J.Value .
+msgRecord codec sid m = record "msg" sid (("m", J.fromWire (codec.enc m)) :: Nil).
+# Journal envelopes are checked as strictly as the application's message.
+replayed : (Int -> m -> e) -> (Int -> e) -> (Int -> e) -> (Int -> String -> e) -> { dec : Wire -> Result m String | r } -> J.Value -> Result e String .
+replayed msg joined left refused codec v = case D.run (D.field "e" D.string) v of
+    Err why -> Err why
+  | Ok kind -> (case D.run (D.field "sid" D.int) v of
+        Err why -> Err why
+      | Ok sid -> (case kind of
+          "msg" -> (case J.field "m" v of
+                O.None -> Err "missing message"
+              | O.Some value -> (case codec.dec (J.toWire value) of
+                    Ok m -> Ok (msg sid m)
+                  | Err why -> Err why))
+          | "joined" -> Ok (joined sid)
+          | "left" -> Ok (left sid)
+          | "refused" -> (case D.run (D.field "why" D.string) v of
+                Ok why -> Ok (refused sid why)
+              | Err why -> Err why)
+          | _ -> Err "unknown event kind: {kind}")).

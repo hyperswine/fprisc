@@ -41,7 +41,7 @@ compileBase Unit =
   cfg = get BuildEnv;
   _ = Ops.runCommand ["mkdir","-p",cfg.out];
   _ = Ops.runCommand ["rm","-f","{cfg.out}/build-manifest.json"];
-  Ops.runCommandEnv [("FPR_NO_F64_INLINE","1")] ["./fprc","--system=bare-metal","--profile=base","--target=rv{cfg.width}","--prelude=core/prelude.fpr",cfg.prog,"{cfg.out}/base.s"].
+  Ops.runCommandEnv [("FPR_NO_F64_INLINE","1")] ["./fpr","compile","--system=bare-metal","--profile=base","--target=rv{cfg.width}","--prelude=core/prelude.fpr",cfg.prog,"{cfg.out}/base.s"].
 
 linkBase : Unit -> Unit | coeffect BuildEnv | effect Ops.Process, IO.
 linkBase Unit =
