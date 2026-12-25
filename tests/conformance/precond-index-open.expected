@@ -1,0 +1,15 @@
+99
+dead actor: precondition violated: String.at requires (i >= 0 and i < 3), got i=5
+dead actor: precondition violated: String.at requires (i >= 0 and i < 3), got i=-1
+-1
+dead actor: precondition violated: String.at requires (i >= 0 and i < 3), got i=-4
+dead actor: precondition violated: Vector.get requires (i >= 0 and i < 3), got i=3
+3
+dead actor: precondition violated: Vector.set requires (i >= 0 and i < 3), got i=3
+2
+dead actor: precondition violated: (!) requires (i >= 0 and i < len xs), got i=3
+8
+dead actor: precondition violated: Vector.Lin.get requires (i >= 0 and i < 2), got i=2
+Some 98 None None
+Some 6 None None
+the program goes on

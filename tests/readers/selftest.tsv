@@ -1,0 +1,8 @@
+# FILE<TAB>CASE<TAB>parsed, line, cause, accepted, small: what the marker must say of a canned answer.
+# Each row is a way the marker could go wrong: praise for a wrong answer, or blame for a right one.
+good.txt	parse-period-main	11111
+wrong.txt	parse-period-main	10001
+rewrite.txt	parse-period-main	11100
+nothing.txt	parse-period-main	00000
+chatty.txt	parse-period-main	11111
+other.txt	name-typo	11110

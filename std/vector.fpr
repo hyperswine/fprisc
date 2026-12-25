@@ -9,6 +9,14 @@
 # std type in its signature (the comparator answers std/order's Ordering).
 
 Ord = use "order".
+O = use "option".
+
+# The element at position i of an immutable vector, counted from 0, or None
+# outside it. The built-in `Vector.get` stops the actor there instead (v1.0
+# semantics §7): use this one where a position outside the vector is an input
+# to handle, not a mistake in the program.
+get : Int -> Vector a -> O.Option a .
+get i v = if i >= 0 and i < Vector.len v then O.Some (Vector.get i v) else O.None.
 
 # A STABLE sort, in place: equal elements keep their order, so sorting by one
 # key and then by another composes, exactly as List.sortWith.  The vector is

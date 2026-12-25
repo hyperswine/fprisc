@@ -1,0 +1,8 @@
+LINE: 1
+CAUSE: The declared return type of `label` is `String`, but the function body returns an `Int` (`n + 1`).
+FIXED:
+```
+label : Int -> Int .
+label n = n + 1.
+main = print (label 2).
+```

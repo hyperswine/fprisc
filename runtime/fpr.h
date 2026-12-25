@@ -1236,7 +1236,9 @@ void fpr_trap(const char *msg) __attribute__((noreturn));
 void fpr_cpanic_num(const char *pre, sw n, const char *post) __attribute__((noreturn)); /* pre, the number, post */
 void fpr_trap_num(const char *pre, sw n, const char *post) __attribute__((noreturn));  /* the same, as a trap */
 void fpr_trap_range(const char *what, sw k, uw len) __attribute__((noreturn));        /* an index past the end */
-void fpr_trap_index(const char *what, V k, uw len) __attribute__((noreturn));         /* the same, of an Int of any size */
+void fpr_trap_index(const char *what, V k, uw len) __attribute__((noreturn));
+void fpr_trap_at(const char *op, V k, uw len) __attribute__((noreturn));            /* an index outside what it reads */
+void fpr_trap_at_n(const char *op, sw k, uw len) __attribute__((noreturn));         /* the same, of an Int of any size */
 void fpr_int_overflow_kernel(void) __attribute__((noreturn)); /* a vector kernel's Int overflow trap */
 void fpr_div_zero_kernel(void) __attribute__((noreturn));
 /* exact Int band/bor/bxor, including T_BIGINT (two's-complement infinite) */

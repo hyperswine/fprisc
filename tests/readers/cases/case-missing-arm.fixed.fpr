@@ -1,0 +1,4 @@
+Shape = Type (Circle Int | Square Int | Dot).
+area : Shape -> Int .
+area s = case s of Circle r -> 3 * r * r | Square w -> w * w | Dot -> 0.
+main = print (area Dot).

@@ -60,6 +60,8 @@ std-hidden-unsafe	600	tests/sol-checks/std-hidden-unsafe.sol	push
 sol-lib-hidden-unsafe	600	tests/sol-checks/sol-lib-hidden-unsafe.sol	push
 std-layers	120	tests/sol-checks/std-layers.sol	push
 std-panics	120	tests/sol-checks/std-panics.sol	push
+open-indexes	300	tests/sol-checks/open-indexes.sol	push
+readers	600	tests/sol-checks/readers.sol	push
 layer-gate	300	tests/sol-checks/layer-gate.sol	push
 mvu-dispatch	300	tests/sol-checks/mvu-dispatch.sol	push
 reactive-service	300	tests/sol-checks/reactive-service.sol	push

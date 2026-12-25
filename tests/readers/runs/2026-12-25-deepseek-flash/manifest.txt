@@ -1,0 +1,7 @@
+study: reader study of compiler messages (tests/readers)
+compiler revision: 90917cfc26ffe0fc846e41f7623c82fc2ef6c0d2 (plus any uncommitted change)
+model: deepseek-flash
+endpoint: https://api.deepseek.com/chat/completions
+decoding: temperature 0, thinking disabled, max_tokens 1500, one request a prompt, no system message
+prompts: 88 (cases x S/D x C0/C1; S = source only, D = with the compiler's message; C1 adds tests/readers/overview.md)
+prepared at: 1798179467 (seconds since 1970)

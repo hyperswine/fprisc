@@ -1,0 +1,8 @@
+LINE: 3
+CAUSE: The call passes 12, which violates the precondition n < 10.
+FIXED:
+```
+small : (n : Int | n < 10) -> Int .
+small n = n * 2.
+main = print (small 9).
+```

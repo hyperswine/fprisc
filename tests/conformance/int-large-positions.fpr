@@ -11,7 +11,7 @@ same v = v.
 two64 : Unit -> Int .
 two64 u = same 18446744073709551616.
 see : String -> (Unit -> String) -> Unit .
-see n f = print "{n} {case T.aside (T.current Unit) (fn self -> f Unit) of Ok s -> String.cat "= " s | Err why -> (if S.contains "out of range" why then "out of range" else why)}".
+see n f = print "{n} {case T.aside (T.current Unit) (fn self -> f Unit) of Ok s -> String.cat "= " s | Err why -> (if S.contains "out of range" why or S.contains "requires (i >= 0 and i < " why then "out of range" else why)}".
 main =
   k = two64 Unit;
   _ = see "list index" (fn u -> "{[1, 2, 3] ! k}");

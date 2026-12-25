@@ -1,0 +1,3 @@
+greet : String -> String .
+greet name = "hello {name}".
+main = print (greet "Ada").

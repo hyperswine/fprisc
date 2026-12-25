@@ -31,7 +31,7 @@ _joinGo parts acc = case parts of Nil -> acc | p :: r -> _joinGo r (join acc p).
 # where the last "/" is (0-based), or -1
 _lastSlash : String -> Int .
 _lastSlash p = _lastSlashGo p (String.len p - 1).
-_lastSlashGo : String -> (i : Int | measure i) -> Int .
+_lastSlashGo : (p : String) -> (i : Int | i < len p and measure i) -> Int .
 _lastSlashGo p i | i < 0 = 0 - 1.
 _lastSlashGo p i | String.at p i == 47 = i.
 _lastSlashGo p i = _lastSlashGo p (i - 1).
@@ -50,7 +50,7 @@ parent p =
 # hidden file, not an extension: ".bashrc" has none)
 _extDot : String -> Int .
 _extDot name = _extDotGo name (String.len name - 1).
-_extDotGo : String -> (i : Int | measure i) -> Int .
+_extDotGo : (name : String) -> (i : Int | i < len name and measure i) -> Int .
 _extDotGo name i | i <= 0 = 0 - 1.
 _extDotGo name i | String.at name i == 46 = i.
 _extDotGo name i = _extDotGo name (i - 1).

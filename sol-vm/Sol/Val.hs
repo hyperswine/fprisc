@@ -513,7 +513,7 @@ getVec :: IORef VecStore -> Int -> IO Value
 getVec ref i = do
   st <- readIORef ref
   if i < 0 || i >= vLen st
-    then ioError (userError ("*** SOL PANIC: Vector.Lin.get: index out of range (" ++ show i ++ ", length " ++ show (vLen st) ++ ") ***"))
+    then ioError (userError ("*** SOL PANIC: precondition violated: Vector.Lin.get requires (i >= 0 and i < " ++ show (vLen st) ++ "), got i=" ++ show i ++ " ***"))
     else readRow st i
 
 -- the element at an index that is in range
@@ -529,7 +529,7 @@ setVec :: IORef VecStore -> Int -> Value -> IO ()
 setVec ref i v = do
   st <- readIORef ref
   if i < 0 || i >= vLen st
-    then ioError (userError "*** SOL PANIC: Vector.Lin.set: index out of range ***")
+    then ioError (userError ("*** SOL PANIC: precondition violated: Vector.Lin.set requires (i >= 0 and i < " ++ show (vLen st) ++ "), got i=" ++ show i ++ " ***"))
     else do
       (st', fs) <- fitRow st v
       mapM_ (\(c, f) -> writeCol c i f) (zip (vCols st') fs)

@@ -1,0 +1,7 @@
+LINE: 3
+CAUSE: totl is a typo for total.
+FIXED:
+```
+greeting = "hi".
+main = print greeting.
+```

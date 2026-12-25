@@ -1,0 +1,8 @@
+LINE: 3
+CAUSE: `add` is applied to three arguments but takes only two, so the extra `3` is passed where an `Int -> r22` is expected.
+FIXED:
+```
+add : Int -> Int -> Int .
+add a b = a + b.
+main = print (add 1 2).
+```

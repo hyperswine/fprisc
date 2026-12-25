@@ -1,0 +1,8 @@
+LINE: 2
+CAUSE: The signature says `label` returns `String`, but the body returns an `Int`.
+FIXED:
+```
+label : Int -> String .
+label n = "text {n + 1}".
+main = print (label 2).
+```

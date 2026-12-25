@@ -1,0 +1,8 @@
+LINE: 3
+CAUSE: The function `add` takes two arguments but is applied to three.
+FIXED:
+```
+add : Int -> Int -> Int .
+add a b = a + b.
+main = print (add 1 2).
+```

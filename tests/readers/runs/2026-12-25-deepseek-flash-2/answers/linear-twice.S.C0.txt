@@ -1,0 +1,10 @@
+LINE: 4
+CAUSE: `Vector.Lin.free` consumes its argument linearly, so `v` cannot be used twice.
+FIXED:
+```
+main =
+  v = Vector.Lin.fromList [1, 2, 3];
+  a = Vector.Lin.free v;
+  b = Vector.Lin.fromList [1, 2, 3];
+  print "done".
+```

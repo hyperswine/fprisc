@@ -1,0 +1,6 @@
+LINE: 1
+CAUSE: The index 5 is outside the two-element list, so the compiler refuses the out-of-bounds access.
+FIXED:
+```
+main = print ([10, 20] ! 1).
+```

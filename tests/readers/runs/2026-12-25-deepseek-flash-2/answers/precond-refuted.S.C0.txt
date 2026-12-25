@@ -1,0 +1,8 @@
+LINE: 1
+CAUSE: The refinement type `n < 10` is violated by the call `small 12`, so the argument must satisfy the constraint.
+FIXED:
+```
+small : (n : Int | n < 10) -> Int .
+small n = n * 2.
+main = print (small 9).
+```

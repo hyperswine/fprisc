@@ -1,0 +1,6 @@
+LINE: 1
+CAUSE: The program divides by zero, violating the precondition that the divisor must be nonzero.
+FIXED:
+```
+main = print (10 / 1).
+```

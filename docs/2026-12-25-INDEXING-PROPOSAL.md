@@ -1,7 +1,9 @@
 # What a bad index does: a proposal
 
-25 December 2026. **Jack decides.** The compile-time half of N6 is built. This page is
-about the other half, which nobody has defined yet.
+25 December 2026. **Decided the same day: option A**, built as
+[the decision page](2026-12-25-INDEXING-DECISION.md) says; the second question below (freezing
+the list of facts) was answered yes the same day. The compile-time half of N6 is built. This page is
+about the other half, which nobody had defined.
 
 **Decided 15 December:** an index that is provably out of range is refused at compile time.
 Any other is guarded at run time, and the guard "raises a runtime error rather than
@@ -82,7 +84,9 @@ answer such a case with `None -> 0`, which hides the mistake. C can still be add
 2. The compiler lists the indexes that it could not prove, as it does for other preconditions.
 3. Builtin, and functions with a time budget, refuse an unproved index. No Builtin program in
    any repo here has one. Builtin's own prelude has 32, in 17 functions, which must state or
-   test their index first.
+   test their index first. **Correction, 25 Dec:** this undercounted. The std modules that a
+   Builtin program may import hold 107 more, so this point is not switched on
+   ([decision](2026-12-25-INDEXING-DECISION.md)).
 4. A function that answers `Option` stands beside each operation. `std/list` has `get`;
    `String` and `Vector` have none.
 5. Two experimental kernels stop hiding mistakes: `gather` answers 0 for a bad index, and

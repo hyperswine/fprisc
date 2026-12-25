@@ -1,0 +1,8 @@
+LINE: 2
+CAUSE: The assignment `x = 1` is not a valid statement in FP-RISC; it must be written as a `let` binding or similar declaration.
+FIXED:
+```
+main =
+  let x = 1
+  print x.
+```
