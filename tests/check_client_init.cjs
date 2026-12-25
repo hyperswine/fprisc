@@ -10,9 +10,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const REPO = path.resolve(__dirname, '..');
-const BIN_INIT = '/tmp/clientinit';
-const BIN_INV = '/tmp/inventory';
-const BIN_LIVE = '/tmp/clientlive';
+const BIN_INIT = process.env.BIN_INIT || '/tmp/clientinit';
+const BIN_INV = process.env.BIN_INV || '/tmp/inventory';
+const BIN_LIVE = process.env.BIN_LIVE || '/tmp/clientlive';
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -942,13 +942,57 @@ async function runTests() {
       }
     });
 
+    // =========================================================================
+    // 7. Routed + withClientInit: initial route & title gated until InitReady, then post-init nav works
+    // =========================================================================
+    await test('7. Routed + withClientInit: initial route & title gated until InitReady, post-init nav works', async () => {
+      const srv = await startServer(BIN_INIT, [], { CLIENT_INIT_MODE: 'routed-init', CLIENT_INIT_STORE: path.join(tmpDir, 'routed-init.kvlog') });
+      try {
+        const res = await httpGet(srv.port, '/dashboard');
+        assert.equal(res.status, 200);
+        assert(res.body.includes('INIT_LOADING'), 'Routed init HTTP HTML must show init view');
+        assert(res.body.includes('<title>Routed Init Test</title>'), 'Routed init HTTP title must be static cfg.title');
+        assert(!res.body.includes('/dashboard'), 'Routed init HTTP HTML must not leak route content before init');
+
+        const ws = await openWs(srv.port, 'lv=3&url=%2Fdashboard');
+        try {
+          const initMsg = await ws.waitFor((f) => f.msg.init);
+          const gen = initMsg.msg.init.gen;
+          // Before init completes: only INIT_LOADING, no route title frame
+          for (const f of ws.frames) {
+            assert(!f.msg.title, 'Routed title frame must not be sent before InitReady');
+            if (f.isRender) assert(f.html.includes('INIT_LOADING'), 'Only INIT_LOADING may render before InitReady');
+          }
+
+          // Complete init with valid token
+          ws.send({ init: gen, msg: initMsg.msg.init.msg, arg: JSON.stringify([{ tok: 'valid-tok', note: '' }]) });
+          const readyFrame = await ws.waitFor((f) => f.isRender && f.html.includes('SIGNED_IN'));
+          assert(readyFrame.html.includes('/dashboard'), `Expected initial route /dashboard after InitReady, got: ${readyFrame.html}`);
+          const titleFrame = await ws.waitFor((f) => f.msg.title === 'Route /dashboard');
+          assert.equal(titleFrame.msg.title, 'Route /dashboard');
+          await ws.waitFor((f) => f.msg.initDone === gen);
+
+          // Post-init client navigation via nav frame
+          ws.send({ nav: '/settings' });
+          const navRender = await ws.waitFor((f) => f.isRender && f.html.includes('/settings'));
+          assert(navRender.html.includes('SIGNED_IN'), 'Session must stay signed in across nav');
+          const navTitle = await ws.waitFor((f) => f.msg.title === 'Route /settings');
+          assert.equal(navTitle.msg.title, 'Route /settings');
+        } finally {
+          ws.close();
+        }
+      } finally {
+        await srv.stop();
+      }
+    });
+
     console.log(`\ncheck_client_init: all ${passed} test groups passed`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 
-runTests().catch((err) => {
+runTests().then(() => process.exit(0)).catch((err) => {
   console.error('\nFAILED:', err);
   process.exit(1);
 });

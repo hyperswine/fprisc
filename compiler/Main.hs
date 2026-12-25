@@ -85,7 +85,7 @@ usage =
       "  fpr repin [PATH ...]              move pins, .fpr/store and versions.db from fpr 0.23 or earlier to today's hashes",
       "  fpr versions [name]                    list committed versions (use \"name#hash\")",
       "  fpr publish <module.fpr>              publish an immutable host module; --stored NAME uses a commit",
-      "  fpr watch <module.fpr> [--once]        publish on saves; --module NAME launches an app",
+      "  fpr watch [app.fpr] [--module SPEC...] [-- args]  hot-reload modules on saves (reads fpr.toml if omitted)",
       "  fpr push <name>                        push committed versions to a pkgstore",
       "  fpr pull <name>[.vX.Y]                 fetch a version into .fpr/store (PKGSTORE_URL)",
       "",

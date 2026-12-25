@@ -27,7 +27,7 @@ identity candidate = C.identity candidate.
 watch : String -> String -> Int -> Actor (MV.PortQ MV.Ev) -> Self q -> Unit .
 watch path name cursor port me =
   _ = Sys.loop cursor (fn cur ->
-    _ = Sys.sleepUs 300000;
+    _ = Sys.sleepUs 100000;
     result = poll path name cur;
     next = deliver port cur result;
     _ = drop result;

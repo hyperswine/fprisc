@@ -1,0 +1,72 @@
+profile extbase.
+# End-to-end Live.withReload test fixture.
+# Hot-reloads the `view` module (`renderLabel : Int -> String`) in-process while
+# preserving live WebSocket connections and counter state across reloads.
+B = use "std/browser".
+G = use "std/view".
+Mvu = use "std/mvu".
+Live = use "std/live".
+LJ = use "std/livejs".
+LR = use "std/livereload".
+Option = use "std/option".
+Program = use "std/program".
+
+Env = Record { renderLabel : Int -> String }.
+
+bindView : Int -> Result Env String .
+bindView table = case LR.function table "renderLabel" of
+    Err why -> Err why
+  | Ok f -> Ok { renderLabel = f }.
+
+WireMsg = Type (Inc | NoticeTick).
+wireCodec = @WireMsg.
+
+Msg = Type (Wire WireMsg | Adopted { name : String, from : String, to : String, value : Env } | Refused String String).
+codec = {
+  enc = (fn m -> case m of Wire w -> wireCodec.enc w | _ -> wireCodec.enc NoticeTick),
+  dec = (fn w -> case wireCodec.dec w of Ok x -> Ok (Wire x) | Err e -> Err e)
+}.
+
+Model = Record { count : Int, viewMod : Option.Option Env, reloadHash : String, refusals : Int, notice : B.Notice }.
+
+update ev m = case ev of
+    Live.Msg _ (Wire Inc) -> ({ m | count = m.count + 1 }, Nil)
+  | Live.Msg _ (Wire NoticeTick) -> ({ m | notice = B.noticeTick m.notice }, Nil)
+  | Live.Msg _ (Adopted info) ->
+      nextNotice = (if String.len info.from > 0 then B.noticeAdopted info.name info.to m.notice else m.notice);
+      ({ m | viewMod = Option.Some info.value, reloadHash = info.to, notice = nextNotice }, Nil)
+  | Live.Msg _ (Refused name why) -> ({ m | refusals = m.refusals + 1 }, Nil)
+  | _ -> (m, Nil).
+
+subs m = if B.noticePending m.notice then Live.Every 500 (Wire NoticeTick) :: Nil else Nil.
+
+project sid m =
+  label = (case m.viewMod of
+      Option.Some env -> env.renderLabel m.count
+    | Option.None -> "fallback:count={m.count}");
+  { label = label, count = m.count, hash = m.reloadHash, refusals = m.refusals, notice = m.notice.text }.
+
+view sid p old = (G.renderStyled (G.El "main" Nil
+  [ G.El "div" [G.Att "id" "label"] [G.Dyn p.label]
+  , G.El "div" [G.Att "id" "count"] [G.Dyn "{p.count}"]
+  , G.El "div" [G.Att "id" "hash"] [G.Dyn p.hash]
+  , G.El "div" [G.Att "id" "refusals"] [G.Dyn "{p.refusals}"]
+  , G.El "button" [G.Att "id" "inc", G.send codec (Wire Inc)] [G.Txt "inc"]
+  , B.noticeView p.notice ]), old).
+
+hasFlag : String -> (args : List String | measure args) -> Bool .
+hasFlag flag args = case args of
+    a :: rest -> if a == flag then True else hasFlag flag rest
+  | Nil -> False.
+
+main =
+  storePath = Program.envOr "/tmp/livereload_web.kvlog" "LIVE_RELOAD_STORE";
+  args = Program.args Unit;
+  port = (if hasFlag "--port=0" args then 0 else 8080);
+  cfg = { Live.defaults | port = port, title = "LiveReload Test", store = storePath, journal = False, script = LJ.src Unit };
+  spec = { init = { count = 0, viewMod = Option.None, reloadHash = "", refusals = 0, notice = B.noticeInit True 60000 },
+           update = update, subs = subs, fields = Nil, codec = codec,
+           project = project, same = (fn a b -> a == b), cache = Unit, view = view, css = (fn p -> "") };
+  reloadCfg = { name = "view", bind = bindView, onAdopted = Adopted, onRefused = Refused };
+  _ = Mvu.run (Live.driver (Live.withReload reloadCfg (Live.projected cfg Nil (fn p -> Unit) spec))) (Live.application spec);
+  0.

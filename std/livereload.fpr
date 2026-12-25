@@ -2,36 +2,38 @@
 # spec = {name = "math", bind = bindings}
 # bindings table -> Result env String; called once at startup and per adoption.
 # Live.run me cfg app spec: cfg has mt/tick/input/render, app sees just env.
+# Multi-module apps can use openMany / reloadMany / valueOf.
 # Attachment is serialized at MVU event boundaries. Failed bindings roll back
 # their registry entry; mapped images remain alive for old function values.
 W = use "std/watch".
 N = use "std/reload".
 MV = use "std/gameframe".
+L = use "std/list".
 
 # Missing export names are ordinary binding refusals rather than panics.
 # The binder still declares how exports form env; generated typed descriptors
 # are a compiler follow-up, not supplied by this name-based helper.
 function table name =
   (found, value) = Mod.findAt table name;
-  if found == 1 then Ok value else Err "reload: missing export {name}".
+  if found == 1 then Ok value else Err "reload: missing export '{name}' in table {table}".
 
 open spec = case W.session Unit of
-    Err why -> Err why
+    Err why -> Err "reload ({spec.name}): {why}"
   | Ok journal -> openJournal spec journal (W.latest journal spec.name).
 openJournal spec journal result = case result of
-    Err why -> Err why
+    Err why -> Err "reload ({spec.name}): {why}"
   | Ok pair ->
       (cursor, candidate) = pair;
       table = BaseHost.plugs 0;
       opened spec journal cursor table candidate (N.nativeAttach (W.image candidate)).
 opened spec journal cursor table candidate result = case result of
-    Err why -> Err why
+    Err why -> Err "reload ({spec.name}): attach failed: {why}"
   | Ok unit -> initialIdentity spec journal cursor table (W.identity candidate).
 initialIdentity spec journal cursor table info = if BaseHost.plugs 0 == table + 1 and BaseHost.hashAt table == info.to
     then bound spec journal cursor table info (spec.bind table)
-    else rollback "reload: initial image identity mismatch".
+    else rollback "reload ({spec.name}): initial image identity mismatch".
 bound spec journal cursor table info result = case result of
-    Err why -> rollback why
+    Err why -> rollback "reload ({spec.name}): bind failed: {why}"
   | Ok value -> Ok {journal = journal, name = spec.name, cursor = cursor,
                     table = table, hash = info.to, value = value}.
 rollback why = _ = BaseHost.detachLast Unit; Err why.
@@ -40,16 +42,45 @@ reload spec me info session = if info.name == session.name
     then if info.to == session.hash
       then Ok session
       else resolve spec info session (W.imageFor session.journal session.name info.to)
-    else Err "reload: unexpected module".
+    else Err "reload ({session.name}): unexpected module '{info.name}'".
 resolve spec info session result = case result of
-    Err why -> Err why
+    Err why -> Err "reload ({spec.name}): {why}"
   | Ok image -> attached spec info session (N.nativeLoadVersionAt session.table session.hash info.to image).
 attached spec info session result = case result of
-    Err why -> Err why
-  | Ok table -> rebound info session table (spec.bind table).
-rebound info session table result = case result of
-    Err why -> rollback why
+    Err why -> Err "reload ({spec.name}): {why}"
+  | Ok table -> rebound spec info session table (spec.bind table).
+rebound spec info session table result = case result of
+    Err why -> rollback "reload ({spec.name}): bind failed: {why}"
   | Ok value -> Ok {session | table = table, hash = info.to, value = value}.
+
+# Multi-module helpers: open, reload by logical name, and look up a bound value.
+openMany specs = openManyGo specs Nil.
+openManyGo : (specs : List { name : String, bind : Int -> Result env String } | measure specs) -> List _ -> Result (List _) String .
+openManyGo specs acc = case specs of
+    Nil -> Ok (L.reverse acc)
+  | spec :: rest -> (case open spec of
+      Err why -> Err why
+    | Ok session -> openManyGo rest (session :: acc)).
+
+reloadMany specs me info sessions = case L.find (fn sp -> sp.name == info.name) specs of
+    O.None -> Err "reload: no module spec registered for '{info.name}'"
+  | O.Some spec -> reloadManyGo spec me info sessions Nil.
+reloadManyGo : { name : String, bind : Int -> Result env String } -> _ -> { name : String, from : String, to : String, version : String } -> (sessions : List { journal : String, name : String, cursor : Int, table : Int, hash : String, value : env } | measure sessions) -> List { journal : String, name : String, cursor : Int, table : Int, hash : String, value : env } -> Result (List { journal : String, name : String, cursor : Int, table : Int, hash : String, value : env }) String .
+reloadManyGo spec me info sessions acc = case sessions of
+    Nil -> Err "reload ({info.name}): no open session"
+  | s :: rest ->
+      if s.name == info.name then
+        (case reload spec me info s of
+            Err why -> Err why
+          | Ok s2 -> Ok (L.append (L.reverse acc) (s2 :: rest)))
+      else reloadManyGo spec me info rest (s :: acc).
+
+valueOf : String -> (sessions : List { name : String, value : env | r } | measure sessions) -> Result env String .
+valueOf name sessions = case sessions of
+    Nil -> Err "reload: unknown module '{name}'"
+  | s :: rest -> if s.name == name then Ok s.value else valueOf name rest.
+
+O = use "std/option".
 
 run me cfg app spec = case open spec of
     Err why -> Err why
