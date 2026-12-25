@@ -787,3 +787,7 @@ they began.
 ## 25 December
 
 - [Shared contracts for compiler primitives](2026-12-25-PRIMITIVE-CONTRACTS-INTENT.md) proposes a shared description of linear vector primitives.
+
+## 26 December
+
+- [`fpr watch` under an editor: a second save, an undo and a stop](2026-12-26-WATCH-UNDER-AN-EDITOR.md): three things an editor does during a publication each ended a live reload session. A commit now files the text it hashed, the publisher holds the kernel's lock on `.fpr/publisher.lock`, and an attach always adds the newest table. With how to repair a project the first fault broke.
