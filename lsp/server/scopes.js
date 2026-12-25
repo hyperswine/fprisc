@@ -30,7 +30,7 @@ const SIG_WORDS = new Set(['unsafe', 'measure', 'effect', 'coeffect', 'pure', 't
 const OPEN = Object.assign(Object.create(null), { '(': ')', '[': ']', '{': '}' });
 const CLOSE = new Set([')', ']', '}']);
 const LOWER = /^[a-z_][\w']*$/;
-const UPPER = /^[A-Z][\w']*$/;
+const UPPER = /^_?[A-Z][\w']*$/; // a leading `_` marks a name, and does not change its kind
 
 const LEX = new RegExp([
   "@[^\\s;,)\\]}]*",                                  // @path, @Codec

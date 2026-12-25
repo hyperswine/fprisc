@@ -284,7 +284,7 @@ desugarEvals tops =
    in case evs of
         [] -> (tops, 0)
         _ ->
-          let stmts = [SBind ("_top" ++ show i) [] e | (i, e) <- zip [(1 :: Int) ..] (init evs)]
+          let stmts = [SBind ("$top" ++ show i) [] e | (i, e) <- zip [(1 :: Int) ..] (init evs)]
               mainB = TBind "main" [] [] (SBlock stmts (last evs))
            in (rest ++ [mainB], length evs)
 

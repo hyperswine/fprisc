@@ -1,6 +1,6 @@
 # checkdemo.fpr — the std proof pass exercised on real .fpr source.
 #
-#     ./fprc --stdcheck std/checkdemo.fpr
+#     ./fpr stdcheck std/checkdemo.fpr
 #
 # The conventions (see compiler/StdBridge.hs):
 #   * a sig whose params + return are all Int DECLARES the function safe

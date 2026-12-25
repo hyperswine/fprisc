@@ -5,7 +5,7 @@ module Compiler.Native.Regions
   (Program,prepare,programNative,programCore,programInterfaces,Context,context,typeInstanceMeasures,
    Options(..),Analysis,analysisProgram,analysisCosts,Result,resultNative,place,placePrograms,bypass,
    Plan,planPrograms,planCallTargets,planMembers,planArities,settle,
-   resultProgram,resultPlacedNames,resultNotes,resultGenerated,resultAnalysis,resultTyped,resultGroups,resultProductParameters) where
+   resultProgram,resultProgramWith,resultPlacedNames,resultNotes,resultGenerated,resultAnalysis,resultTyped,resultGroups,resultProductParameters) where
 import qualified Compiler.Native.Core as Native
 import qualified Compiler.Native.Regions.Typed as Typed
 import qualified Core.Typed.Syntax as T
@@ -25,6 +25,7 @@ import qualified Cost
 import Safety (Measure(..))
 import Control.Monad (unless,foldM,forM_)
 import Data.List (foldl')
+import qualified Data.Map.Lazy as Lazy
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -94,6 +95,15 @@ resultNative (Placed p _ _ _ _)=programNative p
 resultProgram :: Result -> C.Prog
 resultProgram (Bypassed p)=programCore p
 resultProgram (Placed _ _ _ _ projection)=projection
+-- | The same program erased again under an annotation (Native.nativeProgramWith).
+resultProgramWith :: (T.TypeContext -> T.Expr -> Core -> Core) -> Result -> C.Prog
+resultProgramWith annotation result=case result of
+  Bypassed p->originals p
+  Placed p _ _ typed _->Lazy.map (either error id)
+    (Typed.emitDefinitions (annotation (types p)) (originals p) typed)
+  where
+    originals=Native.nativeProgramWith annotation . programNative
+    types=programTypes . closedInput . Native.nativeClosed . programNative
 -- the definitions region placement rewrote (P2 typed lowering, slice 2:
 -- these keep the erased lowering)
 resultPlacedNames :: Result -> S.Set Name

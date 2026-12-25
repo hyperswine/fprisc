@@ -1,0 +1,20 @@
+# Intent: what play.fpr needs from a compiled host, where schedule.c decides the schedules.
+unsafe program.
+Play = use "play".
+Schedule.begin : Int -> Unit .
+Schedule.trace : Unit -> Int .
+Schedule.going : Unit -> Unit .
+# whether one hart runs alone, on a clock of its own
+Schedule.alone : Unit -> Int .
+# A helper that the library started may still wait for its deadline after a run. On a
+# clock of its own that is no time at all; elsewhere `finished` looks once, at the end.
+settle : Unit -> Unit .
+settle u = if Schedule.alone Unit == 0 then u else _ = Sys.sleepUs 1000000; u.
+living : Unit -> Int .
+living u = if Schedule.alone Unit == 0 then 0 else Sys.actLive 0.
+plays : Int -> String -> Int -> Int -> Unit .
+plays patience text from times =
+  live = Sys.actLive 0;
+  _ = Play.plays (Play.Bench (fn n -> Schedule.begin n) (fn _ -> Schedule.trace Unit) settle living (fn _ -> Schedule.going Unit)) patience text from times;
+  left = Sys.loop 400 (fn n -> if n > 0 and Sys.actLive 0 > live then _ = Sys.sleepUs 5000; (True, n - 1) else (False, Sys.actLive 0 - live));
+  if left > 0 then error "left behind: {left}" else Unit.

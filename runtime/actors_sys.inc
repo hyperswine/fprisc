@@ -40,15 +40,10 @@ static V a_send_arc(V av, V m) {
     if (standing && sender) fpr_rx_push(sender, m); /* released at the sender's turn boundary */
     return r;
   }
-  /* Promotion can park, so resolve the channel afterward. */
-  chan_t *c = 0;
+  /* Promotion can park, so the channel is resolved afterward. */
   int standing = fpr_arc_promote_share(m);
   acb_t *sender = fpr_hart()->current;
-  int pushed = -1;
-  if (__atomic_load_n(&a->var, __ATOMIC_ACQUIRE) != ST_DEAD) {
-    c = chan_for(a, actor_value(fpr_hart()->current), 1);
-    pushed = ring_push(a, c, actor_value(fpr_hart()->current), m, 0);
-  }
+  int pushed = chan_send(a, actor_value(fpr_hart()->current), m);
   if (pushed != 1) {
     fpr_arc_decref(m); /* the receiver's share, returned */
     if (standing && sender) fpr_rx_push(sender, m);
@@ -482,8 +477,7 @@ static int p_mem(acb_t *a, uw unused) {
 }
 /* queue an Int request on the memory actor as `key`: 1 queued */
 static int mem_post(uw key, V m) {
-  chan_t *c = chan_for(mem_act, key, 1);
-  if (ring_push(mem_act, c, key, m, 0) != 1) return 0;
+  if (chan_send(mem_act, key, m) != 1) return 0;
   __atomic_thread_fence(__ATOMIC_SEQ_CST); /* Dekker: publish before flag read */
   wake(mem_act);
   return 1;
@@ -653,6 +647,8 @@ void fpr_plane_export(fpr_plane_actors_t *actors, fpr_plane_memory_t *memory) {
   actors->receive_from_now = a_receive_from_now;
   actors->receive_until = a_receive_until;
   actors->receive_from_until = a_receive_from_until;
+  actors->await_answer = a_await;
+  actors->drop_late = a_drop_late;
   actors->spawn_inbox = a_spawn_inbox;
   actors->send_linear = a_send_linear;
   actors->send_concat = a_send_concat;
@@ -831,7 +827,7 @@ static uw sweep(uw pid, const char *why, acb_t *self) {
   for (acb_t *a = __atomic_load_n(&g_all, __ATOMIC_ACQUIRE); a; a = a->all_nx) {
     if (a->pid != pid || a == self || system_actor(a)) continue;
     if (__atomic_load_n(&a->var, __ATOMIC_ACQUIRE) == ST_DEAD) continue;
-    if (!a->why[0]) why_set(a, why);
+    stopped_for(a, why);
     (void)a_kill((V)a);
     n++;
   }

@@ -35,7 +35,7 @@ link root out sequence =
             ("commands",J.JArr (List.map (fn argv -> J.JArr (List.map J.JStr argv)) [command,info]))].
 >! case args Unit of
     root :: out :: "compile" :: source :: limit :: exports ->
-      argv = List.concat [["{root}/fpr","compile","--profile=bare-metal-builtin","--lib"],
+      argv = List.concat [["{root}/fpr","compile","--system=bare-metal","--profile=builtin","--lib"],
         List.map (fn symbol -> "--export={symbol}") exports,["--heap-budget={limit}",source,"{out}/callback.s"]];
       _ = runTool root argv;
       (_,inputs) = compilerInputs "{out}/callback.s";

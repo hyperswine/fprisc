@@ -23,21 +23,21 @@ S = use "string".
 D = use "decode".
 H = use "hostfs".
 
-rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = ListCore.revOnto xs acc.
+_rev : (xs : List a | measure xs) -> List a -> List a .
+_rev xs acc = ListCore.revOnto xs acc.
 
 load : { defaults : J.Value, file : O.Option String, envPrefix : String, args : List String } -> Result J.Value String .
-load c = case fileLayer c.file of
+load c = case _fileLayer c.file of
     Err why -> Err why
   | Ok fromFile ->
       base = (case c.defaults of J.Object m -> m | _ -> M.empty S.compare);
       merged = M.union fromFile base;
       keys = M.keys merged;
-      Ok (J.Object (argLayer c.args (envLayer c.envPrefix keys merged))).
+      Ok (J.Object (_argLayer c.args (_envLayer c.envPrefix keys merged))).
 
-fileLayer : O.Option String -> Result (M.SortedMap String J.Value) String .
-fileLayer O.None = Ok (M.empty S.compare).
-fileLayer (O.Some path) = case H.readTextIfPresent path of
+_fileLayer : O.Option String -> Result (M.SortedMap String J.Value) String .
+_fileLayer O.None = Ok (M.empty S.compare).
+_fileLayer (O.Some path) = case H.readTextIfPresent path of
     Err why -> Err "{path}: {why}"
   | Ok O.None -> Ok (M.empty S.compare)
   | Ok (O.Some text) -> (case J.parse text of
@@ -48,34 +48,34 @@ fileLayer (O.Some path) = case H.readTextIfPresent path of
 # only KNOWN keys are looked up in the environment (PREFIX + the key in capitals,
 # "-" and "." as "_"): there is no portable way to list it, and no surprise
 # settings can arrive by it
-envLayer : String -> List String -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
-envLayer prefix keys m = envGo prefix keys m.
-envGo : String -> (keys : List String | measure keys) -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
-envGo prefix keys m = case keys of
+_envLayer : String -> List String -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
+_envLayer prefix keys m = _envGo prefix keys m.
+_envGo : String -> (keys : List String | measure keys) -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
+_envGo prefix keys m = case keys of
     Nil -> m
-  | k :: r -> (case H.envGet (String.cat prefix (envName k)) of
-        O.Some v -> envGo prefix r (M.insert k (D.infer v) m)
-      | O.None -> envGo prefix r m).
-envName : String -> String .
-envName k = k |> S.replace "-" "_" |> S.replace "." "_" |> S.toUpper.
+  | k :: r -> (case H.envGet (String.cat prefix (_envName k)) of
+        O.Some v -> _envGo prefix r (M.insert k (D.infer v) m)
+      | O.None -> _envGo prefix r m).
+_envName : String -> String .
+_envName k = k |> S.replace "-" "_" |> S.replace "." "_" |> S.toUpper.
 
-argLayer : List String -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
-argLayer args m = argGo args m.
-argGo : (args : List String | measure args) -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
-argGo args m = case args of
+_argLayer : List String -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
+_argLayer args m = _argGo args m.
+_argGo : (args : List String | measure args) -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
+_argGo args m = case args of
     Nil -> m
   | a :: r ->
-      if not (S.startsWith "--" a and String.len a > 2) then argGo r m
+      if not (S.startsWith "--" a and String.len a > 2) then _argGo r m
       else
         body = S.dropLeft 2 a;
         at = strIndexOf "=" body;
-        if at < 0 then argGo r (M.insert body (J.Boolean True) m)
-        else argGo r (M.insert (S.left at body) (D.infer (S.dropLeft (at + 1) body)) m).
+        if at < 0 then _argGo r (M.insert body (J.Boolean True) m)
+        else _argGo r (M.insert (S.left at body) (D.infer (S.dropLeft (at + 1) body)) m).
 
 # the arguments that are not "--" settings, in order
 positional : List String -> List String .
-positional args = posGo args Nil.
-posGo : (args : List String | measure args) -> List String -> List String .
-posGo args acc = case args of
-    Nil -> rev acc Nil
-  | a :: r -> if S.startsWith "--" a then posGo r acc else posGo r (a :: acc).
+positional args = _posGo args Nil.
+_posGo : (args : List String | measure args) -> List String -> List String .
+_posGo args acc = case args of
+    Nil -> _rev acc Nil
+  | a :: r -> if S.startsWith "--" a then _posGo r acc else _posGo r (a :: acc).

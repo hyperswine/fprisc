@@ -1,0 +1,108 @@
+#!/usr/bin/env -S fpr run
+# bookings.fpr -- sell seats, and lose track of none when the program is killed.
+#
+#   fpr run examples/bookings.fpr STORE OUTSIDE book SEAT NAME
+#   fpr run examples/bookings.fpr STORE OUTSIDE who SEAT
+#
+# STORE is a file this program keeps. OUTSIDE is a command of yours that reaches
+# the theatre, the bank and the post. It is run as
+#   OUTSIDE hold SEAT            keep this seat for us
+#   OUTSIDE free SEAT            give it back; yes, too, when we do not have it
+#   OUTSIDE charge ID NAME       charge the card, once for an ID however often asked
+#   OUTSIDE charged ID           was it charged?
+#   OUTSIDE mail ID NAME SEAT    send the ticket, once for an ID
+# and answers with its exit code: 0 yes, 1 no, anything else not known.
+#
+# Intent: the smallest program with each part of std/txn/durable in it: a step
+# that can be undone (the seat), a command that cannot (the card) and work after
+# the commit (the ticket). Kill it when you like and run it again: whatever was
+# begun is finished or taken back first. tests/sol-checks/txn-durable.sol kills
+# it at every call of OUTSIDE.
+profile extbase.
+
+KV = use "std/kvlog".
+D = use "std/txn/durable".
+C = use "std/txn/core".
+J = use "std/txn/journal".
+V = use "std/json".
+L = use "std/list".
+Proc = use "std/proc".
+Program = use "std/program".
+
+# what the store remembers of the outside, as text
+Act = Type (Free String | Charge String | Mail String String).
+text act = V.encode @Act.codec act.
+
+answer outside what words = case Proc.run (outside :: what :: words) of
+    Err why -> J.Refused why                     # it did not even start
+  | Ok r -> if r.status == 0 then J.Done
+      else if r.status == 1 then J.Refused "the {what} was refused"
+      else J.Unknown "the {what} ended with {r.status}".
+
+# The ID makes a charge or a mail safe to ask for again. A charge is still asked
+# about first, because a "no" here gives the seat back.
+world outside = {
+  undo = fn token -> (case V.decode @Act.codec token of
+      Ok (Free seat) -> answer outside "free" [seat]
+    | _ -> J.Unknown "not a step of this program: {token}"),
+  perform = fn id cmd -> (case V.decode @Act.codec cmd of
+      Ok (Charge name) -> answer outside "charge" [id, name]
+    | Ok (Mail name seat) -> answer outside "mail" [id, name, seat]
+    | _ -> J.Refused "not a command of this program: {cmd}"),
+  performed = fn id cmd -> (case V.decode @Act.codec cmd of
+      Ok (Charge name) -> answer outside "charged" [id]
+    | _ -> J.Refused "it may be sent again") }.
+
+# The verdict of `step` can be left alone: unless the seat is ours, `finishAfter`
+# does nothing and answers why.
+book outside seat name store =
+  (t, s1) = D.begin store;
+  (owner, t1) = D.readKey seat t;
+  case owner of
+    Some other -> D.finish (Err (C.Refused "{seat} is {other}'s")) t1 s1
+  | None ->
+      (_, t2, s2) = D.step (text (Free seat)) (fn u -> answer outside "hold" [seat]) t1 s1;
+      t3 = D.defer (text (Mail name seat)) (D.put seat name t2);
+      D.finishAfter (world outside) (text (Charge name)) (Ok Unit) t3 s2.
+
+who seat store =
+  (t, s1) = D.begin store;
+  (owner, t1) = D.readKey seat t;
+  (_, s2) = D.finish (Ok Unit) t1 s1;
+  (owner, s2).
+
+# every run first finishes what the last one left
+visit outside what store =
+  (_, s1) = D.settle (world outside) store;
+  case what of
+    ["book", seat, name] ->
+      (end, s2) = book outside seat name s1;
+      _ = print (case end of
+          D.Installed _ -> "booked {seat} for {name}"
+        | D.Discarded (C.Refused why) -> "not booked: {why}"
+        | D.Discarded C.Conflict -> "not booked: someone was faster"
+        | D.Unsaved why _ -> "not known yet: {why}"
+        | D.InDoubt why _ -> "not known yet: {why}");
+      ended (world outside) s2
+  | ["who", seat] ->
+      (owner, s2) = who seat s1;
+      _ = print (case owner of Some name -> "{seat}: {name}" | None -> "{seat}: free");
+      ended (world outside) s2
+  | _ -> _ = D.close s1; Program.fail 2 usage.
+
+# the ticket of this booking, and a word about what must wait for the next run
+ended outside store =
+  (left, s1) = D.settle outside store;
+  _ = L.each (fn item -> Program.writeError "bookings: still to do: {item}") left;
+  (saved, s2) = D.flush s1;
+  _ = D.close s2;
+  case saved of Ok _ -> Unit | Err why -> Program.fail 1 why.
+
+usage = "usage: bookings STORE OUTSIDE (book SEAT NAME | who SEAT)".
+main = case Program.args Unit of
+    path :: outside :: what -> (case KV.open path of
+        Err why -> Program.fail 2 why
+      | Ok db -> (case D.open (KV.disk db) "seats" of
+          Err why -> Program.fail 2 why
+        | Ok store -> visit outside what store))
+  | _ -> Program.fail 2 usage.

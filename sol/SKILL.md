@@ -103,13 +103,20 @@ count xs = case xs of [] -> 0 | x :: rest -> 1 + count rest.
   (Map model), `std/test` (`Test.run [Test.that .., Test.equal ..]` answers the
   exit status), `std/list`, `std/string`, `std/map`, `std/sortedmap`, `std/option`, `std/order`,
   `std/ui` and `std/view` (render identically).
-- **Web pages:** `sol/lib/live.sol` serves a `std/ui`/`std/view` page on
-  `std/live`'s wire (`Live.serve port { title, init, update, view, codec = @Msg }`,
-  see `sol/examples/live-counter.sol`), and `Live.serveApp port app store` takes
-  `std/live`'s whole app shape (events, commands, `Every` subscriptions,
-  per-session views, a durable store, patches; `sol/examples/live-room.sol`);
-  `View.serve` with `sol/lib/ui.sol` is
-  the older Sol-only Html driver.
+- **Web pages:** `use "std/live"` serves a `std/live` app from Sol:
+  `>! Mvu.run (Live.driver (Live.projected config UI.body ready spec)) (Live.application spec).`
+  The same app compiles. `sol/examples/live-counter.sol` is a script,
+  `examples/room.fpr` a program that runs both ways (`fpr sol`, `fpr build`).
+  Sol lacks `Append`, `Put`, `handlers`, `WithReads`, `WithWrites` and
+  `withClientInit`, and draws a page in about 0.1 s. `View.serve` with `sol/lib/ui.sol` is the older
+  Sol-only Html driver.
+- **Calling a typed API** (one a `std/api` program serves): save its
+  `/api/v1/client.fpr`, then `A = use "std/apihttp".` and
+  `>! Notes.postNotes me "buy milk" …` with `Ok me` from `A.client url keyFile`
+  (docs/2026-12-24-TYPED-WRITE-APIS.md). Sol calls APIs; it does not serve them.
+- **A portable program** (`fpr sol app.fpr`) has `std/program`: arguments, name,
+  environment, the three streams, exit status. Its `main` may do immediate work;
+  a `.sol` script says `>!` for that.
 - **`sol/lib`** holds what is Sol-only: `build` (process helpers), `cli`,
   `csv`, `git`, `archive`, `http`, `digest`, `proc`, `ui` (the `View.serve`
   Html), `project` (build and test harness: `observe argv`, `need`, `check`,

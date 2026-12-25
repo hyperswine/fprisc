@@ -2,7 +2,7 @@
 # hold linear values, and an operation that gives each of them on exactly once moves
 # them: built, grown, measured, mapped, folded and taken apart.
 unsafe program.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 free b = case b of Box n -> n.
 rows = Vector.Lin.fromList [Vector.Lin.fromList [1, 2], Vector.Lin.fromList [3]].
 sum xs = case xs of [] -> 0 | x :: rest -> x + sum rest.

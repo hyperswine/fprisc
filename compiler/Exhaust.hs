@@ -51,17 +51,25 @@ headOf = \case
   PTup ps -> Just (HTup (length ps), ps)
   _ -> Nothing
 
+-- a module's constructor carries the module's hash, which tells a reader nothing
+shownName :: Name -> String
+shownName = takeWhile (/= '@')
+
 showHead :: Head -> String
 showHead = \case
-  HCon c -> c
+  HCon c -> shownName c
   HInt n -> show n
   HStr s -> show s
   HTup n -> "a " ++ show n ++ "-tuple"
 
--- the arms of one case, in order -> the errors to report
-checkArms :: Siblings -> [SPat] -> [String]
-checkArms sibs pats = unreachable ++ missing
+-- the arms of one case, in order -> the errors to report. The case after a
+-- guarded arm (`guarded`: some arm of it had a guard) opens with what earlier
+-- arms have taken, marked True (Frontend.Parser.desugarCase): those rows cover,
+-- and were reported on where they stand.
+checkArms :: Siblings -> Bool -> [(SPat, Bool)] -> [String]
+checkArms sibs guarded arms = unreachable ++ missing
   where
+    pats = map fst arms
     rows = map pure pats
     -- only an arm with a refutable head is reported: a trailing `_`
     -- after every constructor is how actor loops queue the messages
@@ -69,17 +77,19 @@ checkArms sibs pats = unreachable ++ missing
     unreachable =
       [ "case: the arm for " ++ describe p ++ " can never match -- the arms before it already cover it"
           ++ " (a `case` nested in a non-final arm takes the arms after it; parenthesize it)"
-        | (i, p) <- zip [0 :: Int ..] pats,
+        | (i, (p, False)) <- zip [0 :: Int ..] arms,
           Just _ <- [headOf p],
           not (useful sibs (take i rows) [p])
       ]
-    missing = ["case: not exhaustive -- " ++ witness | useful sibs rows [PWild]]
-    witness = case nub [h | p <- pats, Just (h, _) <- [headOf p]] of
-      [] -> "no arm matches"
+    missing = ["case: not exhaustive -- " ++ uncovered ++ unguarded | useful sibs rows [PWild]]
+    unguarded = if guarded then "; an arm with `when` does not count, because its condition can fail" else ""
+    uncovered = case nub [h | p <- pats, Just (h, _) <- [headOf p]] of
+      [] | guarded -> "add an arm without `when`"
+         | otherwise -> "no arm matches"
       hs@(HCon c : _)
         | Just sib <- sibs c,
           absent@(_ : _) <- [n | (n, _) <- sib, HCon n `notElem` hs] ->
-            "no arm matches " ++ unwordsOr absent
+            "no arm matches " ++ unwordsOr (map shownName absent)
       hs@(HCon _ : _) -> "some value under " ++ unwordsOr (map showHead hs) ++ " is not matched by any arm"
       hs@(HTup _ : _) -> "some value under " ++ unwordsOr (map showHead hs) ++ " is not matched by any arm"
       hs -> "add a catch-all arm (`_ -> ...`) after " ++ unwordsOr (map showHead hs)
@@ -127,7 +137,7 @@ checkClauses sibs f cls@((ps0, _) : _)
       -- the diagnostic sink resolve the message to a file and line
       Just w ->
         [ "the clauses are not exhaustive -- nothing matches `"
-            ++ unwords (f : map describeArg w)
+            ++ unwords (shownName f : map describeArg w)
             ++ "` (add a clause for it, or a catch-all)"
         ]
   where
@@ -172,10 +182,10 @@ patOf h args = case h of
 
 describe :: SPat -> String
 describe = \case
-  PCon c [] -> c
+  PCon c [] -> shownName c
   -- a list is written with its operator, not its constructor's name
   PCon "Cons" [h, t] -> describeArg h ++ " :: " ++ describeArg t
-  PCon c ps -> c ++ " " ++ unwords (map describeArg ps)
+  PCon c ps -> shownName c ++ " " ++ unwords (map describeArg ps)
   PInt n -> show n
   PStr s -> sourceText s
   PTup ps -> "(" ++ concatMap (\p -> describe p ++ ", ") (init ps) ++ describe (last ps) ++ ")"

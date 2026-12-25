@@ -22,6 +22,10 @@ special = [
   ("liveturn", "liveturn", ["@/turn.log"], "tmp", []),
   ("compact", "compact", [], "tmp", []),
   ("kvwire", "kvwire", [], "tmp", []),
+  # these two write their stores beside themselves: in the root they left
+  # seventeen `.kvlog` files in the checkout
+  ("kvtogether", "kvtogether", [], "tmp", []),
+  ("txndurable", "txndurable", [], "tmp", []),
   ("apps", "apps", [], "tmp", [("T16_HOST","from-env")]),
   ("posix", "posix", ["one","two words"], "tmp", [])].
 specialNames = List.map (fn c -> (l, n, a, w, e) = c; n) special.

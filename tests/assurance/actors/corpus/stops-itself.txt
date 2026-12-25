@@ -1,0 +1,4 @@
+# Intent: An actor that stops itself was reported as one that had returned.
+Scenario
+  [ Part 0 [Tell 1 1, Stop 0, Tell 1 2]
+  , Part 0 [TakeFrom 0 Forever, TakeFrom 0 Forever] ]

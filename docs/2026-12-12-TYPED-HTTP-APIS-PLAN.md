@@ -1,8 +1,11 @@
 # Typed HTTP APIs: a plan (12 December)
 
-Date: 12 December 2026. Kind: plan, not started; the open decisions are
-marked **D1** to **D8**, each with its options and a recommendation, for the
-owner to choose. Base: main `8ef6613f`, fprisc 0.22.0.
+Date: 12 December 2026. Kind: plan. **Built in the compiler and std, with the
+recommended option of each decision D1 to D8:** reads on
+[14 December](2026-12-14-TYPED-READ-APIS.md); writes, the client and costs on
+[24 December](2026-12-24-TYPED-WRITE-APIS.md), which says what was left out. The video
+platform's endpoints (step 4) are in its own repository. Base: main `8ef6613f`,
+fprisc 0.22.0.
 
 ## Why
 

@@ -45,7 +45,7 @@ file suffixes; a clause applies to both unless it says which.
   function bodies.  (today -- decide: keep as a rule, or allow)  `[test: ]`
 - Clause groups: `f pat1 = ...` / `f pat2 = ...` are one function even
   when another definition sits between them.  First match wins.
-  Guards `| cond` on clauses; `case` arms carry no guards.  (today)  `[test: tests/split.fpr]`
+  Guards `| cond` on clauses, `when cond` on `case` arms.  (today)  `[test: tests/split.fpr, tests/conformance/case-guards.fpr]`
 - Lambdas `fn x y -> e` take variables, not tuple patterns.  (today --
   decide)  `[test: ]`
 
@@ -133,14 +133,14 @@ file suffixes; a clause applies to both unless it says which.
 
 ### 5. Linearity
 
-- A type declared with `1` (`Handle 1 = Type ...`, `Vector`) is linear:
+- A type declared with `1` (`Handle = Type 1 ...`, `Vector`) is linear:
   consumed exactly once per path.  Threading is explicit -- `readAll h`
   returns `(String, Handle)` and you use the NEW handle.  Both `case`
   arms consume the same linears.  Leaking or double-using is a compile
   error, by name.  (today)  `[test: tests/linpap.fpr, sol/examples/*]`
 - Linearity is marked at the use site: `T 1 args` names T's linear form,
   `T args` its persistent form.  One name may declare both
-  (`Map k v = Type ...` and `Map 1 k v = Type ...`): two distinct types,
+  (`Map k v = Type ...` and `Map k v = Type 1 ...`): two distinct types,
   converted only by functions.  Where a name declares one form, plain `T`
   means that form and `T 1` is allowed only if it is linear (for a
   linear-only `Tok`, `Tok 1` is `Tok`); `T 1` on a persistent-only or
@@ -437,8 +437,10 @@ file suffixes; a clause applies to both unless it says which.
 - Systems: `--system=bare-metal | qos-native | qos-portable | posix`.
   The matrix: profile builtin runs on bare-metal only; sol on posix only
   (the VM); base and extbase on every system whose HAL grants what they
-  use.  The 1.x `--profile=bare-metal|qos-native|qos-portable|
-  bare-metal-builtin|base` spellings mean the same as before.  (decided)
+  use.  The 1.x spellings of a system as a profile
+  (`--profile=bare-metal|qos-native|qos-portable|bare-metal-builtin`) were
+  removed on 25 Dec 2026 (pre-1.0 audit N3): each is refused with its
+  replacement named.  `--profile=base` is a profile and stays.  (decided)
   `[test: tests/check_profiles.py]`
 - The posix system (`--system=posix`, `fpr build`): an ordinary executable
   for the machine the compiler runs on, the core runtime linked with a

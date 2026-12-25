@@ -612,7 +612,7 @@ checkArgs f = do
   pure $
     if takeExtension f == ".sol"
       then ["sol", "--asm", f]
-      else ["compile", "--system=posix", "--check-only", "--prelude=" ++ (home </> "core" </> "prelude.fpr"), f, "/dev/null"]
+      else ["compile", "--system=posix", "--check-only", "--quiet", "--prelude=" ++ (home </> "core" </> "prelude.fpr"), f, "/dev/null"]
 
 -- One file through the normal checker, no code generated: a .fpr module with
 -- `fpr compile --check-only` (which needs no `main`), a .sol one with the Sol
@@ -628,14 +628,8 @@ checkFile f = do
     Left why -> Left (show why)
     -- warnings (refutable block lets in 0.18) ride along with the listing,
     -- so a cached pass replays them
-    Right (ExitSuccess, out, err) -> Right ([drop (length tag) l | l <- lines out, tag `isPrefixOf` l] ++ [l | l <- lines err, "warning: " `isPrefixOf` l])
-    Right (_, out, err)
-      | takeExtension f == ".sol" -> Left (trim err)
-      | otherwise ->
-          -- the compiler reports refusals on stdout among its progress lines
-          let ls = lines out
-              said = dropWhile (not . Build.isDiagnostic) ls
-           in Left (trim (unlines ((if null said then ls else said) ++ lines err)))
+    Right (ExitSuccess, _, err) -> Right ([drop (length tag) l | l <- lines err, tag `isPrefixOf` l] ++ [l | l <- lines err, "warning: " `isPrefixOf` l])
+    Right (_, _, err) -> Left (trim err)
   where tag = "precond: runtime check: "
 
 checkMain :: String -> [String] -> IO ()

@@ -1,5 +1,5 @@
 # clause: v1.0 semantics §10 (linear values; decided 26 Nov 2026). An index into a
 # list gives one element and loses the others.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 free b = case b of Box n -> n.
 main = print (free ([Box 1, Box 2] ! 0)).

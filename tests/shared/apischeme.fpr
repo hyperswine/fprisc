@@ -1,0 +1,53 @@
+# One source, run natively and as Sol (tests/sol-checks/std-shared.sol):
+# what a typed API says about itself: the scheme, OpenAPI, the reference page and
+# the client's source, all from the routes and `@T.codec`'s types.  It fails
+# when one of them leaves out a type, a refinement, a default, a limit or a cost, or
+# when a scheme from elsewhere can put its own text into a client.
+AS = use "std/apischeme".
+J = use "std/json".
+O = use "std/option".
+L = use "std/list".
+S = use "std/string".
+
+Page = Refine (n : Int | n >= 1 and n <= 500).
+Title = Refine (t : String | len t >= 1 and len t <= 80).
+Few = Refine (xs : List Int | len xs <= 3).
+Order = Type (New | Top).
+Mark = Type (Clean | Under Title Few).
+Note = Record { id : Int, text : String, mark : Mark }.
+Notes = Record { notes : List Note, page : Int }.
+Lists = Record { ids : List Int }.
+
+query name rule fallback codec = {name = name, place = "query", kind = "", rule = rule, fallback = fallback, type = O.Some codec.type}.
+takes place name rule codec = {query name rule O.None codec | place = place}.
+point method path title takes result = {method = method, path = path, title = title, takes = takes, answer = "", result = O.Some result, limit = O.None, cost = O.None}.
+
+api = {title = "Notes", base = "/api/v1", audience = "https://notes.example", window = 300, remember = 86400, endpoints = [
+  {(point "GET" "notes" "The notes, a page at a time."
+    [query "order" "which first" (O.Some "New") (@Order.codec), query "page" "the page" (O.Some "1") (@Page.codec)] (@Notes.codec).type)
+    | cost = O.Some {function = "listed", work = "11·len m.notes + 40", alloc = "", status = "conditional", assumes = "while every Int stays small"}},
+  point "GET" "notes/:id" "One note." [takes "path" "id" "its number" (@Int.codec)] (@Note.codec).type,
+  {(point "POST" "notes" "Add a note."
+    [takes "body" "text" "what it says" (@Title.codec), takes "body" "mark" "how it <looks>" (@Mark.codec), takes "body" "near" "others" (@Lists.ids.codec)]
+    (@Lists.ids.codec).type) | limit = O.Some (30, 60)}]}.
+
+# a scheme with one text changed
+altered : String -> String -> J.Value -> String .
+altered old new v = case J.parse (S.replace old new (J.render v)) of
+    Err why -> "not JSON: {why}"
+  | Ok other -> (case AS.client other of Ok _ -> "made" | Err why -> why).
+
+main =
+  scheme = AS.scheme api;
+  _ = print (J.render scheme);
+  _ = print (AS.hash scheme);
+  _ = print (J.render (AS.openapi api));
+  _ = print (AS.reference [("getNotes", 120, 850, 12340)] api);
+  _ = print (case AS.client scheme of Ok source -> source | Err why -> "refused: {why}");
+  _ = print (altered "\"name\":\"Note\"" "\"name\":\"Note = Type (A). evil\"" scheme);
+  _ = print (altered "\"is\":\"Type (New | Top)\"" "\"is\":\"Type (New). x = 1\"" scheme);
+  _ = print (altered "\"name\":\"text\"" "\"name\":\"te\\\"xt\"" scheme);
+  _ = print (altered "\"name\":\"getNotes\"" "\"name\":\"get notes\"" scheme);
+  _ = print (altered "\"title\":\"One note.\"" "\"title\":\"One\\nevil = 1.\"" scheme);
+  _ = print (altered "\"path\":\"/notes\"" "\"path\":\"/no tes\"" scheme);
+  0.

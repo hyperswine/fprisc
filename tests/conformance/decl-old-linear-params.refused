@@ -1,0 +1,1 @@
+a linear type is marked after Type: write `Pair a b = Type 1 ...` (the `Pair 1 a b = Type ...` form was removed before 1.0)

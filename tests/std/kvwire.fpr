@@ -1,8 +1,10 @@
 profile base.
 # KvLog in Wire frames (std/wire): every level round-trips through a reopen,
 # dump reads it as JSON lines, a JSON log migrates by compaction, a torn tail is
-# cut off at open, and a binary log refuses a file it did not write.
-KV = use "std/kvlog".
+# cut off at open, and a binary log refuses a file it did not write. A number of
+# any size comes back: one past 62 bits was written, answered Ok, and left a log
+# that could not be opened again.
+KV = use "std/kvlog". Result = use "std/result".
 W = use "std/wire".
 J = use "std/json".
 F = use "std/file".
@@ -11,12 +13,13 @@ L = use "std/list".
 O = use "std/option".
 S = use "std/string".
 
+Count = Type (Count Int).
 open fmt p = case KV.openWith fmt p of Ok db -> db | Err e -> error e.
 
 value : Int -> J.Value .
 value i = J.object (("name", J.Text "customer-{i % 7}") :: ("qty", J.Integer (i - 50)) :: ("price", J.Real "12.50") :: ("note", J.Null) :: ("ok", J.Boolean (i % 2 == 0)) :: ("tags", J.Sequence (J.Text "a" :: J.Text "b" :: Nil)) :: Nil).
 
-fill db = L.each (fn i -> KV.put "cart/{i % 20}" (value i) db) (L.range 1 100).
+fill db = L.each (fn i -> Result.unwrap (KV.tryPut "cart/{i % 20}" (value i) db)) (L.range 1 100).
 
 kvs p = case KV.records p of Ok (recs, _) -> L.map (fn r -> case r of (_, k, v) -> (k, v)) recs | Err _ -> Nil.
 
@@ -44,18 +47,23 @@ main =
   before = case F.readBytes "lines.kvlog" of Ok b -> W.isStream b | Err _ -> True;
   _ = KV.compact Nil m;
   after = case F.readBytes "lines.kvlog" of Ok b -> W.isStream b | Err _ -> False;
-  _ = KV.put "after" (J.Integer 1) m;
+  _ = Result.unwrap (KV.tryPut "after" (J.Integer 1) m);
   m2 = open KV.Lines "lines.kvlog";
   _ = print "migration: binary before {before}, after compaction {after}, {sizeOf "lines.kvlog"} bytes, keys {KV.size m2}, cart/5 kept {KV.get "cart/5" m2 == KV.get "cart/5" (open KV.Small "small.kvlog")}";
   # a torn tail: half a frame of garbage at the end
   _ = F.appendText "small.kvlog" "garbage-without-a-frame";
   t = open KV.Small "small.kvlog";
-  _ = KV.put "late" (J.Text "after the cut") t;
+  _ = Result.unwrap (KV.tryPut "late" (J.Text "after the cut") t);
   t2 = open KV.Small "small.kvlog";
   _ = print "torn tail: cut, then late = {KV.get "late" t2}, keys {KV.size t2}";
+  # numbers on both sides of 62, 64 and 70 bits, and one far past them
+  sizes = L.concatMap (fn n -> [n - 1, n, 0 - n, 0 - n - 1]) [0, 128, 2 ^ 62, 2 ^ 64, 2 ^ 70, 2 ^ 300];
+  _ = F.remove "numbers.kvlog";
+  _ = Result.unwrap (KV.tryPut "all" (J.Sequence (L.map J.Integer sizes)) (open KV.Fast "numbers.kvlog"));
+  _ = print "numbers of any size: {KV.get "all" (open KV.Fast "numbers.kvlog") == O.Some (J.Sequence (L.map J.Integer sizes))}, {L.map (fn n -> W.unpickle @Count.codec (W.pickle W.Small @Count.codec (Count n)) == Ok (Count n)) sizes |> L.unique}";
   # a binary log whose file is replaced by one it did not write
   r = open KV.Compact "replaced.kvlog";
-  _ = KV.put "a" (J.Integer 1) r;
+  _ = Result.unwrap (KV.tryPut "a" (J.Integer 1) r);
   _ = F.remove "replaced.kvlog";
   _ = F.writeText "replaced.kvlog" "someone else's data\n";
   print "replaced: {case KV.tryPut "b" (J.Integer 2) r of Ok _ -> "accepted" | Err why -> why}".

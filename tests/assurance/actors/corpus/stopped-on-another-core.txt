@@ -1,0 +1,5 @@
+# Intent: An actor on another core goes on for a moment after it has been stopped. Its end was told
+# at once, and then it was heard again.
+Scenario
+  [ Part 0 [Take Forever, Tell 1 1, Tell 1 2, Tell 1 3, Tell 1 4, Tell 1 5, Tell 1 6, Tell 1 7, Tell 1 8]
+  , Part 0 [Tell 0 9, TakeFrom 0 Forever, Stop 0, TakeFrom 0 Forever, TakeFrom 0 Forever, TakeFrom 0 Forever, TakeFrom 0 Forever, TakeFrom 0 Forever, TakeFrom 0 Forever, TakeFrom 0 Forever, TakeFrom 0 Forever, Take Glance] ]

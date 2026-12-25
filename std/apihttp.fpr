@@ -1,0 +1,27 @@
+# std/apihttp.fpr -- a std/apiclient `Client` over std/http (Base).
+#
+#   A = use "std/apihttp".
+#   A.client "https://notes.example" "key.json"     # "" for no key: reads only
+#
+# Intent: the one part of an API's client that is not the same everywhere. In Sol
+# `use "std/apihttp"` is sol/lib/apihttp.sol, so a program that calls an API is
+# one source for both.
+C = use "apiclient".
+CL = use "clock".
+F = use "file".
+H = use "http".
+
+client : String -> String -> Result C.Client String .
+client url keyFile =
+  if keyFile == "" then Ok (over url "")
+  else (case F.readText keyFile of
+      Err why -> Err "{keyFile}: {why}"
+    | Ok text -> (case C.seedOf text of
+        Err why -> Err "{keyFile}: {why}"
+      | Ok seed -> Ok (over url seed))).
+
+# A client for a seed the program already has.  The clock of the day has seconds;
+# the microseconds come from the machine's other clock, and only have to differ
+# from one request to the next.
+over : String -> String -> C.Client .
+over url seed = { url = url, seed = seed, once = "", now = fn u -> CL.now u * 1000000 + Sys.timeUs u % 1000000, send = fn q -> H.request q }.

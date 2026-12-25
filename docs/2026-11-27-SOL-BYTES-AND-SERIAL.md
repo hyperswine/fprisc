@@ -101,7 +101,9 @@ native's set, with native's results:
 - `BITSHIFTL`, `BITSHIFTR`, `BITSET`, `BITCLEAR`, `BITTEST` and `BITMASK`: on
   the 64-bit word of a small `Int`, cut back to the 63-bit range. So
   `BITSHIFTR` of a negative value is a logical shift of its 64-bit pattern, as
-  in `runtime/bits.c`.
+  in `runtime/bits.c`. (That was then. Both hosts now take an `Int` as an endless
+  row of bits, without a top: the shifts since 2 December 2026, the other four
+  since 25 December.)
 
 `tests/fmath/bits.{fpr,sol}`, run by the `fmath-parity` check, compare 345 rows
 of edge values; the two sides are identical. The shift names and wrap-around are

@@ -1,0 +1,402 @@
+# std/txn/durable.fpr -- transactions whose keys, and whose work outside the
+# program, survive a crash (Base; Sol loads it too).
+#
+#   D = use "std/txn/durable".
+#   case D.open (KV.disk db) "seats" of ...            # Ok store, as the last commit left it
+#   (txn, s1) = D.begin store;
+#   (did, t1, s2) = D.step "free 12A" (fn u -> hold "12A") txn s1;     # outside, can be undone
+#   t2 = D.defer "mail ann" (D.put "12A" "ann" t1);
+#   (end, s3) = D.finishAfter world "charge ann 40" (Ok "12A") t2 s2;  # outside, cannot be
+#   (left, s4) = D.settle world s3                     # does what is owed; [] when all is done
+#
+# Intent: std/txn/core decides, and this keeps the decision. A commit is ONE
+# record of the store: its keys, their versions and the work it owes, so whatever
+# a crash leaves holds all of it or none of it. Everything done outside the
+# program is written down BEFORE it is done, and `settle` finishes from what is
+# written. There is no separate recovery: after a crash, `open` and `settle` are
+# the same calls the program makes anyway.
+#
+# THE WORLD is three functions of the program, each answering a std/txn/journal
+# `Verdict`: Done, Refused (it certainly did not happen) or Unknown.
+#   undo token       takes a step back. It is also asked about a step that never
+#                    happened, and about one already taken back: both are Done.
+#   perform id cmd   a command. `id` is the same whenever the same command is
+#                    tried, and no other has it: an idempotency key.
+#   performed id cmd did it happen? Asked only when a crash or an Unknown left
+#                    that open. After Refused, deferred work is done again, so
+#                    work that is safe to repeat may always answer that. For
+#                    finishAfter's command it must be the truth: Done commits the
+#                    transaction and Refused undoes its steps.
+#
+# WHAT `settle` CANNOT FINISH it answers, and leaves as it is: nothing is
+# guessed. `decide` is a person's answer to it.
+#
+# A COMMAND WHOSE OUTCOME IS NOT KNOWN (`InDoubt`) keeps the keys its transaction
+# looked at: another transaction that looks at one is refused until it is settled.
+#
+# Not here: two programs on one store, and work done out of order. Deferred work
+# is done one command at a time, in the order of the commits, and one that fails
+# holds the later ones back; finishAfter's command is done at once, whatever is
+# still owed. Give a store that waits for a slow world its own actor.
+C = use "core".
+J = use "journal".
+T = use "../txn".
+D = use "../json".
+L = use "../list".
+M = use "../sortedmap".
+Ord = use "../order".
+S = use "../string".
+
+# Where the records are: `read` answers every key that starts with a text, with
+# its latest value; `write` saves several keys at once, all or none, and answers
+# Err when it cannot say they are saved; `fresh` answers a text no other store has.
+Disk = Record { fresh : Unit -> String, read : String -> Result (List (String, D.Value)) String, write : List (String, D.Value) -> Result Unit String }.
+World = Record { undo : String -> J.Verdict, perform : String -> String -> J.Verdict, performed : String -> String -> J.Verdict }.
+
+# a key's version and value; a deleted key keeps its version
+Cell = Type (Kept Int String | Gone Int).
+# What a transaction still has to do outside, in the slot it was given:
+#   Open     undecided, or given up: tokens to undo, newest first
+#   Asked    its one irreversible command was started: the command, the tokens,
+#            the keys to write if it happened, the keys it looked at, its work
+#   Owed     committed: how many commands are done, whether the next was
+#            started, and what is left
+Job = Type (Free | Open (List String) | Asked String (List String) (List (String, Cell)) (List String) (List String) | Owed Int Bool (List String)).
+
+# `live` are the transactions the program still holds; `owing` are records that
+# may not be on disk, and must be before anything else is done
+State = Record { disk : Disk, name : String, birth : String, jobs : M.SortedMap Int (Int, Job), live : List Int,
+  free : List Int, slots : Int, next : Int, owing : List (String, D.Value) }.
+Store = Type 1 (Store C.Owner State).
+# its number (0 while it has done nothing outside), and why it may not commit
+Txn = Type 1 (Txn C.Log Int (Option String)).
+
+# Installed a      committed and saved
+# Unsaved why a    committed, but not known to be saved: say nothing to anyone
+#                  before `flush` answers Ok. A crash now may lose it whole.
+# Discarded cause  nothing was changed; `settle` undoes its steps
+# InDoubt why a    `finishAfter`'s command may have happened; `settle` asks
+Outcome a = Type (Installed a | Unsaved String a | Discarded C.Cause | InDoubt String a).
+# What `settle` left, by the transaction's number, and why:
+#   Undo n why tokens     steps still to take back, newest first
+#   Doubt n why cmd       nobody knows whether this happened
+#   Work n why cmds       commands not done, in order
+Left = Type (Undo Int String (List String) | Doubt Int String String | Work Int String (List String)).
+
+# ---- the records -------------------------------------------------------------------------
+# NAME/KEY is a cell, NAME$txn/0, 1, ... the slots (used again, so a store does
+# not grow with the transactions it has seen) and NAME$id its own text.
+Slot = Type (Slot Int Job).
+_valueOf codec x = D.fromWire (codec.enc x).
+_decoded key codec v = case codec.dec (D.toWire v) of Ok x -> Ok x | Err why -> Err "{key}: {why}".
+_cellOf (key, version, value) = (key, case value of Some text -> Kept version text | None -> Gone version).
+_uncell (key, cell) = case cell of Kept version text -> (key, version, Some text) | Gone version -> (key, version, None).
+
+open : Disk -> String -> Result Store String .
+open disk name =
+  if name == "" or S.contains "/" name or S.contains "$" name then Err "a store's name is not empty and has no / or $: '{name}'"
+  else case disk.read "{name}/" of
+      Err why -> Err why
+    | Ok cells -> (case _readCells (String.len name + 1) cells Nil of
+          Err why -> Err why
+        | Ok known -> (case disk.read "{name}$" of
+              Err why -> Err why
+            | Ok own -> (case _readOwn own { disk = disk, name = name, birth = "", jobs = M.empty Ord.int, live = Nil, free = Nil, slots = 0, next = 1, owing = Nil } of
+                  Err why -> Err why
+                | Ok st -> _born (Store (C.apply (L.map _uncell known) C.empty) st)))).
+_readCells : Int -> (recs : List (String, D.Value) | measure recs) -> List (String, Cell) -> Result (List (String, Cell)) String .
+_readCells skip recs acc = case recs of
+    Nil -> Ok acc
+  | (key, v) :: rest -> (case _decoded key @Cell.codec v of
+        Err why -> Err why
+      | Ok cell -> _readCells skip rest ((S.dropLeft skip key, cell) :: acc)).
+_readOwn : (recs : List (String, D.Value) | measure recs) -> State -> Result State String .
+_readOwn recs st = case recs of
+    Nil -> Ok st
+  | (key, D.Text birth) :: rest -> _readOwn rest {st | birth = birth}
+  | (key, v) :: rest -> (case (S.toInt (S.dropLeft (String.len "{st.name}$txn/") key), _decoded key @Slot.codec v) of
+        (Ok slot, Ok (Slot n job)) ->
+          seen = {st | slots = _max2 st.slots (slot + 1), next = _max2 st.next (n + 1)};
+          _readOwn rest (case job of Free -> {seen | free = slot :: seen.free} | _ -> {seen | jobs = M.insert n (slot, job) seen.jobs})
+      | (_, Err why) -> Err why
+      | _ -> Err "{key}: not a record of std/txn/durable").
+_max2 : Int -> Int -> Int .
+_max2 a b = if a > b then a else b.
+# A new store is given a text of its own, so that its ids are not those of an
+# older store that was at the same place.
+_born store =
+  Store owner st = store;
+  if st.birth != "" then Ok (Store owner st)
+  else
+    birth = st.disk.fresh Unit;
+    (saved, whole) = _save (("{st.name}$id", D.Text birth) :: Nil) (Store owner {st | birth = birth});
+    case saved of Ok _ -> Ok whole | Err why -> _ = close whole; Err why.
+close : Store -> Unit .
+close store = Store owner st = store; C.close owner.
+
+# ---- saving --------------------------------------------------------------------------------
+# A write that failed may have landed all the same. Every record says what a key
+# IS, so writing it again is safe, and that is done before anything else.
+_save : List (String, D.Value) -> Store -> (Result Unit String, Store) .
+_save recs store =
+  Store owner st = store;
+  all = L.append st.owing recs;
+  if L.isEmpty all then (Ok Unit, Store owner st)
+  else case st.disk.write all of
+      Ok _ -> (Ok Unit, Store owner {st | owing = Nil})
+    | Err why -> (Err "the store is not saved: {why}", Store owner {st | owing = all}).
+# Ok once every decision so far is saved
+flush : Store -> (Result Unit String, Store) .
+flush store = _save Nil store.
+
+# transaction `n` has `job` from now on: its slot's record, and the state with it
+_placed n job st = case (M.get n st.jobs, job) of
+    (None, Free) -> (Nil, st)
+  | (Some (slot, _), Free) -> (_slotRecord st slot n job, {st | jobs = M.remove n st.jobs, free = slot :: st.free})
+  | _ -> _renumbered n n job st.
+# the same, in the same slot, as transaction `m` from now on
+_renumbered n m job st =
+  (slot, own) = (case M.get n st.jobs of
+      Some (slot, _) -> (slot, {st | jobs = M.remove n st.jobs})
+    | None -> (case st.free of
+          slot :: rest -> (slot, {st | free = rest})
+        | Nil -> (st.slots, {st | slots = st.slots + 1})));
+  (_slotRecord own slot m job, {own | jobs = M.insert m (slot, job) own.jobs}).
+_slotRecord st slot n job = ("{st.name}$txn/{slot}", _valueOf @Slot.codec (Slot n job)) :: Nil.
+_setJob : Int -> Job -> Store -> (Result Unit String, Store) .
+_setJob n job store =
+  Store owner st = store;
+  (recs, next) = _placed n job st;
+  _save recs (Store owner next).
+_openJob tokens = if L.isEmpty tokens then Free else Open tokens.
+_owedJob done left = if L.isEmpty left then Free else Owed done False left.
+_tokensOf job = case job of Open tokens -> tokens | Asked _ tokens _ _ _ -> tokens | _ -> Nil.
+_jobOf n store = Store owner st = store; (case M.get n st.jobs of Some (_, job) -> job | None -> Free, Store owner st).
+# A transaction is given its number by the first thing it does that outlives it.
+_numbered n store = Store owner st = store;
+  if n > 0 then (n, Store owner st) else (st.next, Store owner {st | next = st.next + 1, live = st.next :: st.live}).
+_release n store = Store owner st = store; Store owner {st | live = L.filter (fn m -> m != n) st.live}.
+# the idempotency key of a transaction's command: 0 for finishAfter's, then its work from 1
+_idOf n i store = Store owner st = store; ("{st.name}.{st.birth}.{n}.{i}", Store owner st).
+
+# ---- one transaction -------------------------------------------------------------------------
+begin : Store -> (Txn, Store) .
+begin store = Store owner st = store; (log, same) = C.begin owner; (Txn log 0 None, Store same st).
+readKey : String -> Txn -> (Option String, Txn) .
+readKey key txn = Txn log n why = txn; (value, next) = C.readKey key log; (value, Txn next n why).
+put : String -> String -> Txn -> Txn .
+put key value txn = Txn log n why = txn; Txn (C.put key value log) n why.
+delete : String -> Txn -> Txn .
+delete key txn = Txn log n why = txn; Txn (C.delete key log) n why.
+# a command for after the commit
+defer : String -> Txn -> Txn .
+defer cmd txn = Txn log n why = txn; Txn (C.defer cmd log) n why.
+
+# Do something outside now that `undo token` can take back. The token is saved
+# first, so a crash at any moment leaves enough to undo it. Unless the answer is
+# Done the transaction can only be given up: whether or not the program looks at
+# the answer, later steps are refused and so is the commit, with the same reason.
+# To go on without a step that may fail, let `act` answer Done when it does.
+step : String -> (Unit -> J.Verdict) -> Txn -> Store -> (J.Verdict, Txn, Store) .
+step token act txn store =
+  Txn log n why = txn;
+  case why of
+    Some bad -> (J.Refused bad, Txn log n why, store)
+  | None ->
+      (m, s1) = _numbered n store;
+      (job, s2) = _jobOf m s1;
+      (saved, s3) = _setJob m (Open (token :: _tokensOf job)) s2;
+      case saved of
+        Err bad -> (J.Refused bad, Txn log m (Some bad), s3)
+      | Ok _ -> _stepped token (act Unit) (_tokensOf job) m log s3.
+_stepped token verdict tokens m log store = case verdict of
+    J.Done -> (verdict, Txn log m None, store)
+  | J.Refused why -> (_, s1) = _setJob m (_openJob tokens) store; (verdict, Txn log m (Some why), s1)
+  | J.Unknown why -> (verdict, Txn log m (Some "'{token}' may have happened: {why}"), store).
+
+# Commit, or change nothing.
+finish : Result a C.Cause -> Txn -> Store -> (Outcome a, Store) .
+finish result txn store =
+  (checked, n, s1) = _valid result txn store;
+  case checked of
+    Err cause -> (Discarded cause, _release n s1)
+  | Ok (value, C.Changes written _ work) -> _land value n (L.map _cellOf written) work s1.
+
+# The same, with one command that cannot be undone and that the commit depends
+# on (a payment). It is performed after the check, when only its own refusal
+# can still stop the commit.
+finishAfter : World -> String -> Result a C.Cause -> Txn -> Store -> (Outcome a, Store) .
+finishAfter world cmd result txn store =
+  (checked, n, s1) = _valid result txn store;
+  case checked of
+    Err cause -> (Discarded cause, _release n s1)
+  | Ok (value, C.Changes written seen work) ->
+      (m, s2) = _numbered n s1;
+      (job, s3) = _jobOf m s2;
+      cells = L.map _cellOf written;
+      (saved, s4) = _setJob m (Asked cmd (_tokensOf job) cells seen work) s3;
+      case saved of
+        Err bad -> _givenUp bad m (_tokensOf job) s4
+      | Ok _ ->
+          (id, s5) = _idOf m 0 s4;
+          case world.perform id cmd of
+            J.Done -> _land value m cells work s5
+          | J.Refused why -> _givenUp why m (_tokensOf job) s5
+          | J.Unknown why -> (InDoubt why value, _release m s5).
+_givenUp why n tokens store = (_, s1) = _setJob n (_openJob tokens) store; (Discarded (C.Refused why), _release n s1).
+
+# may this log commit now? Its changes, or why not
+_valid result txn store =
+  Txn log n why = txn;
+  (flushed, s1) = flush store;
+  Store owner st = s1;
+  waits = _held st;
+  (checked, same) = C.check log owner;
+  answer = (case (result, flushed, checked) of
+      (Err cause, _, _) -> Err cause
+    | (_, Err bad, _) -> Err (C.Refused bad)
+    | (_, _, Err cause) -> Err cause
+    | (Ok value, _, Ok (C.Changes written seen work)) ->
+        (case (why, L.find (fn key -> M.member key waits) seen) of
+            (Some bad, _) -> Err (C.Refused bad)
+          | (_, Some key) -> Err (C.Refused "'{key}' waits for a command whose outcome is not known")
+          | _ -> Ok (value, C.Changes written seen work)));
+  (answer, n, Store same st).
+# the keys of transactions in doubt
+_held st = M.fold (fn keys _ (_, job) -> (case job of
+    Asked _ _ _ seen _ -> L.fold (fn all key -> M.insert key True all) keys seen
+  | _ -> keys)) (M.empty S.compare) st.jobs.
+
+# The commit: the keys and what is owed, in one record. Work takes a new number,
+# so that numbers are in the order of the commits: a transaction that did
+# something earlier may commit later, and its work must then come later too.
+_land value n cells work store =
+  (saved, s1) = _landed n cells work store;
+  (case saved of Ok _ -> Installed value | Err why -> Unsaved why value, s1).
+_landed : Int -> List (String, Cell) -> List String -> Store -> (Result Unit String, Store) .
+_landed n cells work store =
+  Store owner st = _release n store;
+  (recs, next) = (if L.isEmpty work then _placed n Free st else _renumbered n st.next (Owed 0 False work) {st | next = st.next + 1});
+  _save (L.append (L.map (fn (key, cell) -> ("{st.name}/{key}", _valueOf @Cell.codec cell)) cells) recs)
+    (Store (C.apply (L.map _uncell cells) owner) next).
+
+# std/txn's bounded retry of a pure body, over a store. Its work is done by the
+# next `settle`.
+Ended a = Type (Ended (Outcome a) | GaveUp T.Failure | Interrupted T.Failure String).
+run : (n : Int | n > 0) -> (Int -> C.Log -> (Result a C.Cause, C.Log) | pure) -> (T.Failure -> T.Decision | pure) -> (Int -> Result Unit String | effect IO) -> Store -> (Ended a, Store) | effect IO .
+run n body decide timer store =
+  (ended, last) = T.attempts n 0 (_attempt body) decide timer store;
+  (case ended of T.Kept outcome -> Ended outcome | T.Failed failure -> GaveUp failure | T.Cut failure why -> Interrupted failure why, last).
+_attempt body k store =
+  (txn, s1) = begin store;
+  Txn log n why = txn;
+  (result, changed) = body k log;
+  (outcome, s2) = finish result (Txn changed n why) s1;
+  (case outcome of Discarded cause -> Err cause | other -> Ok other, s2).
+
+# ---- what is owed ----------------------------------------------------------------------------
+# Do it: ask about commands in doubt, take back the steps of transactions that did
+# not commit, newest first, then do the work of those that did, oldest first.
+# Call it after `open` and after a `finish`; it answers what it could not do.
+settle : World -> Store -> (List Left, Store) .
+settle world store =
+  (doubts, s1) = _numbers (fn job -> case job of Asked _ _ _ _ _ -> True | _ -> False) store;
+  (why1, s2) = _each False (_asking world) doubts (M.empty Ord.int) s1;
+  (undos, s3) = _numbers (fn job -> case job of Open _ -> True | _ -> False) s2;
+  (why2, s4) = _each False (_undoing world) (L.reverse undos) why1 s3;
+  (works, s5) = _numbers (fn job -> case job of Owed _ _ _ -> True | _ -> False) s4;
+  (why3, s6) = _each True (_working world) works why2 s5;
+  _leftOf why3 s6.
+
+# the transactions with such a job that the program is done with, oldest first
+_numbers want store = Store owner st = store;
+  (L.filter (fn n -> not (L.member n st.live)) (M.keys (M.filter (fn _ (_, job) -> want job) st.jobs)), Store owner st).
+# Each one's part, until the store cannot be saved: nothing is done outside then.
+# In order: one that fails holds the rest back. `whys` says why each failed.
+_each : Bool -> (Int -> Store -> (String, Store)) -> (ns : List Int | measure ns) -> M.SortedMap Int String -> Store -> (M.SortedMap Int String, Store) .
+_each inOrder act ns whys store = case ns of
+    Nil -> (whys, store)
+  | n :: rest ->
+      (flushed, s1) = flush store;
+      case flushed of
+        Err why -> (M.insert n why whys, s1)
+      | Ok _ ->
+          (why, s2) = act n s1;
+          if why == "" then _each inOrder act rest whys s2
+          else if inOrder then (M.insert n why whys, s2)
+          else _each inOrder act rest (M.insert n why whys) s2.
+_whyOf saved = case saved of Ok _ -> "" | Err why -> why.
+
+_asking world n store =
+  (job, s1) = _jobOf n store;
+  (id, s2) = _idOf n 0 s1;
+  case job of
+    Asked cmd tokens cells _ work -> (case world.performed id cmd of
+        J.Done -> (saved, s3) = _landed n cells work s2; (_whyOf saved, s3)
+      | J.Refused _ -> (saved, s3) = _setJob n (_openJob tokens) s2; (_whyOf saved, s3)
+      | J.Unknown why -> (why, s2))
+  | _ -> ("", s2).
+
+_undoing world n store = (job, s1) = _jobOf n store; _takeBack world n (_tokensOf job) s1.
+_takeBack : World -> Int -> (tokens : List String | measure tokens) -> Store -> (String, Store) .
+_takeBack world n tokens store = case tokens of
+    Nil -> ("", store)
+  | token :: older -> (case world.undo token of
+        J.Done ->
+          (saved, s1) = _setJob n (_openJob older) store;
+          (case saved of Err why -> (why, s1) | Ok _ -> _takeBack world n older s1)
+      | J.Refused why -> (why, store)
+      | J.Unknown why -> (why, store)).
+
+_working world n store =
+  (job, s1) = _jobOf n store;
+  case job of
+    Owed done False left -> _perform world n done left s1
+  | Owed done True (cmd :: rest) ->
+      (id, s2) = _idOf n (done + 1) s1;
+      (case world.performed id cmd of
+          J.Done -> (_, s3) = _setJob n (_owedJob (done + 1) rest) s2; _perform world n (done + 1) rest s3
+        | J.Refused _ -> _perform world n done (cmd :: rest) s2
+        | J.Unknown why -> (why, s2))
+  | _ -> ("", s1).
+# One record a command: that it is started, which also says the one before it is
+# done.
+_perform : World -> Int -> Int -> (left : List String | measure left) -> Store -> (String, Store) .
+_perform world n done left store = case left of
+    Nil -> ("", store)
+  | cmd :: rest ->
+      (marked, s1) = _setJob n (Owed done True left) store;
+      case marked of
+        Err why -> (why, s1)
+      | Ok _ ->
+          (id, s2) = _idOf n (done + 1) s1;
+          (case world.perform id cmd of
+              J.Done -> if L.isEmpty rest then ((_, s3) = _setJob n Free s2; ("", s3)) else _perform world n (done + 1) rest s2
+            | J.Refused why -> (_, s3) = _setJob n (Owed done False left) s2; (why, s3)
+            | J.Unknown why -> (why, s2)).
+
+_leftOf whys store =
+  (flushed, s1) = flush store;
+  Store owner st = s1;
+  why = fn n -> M.getOr (case flushed of Err bad -> bad | Ok _ -> "an earlier command is not done") n whys;
+  (L.filterMap (fn (n, (_, job)) -> if L.member n st.live then None else (case job of
+      Open tokens -> Some (Undo n (why n) tokens)
+    | Asked cmd _ _ _ _ -> Some (Doubt n (why n) cmd)
+    | Owed _ _ left -> Some (Work n (why n) left)
+    | Free -> None)) (M.entries st.jobs), Store owner st).
+
+# A person's answer to the first thing a transaction in `settle`'s list waits
+# for: did it happen? For Undo, that the step is taken back; for Doubt and Work,
+# the command. The next `settle` goes on from there.
+decide : Int -> Bool -> Store -> (Result Unit String, Store) .
+decide n happened store =
+  (job, s1) = _jobOf n store;
+  Store owner st = s1;
+  busy = L.member n st.live;
+  s2 = Store owner st;
+  if busy then (Err "transaction {n} is not finished", s2)
+  else case job of
+      Free -> (Err "transaction {n} owes nothing", s2)
+    | Open tokens -> if happened then _setJob n (_openJob (L.drop 1 tokens)) s2 else (Ok Unit, s2)
+    | Asked _ tokens cells _ work -> if happened then _landed n cells work s2 else _setJob n (_openJob tokens) s2
+    | Owed done _ left -> if happened then _setJob n (_owedJob (done + 1) (L.drop 1 left)) s2 else _setJob n (Owed done False left) s2.

@@ -48,30 +48,30 @@ tested f=case exprNode (body f) of
   _->Nothing
 
 main=do
-  -- look c k t = getGo@h c k t, on String keys
+  -- look c k t = _getGo@h c k t, on String keys
   let c=b 0 (cmpOf str);k=b 1 str;t=b 2 (tree str)
-      lookFn=close (Function "look" [c,k,t] (invoke option "getGo@h" [ref c,ref k,ref t]))
+      lookFn=close (Function "look" [c,k,t] (invoke option "_getGo@h" [ref c,ref k,ref t]))
       (looked,n)=rewrite [stringCmp] lookFn
   check "a walker call with a local comparator gets the test" (n==1)
   check "the test asks whether the comparator is the candidate"
     (maybe False (\(test,_,_)->names "$fnIs" test && names "string@o" test) (tested looked))
   check "the passing branch walks with the candidate"
-    (maybe False (\(_,fast,_)->names "getGo@h" fast && names "string@o" fast && not (names "BinderId (Namespace \"lookups-test\") 0" fast)) (tested looked))
+    (maybe False (\(_,fast,_)->names "_getGo@h" fast && names "string@o" fast && not (names "BinderId (Namespace \"lookups-test\") 0" fast)) (tested looked))
   check "the other branch is the call as written"
-    (maybe False (\(_,_,slow)->names "getGo@h" slow && not (names "string@o" slow)) (tested looked))
+    (maybe False (\(_,_,slow)->names "_getGo@h" slow && not (names "string@o" slow)) (tested looked))
   -- getOrGo's comparator is its second parameter; memberGo answers a Bool
   let d=b 3 int;c2=b 4 (cmpOf str);k2=b 5 str;t2=b 6 (tree str)
-      orFn=close (Function "or" [d,c2,k2,t2] (invoke int "getOrGo@h" [ref d,ref c2,ref k2,ref t2]))
+      orFn=close (Function "or" [d,c2,k2,t2] (invoke int "_getOrGo@h" [ref d,ref c2,ref k2,ref t2]))
       (ored,orN)=rewrite [stringCmp] orFn
   check "getOrGo gets the test at its comparator" (orN==1 && maybe False (\(test,_,_)->names "string@o" test) (tested ored))
   let c3=b 7 (cmpOf int);k3=b 8 int;t3=b 9 (tree int)
-      memberFn=close (Function "member" [c3,k3,t3] (invoke (TC "Bool") "memberGo@h" [ref c3,ref k3,ref t3]))
+      memberFn=close (Function "member" [c3,k3,t3] (invoke (TC "Bool") "_memberGo@h" [ref c3,ref k3,ref t3]))
   check "memberGo gets the test" (snd (rewrite [intCmp] memberFn)==1)
   -- the candidate must have the comparator's type: none of Int for String keys
   check "a candidate of another type is no candidate" (snd (rewrite [intCmp] lookFn)==0)
   -- a comparator of a polymorphic function: the candidate's type is not its
   let a=TV 1;pc=b 10 (cmpOf a);pk=b 11 a;pt=b 12 (TAp (TAp (TC "Tree@h") a) int)
-      polyFn=close (Function "poly" [pc,pk,pt] (invoke option "getGo@h" [ref pc,ref pk,ref pt]))
+      polyFn=close (Function "poly" [pc,pk,pt] (invoke option "_getGo@h" [ref pc,ref pk,ref pt]))
   check "a polymorphic comparator is left alone" (snd (rewrite [stringCmp] polyFn)==0)
   -- two candidates of the type in the first rank that has one: no test;
   -- the first rank decides when it has one
@@ -82,18 +82,18 @@ main=do
   -- an argument that is not a name or a literal would be evaluated in both
   -- branches' code: the call is left alone
   let c4=b 13 (cmpOf str);k4=b 14 str;t4=b 15 (tree str)
-      heavyFn=close (Function "heavy" [c4,k4,t4] (invoke option "getGo@h" [ref c4,invoke str "trim" [ref k4],ref t4]))
+      heavyFn=close (Function "heavy" [c4,k4,t4] (invoke option "_getGo@h" [ref c4,invoke str "trim" [ref k4],ref t4]))
   check "an argument with work in it keeps the call" (snd (rewrite [stringCmp] heavyFn)==0)
   -- a comparator already known, a partial call, another module's walker
   let k5=b 16 str;t5=b 17 (tree str)
-      knownFn=close (Function "known" [k5,t5] (invoke option "getGo@h" [global "string@o" (cmpOf str),ref k5,ref t5]))
+      knownFn=close (Function "known" [k5,t5] (invoke option "_getGo@h" [global "string@o" (cmpOf str),ref k5,ref t5]))
   check "a known comparator needs no test" (snd (rewrite [stringCmp] knownFn)==0)
   let c6=b 18 (cmpOf str)
-      partialFn=close (Function "partial" [c6] (invoke (TFn str (TFn (tree str) option)) "getGo@h" [ref c6]))
+      partialFn=close (Function "partial" [c6] (invoke (TFn str (TFn (tree str) option)) "_getGo@h" [ref c6]))
   check "a partial call keeps its comparator" (snd (rewrite [stringCmp] partialFn)==0)
   let c7=b 19 (cmpOf str);k7=b 20 str;t7=b 21 (tree str)
-      otherFn=close (Function "other" [c7,k7,t7] (invoke option "getGo@x" [ref c7,ref k7,ref t7]))
-  check "another module's getGo is not std/sortedmap's" (snd (rewrite [stringCmp] otherFn)==0)
+      otherFn=close (Function "other" [c7,k7,t7] (invoke option "_getGo@x" [ref c7,ref k7,ref t7]))
+  check "another module's _getGo is not std/sortedmap's" (snd (rewrite [stringCmp] otherFn)==0)
   check "no candidates, no change" (snd (rewrite [M.empty,M.empty] lookFn)==0)
 
   -- the candidates
@@ -138,14 +138,14 @@ main=do
   -- the walk also says whether a function names one of std/sortedmap's walkers:
   -- the rewrite looks at no other function
   let walks f=(\(_,_,w)->w) (scanFunction hashes (S.fromList ["Map@h"]) (`M.lookup` arities) roots [body f])
-  check "a function calling getGo names a walker" (walks lookFn && walks memberFn)
-  check "another module's getGo is no walker" (not (walks otherFn))
+  check "a function calling _getGo names a walker" (walks lookFn && walks memberFn)
+  check "another module's _getGo is no walker" (not (walks otherFn))
   check "a function with no walker call names none"
     (not ((\(_,_,w)->w) (scanFunction hashes (S.fromList ["Map@h"]) (`M.lookup` arities) roots [emptyCall,fromCall])))
   -- std/sortedmap known by its definitions
-  check "std/sortedmap is known by insGo and balance"
-    (stdMapHashes (S.fromList ["insGo@h","balance@h","insGo@x","getGo@y"])==S.fromList ["h"])
+  check "std/sortedmap is known by _insGo and _balance"
+    (stdMapHashes (S.fromList ["_insGo@h","_balance@h","_insGo@x","_getGo@y"])==S.fromList ["h"])
   check "std/sortedmap's own definitions and clones"
-    (originalOfMap hashes "getGo@h" && not (originalOfMap hashes "$typed.mono.getGo@h.1")
-      && ownedByMap hashes "$typed.mono.getGo@h.1" && not (ownedByMap hashes "look"))
+    (originalOfMap hashes "_getGo@h" && not (originalOfMap hashes "$typed.mono._getGo@h.1")
+      && ownedByMap hashes "$typed.mono._getGo@h.1" && not (ownedByMap hashes "look"))
   putStrLn "TypedMapLookups: ok"

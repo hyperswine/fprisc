@@ -1,0 +1,31 @@
+# clause: semantics §10 "A request passed on is awaited from the actor that has it now"
+# A request goes on to the next actor also when its caller has stopped waiting: only
+# the one that answers finds out. It used to go nowhere, and the actor that
+# `answerAside` had started for it waited for good, one more for every such request.
+T = use "std/typedactor".
+A = use "std/actor".
+Q = Type (Kept (Reply Int) | PassOn | Aside).
+P = Type (P (Reply Int)).
+next : Actor String -> Self P -> Unit .
+next main self = case T.take self of P r -> _ = T.tell main "passed on: {T.reply r 1}"; Unit.
+service : Actor String -> Actor P -> Self Q -> Unit .
+service main other self = _ = T.serveEach self (fn kept q -> case q of
+    Kept r -> Some (T.later r)
+  | PassOn -> (case kept of
+        Some l -> _ = T.passOn (T.me self) (T.now l) other (fn r -> P r); None
+      | None -> None)
+  | Aside -> (case kept of
+        Some l -> _ = T.answerAside (T.me self) (T.now l) (fn _ -> _ = T.tell main "a new actor worked on it"; 2); None
+      | None -> None)) None; Unit.
+main = T.withMailbox (fn self ->
+  me = T.me self;
+  home = T.address self;
+  other = T.start (next home);
+  a = T.start (service home other);
+  heard = fn u -> T.takeUntil self (A.nowMs Unit + 2000);
+  _ = print "{T.callWithin 20 me a Kept}";
+  _ = T.tell a PassOn;
+  _ = print "{heard Unit}";
+  _ = print "{T.callWithin 20 me a Kept}";
+  _ = T.tell a Aside;
+  print "{heard Unit}").

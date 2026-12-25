@@ -1,0 +1,12 @@
+# clause: audit N5 (15 Dec 2026). `get` and `set` are the one read and the one
+# in-place store of a linear vector: 0-based, the read answers the element and
+# the vector, the store answers the vector. Holds what `at`/`put` did, under
+# the names that stayed.
+main =
+  v = Vector.Lin.fromList [10, 20, 30];
+  (a, v) = Vector.Lin.get 0 v;
+  v = Vector.Lin.set 2 99 v;
+  (c, v) = Vector.Lin.get 2 v;
+  (n, v) = Vector.Lin.len v;
+  _ = Vector.Lin.free v;
+  print (a, c, n).

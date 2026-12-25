@@ -13,7 +13,8 @@ taken by the owner the same day. Nothing here changes code. Read against fprisc
 *Status (9 Dec 2026):* `Shape` and `Refine` are at S2, straight from nothing
 (the §13.4 pace): the old spellings are refused with the rewrite printed and
 the tree is converted ([S2 delivery](2026-12-09-SHAPE-REFINE-S2.md)). The
-linearity move (§1.4, §5) is not done.
+linearity move (§1.4, §5) was done on 25 December, also straight to S2
+([delivery](2026-12-25-LINEAR-MARK-AFTER-TYPE.md)).
 Refined results (A5, [refined results](2026-12-09-REFINED-RESULTS.md)) and refined constructor fields (A4, [refined fields](2026-12-09-REFINED-FIELDS.md)) are built. Record (`Shape`) fields are refused in 1.0, pointing to a constructor field (decided 9 Dec).
 The former `Shape` is renamed `Record` (decided 9 Dec, [Record former](2026-12-09-RECORD-FORMER.md)): read `Record` for `Shape` below.
 

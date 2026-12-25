@@ -86,6 +86,8 @@ const FILES = {
   'module-import.fpr': 'M = use "./nosuch".\nvalue = 1.\n',
   'module-dependent.fpr': 'M = use "./module-type".\nmain = print M.value.\n',
   'script.sol': 'f x = x + 1.\n> print (f "x").\n',
+  // accepted, with a warning: toString is a reserved name (render resolution Q9)
+  'reserved.fpr': 'toString : Int -> String.\ntoString n = "#{n}".\nmain = print (toString 1).\n',
 };
 for (const [n, t] of Object.entries(FILES)) fs.writeFileSync(path.join(dir, n), t);
 
@@ -147,12 +149,18 @@ const span = (d) => d && `${d.range.start.line + 1}:${d.range.start.character + 
   const uris = Object.fromEntries(Object.keys(FILES).map((n) => [n, s.open(n)]));
   // every file that should fail has its compiler diagnostic; clean has a publish
   const want = ['unbound.fpr', 'parse.fpr', 'import.fpr', 'safety.fpr', 'script.sol',
-    'module-type.fpr', 'module-safety.fpr', 'module-import.fpr'];
+    'module-type.fpr', 'module-safety.fpr', 'module-import.fpr', 'reserved.fpr'];
   const arrived = await s.until(() => want.every((n) => fromCompiler(s.diags.get(uris[n])).length)
     && fromCompiler(s.diags.get(uris['module-type.fpr'])).some((x) => x.message.startsWith('in value:')), 60000);
   ok(arrived, 'every broken file got a compiler diagnostic', want.filter((n) => !fromCompiler(s.diags.get(uris[n])).length).join(' '));
 
   const one = (n) => fromCompiler(s.diags.get(uris[n]))[0];
+  // a warning from a check that passed is shown as a warning, at the definition:
+  // it was dropped while the report carried errors only (until 25 Dec 2026)
+  const reserved = fromCompiler(s.diags.get(uris['reserved.fpr']));
+  ok(reserved.length === 1 && reserved[0].severity === 2 && reserved[0].code === 'reserved-name'
+    && span(reserved[0]) === '1:1-9' && /toString is a reserved name/.test(reserved[0].message),
+    `a reserved name is one warning on its definition (${reserved.length} ${span(reserved[0])} ${reserved[0] && reserved[0].severity})`);
   let d = one('unbound.fpr');
   ok(d && span(d) === '2:15-18' && /find 'foo' in scope/.test(d.message) && d.severity === 1, `unbound name: error on 'foo', line 2 (${span(d)} ${d && d.message})`);
   d = one('parse.fpr');

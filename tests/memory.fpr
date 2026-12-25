@@ -13,7 +13,7 @@
 #   make bare-metal-run PROG=tests/memory.fpr
 unsafe program.
 
-T = use "../std/typedactor".
+T = use "../std/typedactor". Result = use "../std/result".
 
 nth 0 (x :: xs) = x.
 nth n (x :: xs) = nth (n - 1) xs.
@@ -27,7 +27,7 @@ sumT Nil s = s.
 sumT ((a, b, c) :: xs) s = sumT xs (s + a + b + c).
 worker main me =
   xs = build 2000 Nil;
-  _ = T.tellOrDie main (sumT xs 0);
+  _ = Result.unwrap (T.tell main (sumT xs 0));
   0.
 
 launch me 0 = 0.

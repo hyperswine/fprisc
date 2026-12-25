@@ -1,0 +1,16 @@
+# clause: N4 (pre-1.0 audit): the prelude's own helpers carry the mark, so their plain
+# names belong to programs. Before the sweep each of these three definitions was
+# refused ("... is defined in the prelude; choose another name"), natively or in Sol.
+strTake : Int -> String -> String .
+strTake n s = String.sub s 0 n.
+
+wireInt : String -> Int .
+wireInt s = String.len s.
+
+serveTurn : Int -> Int .
+serveTurn x = x + 1.
+
+main =
+  print (strTake 2 "hello");
+  print (wireInt "abc");
+  print (serveTurn 1).

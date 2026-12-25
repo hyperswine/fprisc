@@ -20,7 +20,7 @@
 
 # the linear vector: one owner, writes in place, ops Vector.Lin.* (runtime/vec.c).
 # `Vector 1 a` names it.
-VectorLin 1 a = Type Int.
+VectorLin a = Type 1 Int.
 Vector 1 = VectorLin.
 # the persistent vector: an immutable contiguous array, shared freely; a
 # write (Vector.set, Vector.push) copies, and nothing threads the vector
@@ -30,11 +30,11 @@ Vector a = Type Int.
 # the linear hash table, keyed by Int or String (runtime/vec.c): std/map's
 # `Map 1 k v` (`Map 1 = MapLin.`), operated by Map.Lin.*.  One owner, so its
 # writes happen in place (docs/2026-11-10-MUTMAP.md)
-MapLin 1 k v = Type Int.
+MapLin k v = Type 1 Int.
 
 # the same table with a fixed entry limit: it never grows, and an insert of a
 # new key past the limit answers None (std/fixedmap.fpr)
-FixedMap 1 k v = Type Int.
+FixedMap k v = Type 1 Int.
 
 # ---- module tables: lookup and compatibility (were C in runtime/mod.c) ------
 # Base runtime interface for the shared module and logging policies.
@@ -55,76 +55,76 @@ BaseHost.logger : Unit -> Int .
 # mod.c is the registry and reads rows: BaseHost.plugs, BaseHost.hashAt, BaseHost.rows t and
 # BaseHost.rowHash/rowName/rowIface/rowFn/rowArity t i.  Table -1 is the image's
 # own; 0.. are attachments in attach order.  A miss is (0, 0), as it was.
-modMiss : Unit -> (Int, a) .
-modMiss u = (0, BaseHost.rowFn (0 - 2) 0).
+_modMiss : Unit -> (Int, a) .
+_modMiss u = (0, BaseHost.rowFn (0 - 2) 0).
 
 # the first row of table t at or after i that p accepts; -1 = none
-modRow : Int -> (i : Int | measure (n - i)) -> (n : Int) -> (Int -> Bool) -> Int .
-modRow t i n p = case i >= n of
+_modRow : Int -> (i : Int | measure (n - i)) -> (n : Int) -> (Int -> Bool) -> Int .
+_modRow t i n p = case i >= n of
     True -> 0 - 1
-  | False -> (case p i of True -> i | False -> modRow t (i + 1) n p).
-modRowIn : Int -> (Int -> Bool) -> Int .
-modRowIn t p = modRow t 0 (BaseHost.rows t) p.
-modHit : Int -> Int -> (Unit -> (Int, a)) -> (Int, a) .
-modHit t i next = case i >= 0 of True -> (1, BaseHost.rowFn t i) | False -> next Unit.
+  | False -> (case p i of True -> i | False -> _modRow t (i + 1) n p).
+_modRowIn : Int -> (Int -> Bool) -> Int .
+_modRowIn t p = _modRow t 0 (BaseHost.rows t) p.
+_modHit : Int -> Int -> (Unit -> (Int, a)) -> (Int, a) .
+_modHit t i next = case i >= 0 of True -> (1, BaseHost.rowFn t i) | False -> next Unit.
 
 # does the image carry this module at all? (what a remote node answers an
 # FPRLive resolve probe with)
-modHas : String -> Bool .
-modHas h = modHasFrom h (0 - 1) (BaseHost.plugs 0).
-modHasFrom : String -> (t : Int | measure (n - t)) -> (n : Int) -> Bool .
-modHasFrom h t n = case t >= n of
+_modHas : String -> Bool .
+_modHas h = _modHasFrom h (0 - 1) (BaseHost.plugs 0).
+_modHasFrom : String -> (t : Int | measure (n - t)) -> (n : Int) -> Bool .
+_modHasFrom h t n = case t >= n of
     True -> False
-  | False -> (case modRowIn t (fn i -> BaseHost.rowHash t i == h) >= 0 of True -> True | False -> modHasFrom h (t + 1) n).
+  | False -> (case _modRowIn t (fn i -> BaseHost.rowHash t i == h) >= 0 of True -> True | False -> _modHasFrom h (t + 1) n).
 
 # (1, fn) | (0, 0) by (hash, name), the image's own table first: the
 # URL-service resolver contract, where a miss is data
-modResolve : String -> String -> (Int, a) .
-modResolve h name = modResolveFrom h name (0 - 1) (BaseHost.plugs 0).
-modResolveFrom : String -> String -> (t : Int | measure (n - t)) -> (n : Int) -> (Int, a) .
-modResolveFrom h name t n = case t >= n of
-    True -> modMiss Unit
-  | False -> modHit t (modRowIn t (fn i -> BaseHost.rowHash t i == h and BaseHost.rowName t i == name)) (fn u -> modResolveFrom h name (t + 1) n).
+_modResolve : String -> String -> (Int, a) .
+_modResolve h name = _modResolveFrom h name (0 - 1) (BaseHost.plugs 0).
+_modResolveFrom : String -> String -> (t : Int | measure (n - t)) -> (n : Int) -> (Int, a) .
+_modResolveFrom h name t n = case t >= n of
+    True -> _modMiss Unit
+  | False -> _modHit t (_modRowIn t (fn i -> BaseHost.rowHash t i == h and BaseHost.rowName t i == name)) (fn u -> _modResolveFrom h name (t + 1) n).
 
 # table t ONLY, its root module's exports: every app plugin exports the same
 # names (appMeta, appInit, ...), so scoped search is what lets N apps coexist
-modFindAt : Int -> String -> (Int, a) .
-modFindAt t name = case t >= 0 and t < BaseHost.plugs 0 of
-    True -> modHit t (modRowIn t (fn i -> BaseHost.rowHash t i == BaseHost.hashAt t and BaseHost.rowName t i == name)) (fn u -> modMiss Unit)
-  | False -> modMiss Unit.
+_modFindAt : Int -> String -> (Int, a) .
+_modFindAt t name = case t >= 0 and t < BaseHost.plugs 0 of
+    True -> _modHit t (_modRowIn t (fn i -> BaseHost.rowHash t i == BaseHost.hashAt t and BaseHost.rowName t i == name)) (fn u -> _modMiss Unit)
+  | False -> _modMiss Unit.
 
 # by name only, ATTACHED tables only, NEWEST ATTACHMENT WINS: attach Math.v2
 # beside Math.v1 and whoever re-resolves binds v2, while calls already in v1
 # run to completion (the old table and image stay mapped)
-modFind : String -> (Int, a) .
-modFind name = modFindDown name (BaseHost.plugs 0 - 1).
-modFindDown : String -> (t : Int | measure t) -> (Int, a) .
-modFindDown name t = case t < 0 of
-    True -> modMiss Unit
-  | False -> modHit t (modRowIn t (fn i -> BaseHost.rowName t i == name)) (fn u -> modFindDown name (t - 1)).
+_modFind : String -> (Int, a) .
+_modFind name = _modFindDown name (BaseHost.plugs 0 - 1).
+_modFindDown : String -> (t : Int | measure t) -> (Int, a) .
+_modFindDown name t = case t < 0 of
+    True -> _modMiss Unit
+  | False -> _modHit t (_modRowIn t (fn i -> BaseHost.rowName t i == name)) (fn u -> _modFindDown name (t - 1)).
 
 # the live-reload gate: every root export of table o is in table n with the
 # same arity and the same checked type, contract and ABI.  (1, "") or the
 # first reason it is not.  Stamps are compiler claims for trusted images,
 # not signatures.
-modCompatAt : Int -> Int -> (Int, String) .
-modCompatAt o n = case o >= 0 and o < BaseHost.plugs 0 and n >= 0 and n < BaseHost.plugs 0 of
-    True -> modCompatRows o n 0 (BaseHost.rows o) 0
+_modCompatAt : Int -> Int -> (Int, String) .
+_modCompatAt o n = case o >= 0 and o < BaseHost.plugs 0 and n >= 0 and n < BaseHost.plugs 0 of
+    True -> _modCompatRows o n 0 (BaseHost.rows o) 0
   | False -> (0, "no such attached table").
-# one loop over the old module's rows; modCompatRow judges one row: (1, "") or why not
-modCompatRows : Int -> Int -> (i : Int | measure (rows - i)) -> (rows : Int) -> Int -> (Int, String) .
-modCompatRows o n i rows checked | i >= rows =
+# one loop over the old module's rows; _modCompatRow judges one row: (1, "") or why not
+_modCompatRows : Int -> Int -> (i : Int | measure (rows - i)) -> (rows : Int) -> Int -> (Int, String) .
+_modCompatRows o n i rows checked | i >= rows =
   (case checked == 0 of True -> (0, "old module has no callable root exports") | False -> (1, "")).
-modCompatRows o n i rows checked | BaseHost.rowHash o i == BaseHost.hashAt o =
-  (case modCompatRow o n i of
-      (ok, why) -> (case ok == 1 of True -> modCompatRows o n (i + 1) rows (checked + 1) | False -> (ok, why))).
-modCompatRows o n i rows checked = modCompatRows o n (i + 1) rows checked.
-modCompatRow : Int -> Int -> Int -> (Int, String) .
-modCompatRow o n i = case BaseHost.rowIface o i == "" of
+_modCompatRows o n i rows checked | BaseHost.rowHash o i == BaseHost.hashAt o =
+  (case _modCompatRow o n i of
+      (ok, why) -> (case ok == 1 of True -> _modCompatRows o n (i + 1) rows (checked + 1) | False -> (ok, why))).
+_modCompatRows o n i rows checked = _modCompatRows o n (i + 1) rows checked.
+_modCompatRow : Int -> Int -> Int -> (Int, String) .
+_modCompatRow o n i = case BaseHost.rowIface o i == "" of
     True -> (0, "old export has no checked interface")
-  | False -> modCompatMatch o n i (modRowIn n (fn j -> BaseHost.rowHash n j == BaseHost.hashAt n and BaseHost.rowName n j == BaseHost.rowName o i)).
-modCompatMatch : Int -> Int -> Int -> Int -> (Int, String) .
-modCompatMatch o n i j = case j < 0 of
+  | False -> _modCompatMatch o n i (_modRowIn n (fn j -> BaseHost.rowHash n j == BaseHost.hashAt n and BaseHost.rowName n j == BaseHost.rowName o i)).
+_modCompatMatch : Int -> Int -> Int -> Int -> (Int, String) .
+_modCompatMatch o n i j = case j < 0 of
     True -> (0, "export missing in the new module")
   | False -> (case BaseHost.rowArity n j == BaseHost.rowArity o i of
       False -> (0, "arity changed for an export")
@@ -135,11 +135,11 @@ modCompatMatch o n i j = case j < 0 of
         | True -> (1, "")))).
 
 Mod = Struct {
-  find = fn name -> modFind name,
-  findAt = fn t name -> modFindAt t name,
-  resolve = fn h name -> modResolve h name,
-  has = fn h -> modHas h,
-  compatAt = fn o n -> modCompatAt o n
+  find = fn name -> _modFind name,
+  findAt = fn t name -> _modFindAt t name,
+  resolve = fn h name -> _modResolve h name,
+  has = fn h -> _modHas h,
+  compatAt = fn o n -> _modCompatAt o n
 }.
 
 # ---- device interrupts: the routing table (was C in runtime/actors.c) ------
@@ -160,140 +160,140 @@ Mod = Struct {
 # The interrupt router and the log actor are known to C by their bare words, and
 # each reads messages of more than one type, so they hold handles as Int and use
 # the actor verbs through these. Nothing else in the prelude does.
-handleHere : unsafe Unit -> Int .
-handleHere u = Handle.ofMe (myself Unit).
-handleSend : unsafe Int -> a -> Result Unit String .
-handleSend who m = send (Handle.toActor who) m.
-handleTake : unsafe Int -> a .
-handleTake self = receive (Handle.toSelf self).
-handleFrom : unsafe Int -> Int -> a .
-handleFrom self who = receiveFrom (Handle.toSelf self) (Handle.toActor who).
-handleYield : unsafe Int -> a .
-handleYield self = yield (Handle.toSelf self).
+_handleHere : unsafe Unit -> Int .
+_handleHere u = Handle.ofMe (myself Unit).
+_handleSend : unsafe Int -> a -> Result Unit String .
+_handleSend who m = send (Handle.toActor who) m.
+_handleTake : unsafe Int -> a .
+_handleTake self = receive (Handle.toSelf self).
+_handleFrom : unsafe Int -> Int -> a .
+_handleFrom self who = receiveFrom (Handle.toSelf self) (Handle.toActor who).
+_handleYield : unsafe Int -> a .
+_handleYield self = yield (Handle.toSelf self).
 
-sysIrqBind : unsafe Int -> Self Int -> Unit .
-sysIrqBind src target =
-  me = handleHere Unit;
+_sysIrqBind : unsafe Int -> Self Int -> Unit .
+_sysIrqBind src target =
+  me = _handleHere Unit;
   _ = case Handle.ofSelf target == me of True -> Unit | False -> error "Sys.irqBind: an actor binds itself";
   _ = case src >= 1 of True -> Unit | False -> error "Sys.irqBind: irq out of range";
   _ = Sys.irqTarget 1;
-  _ = irqAsk me 1 src;
+  _ = _irqAsk me 1 src;
   Unit.
 
 # True once nothing more for src reaches the caller: the router answers in
 # order, so whatever it handed over before the unbind is already queued
-sysIrqUnbind : unsafe Int -> Bool .
-sysIrqUnbind src =
-  me = handleHere Unit;
+_sysIrqUnbind : unsafe Int -> Bool .
+_sysIrqUnbind src =
+  me = _handleHere Unit;
   _ = case src >= 1 of True -> Unit | False -> error "Sys.irqUnbind: irq out of range";
-  irqUnbound (irqAsk me 2 src).
-irqUnbound : Int -> Bool .
-irqUnbound left = case left < 0 of
+  _irqUnbound (_irqAsk me 2 src).
+_irqUnbound : Int -> Bool .
+_irqUnbound left = case left < 0 of
     True -> error "Sys.irqUnbind: not the bound actor"
-  | False -> irqStillBound (left > 0).
-irqStillBound : Bool -> Bool .
-irqStillBound bound = case bound of
+  | False -> _irqStillBound (left > 0).
+_irqStillBound : Bool -> Bool .
+_irqStillBound bound = case bound of
     True -> True
   | False -> Sys.irqTarget 0 >> True.
 
-irqAsk : unsafe Int -> Int -> Int -> Int .
-irqAsk me kind src =
-  r = irqRouterOf me;
-  _ = irqSendSure me r (me, kind, src);
-  handleFrom me r.
+_irqAsk : unsafe Int -> Int -> Int -> Int .
+_irqAsk me kind src =
+  r = _irqRouterOf me;
+  _ = _irqSendSure me r (me, kind, src);
+  _handleFrom me r.
 
-irqSendSure : unsafe Int -> Int -> a -> Unit .
-irqSendSure me who m = case handleSend who m of
+_irqSendSure : unsafe Int -> Int -> a -> Unit .
+_irqSendSure me who m = case _handleSend who m of
     Ok u -> Unit
   | Err why -> (case why == "dead actor" of
       True -> error "Sys.irqBind: the interrupt router has ended"
-    | False -> handleYield me >> irqSendSure me who m).
+    | False -> _handleYield me >> _irqSendSure me who m).
 
-irqRouterOf : unsafe Int -> Int .
-irqRouterOf me = irqRouterHave me (Sys.irqRouter Unit).
-irqRouterHave : unsafe Int -> Int -> Int .
-irqRouterHave me r = case r == 0 of False -> r | True -> irqRouterStart me.
-irqRouterStart : unsafe Int -> Int .
-irqRouterStart me =
-  c = Handle.ofActor (spawnCap 1 64 (fn self -> irqRouteStart me (Handle.ofSelf self)));
+_irqRouterOf : unsafe Int -> Int .
+_irqRouterOf me = _irqRouterHave me (Sys.irqRouter Unit).
+_irqRouterHave : unsafe Int -> Int -> Int .
+_irqRouterHave me r = case r == 0 of False -> r | True -> _irqRouterStart me.
+_irqRouterStart : unsafe Int -> Int .
+_irqRouterStart me =
+  c = Handle.ofActor (spawnCap 1 64 (fn self -> _irqRouteStart me (Handle.ofSelf self)));
   case Sys.irqInstall c of
-    True -> irqSendSure me c 1 >> c
-  | False -> irqSendSure me c 0 >> Sys.irqRouter Unit.
+    True -> _irqSendSure me c 1 >> c
+  | False -> _irqSendSure me c 0 >> Sys.irqRouter Unit.
 
-irqRouteStart : unsafe Int -> Int -> Unit .
-irqRouteStart spawner self = case handleFrom self spawner of
-    1 -> irqRoute self Nil
+_irqRouteStart : unsafe Int -> Int -> Unit .
+_irqRouteStart spawner self = case _handleFrom self spawner of
+    1 -> _irqRoute self Nil
   | _ -> Unit.
 
-irqRoute : unsafe Int -> List (Int, Int) -> a .
-irqRoute self tab =
-  m = handleTake self;
+_irqRoute : unsafe Int -> List (Int, Int) -> a .
+_irqRoute self tab =
+  m = _handleTake self;
   case m of
-    (from, kind, src) -> irqRouteReq self tab m from kind src
-  | src -> irqRouteSrc self tab src.
+    (from, kind, src) -> _irqRouteReq self tab m from kind src
+  | src -> _irqRouteSrc self tab src.
 
-irqRouteReq : unsafe Int -> List (Int, Int) -> a -> Int -> Int -> Int -> b .
-irqRouteReq self tab m from kind src =
+_irqRouteReq : unsafe Int -> List (Int, Int) -> a -> Int -> Int -> Int -> b .
+_irqRouteReq self tab m from kind src =
   _ = drop m;
   case kind == 1 of
-    True -> irqBindNow self (irqSet tab src from) from src
-  | False -> irqUnbindNow self tab from src (irqOwner tab src).
-irqBindNow : unsafe Int -> List (Int, Int) -> Int -> Int -> a .
-irqBindNow self tab from src =
+    True -> _irqBindNow self (irqSet tab src from) from src
+  | False -> _irqUnbindNow self tab from src (_irqOwner tab src).
+_irqBindNow : unsafe Int -> List (Int, Int) -> Int -> Int -> a .
+_irqBindNow self tab from src =
   _ = Sys.irqOpen src;
-  _ = irqReply self from 1;
-  irqRoute self tab.
-irqUnbindNow : unsafe Int -> List (Int, Int) -> Int -> Int -> Int -> a .
-irqUnbindNow self tab from src owner = case owner == 0 or owner == from of
-    True -> irqUnbindDone self (irqRemove tab src) from
-  | False -> irqReply self from (0 - 1) >> irqRoute self tab.
-irqUnbindDone : unsafe Int -> List (Int, Int) -> Int -> a .
-irqUnbindDone self tab from =
-  _ = irqReply self from (irqCount tab from);
-  irqRoute self tab.
+  _ = _irqReply self from 1;
+  _irqRoute self tab.
+_irqUnbindNow : unsafe Int -> List (Int, Int) -> Int -> Int -> Int -> a .
+_irqUnbindNow self tab from src owner = case owner == 0 or owner == from of
+    True -> _irqUnbindDone self (_irqRemove tab src) from
+  | False -> _irqReply self from (0 - 1) >> _irqRoute self tab.
+_irqUnbindDone : unsafe Int -> List (Int, Int) -> Int -> a .
+_irqUnbindDone self tab from =
+  _ = _irqReply self from (_irqCount tab from);
+  _irqRoute self tab.
 
 # a claim for a source whose bound actor has ended: the binding is dropped
 # and the source acked (unmasked), so the next binder is not handed a source
 # that can never raise again; the claim itself is lost, as a delivery to a
 # dead actor always is
-irqRouteSrc : unsafe Int -> List (Int, Int) -> Int -> a .
-irqRouteSrc self tab src = case irqHand self (irqOwner tab src) src of
-    True -> irqRoute self tab
-  | False -> Sys.irqAck src >> irqRoute self (irqRemove tab src).
+_irqRouteSrc : unsafe Int -> List (Int, Int) -> Int -> a .
+_irqRouteSrc self tab src = case _irqHand self (_irqOwner tab src) src of
+    True -> _irqRoute self tab
+  | False -> Sys.irqAck src >> _irqRoute self (_irqRemove tab src).
 # True: delivered (or nobody bound); False: the owner has ended
-irqHand : unsafe Int -> Int -> Int -> Bool .
-irqHand self who src = case who == 0 of
+_irqHand : unsafe Int -> Int -> Int -> Bool .
+_irqHand self who src = case who == 0 of
     True -> True
-  | False -> irqHandTo self who src.
-irqHandTo : unsafe Int -> Int -> Int -> Bool .
-irqHandTo self who src = case Sys.irqDeliver who src of
+  | False -> _irqHandTo self who src.
+_irqHandTo : unsafe Int -> Int -> Int -> Bool .
+_irqHandTo self who src = case Sys.irqDeliver who src of
     Ok u -> True
   | Err why -> (case why == "dead actor" of
       True -> False
-    | False -> handleYield self >> irqHandTo self who src).
+    | False -> _handleYield self >> _irqHandTo self who src).
 
 # a reply is not lost to a full mailbox; a binder that has ended gets none
-irqReply : unsafe Int -> Int -> Int -> Unit .
-irqReply self who n = case handleSend who n of
+_irqReply : unsafe Int -> Int -> Int -> Unit .
+_irqReply self who n = case _handleSend who n of
     Ok u -> Unit
   | Err why -> (case why == "dead actor" of
       True -> Unit
-    | False -> handleYield self >> irqReply self who n).
+    | False -> _handleYield self >> _irqReply self who n).
 
-irqOwner : (tab : List (Int, Int) | measure tab) -> Int -> Int .
-irqOwner tab src = case tab of
+_irqOwner : (tab : List (Int, Int) | measure tab) -> Int -> Int .
+_irqOwner tab src = case tab of
     Nil -> 0
-  | (s, who) :: r -> (case s == src of True -> who | False -> irqOwner r src).
-irqRemove : (tab : List (Int, Int) | measure tab) -> Int -> List (Int, Int) .
-irqRemove tab src = case tab of
+  | (s, who) :: r -> (case s == src of True -> who | False -> _irqOwner r src).
+_irqRemove : (tab : List (Int, Int) | measure tab) -> Int -> List (Int, Int) .
+_irqRemove tab src = case tab of
     Nil -> Nil
-  | (s, who) :: r -> (case s == src of True -> r | False -> (s, who) :: irqRemove r src).
+  | (s, who) :: r -> (case s == src of True -> r | False -> (s, who) :: _irqRemove r src).
 irqSet : List (Int, Int) -> Int -> Int -> List (Int, Int) .
-irqSet tab src who = (src, who) :: irqRemove tab src.
-irqCount : (tab : List (Int, Int) | measure tab) -> Int -> Int .
-irqCount tab who = case tab of
+irqSet tab src who = (src, who) :: _irqRemove tab src.
+_irqCount : (tab : List (Int, Int) | measure tab) -> Int -> Int .
+_irqCount tab who = case tab of
     Nil -> 0
-  | (s, b) :: r -> (case b == who of True -> 1 | False -> 0) + irqCount r who.
+  | (s, b) :: r -> (case b == who of True -> 1 | False -> 0) + _irqCount r who.
 
 # ---- the logs: a log actor (was C rings in runtime/runtime.c) -------------
 # Each severity (0 normal, 1 warn, 2 error, 3 host) keeps its last lines as
@@ -311,186 +311,186 @@ irqCount tab who = case tab of
 LogSt = Type (LogState (List (Int, List String)) Int Int Int Int Int).
 
 log : unsafe String -> Unit .
-log line = logPut 0 line.
+log line = _logPut 0 line.
 logWarn : unsafe String -> Unit .
-logWarn line = logPut 1 line.
+logWarn line = _logPut 1 line.
 logErr : unsafe String -> Unit .
-logErr line = logPut 2 line.
+logErr line = _logPut 2 line.
 
-logPut : unsafe Int -> String -> Unit .
-logPut sev line =
-  me = handleHere Unit;
-  logPutTo me (loggerOf me) sev line.
+_logPut : unsafe Int -> String -> Unit .
+_logPut sev line =
+  me = _handleHere Unit;
+  _logPutTo me (_loggerOf me) sev line.
 # a put is answered once the line is kept and echoed, so a line logged just
 # before an exit or a panic still reaches the console, in order with the
 # caller's own prints
-logPutTo : unsafe Int -> Int -> Int -> String -> Unit .
-logPutTo me r sev line = case handleSend r (me, 1, sev, line) of
-    Ok u -> (case handleFrom me r of _ -> Unit)
+_logPutTo : unsafe Int -> Int -> Int -> String -> Unit .
+_logPutTo me r sev line = case _handleSend r (me, 1, sev, line) of
+    Ok u -> (case _handleFrom me r of _ -> Unit)
   | Err why -> (case why == "dead actor" of
       True -> BaseHost.logStage sev line
-    | False -> handleYield me >> logPutTo me r sev line).
+    | False -> _handleYield me >> _logPutTo me r sev line).
 
 # an ask of a log actor that has ended is answered with the empty value (the
 # lines since then went C's way, staged and echoed, and are not kept); it is
 # not a reason to halt the program that asked.  `fallback` is that answer.
-logAsk : unsafe Int -> Int -> a -> a .
-logAsk kind sev fallback =
-  me = handleHere Unit;
-  r = loggerOf me;
-  case handleSend r (me, kind, sev, "") of
-    Ok u -> logAnswer me r
+_logAsk : unsafe Int -> Int -> a -> a .
+_logAsk kind sev fallback =
+  me = _handleHere Unit;
+  r = _loggerOf me;
+  case _handleSend r (me, kind, sev, "") of
+    Ok u -> _logAnswer me r
   | Err why -> (case why == "dead actor" of
       True -> fallback
-    | False -> handleYield me >> logAsk kind sev fallback).
+    | False -> _handleYield me >> _logAsk kind sev fallback).
 
 # The public logging API returns owned values, including a snapshot passed
 # whole to another function. Do not make callers discharge a hidden receive.
-logAnswer : unsafe Int -> Int -> a .
-logAnswer me r =
-  m = handleFrom me r;
+_logAnswer : unsafe Int -> Int -> a .
+_logAnswer me r =
+  m = _handleFrom me r;
   v = keep m;
   _ = drop m;
   v.
 
 # total lines ever written at a severity (0 for a severity that is not one,
 # and 0 once the log actor has ended)
-sysLogSeq : unsafe Int -> Int .
-sysLogSeq sev = logAsk 2 sev 0.
+_sysLogSeq : unsafe Int -> Int .
+_sysLogSeq sev = _logAsk 2 sev 0.
 # newest first, fresh copies in the caller's pool (a severity that is not
 # one reads severity 0; Nil once the log actor has ended)
-sysLogSnap : unsafe Int -> List String .
-sysLogSnap sev = logAsk 3 sev Nil.
+_sysLogSnap : unsafe Int -> List String .
+_sysLogSnap sev = _logAsk 3 sev Nil.
 # how many lines each severity keeps from now on (at least 1)
-sysLogKeep : unsafe Int -> Unit .
-sysLogKeep n = case n >= 1 of
-    True -> (case logAsk 4 n 0 of _ -> Unit)
+_sysLogKeep : unsafe Int -> Unit .
+_sysLogKeep n = case n >= 1 of
+    True -> (case _logAsk 4 n 0 of _ -> Unit)
   | False -> error "Sys.logKeep: a ring keeps at least one line".
 
-loggerOf : unsafe Int -> Int .
-loggerOf me = loggerHave me (BaseHost.logger Unit).
-loggerHave : unsafe Int -> Int -> Int .
-loggerHave me r = case r == 0 of False -> r | True -> loggerStart me.
-loggerStart : unsafe Int -> Int .
-loggerStart me =
-  c = Handle.ofActor (spawnCap 1 64 (fn self -> logStart me (Handle.ofSelf self)));
+_loggerOf : unsafe Int -> Int .
+_loggerOf me = _loggerHave me (BaseHost.logger Unit).
+_loggerHave : unsafe Int -> Int -> Int .
+_loggerHave me r = case r == 0 of False -> r | True -> _loggerStart me.
+_loggerStart : unsafe Int -> Int .
+_loggerStart me =
+  c = Handle.ofActor (spawnCap 1 64 (fn self -> _logStart me (Handle.ofSelf self)));
   case BaseHost.logInstall c of
-    True -> logGo me c 1 >> c
-  | False -> logGo me c 0 >> BaseHost.logger Unit.
-logGo : unsafe Int -> Int -> Int -> Unit .
-logGo me c go = case handleSend c go of
+    True -> _logGo me c 1 >> c
+  | False -> _logGo me c 0 >> BaseHost.logger Unit.
+_logGo : unsafe Int -> Int -> Int -> Unit .
+_logGo me c go = case _handleSend c go of
     Ok u -> Unit
-  | Err why -> handleYield me >> logGo me c go.
+  | Err why -> _handleYield me >> _logGo me c go.
 
-logStart : unsafe Int -> Int -> Unit .
-logStart spawner self = case handleFrom self spawner of
-    1 -> logServe self (LogState [(0, Nil), (0, Nil), (0, Nil), (0, Nil)] 64 0 0 0 0)
+_logStart : unsafe Int -> Int -> Unit .
+_logStart spawner self = case _handleFrom self spawner of
+    1 -> _logServe self (LogState [(0, Nil), (0, Nil), (0, Nil), (0, Nil)] 64 0 0 0 0)
   | _ -> Unit.
 
-logServe : unsafe Int -> LogSt -> Unit .
-logServe self st =
+_logServe : unsafe Int -> LogSt -> Unit .
+_logServe self st =
   # Each request has its own arena. Only the bounded rings survive a turn;
   # loopWith transfers that state without requiring room in our mailbox.
-  (final, buffer) = Sys.loopWith (Vector.Lin.Experimental.iota 0) st (logStep self);
+  (final, buffer) = Sys.loopWith (Vector.Lin.Experimental.iota 0) st (_logStep self);
   Vector.Lin.free buffer.
-logStep : unsafe Int -> LogSt -> Vector 1 Int -> (Bool, LogSt, Vector 1 Int) .
-logStep self st buffer =
-  m = handleTake self;
+_logStep : unsafe Int -> LogSt -> Vector 1 Int -> (Bool, LogSt, Vector 1 Int) .
+_logStep self st buffer =
+  m = _handleTake self;
   (from, kind, sev, text) = m;
   _ = drop m;
-  st2 = logStaged st (BaseHost.logStaged Unit);
-  (True, logDo self st2 from kind sev text, buffer).
+  st2 = _logStaged st (BaseHost.logStaged Unit);
+  (True, _logDo self st2 from kind sev text, buffer).
 
-logDo : unsafe Int -> LogSt -> Int -> Int -> Int -> String -> LogSt .
-logDo self st from kind sev text = case kind of
-    1 -> logPutDone self from (logEcho (logKeepLine st (logSev sev) text) (logSev sev) text)
-  | 2 -> logReply self from (logSeqOf st sev) >> st
-  | 3 -> logReply self from (logLinesOf st (logSev sev)) >> st
-  | _ -> logReply self from 0 >> logSetKeep st sev.
+_logDo : unsafe Int -> LogSt -> Int -> Int -> Int -> String -> LogSt .
+_logDo self st from kind sev text = case kind of
+    1 -> _logPutDone self from (_logEcho (_logKeepLine st (_logSev sev) text) (_logSev sev) text)
+  | 2 -> _logReply self from (_logSeqOf st sev) >> st
+  | 3 -> _logReply self from (_logLinesOf st (_logSev sev)) >> st
+  | _ -> _logReply self from 0 >> _logSetKeep st sev.
 
-logPutDone : unsafe Int -> Int -> LogSt -> LogSt .
-logPutDone self from st = logReply self from 0 >> st.
+_logPutDone : unsafe Int -> Int -> LogSt -> LogSt .
+_logPutDone self from st = _logReply self from 0 >> st.
 
-logSev : Int -> Int .
-logSev sev = case sev < 0 of True -> 0 | False -> (case sev > 3 of True -> 3 | False -> sev).
+_logSev : Int -> Int .
+_logSev sev = case sev < 0 of True -> 0 | False -> (case sev > 3 of True -> 3 | False -> sev).
 
 # C's staged lines, oldest first, into the rings (C echoed them already);
 # lines C could not stage are named in the error ring
-logStaged : LogSt -> (Int, List (Int, String)) -> LogSt .
-logStaged st got =
+_logStaged : LogSt -> (Int, List (Int, String)) -> LogSt .
+_logStaged st got =
   (dropped, lines) = got;
-  st2 = logStagedGo st (wireRev lines Nil);
+  st2 = _logStagedGo st (wireRev lines Nil);
   case dropped == 0 of
     True -> st2
-  | False -> logKeepLine st2 2 "(log: {dropped} line(s) written from C were not kept: its staging area was full)".
-logStagedGo : LogSt -> (lines : List (Int, String) | measure lines) -> LogSt .
-logStagedGo st lines = case lines of
+  | False -> _logKeepLine st2 2 "(log: {dropped} line(s) written from C were not kept: its staging area was full)".
+_logStagedGo : LogSt -> (lines : List (Int, String) | measure lines) -> LogSt .
+_logStagedGo st lines = case lines of
     Nil -> st
-  | (sev, line) :: r -> logStagedGo (logKeepLine st sev line) r.
+  | (sev, line) :: r -> _logStagedGo (_logKeepLine st sev line) r.
 
-logKeepLine : LogSt -> Int -> String -> LogSt .
-logKeepLine st sev line = case st of
-    LogState rings keep total base used supp -> LogState (logRingPut rings sev line keep) keep total base used supp.
-logRingPut : (rings : List (Int, List String) | measure rings) -> Int -> String -> Int -> List (Int, List String) .
-logRingPut rings sev line keep = case rings of
+_logKeepLine : LogSt -> Int -> String -> LogSt .
+_logKeepLine st sev line = case st of
+    LogState rings keep total base used supp -> LogState (_logRingPut rings sev line keep) keep total base used supp.
+_logRingPut : (rings : List (Int, List String) | measure rings) -> Int -> String -> Int -> List (Int, List String) .
+_logRingPut rings sev line keep = case rings of
     Nil -> Nil
   | (seq, lines) :: r -> (case sev == 0 of
-      True -> (seq + 1, listTake (line :: lines) keep) :: r
-    | False -> (seq, lines) :: logRingPut r (sev - 1) line keep).
+      True -> (seq + 1, _listTake (line :: lines) keep) :: r
+    | False -> (seq, lines) :: _logRingPut r (sev - 1) line keep).
 
-logRingAt : (rings : List (Int, List String) | measure rings) -> Int -> (Int, List String) .
-logRingAt rings sev = case rings of
+_logRingAt : (rings : List (Int, List String) | measure rings) -> Int -> (Int, List String) .
+_logRingAt rings sev = case rings of
     Nil -> (0, Nil)
-  | x :: r -> (case sev == 0 of True -> x | False -> logRingAt r (sev - 1)).
-logSeqOf : LogSt -> Int -> Int .
-logSeqOf st sev = case sev < 0 or sev > 3 of
+  | x :: r -> (case sev == 0 of True -> x | False -> _logRingAt r (sev - 1)).
+_logSeqOf : LogSt -> Int -> Int .
+_logSeqOf st sev = case sev < 0 or sev > 3 of
     True -> 0
-  | False -> (case st of LogState rings keep total base used supp -> (case logRingAt rings sev of (seq, lines) -> seq)).
-logLinesOf : LogSt -> Int -> List String .
-logLinesOf st sev = case st of
-    LogState rings keep total base used supp -> (case logRingAt rings (case sev > 3 of True -> 0 | False -> sev) of (seq, lines) -> lines).
+  | False -> (case st of LogState rings keep total base used supp -> (case _logRingAt rings sev of (seq, lines) -> seq)).
+_logLinesOf : LogSt -> Int -> List String .
+_logLinesOf st sev = case st of
+    LogState rings keep total base used supp -> (case _logRingAt rings (case sev > 3 of True -> 0 | False -> sev) of (seq, lines) -> lines).
 
-logSetKeep : LogSt -> Int -> LogSt .
-logSetKeep st n = case st of
-    LogState rings keep total base used supp -> LogState (logTrim rings n) n total base used supp.
-logTrim : (rings : List (Int, List String) | measure rings) -> Int -> List (Int, List String) .
-logTrim rings n = case rings of
+_logSetKeep : LogSt -> Int -> LogSt .
+_logSetKeep st n = case st of
+    LogState rings keep total base used supp -> LogState (_logTrim rings n) n total base used supp.
+_logTrim : (rings : List (Int, List String) | measure rings) -> Int -> List (Int, List String) .
+_logTrim rings n = case rings of
     Nil -> Nil
-  | (seq, lines) :: r -> (seq, listTake lines n) :: logTrim r n.
+  | (seq, lines) :: r -> (seq, _listTake lines n) :: _logTrim r n.
 
 # the console echo, rate-limited by sequence
-logEcho : LogSt -> Int -> String -> LogSt .
-logEcho st sev line = case st of
-    LogState rings keep total base used supp -> logEchoAt rings keep (total + 1) (case total + 1 - base >= 64 of True -> total + 1 | False -> base) (case total + 1 - base >= 64 of True -> 0 | False -> used) supp sev line.
-logEchoAt : List (Int, List String) -> Int -> Int -> Int -> Int -> Int -> Int -> String -> LogSt .
-logEchoAt rings keep total base used supp sev line = case used < 16 of
-    True -> logSuppressed supp >> print "{logPrefix sev}{line}" >> LogState rings keep total base (used + 1) 0
+_logEcho : LogSt -> Int -> String -> LogSt .
+_logEcho st sev line = case st of
+    LogState rings keep total base used supp -> _logEchoAt rings keep (total + 1) (case total + 1 - base >= 64 of True -> total + 1 | False -> base) (case total + 1 - base >= 64 of True -> 0 | False -> used) supp sev line.
+_logEchoAt : List (Int, List String) -> Int -> Int -> Int -> Int -> Int -> Int -> String -> LogSt .
+_logEchoAt rings keep total base used supp sev line = case used < 16 of
+    True -> _logSuppressed supp >> print "{_logPrefix sev}{line}" >> LogState rings keep total base (used + 1) 0
   | False -> LogState rings keep total base used (supp + 1).
-logSuppressed : Int -> Unit .
-logSuppressed supp = case supp == 0 of
+_logSuppressed : Int -> Unit .
+_logSuppressed supp = case supp == 0 of
     True -> Unit
   | False -> print "[log] (console echo suppressed {supp} line(s); rings intact)".
-logPrefix : Int -> String .
-logPrefix sev = case sev of
+_logPrefix : Int -> String .
+_logPrefix sev = case sev of
     1 -> "[warn] "
   | 2 -> "[ERR] "
   | 3 -> "[host] "
   | _ -> "[log] ".
 
-logReply : unsafe Int -> Int -> a -> Unit .
-logReply self who v = case handleSend who v of
+_logReply : unsafe Int -> Int -> a -> Unit .
+_logReply self who v = case _handleSend who v of
     Ok u -> Unit
   | Err why -> (case why == "dead actor" of
       True -> Unit
-    | False -> handleYield self >> logReply self who v).
+    | False -> _handleYield self >> _logReply self who v).
 
 Sys = Struct {
-  irqBind = fn src target -> sysIrqBind src target,
-  irqUnbind = fn src -> sysIrqUnbind src,
-  logAt = fn sev line -> logPut sev line,
-  logSeq = fn sev -> sysLogSeq sev,
-  logSnap = fn sev -> sysLogSnap sev,
-  logKeep = fn n -> sysLogKeep n
+  irqBind = fn src target -> _sysIrqBind src target,
+  irqUnbind = fn src -> _sysIrqUnbind src,
+  logAt = fn sev line -> _logPut sev line,
+  logSeq = fn sev -> _sysLogSeq sev,
+  logSnap = fn sev -> _sysLogSnap sev,
+  logKeep = fn n -> _sysLogKeep n
 }.
 
 # ---- namespace-only structures over the HAL (no sig, pure grouping) ---------
@@ -509,7 +509,7 @@ Actor = Struct {
 
 heapUsed : Unit -> Int.
 
-parWorker self =
+_parWorker self =
   case receive self of
     (parent, f, a) -> send parent (Ok (f a)).
 
@@ -527,10 +527,10 @@ parWorker self =
 
 serve : unsafe Self q -> (st -> q -> st) -> st -> a.
 serve self h st =
-  last = Sys.loop st (serveTurn self h);
+  last = Sys.loop st (_serveTurn self h);
   error "serve: the loop ended".
-serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st).
-serveTurn self h st = (True, h st (receive self)).
+_serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st).
+_serveTurn self h st = (True, h st (receive self)).
 
 # `@Query.mailbox`: a message type as a value, which the compiler writes as the
 # type's hash and name and a function that answers it (Frontend/Paths.hs). The
@@ -539,50 +539,37 @@ mailboxAs : String -> (a -> q) -> Mailbox q .
 mailboxAs text _ = Handle.toMailbox text.
 
 # The running actor's own address and mailbox at the type of what it is answered
-# with (read only by sender), and the actor a request was passed on to. Unmarked:
-# these are the casts' one place here, so a caller of `ask` is not asked to vouch
-# for them (Safety.hs assertedInverses).
+# with (read only by sender), and the answer to request `id`, which is an `r`
+# because only `call`s and `ask`s make a Reply r. Unmarked: these are the casts' one
+# place here, so a caller of `ask` is not asked to vouch for them (Safety.hs
+# assertedInverses).
 handleOwn : Me -> Actor r .
 handleOwn me = Handle.toActor (Handle.ofMe me).
 handleBox : Me -> Self r .
 handleBox me = Handle.toSelf (Handle.ofMe me).
-handleNext : Int -> Actor q .
-handleNext who = Handle.toActor who.
+_handleAnswer : Me -> Actor q -> Int -> Result (Int, r) String .
+_handleAnswer me a id = Handle.await me a id None.
 
 # the calling half, on std/typedactor call's wire.  The request is a constructor
 # without its last field, the Reply: `ask me a Count`, `ask me a (Get k)`.  It
-# waits for room in a full mailbox, skips an answer to an earlier request, and
+# waits for room in a full mailbox, drops the answers to earlier requests, and
 # ends the program if the service is gone.
 ask : unsafe Me -> Actor q -> (Reply r -> q) -> r.
 ask me a request =
   id = Sys.nextId Unit;
+  _ = Handle.dropLate id;
   # used once by handing it over, here: the tries below copy plain data
   m = Handle.message (request (Handle.toReply (Handle.ofMe me, id, Handle.ofActor a)));
-  # `me` is the running actor: its own mailbox, read only for the answers of
-  # whoever holds the request, (id, r) because only `call`s and `ask`s make a Reply
-  inbox = handleBox me;
   _ = Sys.loop Unit (fn _ -> case send a m of
       Ok u -> (False, u)
-    | Err why -> if why == "mailbox full" then _ = yield inbox; (True, Unit) else error "ask: {why}");
-  case Sys.loop (a, Err "") (fn st ->
-    (holder, _) = st;
-    case receiveFromRes inbox holder of
-        Err why -> (False, (holder, Err why))
-      | Ok answer ->
-          (rid, r) = answer;
-          v = (if rid == id then Ok (keep r) else Err "");
-          _ = drop answer;
-          if rid >= 0 then (rid != id, (holder, v)) else
-          # passed on (std/typedactor passOn): who answers is the next message
-          case receiveFromRes (handleBox me) holder of
-              Err why -> (False, (holder, Err why))
-            | Ok next -> (True, (if rid == 0 - id then handleNext next else holder, v))) of
-      (_, Ok r) -> r
-    | (_, Err why) -> error "ask: {why}".
+    | Err why -> if why == "mailbox full" then _ = yield (handleBox me); (True, Unit) else error "ask: {why}");
+  case _handleAnswer me a id of
+      Err why -> error "ask: {why}"
+    | Ok answer -> (_, r) = answer; v = keep r; _ = drop answer; v.
 
 par2 h f a g b =
   me = myself Unit;
-  w = spawnOn h parWorker;
+  w = spawnOn h _parWorker;
   _ = case send w (handleOwn me, f, a) of
       Ok u -> u
     | Err why -> _ = kill w; error "par2 admission: {why}";
@@ -607,25 +594,25 @@ Par.health : Unit -> Result Unit String .
 
 # Each request carries a reply address, a chunk function, and its input.
 # Sys.loop releases the message root and the worker's scratch each turn.
-parMapService self = _ = Sys.loop Unit (parMapTurn self); Unit.
-parMapTurn self state = (parent, chunkFn, chunk) = receive self; _ = parMapReply parent chunkFn chunk Unit; (True, Unit).
-parMapSubmitted result worker =
+_parMapService self = _ = Sys.loop Unit (_parMapTurn self); Unit.
+_parMapTurn self state = (parent, chunkFn, chunk) = receive self; _ = _parMapReply parent chunkFn chunk Unit; (True, Unit).
+_parMapSubmitted result worker =
   case result of
       Ok u -> worker
     | Err why -> _ = Par.abort Unit; error "parMap admission: {why}".
-parMapAnswer : unsafe Me -> Actor q -> a .
-parMapAnswer me worker = case receiveFromNow (handleBox me) worker of
+_parMapAnswer : unsafe Me -> Actor q -> a .
+_parMapAnswer me worker = case receiveFromNow (handleBox me) worker of
     Ok msg -> value = keep msg; _ = drop msg; value
   | Err why -> (if why == "empty" then (case Par.health Unit of
-         Ok u -> _ = Sys.sleepUs 50; parMapAnswer me worker
+         Ok u -> _ = Sys.sleepUs 50; _parMapAnswer me worker
        | Err reason -> _ = Par.abort Unit; error "parMap worker: {reason}")
      else _ = Par.abort Unit; error "parMap worker: {why}").
 # sendLinear, since the result may be a Vector: it is copied to the parent and
 # released here.
-parMapReply parent chunkFn chunk u = case sendLinear parent (chunkFn chunk) of
+_parMapReply parent chunkFn chunk u = case sendLinear parent (chunkFn chunk) of
     Ok v -> Unit
   | Err why -> error "parMap reply: {why}".
-parMapHart offset = (hartId 0 + offset) % Sys.harts Unit.
+_parMapHart offset = (hartId 0 + offset) % Sys.harts Unit.
 
 parMapList : unsafe (a -> Int) -> (Int -> a -> (a, a)) -> (a -> b) -> (b -> b -> b) -> a -> b .
 parMapList length splitAt mapChunk append xs | Sys.harts Unit == 1 = mapChunk xs.
@@ -633,30 +620,30 @@ parMapList length splitAt mapChunk append xs =
   n = length xs;
   lanes = Par.claim n;
   if lanes < 2 then mapChunk xs else
-    result = parListChunks splitAt mapChunk append (myself Unit) xs n lanes (parMapHart 1) Nil;
+    result = _parListChunks splitAt mapChunk append (myself Unit) xs n lanes (_parMapHart 1) Nil;
     _ = Par.finish Unit;
     result.
 
 # Both wait on worker actors' answers: their time is the workers', not theirs.
-parListChunks : unsafe (Int -> z -> (z, z)) -> (z -> a) -> (a -> a -> a) -> Me -> z -> Int -> Int -> Int -> List (Actor (Actor a, z -> a, z)) -> a .
-parListChunks splitAt mapChunk append me xs n lanes offset jobs =
-  if lanes == 1 then parListJoin append me jobs (mapChunk xs) else
+_parListChunks : unsafe (Int -> z -> (z, z)) -> (z -> a) -> (a -> a -> a) -> Me -> z -> Int -> Int -> Int -> List (Actor (Actor a, z -> a, z)) -> a .
+_parListChunks splitAt mapChunk append me xs n lanes offset jobs =
+  if lanes == 1 then _parListJoin append me jobs (mapChunk xs) else
     count = n / lanes;
     (chunk, rest) = splitAt count xs;
-    worker = Par.worker offset parMapService;
-    _ = parMapSubmitted (send worker (handleOwn me, mapChunk, chunk)) worker;
-    parListChunks splitAt mapChunk append me rest (n - count) (lanes - 1) ((offset + 1) % Sys.harts Unit) (worker :: jobs).
-parListJoin : unsafe (e -> d -> d) -> Me -> List (Actor q) -> d -> d .
-parListJoin append me Nil tail = tail.
-parListJoin append me (worker :: jobs) tail = parListJoin append me jobs (append (parMapAnswer me worker) tail).
+    worker = Par.worker offset _parMapService;
+    _ = _parMapSubmitted (send worker (handleOwn me, mapChunk, chunk)) worker;
+    _parListChunks splitAt mapChunk append me rest (n - count) (lanes - 1) ((offset + 1) % Sys.harts Unit) (worker :: jobs).
+_parListJoin : unsafe (e -> d -> d) -> Me -> List (Actor q) -> d -> d .
+_parListJoin append me Nil tail = tail.
+_parListJoin append me (worker :: jobs) tail = _parListJoin append me jobs (append (_parMapAnswer me worker) tail).
 
 Par.splitTail : Int -> Vector 1 a -> (Vector 1 a, Vector 1 a) .
 
 # Consume the input. Each worker maps a detached contiguous range, and the
 # caller maps the first range. The prototype pays normal message copy costs.
 parMapVector : unsafe (a -> b) -> Vector 1 a -> Vector 1 b .
-parMapVector f v = parVectorRun (fn input -> Vector.Lin.map f input) parVectorAppend v.
-parVectorAppend output chunk =
+parMapVector f v = parVectorRun (fn input -> Vector.Lin.map f input) _parVectorAppend v.
+_parVectorAppend output chunk =
   (next, consumed) = Vector.Lin.fold (fn dst x -> Vector.Lin.push x dst) output chunk;
   _ = Vector.Lin.free consumed;
   next.
@@ -666,19 +653,19 @@ parVectorRun chunkFn join v =
   (n, input) = Vector.Lin.len v;
   lanes = Par.claim n;
   if lanes < 2 then chunkFn input else
-    result = parVectorChunks chunkFn join (myself Unit) input n lanes (parMapHart 1) Nil;
+    result = _parVectorChunks chunkFn join (myself Unit) input n lanes (_parMapHart 1) Nil;
     _ = Par.finish Unit;
     result.
 
-parVectorChunks : unsafe (Vector 1 a -> b) -> (b -> b -> b) -> Me -> Vector 1 a -> Int -> Int -> Int -> List (Actor (Actor b, Vector 1 a -> b, Vector 1 a)) -> b .
-parVectorChunks chunkFn join me v n lanes offset jobs =
-  if lanes == 1 then parVectorJoin join me jobs (chunkFn v) else
+_parVectorChunks : unsafe (Vector 1 a -> b) -> (b -> b -> b) -> Me -> Vector 1 a -> Int -> Int -> Int -> List (Actor (Actor b, Vector 1 a -> b, Vector 1 a)) -> b .
+_parVectorChunks chunkFn join me v n lanes offset jobs =
+  if lanes == 1 then _parVectorJoin join me jobs (chunkFn v) else
     count = n / lanes;
     (chunk, input) = Par.splitTail count v;
-    worker = Par.worker offset parMapService;
-    _ = parMapSubmitted (sendLinear worker (handleOwn me, chunkFn, chunk)) worker;
-    parVectorChunks chunkFn join me input (n - count) (lanes - 1) ((offset + 1) % Sys.harts Unit) (worker :: jobs).
-parVectorJoin : unsafe (m -> n -> m) -> Me -> List (Actor q) -> m -> m .
-parVectorJoin join me Nil output = output.
-parVectorJoin join me (worker :: jobs) output =
-  parVectorJoin join me jobs (join output (parMapAnswer me worker)).
+    worker = Par.worker offset _parMapService;
+    _ = _parMapSubmitted (sendLinear worker (handleOwn me, chunkFn, chunk)) worker;
+    _parVectorChunks chunkFn join me input (n - count) (lanes - 1) ((offset + 1) % Sys.harts Unit) (worker :: jobs).
+_parVectorJoin : unsafe (m -> n -> m) -> Me -> List (Actor q) -> m -> m .
+_parVectorJoin join me Nil output = output.
+_parVectorJoin join me (worker :: jobs) output =
+  _parVectorJoin join me jobs (join output (_parMapAnswer me worker)).

@@ -43,6 +43,7 @@ tangnano20k/sd	builtin	board, unsafe tier
 test	builtin
 toml	builtin	not in the 19 Nov map; placed by its imports
 wire	builtin
+kvlines	builtin	the JSON-lines form of a std/kvlog store, shared with the server Sol runs
 actor	base
 binary	base	needs the vector runtime (runtime/vec.c), which a builtin image does not link; builtin until 9 Dec
 cli	base	command-line arguments, Sys.stderr and Sys.exit are hosted; builtin until 9 Dec
@@ -85,6 +86,8 @@ game	extbase
 javascript	extbase
 live	extbase
 livejs	extbase
+livewire	extbase	the page, frames and journal records of a Live app, shared by std/live and the server Sol runs
+livefields	extbase	the records a Live app's durable fields write and restore from, shared the same way
 livereload	extbase
 media	extbase	video playback for std/live pages: nodes, the state machine, the engine's configuration
 mediajs	extbase	std/media's playback engine, as structured JavaScript
@@ -97,4 +100,8 @@ watch	extbase
 txn/core	base
 txn	base
 txn/journal	base
+txn/durable	base	transactions kept in a store, with what they owe the outside; any store, so it names none
 api	extbase
+apischeme	builtin	what std/api says of itself: the scheme, OpenAPI, the reference and a client's source
+apiclient	base	signed and typed calls to a std/api, with the transport passed in
+apihttp	base	std/apiclient over std/http; in Sol, sol/lib/apihttp.sol

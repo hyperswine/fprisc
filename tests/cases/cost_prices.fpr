@@ -1,0 +1,209 @@
+# Intent: hold the cost report's prices to what the runtime does
+# (tests/sol-checks/cost-prices.sol). Each operation stands alone in a function
+# whose `alloc` bound is its price, so the compiler refuses a price that rises;
+# main prints what each took from the heap beside the most its price allows, so
+# the run refuses a price that is too low. The second group's prices are read in
+# the report.
+L = use "std/list".
+Row = Record { x : Int, y : Int }.
+Deep = Record { p : Row, w : F64 }.
+vfrom : (xs : List Int) -> Vector Int | alloc vfrom <= 8 * len xs + 8 .
+vfrom xs = Vector.fromList xs.
+vset : (v : Vector Int) -> Vector Int | alloc vset <= 8 * len v + 8 .
+vset v = Vector.set 1 7 v.
+vpush : (v : Vector Int) -> Vector Int | alloc vpush <= 8 * len v + 16 .
+vpush v = Vector.push 7 v.
+vmap : (v : Vector Int) -> Vector Int | alloc vmap <= 8 * len v + 24 .
+vmap v = Vector.map (fn x -> x + 1) v.
+vto : (v : Vector Int) -> List Int | alloc vto <= 24 * len v .
+vto v = Vector.toList v.
+vfilter : (v : Vector Int) -> Vector Int | alloc vfilter <= 8 * len v + 24 .
+vfilter v = Vector.filter (fn x -> x > 2) v.
+vsum : (v : Vector Int) -> Int | alloc vsum <= 24 .
+vsum v = Vector.fold (fn a x -> a + x) 0 v.
+lfrom : (xs : List Int) -> Vector 1 Int | alloc lfrom <= 32 * len xs + 232 .
+lfrom xs = Vector.Lin.fromList xs.
+lget : (v : Vector 1 Int) -> (Int, Vector 1 Int) | alloc lget <= 24 .
+lget v = Vector.Lin.get 1 v.
+lset : (v : Vector 1 Int) -> Vector 1 Int | alloc lset <= 0 .
+lset v = Vector.Lin.set 1 9 v.
+lpush : (v : Vector 1 Int) -> Vector 1 Int | alloc lpush <= 16 * len v + 160 .
+lpush v = Vector.Lin.push 5 v.
+lsplit : (v : Vector 1 Int) -> (Vector 1 Int, Vector 1 Int) | alloc lsplit <= 32 * len v + 488 .
+lsplit v = Vector.Lin.split 3 v.
+ldup : (v : Vector 1 Int) -> (Vector 1 Int, Vector 1 Int) | alloc ldup <= 16 * len v + 256 .
+ldup v = Vector.Lin.dup v.
+lfreeze : (v : Vector 1 Int) -> Vector Int | alloc lfreeze <= 8 * len v + 8 .
+lfreeze v = Vector.Lin.freeze v.
+lto : (v : Vector 1 Int) -> List Int | alloc lto <= 24 * len v .
+lto v = Vector.Lin.toList v.
+lrange : (n : Int | n >= 1) -> Vector 1 Int | alloc lrange <= 32 * n + 232 .
+lrange n = Vector.Lin.range 1 n.
+rget : (v : Vector 1 Row) -> (Row, Vector 1 Row) | alloc rget <= 48 .
+rget v = Vector.Lin.get 1 v.
+dget : (v : Vector 1 Deep) -> (Deep, Vector 1 Deep) | alloc dget <= 48 .
+dget v = Vector.Lin.get 1 v.
+dpush : (v : Vector 1 Deep) -> Vector 1 Deep | alloc dpush <= 32 * len v + 360 .
+dpush v = Vector.Lin.push { p = { x = 1, y = 2 }, w = 1.5 } v.
+dfreeze : (v : Vector 1 Deep) -> Vector Deep | alloc dfreeze <= 32 * len v + 8 .
+dfreeze v = Vector.Lin.freeze v.
+scat : (a : String) -> (b : String) -> String | alloc scat <= len a + len b + 16 .
+scat a b = String.cat a b.
+ssub : (s : String) -> (n : Int | n >= 0) -> String | alloc ssub <= n + 16 .
+ssub s n = String.sub s 0 n.
+# An I64 is a cell of its own on a 64-bit target, an I32 or a float the word.
+iadd : (a : I64) -> (b : I64) -> I64 | alloc iadd <= 24 .
+iadd a b = a + b.
+iquo : (a : I64) -> (b : I64) -> I64 | alloc iquo <= 24 .
+iquo a b = a / b.
+ishl : (a : I64) -> I64 | alloc ishl <= 24 .
+ishl a = I64.shl a 3.
+iless : (a : I64) -> (b : I64) -> Bool | alloc iless <= 0 .
+iless a b = a < b.
+imaybe : (n : Int) -> Option I64 | alloc imaybe <= 40 .
+imaybe n = I64.ofInt n.
+ibits : (x : F64) -> I64 | alloc ibits <= 24 .
+ibits x = I64.ofF64Bits x.
+wadd : (a : I32) -> (b : I32) -> I32 | alloc wadd <= 0 .
+wadd a b = a + b.
+wide : (a : I32) -> I64 | alloc wide <= 24 .
+wide a = I32.toI64 a.
+fmul : (x : F64) -> (y : F64) -> F64 | alloc fmul <= 0 .
+fmul x y = x * y.
+
+Pos = Refine (n : Int | n > 0).
+needPos : Pos -> Int.
+needPos n = n.
+stated : Int -> Int.
+stated n = needPos n.
+bits : Int -> Int -> Int.
+bits a b = bxor (band a b) (bor (BITSHIFTL a 3) (BITSHIFTR b 2)).
+blen : Bytes -> Int.
+blen b = Bytes.len b.
+crc : Bytes -> Int.
+crc b = Bytes.crc32 b.
+part : Bytes -> Result Bytes String.
+part b = Bytes.slice 0 4 b.
+at : List Int -> Int -> Int.
+at xs i = xs ! i.
+first : List Int -> Int.
+first xs = xs ! 0.
+strs : String -> String -> Bool.
+strs a b = a == b.
+fill : (i : Int | measure (n - i)) -> (n : Int) -> Vector Int -> Vector Int.
+fill i n v = if i >= n then v else fill (i + 1) n (Vector.set i 0 v).
+
+# What the allocator takes for a cell of b requested bytes: an 8-byte prefix,
+# then up to a multiple of 16.
+cell b = (b + 23) / 16 * 16.
+took : String -> Int -> Int -> Int -> Int -> Unit.
+took name n before after most = print "{name} {n} {after - before} {most}".
+ups : (i : Int | measure i) -> List Int -> List Int.
+ups i acc = if i <= 0 then acc else ups (i - 1) (i :: acc).
+rows : (i : Int | measure (n - i)) -> (n : Int) -> Vector 1 Row -> Vector 1 Row.
+rows i n v = if i >= n then v else rows (i + 1) n (Vector.Lin.push { x = i, y = i } v).
+deeps : (i : Int | measure (n - i)) -> (n : Int) -> Vector 1 Deep -> Vector 1 Deep.
+deeps i n v = if i >= n then v else deeps (i + 1) n (Vector.Lin.push { p = { x = i, y = i }, w = 1.5 } v).
+frozen : Int -> Unit.
+frozen n =
+  xs = ups n Nil;
+  h0 = heapUsed Unit; a = vfrom xs;
+  h1 = heapUsed Unit; b = vset a;
+  h2 = heapUsed Unit; c = vpush b;
+  h3 = heapUsed Unit; d = vmap c;
+  h4 = heapUsed Unit; e = vto d;
+  h5 = heapUsed Unit; f = vfilter d;
+  h6 = heapUsed Unit; s = vsum f;
+  h7 = heapUsed Unit;
+  _ = took "vfrom" n h0 h1 (cell (8 * n + 8));
+  _ = took "vset" n h1 h2 (cell (8 * n + 8));
+  _ = took "vpush" n h2 h3 (cell (8 * n + 16));
+  _ = took "vmap" n h3 h4 (cell (8 * n + 16) + cell 16);
+  _ = took "vto" n h4 h5 ((n + 1) * cell 24);
+  _ = took "vfilter" n h5 h6 (cell (8 * n + 16) + cell 16);
+  _ = took "vsum" n h6 h7 (cell 24);
+  _ = print (s, Vector.len a, Vector.len c, L.length e);
+  Unit.
+linear : Int -> Unit.
+linear n =
+  xs = ups n Nil;
+  h0 = heapUsed Unit; a = lfrom xs;
+  h1 = heapUsed Unit; (x, b) = lget a;
+  h2 = heapUsed Unit; c = lset b;
+  h3 = heapUsed Unit; d = lpush c;
+  h4 = heapUsed Unit; (l1, l2) = lsplit d;
+  h5 = heapUsed Unit; (d1, d2) = ldup l2;
+  h6 = heapUsed Unit; z = lfreeze d1;
+  h7 = heapUsed Unit; w = lto d2;
+  h8 = heapUsed Unit; r = (if n >= 1 then lrange n else Vector.Lin.new Unit);
+  h9 = heapUsed Unit;
+  _ = took "lfrom" n h0 h1 (32 * n + 232 + 4 * 23);
+  _ = took "lget" n h1 h2 (cell 24);
+  _ = took "lset" n h2 h3 0;
+  _ = took "lpush" n h3 h4 (16 * n + 160 + 3 * 23);
+  _ = took "lsplit" n h4 h5 (32 * (n + 1) + 488 + 8 * 23);
+  _ = took "ldup" n h5 h6 (16 * (n + 1) + 256 + 5 * 23);
+  _ = took "lfreeze" n h6 h7 (cell (8 * n + 16));
+  _ = took "lto" n h7 h8 ((n + 1) * cell 24);
+  _ = took "lrange" n h8 h9 (32 * n + 232 + 4 * 23);
+  _ = Vector.Lin.free l1;
+  _ = Vector.Lin.free r;
+  _ = print (x, Vector.len z, L.length w);
+  Unit.
+columns : Int -> Unit.
+columns n =
+  a = rows 0 n (Vector.Lin.new Unit);
+  h0 = heapUsed Unit; (q, a2) = rget a;
+  h1 = heapUsed Unit;
+  b = deeps 0 n (Vector.Lin.new Unit);
+  h2 = heapUsed Unit; (g, b2) = dget b;
+  h3 = heapUsed Unit; b3 = dpush b2;
+  h4 = heapUsed Unit; z = dfreeze b3;
+  h5 = heapUsed Unit;
+  _ = took "rget" n h0 h1 (2 * cell 24);
+  _ = took "dget" n h2 h3 (2 * cell 24);
+  _ = took "dpush" n h3 h4 (32 * n + 360 + 6 * 23);
+  _ = took "dfreeze" n h4 h5 (cell (8 * n + 16) + (n + 1) * cell 24);
+  _ = Vector.Lin.free a2;
+  _ = print (q.x, g.p.y, Vector.len z);
+  Unit.
+strings : Int -> Unit.
+strings n =
+  s = strJoin "" (L.repeat n "ab");
+  h0 = heapUsed Unit; t = scat s s;
+  h1 = heapUsed Unit; u = ssub t (if n >= 0 then n else 0);
+  h2 = heapUsed Unit;
+  _ = took "scat" n h0 h1 (cell (4 * n + 16));
+  _ = took "ssub" n h1 h2 (cell (n + 16));
+  _ = print (String.len t, String.len u);
+  Unit.
+numbers : Int -> Unit.
+numbers n =
+  a = I64.truncN (n * 1000003); b = I64.truncN (n * 77); w = I32.truncN n; x = F64.ofInt n;
+  h0 = heapUsed Unit; c = iadd a b;
+  h1 = heapUsed Unit; d = iquo a b;
+  h2 = heapUsed Unit; e = ishl a;
+  h3 = heapUsed Unit; f = iless a b;
+  h4 = heapUsed Unit; g = imaybe n;
+  h5 = heapUsed Unit; i = ibits x;
+  h6 = heapUsed Unit; j = wadd w w;
+  h7 = heapUsed Unit; k = wide w;
+  h8 = heapUsed Unit; y = fmul x x;
+  h9 = heapUsed Unit;
+  _ = took "iadd" n h0 h1 (cell 24);
+  _ = took "iquo" n h1 h2 (cell 24);
+  _ = took "ishl" n h2 h3 (cell 24);
+  _ = took "iless" n h3 h4 0;
+  _ = took "imaybe" n h4 h5 (cell 16 + cell 24);
+  _ = took "ibits" n h5 h6 (cell 24);
+  _ = took "wadd" n h6 h7 0;
+  _ = took "wide" n h7 h8 (cell 24);
+  _ = took "fmul" n h8 h9 0;
+  _ = print ([c, d, e, i, k], f, g, j, F64.str y);
+  Unit.
+main =
+  _ = numbers 100; _ = numbers 1000;
+  _ = frozen 100; _ = frozen 1000;
+  _ = linear 100; _ = linear 1000;
+  _ = columns 100; _ = columns 1000;
+  _ = strings 100; strings 1000.

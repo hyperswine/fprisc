@@ -21,9 +21,9 @@ singleton x = x :: Nil.
 
 # from `a` up to and including `b`; empty when a > b
 range : (a : Int) -> (b : Int) -> List Int | size range <= max 0 (b - a + 1) .
-range a b = rangeGo a b Nil.
-rangeGo : (a : Int) -> (b : Int | measure (b - a)) -> List Int -> List Int .
-rangeGo a b acc = if b < a then acc else rangeGo a (b - 1) (b :: acc).
+range a b = _rangeGo a b Nil.
+_rangeGo : (a : Int) -> (b : Int | measure (b - a)) -> List Int -> List Int .
+_rangeGo a b acc = if b < a then acc else _rangeGo a (b - 1) (b :: acc).
 
 # Fusion target (checked list fusion, FPR_NO_LIST_FUSE to roll back):
 # `fold f z (range a b)` rewrites to `foldRange f z a b`, ascending like
@@ -36,11 +36,11 @@ rangeGo a b acc = if b < a then acc else rangeGo a (b - 1) (b :: acc).
 foldRange : (b -> Int -> b) -> b -> Int -> Int -> b .
 foldRange f z a b =
   if a > b then z
-  else if a - 1 < b then foldRangeGo f z a b else z.
-foldRangeGo : (b -> Int -> b) -> b -> (a : Int) -> (b : Int | measure (b - a)) -> b .
-foldRangeGo f z a b = if a < b then foldRangeGo f (f z a) (a + 1) b else f z a.
+  else if a - 1 < b then _foldRangeGo f z a b else z.
+_foldRangeGo : (b -> Int -> b) -> b -> (a : Int) -> (b : Int | measure (b - a)) -> b .
+_foldRangeGo f z a b = if a < b then _foldRangeGo f (f z a) (a + 1) b else f z a.
 
-# Evaluate the callback in the same ascending order as mapGo. foldRange
+# Evaluate the callback in the same ascending order as _mapGo. foldRange
 # checks the lower endpoint before the first call and stops at the upper
 # endpoint without incrementing it.
 mapRangeForward : (Int -> a) -> Int -> Int -> List a .
@@ -52,36 +52,36 @@ mapRangeForward f a b = reverse (foldRange (fn acc i -> f i :: acc) Nil a b).
 # Int overflow, so the order shows only in WHICH element overflows (the
 # documented relaxation; tests/check_list_fusion.py pins it).
 mapRange : (Int -> a) -> (a : Int) -> (b : Int) -> List a | size mapRange <= max 0 (b - a + 1) .
-mapRange f a b = mapRangeGo f a b Nil.
-mapRangeGo : (Int -> a) -> (a : Int) -> (b : Int | measure (b - a)) -> List a -> List a .
-mapRangeGo f a b acc = if b < a then acc else mapRangeGo f a (b - 1) (f b :: acc).
+mapRange f a b = _mapRangeGo f a b Nil.
+_mapRangeGo : (Int -> a) -> (a : Int) -> (b : Int | measure (b - a)) -> List a -> List a .
+_mapRangeGo f a b acc = if b < a then acc else _mapRangeGo f a (b - 1) (f b :: acc).
 
 # Materializing fusion target. The compiler supplies a checked, pure step
 # which either conses one result or returns acc unchanged. Descending input
 # gives ascending output without an input range or a reverse pass. As in
-# rangeGo, b - 1 is evaluated before the step, preserving endpoint underflow.
+# _rangeGo, b - 1 is evaluated before the step, preserving endpoint underflow.
 # Effectful/dividing callbacks are not admitted to this reordered traversal.
 buildRange : (Int -> List a -> List a) -> Int -> Int -> List a .
-buildRange step a b = buildRangeGo step a b Nil.
-buildRangeGo : (Int -> List a -> List a) -> (a : Int) -> (b : Int | measure (b - a)) -> List a -> List a .
-buildRangeGo step a b acc = if b < a then acc else buildRangeGo step a (b - 1) (step b acc).
+buildRange step a b = _buildRangeGo step a b Nil.
+_buildRangeGo : (Int -> List a -> List a) -> (a : Int) -> (b : Int | measure (b - a)) -> List a -> List a .
+_buildRangeGo step a b acc = if b < a then acc else _buildRangeGo step a (b - 1) (step b acc).
 
 repeat : (n : Int) -> a -> List a | size repeat <= max 0 n .
-repeat n x = repeatGo n x Nil.
-repeatGo : (n : Int | measure n) -> a -> List a -> List a .
-repeatGo n x acc = if n <= 0 then acc else repeatGo (n - 1) x (x :: acc).
+repeat n x = _repeatGo n x Nil.
+_repeatGo : (n : Int | measure n) -> a -> List a -> List a .
+_repeatGo n x acc = if n <= 0 then acc else _repeatGo (n - 1) x (x :: acc).
 
 # ---- size and order ------------------------------------------------------------
 length : List a -> Int .
-length xs = lengthGo xs 0.
-lengthGo : (xs : List a | measure xs) -> Int -> Int .
-lengthGo xs n = case xs of Nil -> n | _ :: r -> lengthGo r (n + 1).
+length xs = _lengthGo xs 0.
+_lengthGo : (xs : List a | measure xs) -> Int -> Int .
+_lengthGo xs n = case xs of Nil -> n | _ :: r -> _lengthGo r (n + 1).
 
 # Fusion target: `length (range a b)` counts the range without building it.
 lengthRange : Int -> Int -> Int .
-lengthRange a b = lengthRangeGo a b 0.
-lengthRangeGo : (a : Int) -> (b : Int | measure (b - a)) -> Int -> Int .
-lengthRangeGo a b n = if b < a then n else lengthRangeGo a (b - 1) (n + 1).
+lengthRange a b = _lengthRangeGo a b 0.
+_lengthRangeGo : (a : Int) -> (b : Int | measure (b - a)) -> Int -> Int .
+_lengthRangeGo a b n = if b < a then n else _lengthRangeGo a (b - 1) (n + 1).
 
 isEmpty : List a -> Bool .
 isEmpty xs = case xs of Nil -> True | _ -> False.
@@ -96,15 +96,15 @@ append : (xs : List a) -> (ys : List a) -> List a | size append <= len xs + len 
 append xs ys = ListCore.revOnto (reverse xs) ys.
 
 concat : List (List a) -> List a .
-concat xss = concatGo (reverse xss) Nil.
-concatGo : (xss : List (List a) | measure xss) -> List a -> List a .
-concatGo xss acc = case xss of Nil -> acc | xs :: r -> concatGo r (append xs acc).
+concat xss = _concatGo (reverse xss) Nil.
+_concatGo : (xss : List (List a) | measure xss) -> List a -> List a .
+_concatGo xss acc = case xss of Nil -> acc | xs :: r -> _concatGo r (append xs acc).
 
 # ---- transforming --------------------------------------------------------------
 map : (a -> b) -> (xs : List a) -> List b | size map <= len xs .
-map f xs = mapGo f xs Nil.
-mapGo : (a -> b) -> (xs : List a | measure xs) -> List b -> List b .
-mapGo f xs acc = case xs of Nil -> reverse acc | x :: r -> mapGo f r (f x :: acc).
+map f xs = _mapGo f xs Nil.
+_mapGo : (a -> b) -> (xs : List a | measure xs) -> List b -> List b .
+_mapGo f xs acc = case xs of Nil -> reverse acc | x :: r -> _mapGo f r (f x :: acc).
 
 # `map (fn x -> if p x then f x else x)`, sharing the list after the last
 # element p holds for instead of copying it: p is called on every element
@@ -113,68 +113,68 @@ mapGo f xs acc = case xs of Nil -> reverse acc | x :: r -> mapGo f r (f x :: acc
 # can rewrite such maps to this (Frontend/ListRewrites.hs; only with FPR_SHARED_MAP=1).
 mapWhere : (a -> Bool) -> (a -> a) -> (xs : List a) -> List a | size mapWhere <= len xs
   | work mapWhere <= 7 * (len xs + 1) + len xs * (work f + work p + 15) + (len xs + 1) * (work p + 9) + 16 | alloc mapWhere <= 24 * (len xs + 1) + len xs * (alloc f + alloc p + 24) + (len xs + 1) * alloc p + 32 .
-mapWhere p f xs = mapWhereFrom p f xs (lastWhere p xs 0 (0 - 1)).
-mapWhereFrom : (a -> Bool) -> (a -> a) -> List a -> Int -> List a .
-mapWhereFrom p f xs last = if last < 0 then xs else mapWhereGo p f xs last Nil.
-lastWhere : (a -> Bool) -> (xs : List a | measure xs) -> Int -> Int -> Int .
-lastWhere p xs i last = case xs of
+mapWhere p f xs = _mapWhereFrom p f xs (_lastWhere p xs 0 (0 - 1)).
+_mapWhereFrom : (a -> Bool) -> (a -> a) -> List a -> Int -> List a .
+_mapWhereFrom p f xs last = if last < 0 then xs else _mapWhereGo p f xs last Nil.
+_lastWhere : (a -> Bool) -> (xs : List a | measure xs) -> Int -> Int -> Int .
+_lastWhere p xs i last = case xs of
     Nil -> last
-  | x :: r -> lastWhere p r (i + 1) (if p x then i else last).
-mapWhereGo : (a -> Bool) -> (a -> a) -> (xs : List a | measure xs) -> Int -> List a -> List a .
-mapWhereGo p f xs n acc = case xs of
+  | x :: r -> _lastWhere p r (i + 1) (if p x then i else last).
+_mapWhereGo : (a -> Bool) -> (a -> a) -> (xs : List a | measure xs) -> Int -> List a -> List a .
+_mapWhereGo p f xs n acc = case xs of
     Nil -> ListCore.revOnto acc Nil
   | x :: r ->
       if n < 0 then ListCore.revOnto acc xs
-      else mapWhereGo p f r (n - 1) ((if p x then f x else x) :: acc).
+      else _mapWhereGo p f r (n - 1) ((if p x then f x else x) :: acc).
 
 # One output per input in order. The final state is returned first.
 mapAccum : (s -> a -> (s, b)) -> s -> List a -> (s, List b) .
-mapAccum f state xs = mapAccumGo f state xs Nil.
-mapAccumGo : (s -> a -> (s, b)) -> s -> (xs : List a | measure xs) -> List b -> (s, List b) .
-mapAccumGo f state xs acc = case xs of
+mapAccum f state xs = _mapAccumGo f state xs Nil.
+_mapAccumGo : (s -> a -> (s, b)) -> s -> (xs : List a | measure xs) -> List b -> (s, List b) .
+_mapAccumGo f state xs acc = case xs of
     Nil -> (state, reverse acc)
   | x :: rest ->
       (next, y) = f state x;
-      mapAccumGo f next rest (y :: acc).
+      _mapAccumGo f next rest (y :: acc).
 
 # each element with its position, from 0
 indexedMap : (Int -> a -> b) -> (xs : List a) -> List b | size indexedMap <= len xs .
-indexedMap f xs = imapGo f xs 0 Nil.
-imapGo : (Int -> a -> b) -> (xs : List a | measure xs) -> Int -> List b -> List b .
-imapGo f xs i acc = case xs of Nil -> reverse acc | x :: r -> imapGo f r (i + 1) (f i x :: acc).
+indexedMap f xs = _imapGo f xs 0 Nil.
+_imapGo : (Int -> a -> b) -> (xs : List a | measure xs) -> Int -> List b -> List b .
+_imapGo f xs i acc = case xs of Nil -> reverse acc | x :: r -> _imapGo f r (i + 1) (f i x :: acc).
 
 indexed : (xs : List a) -> List (Int, a) | size indexed <= len xs .
 indexed xs = indexedMap (fn i x -> (i, x)) xs.
 
 filter : (a -> Bool) -> (xs : List a) -> List a | size filter <= len xs .
-filter p xs = filterGo p xs Nil.
-filterGo : (a -> Bool) -> (xs : List a | measure xs) -> List a -> List a .
-filterGo p xs acc = case xs of
+filter p xs = _filterGo p xs Nil.
+_filterGo : (a -> Bool) -> (xs : List a | measure xs) -> List a -> List a .
+_filterGo p xs acc = case xs of
     Nil -> reverse acc
-  | x :: r -> if p x then filterGo p r (x :: acc) else filterGo p r acc.
+  | x :: r -> if p x then _filterGo p r (x :: acc) else _filterGo p r acc.
 
 # Fusion targets for map/filter cross-composition:
 mapFilter : (a -> b) -> (a -> Bool) -> (xs : List a) -> List b | size mapFilter <= len xs .
-mapFilter f p xs = mapFilterGo f p xs Nil.
-mapFilterGo : (a -> b) -> (a -> Bool) -> (xs : List a | measure xs) -> List b -> List b .
-mapFilterGo f p xs acc = case xs of
+mapFilter f p xs = _mapFilterGo f p xs Nil.
+_mapFilterGo : (a -> b) -> (a -> Bool) -> (xs : List a | measure xs) -> List b -> List b .
+_mapFilterGo f p xs acc = case xs of
     Nil -> reverse acc
-  | x :: r -> if p x then mapFilterGo f p r (f x :: acc) else mapFilterGo f p r acc.
+  | x :: r -> if p x then _mapFilterGo f p r (f x :: acc) else _mapFilterGo f p r acc.
 
 filterMapped : (b -> Bool) -> (a -> b) -> (xs : List a) -> List b | size filterMapped <= len xs .
-filterMapped p f xs = filterMappedGo p f xs Nil.
-filterMappedGo : (b -> Bool) -> (a -> b) -> (xs : List a | measure xs) -> List b -> List b .
-filterMappedGo p f xs acc = case xs of
+filterMapped p f xs = _filterMappedGo p f xs Nil.
+_filterMappedGo : (b -> Bool) -> (a -> b) -> (xs : List a | measure xs) -> List b -> List b .
+_filterMappedGo p f xs acc = case xs of
     Nil -> reverse acc
-  | x :: r -> y = f x; if p y then filterMappedGo p f r (y :: acc) else filterMappedGo p f r acc.
+  | x :: r -> y = f x; if p y then _filterMappedGo p f r (y :: acc) else _filterMappedGo p f r acc.
 
 # map and keep what is there: List.filterMap parseLine lines
 filterMap : (a -> O.Option b) -> (xs : List a) -> List b | size filterMap <= len xs .
-filterMap f xs = fmapGo f xs Nil.
-fmapGo : (a -> O.Option b) -> (xs : List a | measure xs) -> List b -> List b .
-fmapGo f xs acc = case xs of
+filterMap f xs = _fmapGo f xs Nil.
+_fmapGo : (a -> O.Option b) -> (xs : List a | measure xs) -> List b -> List b .
+_fmapGo f xs acc = case xs of
     Nil -> reverse acc
-  | x :: r -> (case f x of O.Some y -> fmapGo f r (y :: acc) | O.None -> fmapGo f r acc).
+  | x :: r -> (case f x of O.Some y -> _fmapGo f r (y :: acc) | O.None -> _fmapGo f r acc).
 
 concatMap : (a -> List b) -> List a -> List b .
 concatMap f xs = concat (map f xs).
@@ -182,13 +182,13 @@ concatMap f xs = concat (map f xs).
 # ---- folding ---------------------------------------------------------------------
 # left to right; the accumulator comes first in `f`
 fold : (b -> a -> b) -> b -> List a -> b .
-fold f z xs = foldGo f z xs.
-foldGo : (b -> a -> b) -> b -> (xs : List a | measure xs) -> b .
-foldGo f z xs = case xs of Nil -> z | x :: r -> foldGo f (f z x) r.
+fold f z xs = _foldGo f z xs.
+_foldGo : (b -> a -> b) -> b -> (xs : List a | measure xs) -> b .
+_foldGo f z xs = case xs of Nil -> z | x :: r -> _foldGo f (f z x) r.
 
 # right to left
 foldr : (a -> b -> b) -> b -> List a -> b .
-foldr f z xs = foldGo (fn acc x -> f x acc) z (reverse xs).
+foldr f z xs = _foldGo (fn acc x -> f x acc) z (reverse xs).
 
 sum : List Int -> Int .
 sum xs = fold (fn a x -> a + x) 0 xs.
@@ -197,9 +197,9 @@ product : List Int -> Int .
 product xs = fold (fn a x -> a * x) 1 xs.
 
 any : (a -> Bool) -> List a -> Bool .
-any p xs = anyGo p xs.
-anyGo : (a -> Bool) -> (xs : List a | measure xs) -> Bool .
-anyGo p xs = case xs of Nil -> False | x :: r -> if p x then True else anyGo p r.
+any p xs = _anyGo p xs.
+_anyGo : (a -> Bool) -> (xs : List a | measure xs) -> Bool .
+_anyGo p xs = case xs of Nil -> False | x :: r -> if p x then True else _anyGo p r.
 
 all : (a -> Bool) -> List a -> Bool .
 all p xs = not (any (fn x -> not (p x)) xs).
@@ -225,9 +225,9 @@ foldWhile step state xs = case xs of
 
 # ---- searching ---------------------------------------------------------------------
 find : (a -> Bool) -> List a -> O.Option a .
-find p xs = findGo p xs.
-findGo : (a -> Bool) -> (xs : List a | measure xs) -> O.Option a .
-findGo p xs = case xs of Nil -> O.None | x :: r -> if p x then O.Some x else findGo p r.
+find p xs = _findGo p xs.
+_findGo : (a -> Bool) -> (xs : List a | measure xs) -> O.Option a .
+_findGo p xs = case xs of Nil -> O.None | x :: r -> if p x then O.Some x else _findGo p r.
 
 # by deep equality
 member : a -> List a -> Bool .
@@ -254,38 +254,38 @@ getWithDefault d i xs = O.withDefault d (get i xs).
 
 # ---- slicing -------------------------------------------------------------------------
 take : Int -> (xs : List a) -> List a | size take <= len xs .
-take n xs = takeGo n xs Nil.
-takeGo : Int -> (xs : List a | measure xs) -> List a -> List a .
-takeGo n xs acc =
+take n xs = _takeGo n xs Nil.
+_takeGo : Int -> (xs : List a | measure xs) -> List a -> List a .
+_takeGo n xs acc =
   if n <= 0 then reverse acc
-  else case xs of Nil -> reverse acc | x :: r -> takeGo (n - 1) r (x :: acc).
+  else case xs of Nil -> reverse acc | x :: r -> _takeGo (n - 1) r (x :: acc).
 
 drop : Int -> (xs : List a) -> List a | size drop <= len xs .
-drop n xs = dropGo n xs.
-dropGo : Int -> (xs : List a | measure xs) -> List a .
-dropGo n xs =
+drop n xs = _dropGo n xs.
+_dropGo : Int -> (xs : List a | measure xs) -> List a .
+_dropGo n xs =
   if n <= 0 then xs
-  else case xs of Nil -> Nil | _ :: r -> dropGo (n - 1) r.
+  else case xs of Nil -> Nil | _ :: r -> _dropGo (n - 1) r.
 
 # Replace the element at index `i` (from 0).  A negative index or one past
 # the end is a no-op: the list is answered unchanged, never a trap.  Matches
 # terra-ii's `setAt l i v`.
 setAt : Int -> a -> (xs : List a) -> List a | size setAt <= len xs .
-setAt i v xs = if i < 0 then xs else setAtGo i v xs Nil.
-setAtGo : Int -> a -> (xs : List a | measure xs) -> List a -> List a .
-setAtGo i v xs acc = case xs of
+setAt i v xs = if i < 0 then xs else _setAtGo i v xs Nil.
+_setAtGo : Int -> a -> (xs : List a | measure xs) -> List a -> List a .
+_setAtGo i v xs acc = case xs of
     Nil -> reverse acc
-  | x :: r -> if i == 0 then ListCore.revOnto acc (v :: r) else setAtGo (i - 1) v r (x :: acc).
+  | x :: r -> if i == 0 then ListCore.revOnto acc (v :: r) else _setAtGo (i - 1) v r (x :: acc).
 
 # Drop the element at index `i` (from 0).  A negative index or one past the
 # end is a no-op: the list is answered unchanged, never a trap.  Matches
 # terra-ii's `delAt l i`.
 removeAt : Int -> (xs : List a) -> List a | size removeAt <= len xs .
-removeAt i xs = if i < 0 then xs else removeAtGo i xs Nil.
-removeAtGo : Int -> (xs : List a | measure xs) -> List a -> List a .
-removeAtGo i xs acc = case xs of
+removeAt i xs = if i < 0 then xs else _removeAtGo i xs Nil.
+_removeAtGo : Int -> (xs : List a | measure xs) -> List a -> List a .
+_removeAtGo i xs acc = case xs of
     Nil -> reverse acc
-  | x :: r -> if i == 0 then ListCore.revOnto acc r else removeAtGo (i - 1) r (x :: acc).
+  | x :: r -> if i == 0 then ListCore.revOnto acc r else _removeAtGo (i - 1) r (x :: acc).
 
 # `(prefix, suffix)` after `n` elements.  `n <= 0` answers `(Nil, xs)`;
 # `n` past the end answers `(xs, Nil)`.  Neither case traps.  terra-ii's
@@ -294,18 +294,18 @@ removeAtGo i xs acc = case xs of
 # `(xs, Nil)`, which this function does not — it treats every OOB `n`
 # as a no-op on the corresponding end, so `n < 0` is `(Nil, xs)`.
 splitAt : Int -> (xs : List a) -> (List a, List a) .
-splitAt n xs = if n <= 0 then (Nil, xs) else splitAtGo n xs Nil.
-splitAtGo : Int -> (xs : List a | measure xs) -> List a -> (List a, List a) .
-splitAtGo n xs acc =
+splitAt n xs = if n <= 0 then (Nil, xs) else _splitAtGo n xs Nil.
+_splitAtGo : Int -> (xs : List a | measure xs) -> List a -> (List a, List a) .
+_splitAtGo n xs acc =
   if n == 0 then (reverse acc, xs)
-  else case xs of Nil -> (reverse acc, Nil) | x :: r -> splitAtGo (n - 1) r (x :: acc).
+  else case xs of Nil -> (reverse acc, Nil) | x :: r -> _splitAtGo (n - 1) r (x :: acc).
 
 takeWhile : (a -> Bool) -> (xs : List a) -> List a | size takeWhile <= len xs .
-takeWhile p xs = twGo p xs Nil.
-twGo : (a -> Bool) -> (xs : List a | measure xs) -> List a -> List a .
-twGo p xs acc = case xs of
+takeWhile p xs = _twGo p xs Nil.
+_twGo : (a -> Bool) -> (xs : List a | measure xs) -> List a -> List a .
+_twGo p xs acc = case xs of
     Nil -> reverse acc
-  | x :: r -> if p x then twGo p r (x :: acc) else reverse acc.
+  | x :: r -> if p x then _twGo p r (x :: acc) else reverse acc.
 
 # Fusion targets for takeWhile:
 foldTakeWhile : (b -> a -> b) -> (a -> Bool) -> b -> (xs : List a | measure xs) -> b .
@@ -314,30 +314,30 @@ foldTakeWhile f p z xs = case xs of
   | x :: r -> if p x then foldTakeWhile f p (f z x) r else z.
 
 lengthTakeWhile : (a -> Bool) -> List a -> Int .
-lengthTakeWhile p xs = lengthTakeWhileGo p xs 0.
-lengthTakeWhileGo : (a -> Bool) -> (xs : List a | measure xs) -> Int -> Int .
-lengthTakeWhileGo p xs n = case xs of
+lengthTakeWhile p xs = _lengthTakeWhileGo p xs 0.
+_lengthTakeWhileGo : (a -> Bool) -> (xs : List a | measure xs) -> Int -> Int .
+_lengthTakeWhileGo p xs n = case xs of
     Nil -> n
-  | x :: r -> if p x then lengthTakeWhileGo p r (n + 1) else n.
+  | x :: r -> if p x then _lengthTakeWhileGo p r (n + 1) else n.
 
 mapTakeWhile : (a -> b) -> (a -> Bool) -> (xs : List a) -> List b | size mapTakeWhile <= len xs .
-mapTakeWhile f p xs = mapTakeWhileGo f p xs Nil.
-mapTakeWhileGo : (a -> b) -> (a -> Bool) -> (xs : List a | measure xs) -> List b -> List b .
-mapTakeWhileGo f p xs acc = case xs of
+mapTakeWhile f p xs = _mapTakeWhileGo f p xs Nil.
+_mapTakeWhileGo : (a -> b) -> (a -> Bool) -> (xs : List a | measure xs) -> List b -> List b .
+_mapTakeWhileGo f p xs acc = case xs of
     Nil -> reverse acc
-  | x :: r -> if p x then mapTakeWhileGo f p r (f x :: acc) else reverse acc.
+  | x :: r -> if p x then _mapTakeWhileGo f p r (f x :: acc) else reverse acc.
 
 takeWhileMapped : (b -> Bool) -> (a -> b) -> (xs : List a) -> List b | size takeWhileMapped <= len xs .
-takeWhileMapped p f xs = takeWhileMappedGo p f xs Nil.
-takeWhileMappedGo : (b -> Bool) -> (a -> b) -> (xs : List a | measure xs) -> List b -> List b .
-takeWhileMappedGo p f xs acc = case xs of
+takeWhileMapped p f xs = _takeWhileMappedGo p f xs Nil.
+_takeWhileMappedGo : (b -> Bool) -> (a -> b) -> (xs : List a | measure xs) -> List b -> List b .
+_takeWhileMappedGo p f xs acc = case xs of
     Nil -> reverse acc
-  | x :: r -> y = f x; if p y then takeWhileMappedGo p f r (y :: acc) else reverse acc.
+  | x :: r -> y = f x; if p y then _takeWhileMappedGo p f r (y :: acc) else reverse acc.
 
 dropWhile : (a -> Bool) -> (xs : List a) -> List a | size dropWhile <= len xs .
-dropWhile p xs = dwGo p xs.
-dwGo : (a -> Bool) -> (xs : List a | measure xs) -> List a .
-dwGo p xs = case xs of Nil -> Nil | x :: r -> if p x then dwGo p r else xs.
+dropWhile p xs = _dwGo p xs.
+_dwGo : (a -> Bool) -> (xs : List a | measure xs) -> List a .
+_dwGo p xs = case xs of Nil -> Nil | x :: r -> if p x then _dwGo p r else xs.
 
 # (those that pass, those that do not), each in order
 partition : (a -> Bool) -> List a -> (List a, List a) .
@@ -349,11 +349,11 @@ zip : (xs : List a) -> List b -> List (a, b) | size zip <= len xs .
 zip xs ys = zipWith (fn x y -> (x, y)) xs ys.
 
 zipWith : (a -> b -> c) -> (xs : List a) -> List b -> List c | size zipWith <= len xs .
-zipWith f xs ys = zipGo f xs ys Nil.
-zipGo : (a -> b -> c) -> (xs : List a | measure xs) -> List b -> List c -> List c .
-zipGo f xs ys acc = case xs of
+zipWith f xs ys = _zipGo f xs ys Nil.
+_zipGo : (a -> b -> c) -> (xs : List a | measure xs) -> List b -> List c -> List c .
+_zipGo f xs ys acc = case xs of
     Nil -> reverse acc
-  | x :: xr -> (case ys of Nil -> reverse acc | y :: yr -> zipGo f xr yr (f x y :: acc)).
+  | x :: xr -> (case ys of Nil -> reverse acc | y :: yr -> _zipGo f xr yr (f x y :: acc)).
 
 # Fusion targets for zipWith:
 foldZipWith : (d -> a -> b -> d) -> d -> (xs : List a | measure xs) -> List b -> d .
@@ -362,11 +362,11 @@ foldZipWith f z xs ys = case xs of
   | x :: xr -> (case ys of Nil -> z | y :: yr -> foldZipWith f (f z x y) xr yr).
 
 lengthZipWith : List a -> List b -> Int .
-lengthZipWith xs ys = lengthZipWithGo xs ys 0.
-lengthZipWithGo : (xs : List a | measure xs) -> List b -> Int -> Int .
-lengthZipWithGo xs ys n = case xs of
+lengthZipWith xs ys = _lengthZipWithGo xs ys 0.
+_lengthZipWithGo : (xs : List a | measure xs) -> List b -> Int -> Int .
+_lengthZipWithGo xs ys n = case xs of
     Nil -> n
-  | _ :: xr -> (case ys of Nil -> n | _ :: yr -> lengthZipWithGo xr yr (n + 1)).
+  | _ :: xr -> (case ys of Nil -> n | _ :: yr -> _lengthZipWithGo xr yr (n + 1)).
 
 unzip : List (a, b) -> (List a, List b) .
 unzip ps = (map (fn p -> case p of (a, _) -> a) ps, map (fn p -> case p of (_, b) -> b) ps).
@@ -379,12 +379,12 @@ intersperse sep xs = case xs of
 # every element equal (deep ==) to an EARLIER one is dropped; order kept.
 # Quadratic: use a Set for big lists.
 unique : (xs : List a) -> List a | size unique <= len xs .
-unique xs = uniqueGo xs Nil.
+unique xs = _uniqueGo xs Nil.
 # `seen` holds the kept elements, newest first; each step keeps at most one.
-uniqueGo : (xs : List a | measure xs) -> List a -> List a .
-uniqueGo xs seen = case xs of
+_uniqueGo : (xs : List a | measure xs) -> List a -> List a .
+_uniqueGo xs seen = case xs of
     Nil -> reverse seen
-  | x :: r -> if member x seen then uniqueGo r seen else uniqueGo r (x :: seen).
+  | x :: r -> if member x seen then _uniqueGo r seen else _uniqueGo r (x :: seen).
 
 # ---- sorting -------------------------------------------------------------------------
 # A stable merge sort: equal elements keep their order, so sorting by one key
@@ -407,19 +407,19 @@ sortBy cmp key xs = sortWith (Ord.by key cmp) xs.
 groupBy : (a -> k) -> List a -> List (k, List a) .
 groupBy key xs = case xs of
     Nil -> Nil
-  | x :: r -> groupGo key r (key x) (x :: Nil) Nil.
-groupGo : (a -> k) -> (xs : List a | measure xs) -> k -> List a -> List (k, List a) -> List (k, List a) .
-groupGo key xs k cur acc = case xs of
+  | x :: r -> _groupGo key r (key x) (x :: Nil) Nil.
+_groupGo : (a -> k) -> (xs : List a | measure xs) -> k -> List a -> List (k, List a) -> List (k, List a) .
+_groupGo key xs k cur acc = case xs of
     Nil -> reverse ((k, reverse cur) :: acc)
   | x :: r ->
-      if key x == k then groupGo key r k (x :: cur) acc
-      else groupGo key r (key x) (x :: Nil) ((k, reverse cur) :: acc).
+      if key x == k then _groupGo key r k (x :: cur) acc
+      else _groupGo key r (key x) (x :: Nil) ((k, reverse cur) :: acc).
 
 # do something for each element, for its effect
 each : (a -> b) -> List a -> Unit .
-each f xs = eachGo f xs.
-eachGo : (a -> b) -> (xs : List a | measure xs) -> Unit .
-eachGo f xs = case xs of Nil -> Unit | x :: r -> _ = f x; eachGo f r.
+each f xs = _eachGo f xs.
+_eachGo : (a -> b) -> (xs : List a | measure xs) -> Unit .
+_eachGo f xs = case xs of Nil -> Unit | x :: r -> _ = f x; _eachGo f r.
 
 # Ordered parallel map for pure, transferable callbacks on hosted Base.
 # The callback must be shown pure (v1.0 Q3); parMap is observably pure

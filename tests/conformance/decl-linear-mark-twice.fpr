@@ -1,0 +1,7 @@
+# clause: declaration formers, decision 4. The mark after `Type` makes the type
+# linear, as the mark before `=` did: a value used twice is refused. Catches a
+# parser that reads the new place and drops what it means.
+Token = Type 1 (Token Int).
+spend : Token -> Int.
+spend t = Token n = t; n.
+main = t = Token 3; print (spend t + spend t).

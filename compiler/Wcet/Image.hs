@@ -14,8 +14,12 @@
 --
 --   SmallInts  the exact-Int slow paths: an Int operand or result outside
 --              -2^30 .. 2^30-1 (a heap big integer);
---   NoTrap     the program stopping itself: division by 0, `error`, a failed
---              precondition check, an exhausted heap.
+--   NoTrap     the program stopping itself: `error`, an index out of range,
+--              an exhausted heap.
+--
+-- A zero divisor needs no assumption. The program is compiled as Builtin,
+-- which refuses a divisor it does not prove nonzero (Precond.refusals, v1.0
+-- semantics §7 rule 3), so the division's trap is unreachable.
 --
 -- An exact-Int slow path in compiled code is a label the compiler names
 -- (Wcet.Facts) and this module checks: the code there must go straight to
@@ -252,10 +256,9 @@ boundOf target im (Facts facts) entry = evalState (function IS.empty entry) I.em
           [] -> pure (Right (nodes, assumes))
           a : rest
             | I.member a nodes -> explore nodes assumes rest
-            | Just r <- I.lookup a rare ->
-                let what = [SmallInts] ++ [NoTrap | rareCause r == IntNotSmallOrZero]
-                 in explore (I.insert a Nothing nodes) (foldr (\k -> assume k a (if k == NoTrap then "division by 0" else "")) assumes what) rest
-            | Just t <- I.lookup a doomed -> explore (I.insert a Nothing nodes) (assume NoTrap a (called t) assumes) rest
+            | I.member a rare -> explore (I.insert a Nothing nodes) (assume SmallInts a "" assumes) rest
+            | Just t <- I.lookup a doomed ->
+                explore (I.insert a Nothing nodes) (if called t == "fpr_div_zero_kernel" then assumes else assume NoTrap a (called t) assumes) rest
             | otherwise -> case step a of
                 Left e -> pure (Left e)
                 Right (price, fl) -> case flCall fl of

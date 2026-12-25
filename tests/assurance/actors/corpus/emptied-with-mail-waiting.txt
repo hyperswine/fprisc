@@ -1,0 +1,5 @@
+# Intent: An actor's heap is emptied while messages wait in its mailbox and a request is kept: all
+# of them are whole afterwards. (Those whose number seven divides are long.)
+Scenario
+  [ Part 0 [Take Forever, Tidy, Take Forever, Tidy, Take Forever, Tidy, Answer]
+  , Part 0 [Tell 0 7, Tell 0 14, Call Plain 0 [Keep] 21] ]

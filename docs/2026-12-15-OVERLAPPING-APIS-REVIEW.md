@@ -35,7 +35,7 @@ maintains parallel `.sol` libraries alongside `std/`:
 | `sol/lib/config.sol` | `std/config.fpr` |
 | `sol/lib/digest.sol` | `std/digest.fpr`, `std/sha.fpr` |
 | `sol/lib/http.sol` | `std/http.fpr` |
-| `sol/lib/live.sol` | `std/live.fpr` |
+| `sol/lib/live.sol` | `std/live.fpr` (24 December: one meaning, two servers; what they share is in `std/livewire`, `std/livefields`, `std/kvlines` and `std/mvu`) |
 | `sol/lib/proc.sol` | `std/proc.fpr` |
 | `sol/lib/ui.sol` + `sol/lib/webstyles.sol` (29.7 KB) | `std/ui.fpr`, `std/view.fpr` |
 | `sol/lib/web.sol` | `std/http.fpr`, `std/live.fpr` |
@@ -78,6 +78,9 @@ leaving overlapping names and two request/reply protocols:
 
 - **Duplicated verbs:** `spawnWith` / `startWith`, `sendSure` / `tellSure`,
   `sendOrDie` / `tellOrDie`, `tidy` / `tidy`.
+  (`sendOrDie` and `tellOrDie` were removed on 25 December 2026 with the other
+  twins that stopped instead of answering a `Result`:
+  [the std error policy](2026-12-25-STD-ERROR-POLICY.md). The other pairs stand.)
 - **Two request/reply envelopes:** `std/actor`'s `call`/`callSure`/`callWithin`/`callUntil`
   use `(Actor (Int, r), Int, q)` tuples (one reply type per service), whereas
   `std/typedactor`'s `call`/`callSure`/`callWithin`/`callUntil` carry linear
@@ -173,7 +176,8 @@ not be merged:
   data models: an append-only text event log (`journal`), a single-file
   append-only JSON/Wire KV store with history (`kvlog`), a sharded multi-actor
   `Int`-keyed paginated collection (`store`), and pure in-memory transactional
-  retry/rollback (`txn`). The only real internal duplication is the
+  retry/rollback (`txn`; since 24 December [`txn/durable`](2026-12-24-DURABLE-TRANSACTIONS.md)
+  keeps one in a `kvlog`). The only real internal duplication is the
   `Format` (`Lines`/`Fast`/`Compact`/`Small`) + `LF.ready` + group-commit
   `drain` boilerplate shared by `kvlog` and `store`.
 - **`std/task` vs `std/job`** — `std/task` is parallel actor fan-out/join

@@ -35,7 +35,7 @@ main=do
       slow=lower (m2Policy {polVectorFast=False}) source source hal
   check "fast CFGs verify" (verifyProgramWidth W64 fast==Right ())
   check "fallback CFGs verify" (verifyProgramWidth W64 slow==Right ())
-  check "all three reads use memory" (all memory (M.elems fast))
+  check "both reads use memory" (all memory (M.elems fast))
   check "disabled reads keep their C path" (all (not . memory) (M.elems slow))
   forM_ Read.reads $ \op->do
     let fn=fast M.! show op
@@ -45,14 +45,14 @@ main=do
   let builtin=m2Policy {polProfile=Builtin,polFuel=False,polStackCheck=StackStatic}
   check "unsupported profiles keep C" (all (not . memory) (M.elems (lower builtin source source hal)))
   check "RV32 keeps its boxed-float C ABI" (all (not . memory) (M.elems (lower (m2Policy {polProfile=Rv32}) source source hal)))
-  let override=M.adjust (\p->p {primEntry=Just "custom_peek"}) "$vec.at" hal
-  check "custom runtime entry is not reinterpreted" (not (memory (lower m2Policy source source override M.! "At")))
-  let shadow=M.insert "$vec.at" (["i","v"],CInt 99) source
-  check "source function shadows the primitive" (not (memory (lower m2Policy shadow source hal M.! "At")))
-  let trapped=M.singleton "trap" ([],app "$vec.at" [CErr "index first",CInt 0])
+  let override=M.adjust (\p->p {primEntry=Just "custom_peek"}) "$vec.get" hal
+  check "custom runtime entry is not reinterpreted" (not (memory (lower m2Policy source source override M.! "Get")))
+  let shadow=M.insert "$vec.get" (["i","v"],CInt 99) source
+  check "source function shadows the primitive" (not (memory (lower m2Policy shadow source hal M.! "Get")))
+  let trapped=M.singleton "trap" ([],app "$vec.get" [CErr "index first",CInt 0])
       ir=lower m2Policy trapped trapped hal
   check "index effects precede every memory guard" (ocResult (evalProgram ir "trap" [])==Left (Trap "index first"))
-  let handle=M.singleton "trap" ([],app "$vec.at" [CMk 1 0 [],CErr "handle evaluation first"])
+  let handle=M.singleton "trap" ([],app "$vec.get" [CMk 1 0 [],CErr "handle evaluation first"])
       handleIR=lower m2Policy handle handle hal
   check "both operands evaluate before index validation" (ocResult (evalProgram handleIR "trap" [])==Left (Trap "handle evaluation first"))
   abi

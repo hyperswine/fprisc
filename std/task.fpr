@@ -11,8 +11,8 @@ Ord = use "order".
 JoinPoll a = Type (Waiting | Ready Int a | Failed String).
 # a worker, whose mailbox nobody sends to, and the input it has
 Worker = Type (Worker (Actor Unit) Int).
-worker : Actor (Int, b) -> (a -> b) -> Int -> a -> Self Unit -> Unit .
-worker parent f i x self = _ = T.tellSure (T.me self) parent (i, f x); Unit.
+_worker : Actor (Int, b) -> (a -> b) -> Int -> a -> Self Unit -> Unit .
+_worker parent f i x self = _ = T.tellSure (T.me self) parent (i, f x); Unit.
 
 map : (a -> b) -> List a -> Result (List b) String .
 map f xs = mapBounded 0 f xs.
@@ -30,54 +30,54 @@ start deadline limit f xs = if limit < 0 then Err "task: invalid concurrency lim
   # the collector's answer is received inside a region of its own: the answer
   # is copied out to the caller and the message dies at the region's end,
   # whatever loop the caller is in (a batch must leave nothing behind)
-  Sys.arena (fn u -> case T.aside me (join (T.anyMe me) deadline limit f xs) of
+  Sys.arena (fn u -> case T.aside me (_join (T.anyMe me) deadline limit f xs) of
       Err why -> Err "task collector: {why}"
     | Ok m -> m).
 
 # `why` is the batch's failure, "" while there is none
-join parent deadline limit f xs self =
-  (_, _, _, _, done, why) = Sys.loop (xs, 0, Nil, 0, M.empty Ord.int, "") (joinStep self parent deadline limit f);
+_join parent deadline limit f xs self =
+  (_, _, _, _, done, why) = Sys.loop (xs, 0, Nil, 0, M.empty Ord.int, "") (_joinStep self parent deadline limit f);
   if why == "" then Ok (M.values done) else Err why.
 # No completion or abandoned result is ever sent to the caller's general
 # inbox. Sys.loop also bounds scratch while repeatedly polling stalled work,
 # and each completion it receives dies with the step that polled it; the
 # value kept in `done` is copied out with the state.
-joinStep self parent deadline limit f state =
+_joinStep self parent deadline limit f state =
   (xs, next, active, count, done, _) = state;
   # nobody is left to read why
-  if not (T.alive self parent) then stop active state "the caller has ended"
+  if not (T.alive self parent) then _stop active state "the caller has ended"
   else if deadline > 0 and A.nowMs Unit >= deadline then
-      stop active state "task: deadline exceeded"
+      _stop active state "task: deadline exceeded"
   else case xs of
       x :: rest -> if limit == 0 or count < limit then
-          w = T.start (worker (T.address self) f next x);
+          w = T.start (_worker (T.address self) f next x);
           (True, (rest, next + 1, Worker w next :: active, count + 1, done, ""))
-        else collect self state
-    | Nil -> if count == 0 then (False, state) else collect self state.
-collect self state =
+        else _collect self state
+    | Nil -> if count == 0 then (False, state) else _collect self state.
+_collect self state =
   (xs, next, active, count, done, _) = state;
-  case poll self active of
-      Failed why -> stop active state "task: {why}"
+  case _poll self active of
+      Failed why -> _stop active state "task: {why}"
     | Waiting -> _ = Sys.sleepUs 100; (True, state)
     | Ready i value ->
-        (True, (xs, next, remove i active, count - 1, M.insert i value done, "")).
-poll : Self (Int, a) -> (active : List Worker | measure active) -> JoinPoll a .
-poll self active = case active of
+        (True, (xs, next, _remove i active, count - 1, M.insert i value done, "")).
+_poll : Self (Int, a) -> (active : List Worker | measure active) -> JoinPoll a .
+_poll self active = case active of
     Nil -> Waiting
   | Worker w i :: rest -> case T.takeFromNow self w of
-        Err why -> if why == "empty" then poll self rest else Failed "worker {i}: {why}"
+        Err why -> if why == "empty" then _poll self rest else Failed "worker {i}: {why}"
       | Ok m ->
           (index, value) = m;
           if index == i then Ready i value else Failed "worker {i}: invalid completion".
-remove : Int -> (active : List Worker | measure active) -> List Worker .
-remove input active = case active of
+_remove : Int -> (active : List Worker | measure active) -> List Worker .
+_remove input active = case active of
     Nil -> Nil
-  | Worker w i :: rest -> if i == input then rest else Worker w i :: remove input rest.
-cancel : (active : List Worker | measure active) -> Unit .
-cancel active = case active of
+  | Worker w i :: rest -> if i == input then rest else Worker w i :: _remove input rest.
+_cancel : (active : List Worker | measure active) -> Unit .
+_cancel active = case active of
     Nil -> Unit
-  | Worker w _ :: rest -> _ = T.stop w; cancel rest.
-stop active state why =
+  | Worker w _ :: rest -> _ = T.stop w; _cancel rest.
+_stop active state why =
   (xs, next, _, count, done, _) = state;
-  _ = cancel active;
+  _ = _cancel active;
   (False, (xs, next, Nil, count, done, why)).

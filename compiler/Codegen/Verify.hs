@@ -113,6 +113,11 @@ opSignatureProfile NativeIR tyOf = \case
   OCharAt str index -> expect str TVal >> expect index TInt >> pure (Just TInt)
   OTag v -> expect v TInt >> pure (Just TVal)
   OUntag v -> expect v TVal >> pure (Just TInt)
+  OWordOfInt v -> expect v TInt >> pure (Just TVal)
+  OIntOfWord lo hi v -> do
+    unless (lo <= hi && intFits64 lo && intFits64 hi) (Left ("a field's range " ++ show lo ++ ".." ++ show hi ++ " is no range of small Ints"))
+    expect v TVal
+    pure (Just TInt)
   OBoolOf v -> expect v TPred >> pure (Just TVal)
   OTruth v -> expect v TVal >> pure (Just TPred)
   ONot v -> expect v TPred >> pure (Just TPred)

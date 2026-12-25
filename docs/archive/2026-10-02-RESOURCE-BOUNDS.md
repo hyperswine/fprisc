@@ -6,7 +6,8 @@ manifest reporting have since been implemented. The
 [codegen-175 audit](../2026-11-05-RESOURCE-EQUATION-PREREQUISITES.md),
 [codegen-176 signed domains](../2026-11-05-SIGNED-RESOURCE-DOMAINS.md), and
 [codegen-177 result sizes](../2026-11-05-VERIFIED-RESULT-SIZES.md) record current
-proof limitations and corrections. Source requested-byte estimates and
+proof limitations and corrections; [cost verdicts](../2026-12-24-COST-VERDICTS.md)
+says what each verdict means today. Source requested-byte estimates and
 manifest assumptions do not establish physical arena fit or hardware WCET.
 Follows item 4 of [2026-10-02-TOOLING-SEMANTICS-AUDIT.md](2026-10-02-TOOLING-SEMANTICS-AUDIT.md).
 

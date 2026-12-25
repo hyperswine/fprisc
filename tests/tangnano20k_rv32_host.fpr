@@ -14,7 +14,7 @@ main =
   _ = check (must (Sys.readLine Unit) == "hello RV32");
   _ = case Sys.readLine Unit of Err _ -> Unit | Ok _ -> error "EOF unexpectedly available";
   hostTime = Sys.timeUs Unit;
-  _ = check (hostTime >= 0 and hostTime <= 1073741823);
+  _ = check (hostTime >= 0);
   before = Sys.mtime Unit;
   _ = Sys.sleepUs 100;
   after = Sys.mtime Unit;

@@ -1,0 +1,198 @@
+# std/livefields.fpr -- LiveFields: the durable fields of a Live model, as the
+# records that keep them (ExtBase).
+#
+# Intent: one definition of what a field's change writes, when it is due, and
+# how a model comes back from its records, for both servers of a Live app:
+# std/live (native, posting to a std/kvlog store) and sol/lib/live.sol (Sol,
+# appending the same lines to the same file).  Nothing here touches a store:
+# what is to be written is answered as (key, value) records, in order, and what
+# a field reads it asks of a `Store`.  `restore` lays the store over a model,
+# `begin` answers what the store lacks, `persist` what one event's change owes
+# now, and `flush` everything still unwritten.
+#
+# A policy is the constructor an app writes (`Live.Always`), and a module cannot
+# pass on another's constructors.  So each server declares its own, and here a
+# field comes with its WINDOW: the ms between two writes of it, 0 for at once.
+
+J = use "json".
+D = use "decode".
+L = use "list".
+M = use "sortedmap".
+O = use "option".
+Ord = use "order".
+S = use "string".
+
+# what a store can be asked: a key's last value, and its keys
+Store = Type (Store (String -> O.Option J.Value) (Unit -> List String)).
+_valueOf : String -> Store -> O.Option J.Value .
+_valueOf key store = case store of Store get _ -> get key.
+_keysOf : Store -> List String .
+_keysOf store = case store of Store _ keys -> keys Unit.
+
+# A durable field, over the whole model, so a server treats every field alike
+# whatever its type:
+#   key            what its records are called
+#   first store m  the records that differ from what the store holds
+#   same old m     has the field not changed since `old`?  `==` on the raw
+#                  value, and the same object answers at once: an event that
+#                  left a field alone costs nothing, however large the field is
+#   since old m    the records of what changed since `old`
+#   only m blank   `blank` with this one field as `m` has it.  It is what a
+#                  server keeps of a model it has written: the rest of an old
+#                  model must not live on because one field was saved then
+#   back store m   `m` with the field as the store holds it
+Field model = Type (Field String (Store -> model -> List (String, J.Value)) (model -> model -> Bool) (model -> model -> List (String, J.Value)) (model -> model -> model) (Store -> model -> Result model String)).
+
+# a field whose type goes on the wire: the path literal has its getter, its
+# setter, its key and the codec the compiler minted from the declaration
+field : { get : m -> a, set : a -> m -> m, segs : List String, enc : a -> Wire, dec : Wire -> Result a String | r } -> Field m .
+field path = _whole (_keyFor path.segs) path.get path.set
+  (fn x -> J.fromWire (path.enc x)) (fn v -> path.dec (J.toWire v)).
+
+# the same with a codec of the app's own, for a field whose type has none
+custom : { get : m -> a, set : a -> m -> m, segs : List String | r } -> (a -> J.Value) -> D.Decoder a -> Field m .
+custom path enc dec = _whole (_keyFor path.segs) path.get path.set enc (fn v -> D.run dec v).
+
+_keyFor : List String -> String .
+_keyFor segs = String.cat "model." (strJoin "." segs).
+
+_whole : String -> (m -> a) -> (a -> m -> m) -> (a -> J.Value) -> (J.Value -> Result a String) -> Field m .
+_whole key get set enc dec = Field key
+  (fn store m ->
+      v = enc (get m);
+      case _valueOf key store of
+          O.Some kept -> (if J.equal kept v then Nil else [(key, v)])
+        | O.None -> [(key, v)])
+  (fn old m -> get m == get old)
+  (fn old m -> [(key, enc (get m))])
+  (fn m blank -> set (get m) blank)
+  (fn store m -> case _valueOf key store of
+      O.None -> Ok m
+    | O.Some v -> (case dec v of Ok x -> Ok (set x m) | Err why -> Err "{key}: {why}")).
+
+# A LIST field kept one record per element (std/live's `each` says when to use
+# it): element k lives at KEY/k, null once it is removed, and KEY holds the
+# marker "each".  A store that holds the field as ONE record is read as it is,
+# and rewritten per element at the start.
+each : { get : m -> List a, set : List a -> m -> m, segs : List String, enc : List a -> Wire, dec : Wire -> Result (List a) String | r } -> (a -> String) -> (a -> a -> Ord.Ordering) -> Field m .
+each path nameOf order =
+  base = _keyFor path.segs;
+  prefix = String.cat base "/";
+  recordOf = fn x -> (String.cat prefix (nameOf x),
+    (case path.enc (x :: Nil) of WList (w :: Nil) -> J.fromWire w | w -> J.fromWire w));
+  Field base
+    # kept as records already: the elements that differ from them (none, right
+    # after a restore; what changed, for a durable save).  Otherwise (a new
+    # store, or one record from before) every element, then the marker.
+    (fn store m ->
+        xs = path.get m;
+        (if _valueOf base store == O.Some (J.Text "each") then
+           (case _elements store prefix path.dec (_keysOf store) Nil of
+               Ok stored -> _byName nameOf recordOf stored xs
+             | Err _ -> L.map recordOf xs)
+         else L.append (L.map recordOf xs) [(base, J.Text "each")]))
+    (fn old m -> path.get m == path.get old)
+    (fn old m -> _changed nameOf recordOf (path.get old) (path.get m) Nil)
+    (fn m blank -> path.set (path.get m) blank)
+    (fn store m -> case _valueOf base store of
+        O.None -> Ok m
+      | O.Some (J.Text "each") -> (case _elements store prefix path.dec (_keysOf store) Nil of
+            Ok xs -> Ok (path.set (L.sortWith order xs) m)
+          | Err why -> Err "{base}: {why}")
+      | O.Some v -> (case path.dec (J.toWire v) of Ok xs -> Ok (path.set xs m) | Err why -> Err "{base}: {why}")).
+
+# the live elements under a prefix, decoded (tombstones skipped)
+_elements : Store -> String -> (Wire -> Result (List a) String) -> (keys : List String | measure keys) -> List a -> Result (List a) String .
+_elements store prefix dec keys acc = case keys of
+    Nil -> Ok acc
+  | k :: r -> (if not (S.startsWith prefix k) then _elements store prefix dec r acc
+               else (case _valueOf k store of
+                  O.Some J.Null -> _elements store prefix dec r acc
+                | O.None -> _elements store prefix dec r acc
+                | O.Some v -> (case dec (WList (J.toWire v :: Nil)) of
+                      Ok (x :: Nil) -> _elements store prefix dec r (x :: acc)
+                    | Ok _ -> Err "{k}: not one element"
+                    | Err why -> Err "{k}: {why}"))).
+
+# an element's record once it is gone
+_gone : (a -> (String, J.Value)) -> a -> (String, J.Value) .
+_gone recordOf x = case recordOf x of (key, _) -> (key, J.Null).
+
+# What changed between two versions of a named list, as records.  Shared
+# structure is the fast path: `==` on the same object answers at once, so the
+# walk costs an identity check per element until the first difference.  A
+# difference that is one insertion or one removal ends the walk there; anything
+# else is settled by name, both sides in maps.  `acc` is newest first.
+_changed : (a -> String) -> (a -> (String, J.Value)) -> (os : List a | measure os) -> List a -> List (String, J.Value) -> List (String, J.Value) .
+_changed nameOf recordOf os ns acc = case os of
+    Nil -> L.revOnto acc (L.map recordOf ns)
+  | o :: orest -> (case ns of
+        Nil -> L.revOnto acc (L.map (_gone recordOf) os)
+      | n :: nrest ->
+          (if o == n then _changed nameOf recordOf orest nrest acc
+           else if nameOf o == nameOf n then _changed nameOf recordOf orest nrest (recordOf n :: acc)
+           else if nrest == os then L.reverse (recordOf n :: acc)
+           else if orest == ns then L.reverse (_gone recordOf o :: acc)
+           else L.revOnto acc (_byName nameOf recordOf os ns))).
+
+_byName : (a -> String) -> (a -> (String, J.Value)) -> List a -> List a -> List (String, J.Value) .
+_byName nameOf recordOf os ns =
+  old = M.fromList S.compare (L.map (fn o -> (nameOf o, o)) os);
+  new = M.fromList S.compare (L.map (fn n -> (nameOf n, True)) ns);
+  differs = fn n -> (case M.get (nameOf n) old of O.Some o -> not (o == n) | O.None -> True);
+  L.append (L.map recordOf (L.filter differs ns))
+    (L.map (_gone recordOf) (L.filter (fn o -> not (M.member (nameOf o) new)) os)).
+
+# ---- a model's fields ----------------------------------------------------------------------
+# every durable field's last value, laid over `model`
+restore : (fields : List (Int, Field m) | measure fields) -> Store -> m -> Result m String .
+restore fields store model = case fields of
+    Nil -> Ok model
+  | (_, Field _ _ _ _ _ back) :: r -> (case back store model of
+        Ok next -> restore r store next
+      | Err why -> Err why).
+
+# the records in which a model differs from the store
+begin : List (Int, Field m) -> Store -> m -> List (String, J.Value) .
+begin fields store model = L.concat (L.map (fn f -> case f of (_, Field _ first _ _ _ _) -> first store model) fields).
+
+# saved: key -> (when this run last wrote the field, in ms; the field as it was
+# then, in a blank model; whether a later save is on its way).  Not written yet
+# by this run: a field's first change is due at once, whatever its window.
+# `blank` is held once per field for as long as the server runs, so it is best
+# the app's small `init`, not the model restored from the store.
+fresh : List (Int, Field m) -> m -> m -> M.SortedMap String (O.Option Int, m, Bool) .
+fresh fields blank model = M.fromList S.compare (L.map (fn f -> case f of
+  (_, Field key _ _ _ only _) -> (key, (O.None, only model blank, False))) fields).
+
+# After an event each field is asked whether it changed -- an identity check
+# when it did not -- and a changed field is written when its window allows.  A
+# change inside the window is not left for the next event: `(key, ms)` asks the
+# server to call again that much later, with `settled key`.  Answers the
+# records due now, the calls to make, and the saves as they now stand.
+persist : List (Int, Field m) -> m -> Int -> M.SortedMap String (O.Option Int, m, Bool) -> (List (String, J.Value), List (String, Int), M.SortedMap String (O.Option Int, m, Bool)) .
+persist fields model now saved = _persistGo fields model now saved Nil Nil.
+_persistGo : (fields : List (Int, Field m) | measure fields) -> m -> Int -> M.SortedMap String (O.Option Int, m, Bool) -> List (String, J.Value) -> List (String, Int) -> (List (String, J.Value), List (String, Int), M.SortedMap String (O.Option Int, m, Bool)) .
+_persistGo fields model now saved recs calls = case fields of
+    Nil -> (L.reverse recs, L.reverse calls, saved)
+  | (window, Field key _ same since only _) :: r -> (case M.get key saved of
+        O.None -> _persistGo r model now saved recs calls
+      | O.Some (at, old, pending) ->
+          wait = (case at of O.None -> 0 | O.Some t -> t + window - now);
+          (if same old model then _persistGo r model now saved recs calls
+           else if wait <= 0 then
+             _persistGo r model now (M.insert key (O.Some now, only model old, False) saved) (L.revOnto (since old model) recs) calls
+           else if pending then _persistGo r model now saved recs calls
+           else _persistGo r model now (M.insert key (at, old, True) saved) recs ((key, wait) :: calls))).
+
+# the call `persist` asked for has come: the field's next change may ask again
+settled : String -> M.SortedMap String (O.Option Int, m, Bool) -> M.SortedMap String (O.Option Int, m, Bool) .
+settled key saved = case M.get key saved of
+    O.Some (at, old, _) -> M.insert key (at, old, False) saved
+  | O.None -> saved.
+
+# everything that changed and is not written yet, whatever the windows say
+flush : List (Int, Field m) -> m -> M.SortedMap String (O.Option Int, m, Bool) -> List (String, J.Value) .
+flush fields model saved = L.concat (L.map (fn f -> case f of (_, Field key _ same since _ _) -> (case M.get key saved of
+      O.Some (_, old, _) -> (if same old model then Nil else since old model)
+    | O.None -> Nil)) fields).

@@ -3,7 +3,9 @@
 #
 #   KvLog = use "std/kvlog".
 #   case KvLog.open "app.kvlog" of
-#       Ok db -> _ = KvLog.put "cart/42" value db; KvLog.get "cart/42" db
+#       Ok db -> (case KvLog.tryPut "cart/42" value db of
+#           Ok _ -> KvLog.get "cart/42" db
+#         | Err why -> ...)
 #     | Err why -> ...
 #
 # Every `put` appends one record -- when, key, value -- and nothing is ever
@@ -17,16 +19,16 @@
 # std/decode.
 #
 # FORMATS.  A log is JSON lines -- {"t": seconds, "k": key, "v": value}, one per
-# record, readable with any tool -- or Wire frames (std/wire) at a level of the
-# dial: `Fast` (each record stands alone), `Compact` (keys and field names
-# written once, then numbered), `Small` (every string too).  `open` keeps the
-# format a file already has and starts a new file as JSON lines; `openWith fmt`
-# starts a new file in `fmt`, and its `compact` rewrites the log in `fmt` --
+# record, readable with any tool (std/kvlines) -- or Wire frames (std/wire) at a
+# level of the dial: `Fast` (each record stands alone), `Compact` (keys and field
+# names written once, then numbered), `Small` (every string too).  `open` keeps
+# the format a file already has and starts a new file as JSON lines; `openWith
+# fmt` starts a new file in `fmt`, and its `compact` rewrites the log in `fmt` --
 # which is how an existing log changes format.  `dump` reads either as JSON
 # lines.
 #
 # GROUP COMMIT.  The file stays open.  When the actor wakes it takes every
-# request already waiting (up to `batch`), and a run of puts is ONE write: fifty
+# request already waiting (up to `_batch`), and a run of puts is ONE write: fifty
 # writers at once cost about one append, not fifty.  A put is answered after its
 # batch is written; a get, keys, size or compact first writes the puts queued
 # before it, so it sees them.  Before each write the actor checks that the path
@@ -34,19 +36,29 @@
 # the file was replaced it reopens it, a directory or an unreadable path fails
 # the batch, and a binary log refuses a non-empty file it did not write.
 #
+# TOGETHER.  `tryPutAll` writes several keys as ONE record (std/kvlines
+# `group`): after a crash the store holds all of them or none.  Every reader
+# here sees the keys, not the group.
+#
 # DAMAGE.  A torn tail -- the process died mid-append -- is reported on stderr
 # when the log is opened and cut off before anything is appended after it, so a
-# later record is never glued to a broken one.  A binary log whose write fails
-# stops taking writes (the bytes on disk may end in a partial frame) until it
-# is reopened, which keeps every record that was answered.
+# later record is never glued to a broken one.  A last line that lacks only its
+# newline is a whole record: it is kept, and given its newline.  A binary log
+# whose write fails stops taking writes (the bytes on disk may end in a partial
+# frame) until it is reopened, which keeps every record that was answered.
 #
 # The log only grows until you say otherwise: `compact keepAll db` rewrites it
 # with the LATEST record of every key, and the whole history of the keys you
 # name (an event journal is only useful whole).  It is written beside the log
 # and renamed over it, so a crash leaves the old log or the new one, never half.
 #
-# Not here: fsync (a put is durable when the OS says the append returned, not
-# when the platter has it), multi-process use.
+# A put is durable when the OS says the append returned: it survives the
+# program, but a machine that loses its power may lose the last ones. `toDevice`
+# waits for the device too.
+#
+# A store holds its file until `close` or the end of the program.
+#
+# Not here: multi-process use.
 
 J = use "json".
 M = use "sortedmap".
@@ -56,9 +68,11 @@ F = use "file".
 C = use "clock".
 T = use "typedactor".
 W = use "wire".
+KL = use "kvlines".
 LF = use "log".
 OS = use "os".
 L = use "list".
+P = use "path".
 
 KvLog = Type (KvLog (Actor Req) String).
 
@@ -67,72 +81,66 @@ Format = Type (Lines | Fast | Compact | Small).
 
 # a Post is a Put nobody waits for; Check answers the first Post that failed
 Req = Type (Put String J.Value (Reply (Result Unit String)) | Post String J.Value |
-  Check (Reply (Result Unit String)) | Get String (Reply (O.Option J.Value)) |
-  Keys (Reply (List String)) | Size (Reply Int) |
+  PutAll (List (String, J.Value)) (Reply (Result Unit String)) |
+  Check (Reply (Result Unit String)) | Device (Reply (Result Unit String)) | Close (Reply (Result Unit String)) | Get String (Reply (O.Option J.Value)) |
+  Keys (Reply (List String)) | Starting String (Reply (List (String, J.Value))) | Size (Reply Int) |
   Rewrite (List String) (Reply (Result Int String))).
 # a write the owner has taken and not yet appended, and who waits for it
 # True for a post. Who waits for a put is in a list beside the writes: a run of
-# them is one write, so all of them hear the same answer.
-Write = Type (Write Bool String J.Value).
+# them is one write, so all of them hear the same answer. Group: keys that are
+# one record.
+Write = Type (Write Bool String J.Value | Group (List (String, J.Value))).
 
 # the most requests one wake takes before it answers: a bound on how long a
 # writer waits behind a stream of others, not on what is accepted
-batch : Int .
-batch = 1024.
+_batch : Int .
+_batch = 1024.
 
-levelOf : Format -> W.Level .
-levelOf fmt = case fmt of Small -> W.Small | Compact -> W.Compact | _ -> W.Fast.
-formatOf : W.Level -> Format .
-formatOf level = case level of W.Small -> Small | W.Compact -> Compact | W.Fast -> Fast.
+_levelOf : Format -> W.Level .
+_levelOf fmt = case fmt of Small -> W.Small | Compact -> W.Compact | _ -> W.Fast.
+_formatOf : W.Level -> Format .
+_formatOf level = case level of W.Small -> Small | W.Compact -> Compact | W.Fast -> Fast.
 
 # ---- reading a log file (no actor: a file is just data) -------------------------------
 # its records in order (time, key, value), how many lines or bytes could not be
-# read, the format it is in, the decoder at its end, and the length of the part
-# that could be read
+# read, the format it is in, the decoder at its end, and the length the file has
+# once it ends where its last record does (one more than it has now when that
+# record lacks its newline)
 Loaded = Type (Loaded (List (Int, String, J.Value)) Int Format W.Dec Int).
 
-load : String -> Result Loaded String .
-load path =
+_load : String -> Result Loaded String .
+_load path =
   if not (F.exists path) then Ok (Loaded Nil 0 Lines (W.decoder Unit) 0)
-  else case F.readBytes path of Err why -> Err why | Ok bytes -> loadBytes bytes.
-loadBytes : String -> Result Loaded String .
-loadBytes bytes =
-  if W.isStream bytes then loadFrames bytes
-  else Ok (loadLines bytes).
+  else case F.readBytes path of Err why -> Err why | Ok bytes -> _loadBytes bytes.
+_loadBytes : String -> Result Loaded String .
+_loadBytes bytes =
+  if W.isStream bytes then _loadFrames bytes
+  else Ok (_loadLines bytes).
 
-loadLines : String -> Loaded .
-loadLines bytes = case recordsGo (S.lines bytes) Nil 0 of
-  (recs, bad) -> Loaded recs bad Lines (W.decoder Unit) (LF.wholeLines bytes).
-recordsGo : (ls : List String | measure ls) -> List (Int, String, J.Value) -> Int -> (List (Int, String, J.Value), Int) .
-recordsGo ls acc bad = case ls of
-    Nil -> (L.reverse acc, bad)
-  | l :: r -> (case record l of
-        O.Some rec -> recordsGo r (rec :: acc) bad
-      | O.None -> recordsGo r acc (if String.len (S.trim l) == 0 then bad else bad + 1)).
-record : String -> O.Option (Int, String, J.Value) .
-record line = case J.parse line of
-    Err _ -> O.None
-  | Ok v -> (case J.field "k" v of
-        O.Some (J.Text k) -> (case J.field "v" v of
-            O.Some x -> O.Some ((case J.field "t" v of O.Some (J.Integer t) -> t | _ -> 0), k, x)
-          | O.None -> O.None)
-      | _ -> O.None).
+_loadLines : String -> Loaded .
+_loadLines bytes =
+  whole = LF.wholeLines bytes;
+  tail = String.sub bytes whole (String.len bytes - whole);
+  size = (case O.andThen KL.spread (KL.record tail) of O.Some _ -> String.len bytes + 1 | O.None -> whole);
+  case KL.read bytes of (recs, bad) -> Loaded recs bad Lines (W.decoder Unit) size.
 
-loadFrames : String -> Result Loaded String .
-loadFrames bytes = case W.frames bytes of
+_loadFrames : String -> Result Loaded String .
+_loadFrames bytes = case W.frames bytes of
     Err why -> Err why
-  | Ok (W.Stream level fs bad) -> (case decodeAll fs (W.decoder Unit) Nil of
+  | Ok (W.Stream level fs bad) -> (case _decodeAll fs (W.decoder Unit) Nil of
       Err why -> Err why
-    | Ok (recs, d) -> Ok (Loaded recs bad (formatOf level) d (String.len bytes - bad))).
-decodeAll : (fs : List String | measure fs) -> W.Dec -> List (Int, String, J.Value) -> Result (List (Int, String, J.Value), W.Dec) String .
-decodeAll fs d acc = case fs of
+    | Ok (recs, d) -> Ok (Loaded recs bad (_formatOf level) d (String.len bytes - bad))).
+_decodeAll : (fs : List String | measure fs) -> W.Dec -> List (Int, String, J.Value) -> Result (List (Int, String, J.Value), W.Dec) String .
+_decodeAll fs d acc = case fs of
     Nil -> Ok (L.reverse acc, d)
-  | p :: r -> (case decodeRec d p of
+  | p :: r -> (case _decodeRec d p of
       Err why -> Err "record {listLen acc + 1}: {why}"
-    | Ok (rec, d2) -> decodeAll r d2 (rec :: acc)).
+    | Ok (rec, d2) -> (case KL.spread rec of
+        O.Some recs -> _decodeAll r d2 (L.revOnto recs acc)
+      | O.None -> Err "record {listLen acc + 1}: a group that is not keys and values")).
 # a record's frame: the time, the key (a name: numbered from Compact up), the value
-decodeRec : W.Dec -> String -> Result ((Int, String, J.Value), W.Dec) String .
-decodeRec d p = case W.getInt p 0 of
+_decodeRec : W.Dec -> String -> Result ((Int, String, J.Value), W.Dec) String .
+_decodeRec d p = case W.getInt p 0 of
     W.Bad why -> Err why
   | W.Got t a _ -> (case W.getString d p a of
       W.Bad why -> Err why
@@ -142,7 +150,7 @@ decodeRec d p = case W.getInt p 0 of
 
 # every record in order: (time, key, value); what could not be read is counted
 records : String -> Result (List (Int, String, J.Value), Int) String .
-records path = case load path of
+records path = case _load path of
     Err why -> Err why
   | Ok (Loaded recs bad _ _ _) -> Ok (recs, bad).
 
@@ -150,35 +158,32 @@ records path = case load path of
 dump : String -> Result String String .
 dump path = case records path of
     Err why -> Err why
-  | Ok (recs, _) -> Ok (strJoin "" (L.map (fn rec -> case rec of (t, k, v) -> jsonLine t k v) recs)).
+  | Ok (recs, _) -> Ok (strJoin "" (L.map (fn rec -> case rec of (t, k, v) -> KL.line t k v) recs)).
 
 # every value `key` ever had, oldest first, with when
 history : String -> String -> Result (List (Int, J.Value)) String .
 history path key = case records path of
     Err why -> Err why
-  | Ok (recs, _) -> Ok (historyGo key recs Nil).
-historyGo : String -> (recs : List (Int, String, J.Value) | measure recs) -> List (Int, J.Value) -> List (Int, J.Value) .
-historyGo key recs acc = case recs of
+  | Ok (recs, _) -> Ok (_historyGo key recs Nil).
+_historyGo : String -> (recs : List (Int, String, J.Value) | measure recs) -> List (Int, J.Value) -> List (Int, J.Value) .
+_historyGo key recs acc = case recs of
     Nil -> L.reverse acc
-  | (t, k, v) :: r -> if k == key then historyGo key r ((t, v) :: acc) else historyGo key r acc.
+  | (t, k, v) :: r -> if k == key then _historyGo key r ((t, v) :: acc) else _historyGo key r acc.
 
 # the store as it stood at `time` (seconds): replay, stopping there
 at : Int -> String -> Result (M.SortedMap String J.Value) String .
 at time path = case records path of
     Err why -> Err why
-  | Ok (recs, _) -> Ok (replayGo time recs (M.empty S.compare)).
-replayGo : Int -> (recs : List (Int, String, J.Value) | measure recs) -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
-replayGo time recs m = case recs of
+  | Ok (recs, _) -> Ok (_replayGo time recs (M.empty S.compare)).
+_replayGo : Int -> (recs : List (Int, String, J.Value) | measure recs) -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
+_replayGo time recs m = case recs of
     Nil -> m
-  | (t, k, v) :: r -> if time > 0 and t > time then m else replayGo time r (M.insert k v m).
+  | (t, k, v) :: r -> if time > 0 and t > time then m else _replayGo time r (M.insert k v m).
 
 # ---- writing records ---------------------------------------------------------------------
-jsonLine : Int -> String -> J.Value -> String .
-jsonLine t k v = String.cat (J.render (J.object (("t", J.Integer t) :: ("k", J.Text k) :: ("v", v) :: Nil))) "\n".
-
-encodeRec : Format -> W.Enc -> Int -> String -> J.Value -> (String, W.Enc) .
-encodeRec fmt e t k v = case fmt of
-    Lines -> (jsonLine t k v, e)
+_encodeRec : Format -> W.Enc -> Int -> String -> J.Value -> (String, W.Enc) .
+_encodeRec fmt e t k v = case fmt of
+    Lines -> (KL.line t k v, e)
   | _ -> (case W.putName e k of
       (kb, e2) -> (case W.putValue e2 v of
         (vb, e3) -> (W.frame (strJoin "" (W.putInt t :: kb :: vb :: Nil)), e3))).
@@ -191,228 +196,304 @@ St = Type (St String (M.SortedMap String J.Value) Format Format W.Enc LF.Sink St
 
 # replays the file, then serves it; a new file starts as JSON lines
 open : String -> Result KvLog String .
-open path = openGo O.None path.
+open path = _openGo O.None path.
 
 # the same, starting a NEW file in `fmt`; `compact` rewrites the log in `fmt`
 openWith : Format -> String -> Result KvLog String .
-openWith fmt path = openGo (O.Some fmt) path.
+openWith fmt path = _openGo (O.Some fmt) path.
 
-openGo : O.Option Format -> String -> Result KvLog String .
-openGo want path = case load path of
+_openGo : O.Option Format -> String -> Result KvLog String .
+_openGo want path = case _load path of
     Err why -> Err "{path}: {why}"
   | Ok (Loaded recs bad fmt0 d size) -> (case recs of
-      Nil -> if size == 0 then fresh want path else existing want path recs bad fmt0 d size
-    | _ -> existing want path recs bad fmt0 d size).
+      Nil -> if size == 0 then _fresh want path else _existing want path recs bad fmt0 d size
+    | _ -> _existing want path recs bad fmt0 d size).
 
 # a new (or empty) log: a binary one starts with its header
-fresh : O.Option Format -> String -> Result KvLog String .
-fresh want path =
+_fresh : O.Option Format -> String -> Result KvLog String .
+_fresh want path =
   fmt = O.withDefault Lines want;
   case fmt of
-    Lines -> start path (M.empty S.compare) fmt fmt (W.encoder W.Fast)
-  | _ -> (case LF.replace path (W.header (levelOf fmt)) of
+    Lines -> (case _cleared path of
       Err why -> Err "{path}: {why}"
-    | Ok _ -> startAt path (M.empty S.compare) fmt fmt (W.encoder (levelOf fmt)) W.headerSize).
+    | Ok _ -> _start path (M.empty S.compare) fmt fmt (W.encoder W.Fast))
+  | _ -> (case LF.replace path (W.header (_levelOf fmt)) of
+      Err why -> Err "{path}: {why}"
+    | Ok _ -> _startAt path (M.empty S.compare) fmt fmt (W.encoder (_levelOf fmt)) W.headerSize).
+# Nothing in the file is whole. What a crash left of a log's first record, or of
+# its header, goes: a header cut short would make the file unreadable for good.
+# Any other text is not this store's and stays, and the log goes on after it.
+_cleared : String -> Result Unit String .
+_cleared path = if not (F.exists path) then Ok Unit else (case F.readBytes path of
+    Err why -> Err why
+  | Ok bytes ->
+      torn = fn first -> S.startsWith first bytes or S.startsWith bytes first;
+      if bytes == "" or not (torn W.magic or torn "\{\"k\":\"") then Ok Unit
+      else
+        _ = Sys.stderr (_cutOff path (String.len bytes) "byte(s)");
+        LF.truncate path 0).
+_cutOff : String -> Int -> String -> String .
+_cutOff path n what = "kvlog: {path}: {n} unreadable {what} at the end, cut off\n".
 
-existing : O.Option Format -> String -> List (Int, String, J.Value) -> Int -> Format -> W.Dec -> Int -> Result KvLog String .
-existing want path recs bad fmt d size =
-  _ = (if bad > 0 then Sys.stderr "kvlog: {path}: {bad} unreadable {case fmt of Lines -> "line(s)" | _ -> "byte(s)"} at the end, cut off\n" else Unit);
-  case LF.truncate path size of
+_existing : O.Option Format -> String -> List (Int, String, J.Value) -> Int -> Format -> W.Dec -> Int -> Result KvLog String .
+_existing want path recs bad fmt d size =
+  _ = (if bad > 0 then Sys.stderr (_cutOff path bad (case fmt of Lines -> "line(s)" | _ -> "byte(s)")) else Unit);
+  case _endAt path size of
     Err why -> Err "{path}: {why}"
-  | Ok _ -> startAt path (replayGo 0 recs (M.empty S.compare)) fmt (O.withDefault fmt want) (W.continuing (levelOf fmt) d) size.
+  | Ok _ -> _startAt path (_replayGo 0 recs (M.empty S.compare)) fmt (O.withDefault fmt want) (W.continuing (_levelOf fmt) d) size.
 
-# the descriptor is opened by the first write (`ready`), as the old per-put
+# leave the file `size` bytes long: what a crash cut short goes, and a last
+# record that lacks its newline gets it
+_endAt : String -> Int -> Result Unit String .
+_endAt path size = case OS.stat path of
+    Err why -> Err why
+  | Ok (_, now, _) ->
+      if now == size then Ok Unit
+      else if now < size then F.appendText path "\n"
+      else LF.truncate path size.
+
+# the descriptor is opened by the first write (`_ready`), as the old per-put
 # append did: a log whose directory is missing opens, and its put says why not
-start : String -> M.SortedMap String J.Value -> Format -> Format -> W.Enc -> Result KvLog String .
-start path m fmt want e = Ok (KvLog (T.start (fn self -> serveLog self (St path m fmt want e (LF.sink path 0) "") "")) path).
+_start : String -> M.SortedMap String J.Value -> Format -> Format -> W.Enc -> Result KvLog String .
+_start path m fmt want e = Ok (KvLog (T.start (fn self -> _serveLog self (St path m fmt want e (LF.sink path 0) "") "")) path).
 # an existing file of `size` bytes this store has read: the first write opens it
 # and checks it is still that file
-startAt : String -> M.SortedMap String J.Value -> Format -> Format -> W.Enc -> Int -> Result KvLog String .
-startAt path m fmt want e size = Ok (KvLog (T.start (fn self -> serveLog self (St path m fmt want e (LF.sink path size) "") "")) path).
+_startAt : String -> M.SortedMap String J.Value -> Format -> Format -> W.Enc -> Int -> Result KvLog String .
+_startAt path m fmt want e size = Ok (KvLog (T.start (fn self -> _serveLog self (St path m fmt want e (LF.sink path size) "") "")) path).
 
 # the loop: take what is waiting, write each run of puts once, answer.  `lost`
 # is the first failure of a POSTED write since the last Check: nobody waits on
 # a post, so a writer that must know asks (trySync)
-# one batch a turn: Sys.loop frees the turn's garbage and keeps (St, lost)
-serveLog : Self Req -> St -> String -> Unit .
-serveLog self st lost =
-  _ = Sys.loop (st, lost) (logTurn self);
+# one batch a turn: Sys.loop frees the turn's garbage and keeps (St, lost);
+# the turn that closed the file is the last
+_serveLog : Self Req -> St -> String -> Unit .
+_serveLog self st lost =
+  _ = Sys.loop (st, lost) (_logTurn self);
   Unit.
-logTurn : Self Req -> (St, String) -> (Bool, (St, String)) .
-logTurn self state = case state of (st, lost) ->
-  first = T.take self;
-  items = drain self (batch - 1) (first :: Nil);
-  (True, runBatch self st lost items Nil Nil).
+_logTurn : Self Req -> (St, String) -> (Bool, (St, String)) .
+_logTurn self state = case state of (st, lost) ->
+  items = _drain self (_batch - 1) (T.take self) Nil;
+  (st2, lost2) = _runBatch self st lost items Nil Nil;
+  (not (_isClosed st2), (st2, lost2)).
 
-drain : Self Req -> (more : Int | measure more) -> List Req -> List Req .
-drain self more acc =
-  if more <= 0 then L.reverse acc
-  else case T.takeNow self of
-      Some q -> drain self (more - 1) (q :: acc)
-    | None -> L.reverse acc.
+# this request and those already waiting behind it, up to a Close: what comes
+# after a Close finds an ended store
+_drain : Self Req -> (more : Int | measure more) -> Req -> List Req -> List Req .
+_drain self more q acc = case q of
+    Close rt -> L.reverse (Close rt :: acc)
+  | other -> (if more <= 0 then L.reverse (other :: acc)
+      else case T.takeNow self of
+          Some next -> _drain self (more - 1) next (other :: acc)
+        | None -> L.reverse (other :: acc)).
 
-runBatch : Self Req -> St -> String -> (items : List Req | measure items) -> List Write -> List (Reply (Result Unit String)) -> (St, String) .
-runBatch self st lost items pending waiting = case items of
-    Nil -> flushed lost (flush self st pending waiting)
+_runBatch : Self Req -> St -> String -> (items : List Req | measure items) -> List Write -> List (Reply (Result Unit String)) -> (St, String) .
+_runBatch self st lost items pending waiting = case items of
+    Nil -> _flushed lost (_flush self st pending waiting)
   | q :: r -> (case q of
-      Put k v rt -> runBatch self st lost r (Write False k v :: pending) (rt :: waiting)
-    | Post k v -> runBatch self st lost r (Write True k v :: pending) waiting
+      Put k v rt -> _runBatch self st lost r (Write False k v :: pending) (rt :: waiting)
+    | PutAll recs rt -> _runBatch self st lost r (Group recs :: pending) (rt :: waiting)
+    | Post k v -> _runBatch self st lost r (Write True k v :: pending) waiting
     # the requests that are not writes: the writes before them are appended first
     | Check rt ->
-        (st2, lost2) = flushed lost (flush self st pending waiting);
+        (st2, lost2) = _flushed lost (_flush self st pending waiting);
         _ = T.replySure (T.me self) rt (if lost2 == "" then Ok Unit else Err lost2);
-        runBatch self st2 "" r Nil Nil
+        _runBatch self st2 "" r Nil Nil
+    | Device rt ->
+        (st2, lost2) = _flushed lost (_flush self st pending waiting);
+        _ = T.replySure (T.me self) rt (case st2 of St _ _ _ _ _ sk _ -> LF.sync sk);
+        _runBatch self st2 lost2 r Nil Nil
+    | Close rt ->
+        (st2, lost2) = _flushed lost (_flush self st pending waiting);
+        st3 = _shut st2;
+        _ = T.replySure (T.me self) rt (if lost2 == "" then Ok Unit else Err lost2);
+        _runBatch self st3 "" r Nil Nil
     | Get k rt ->
-        (st2, lost2) = flushed lost (flush self st pending waiting);
-        _ = T.replySure (T.me self) rt (M.get k (entriesOf st2));
-        runBatch self st2 lost2 r Nil Nil
+        (st2, lost2) = _flushed lost (_flush self st pending waiting);
+        _ = T.replySure (T.me self) rt (M.get k (_entriesOf st2));
+        _runBatch self st2 lost2 r Nil Nil
     | Keys rt ->
-        (st2, lost2) = flushed lost (flush self st pending waiting);
-        _ = T.replySure (T.me self) rt (M.keys (entriesOf st2));
-        runBatch self st2 lost2 r Nil Nil
+        (st2, lost2) = _flushed lost (_flush self st pending waiting);
+        _ = T.replySure (T.me self) rt (M.keys (_entriesOf st2));
+        _runBatch self st2 lost2 r Nil Nil
+    | Starting start rt ->
+        (st2, lost2) = _flushed lost (_flush self st pending waiting);
+        _ = T.replySure (T.me self) rt (L.filter (fn (k, _) -> S.startsWith start k) (M.entries (_entriesOf st2)));
+        _runBatch self st2 lost2 r Nil Nil
     | Size rt ->
-        (st2, lost2) = flushed lost (flush self st pending waiting);
-        _ = T.replySure (T.me self) rt (M.size (entriesOf st2));
-        runBatch self st2 lost2 r Nil Nil
+        (st2, lost2) = _flushed lost (_flush self st pending waiting);
+        _ = T.replySure (T.me self) rt (M.size (_entriesOf st2));
+        _runBatch self st2 lost2 r Nil Nil
     | Rewrite keepAll rt ->
-        (st2, lost2) = flushed lost (flush self st pending waiting);
-        (st3, rep) = rewrite st2 keepAll;
+        (st2, lost2) = _flushed lost (_flush self st pending waiting);
+        (st3, rep) = _rewrite st2 keepAll;
         _ = T.replySure (T.me self) rt rep;
-        runBatch self st3 lost2 r Nil Nil).
+        _runBatch self st3 lost2 r Nil Nil).
 # the first lost post is the one a Check reports
-flushed : String -> (St, String) -> (St, String) .
-flushed lost r = case r of (st, why) -> (st, if lost == "" then why else lost).
+_flushed : String -> (St, String) -> (St, String) .
+_flushed lost r = case r of (st, why) -> (st, if lost == "" then why else lost).
 
 # everyone who waits for these writes
-answerAll : Self Req -> (waiting : List (Reply (Result Unit String)) | measure waiting) -> Result Unit String -> Unit .
-answerAll self waiting rep = case waiting of
+_answerAll : Self Req -> (waiting : List (Reply (Result Unit String)) | measure waiting) -> Result Unit String -> Unit .
+_answerAll self waiting rep = case waiting of
     Nil -> Unit
-  | rt :: r -> _ = T.replySure (T.me self) rt rep; answerAll self r rep.
-pathOf : St -> String .
-pathOf st = case st of St p _ _ _ _ _ _ -> p.
-entriesOf : St -> M.SortedMap String J.Value .
-entriesOf st = case st of St _ m _ _ _ _ _ -> m.
+  | rt :: r -> _ = T.replySure (T.me self) rt rep; _answerAll self r rep.
+_pathOf : St -> String .
+_pathOf st = case st of St p _ _ _ _ _ _ -> p.
+_entriesOf : St -> M.SortedMap String J.Value .
+_entriesOf st = case st of St _ m _ _ _ _ _ -> m.
+# the store with its file closed: it takes no more writes, and why
+_shut : St -> St .
+_shut st = case st of St path m fmt want e sk _ -> St path m fmt want e (LF.close sk) _closedStore.
+_isClosed : St -> Bool .
+_isClosed st = case st of St _ _ _ _ _ _ dead -> dead == _closedStore.
+_closedStore : String .
+_closedStore = "kvlog: the store is closed".
 
 # ---- one write for a run of puts ----------------------------------------------------------
 # the store after it, and why a POSTED put in it failed ("" when none did)
-flush : Self Req -> St -> List Write -> List (Reply (Result Unit String)) -> (St, String) .
-flush self st pending waiting = case pending of
-    Nil -> _ = answerAll self waiting (Ok Unit); (st, "")
-  | _ -> written self st (L.reverse pending) (L.reverse waiting) (ready st).
+_flush : Self Req -> St -> List Write -> List (Reply (Result Unit String)) -> (St, String) .
+_flush self st pending waiting = case pending of
+    Nil -> _ = _answerAll self waiting (Ok Unit); (st, "")
+  | _ -> _written self st (L.reverse pending) (L.reverse waiting) (_ready st).
 
 # the file at `path` is still the one this store writes -- or what to do instead
 Prep = Type (Go St | Stop St String).
-ready : St -> Prep .
-ready st = case st of St path m fmt want e sk dead ->
+_ready : St -> Prep .
+_ready st = case st of St path m fmt want e sk dead ->
   if dead != "" then Stop st dead
-  else readyAs st (LF.ready sk).
-readyAs : St -> LF.Ready -> Prep .
-readyAs st r = case st of St path m fmt want e sk dead -> (case r of
+  else _readyAs st (LF.ready sk).
+_readyAs : St -> LF.Ready -> Prep .
+_readyAs st r = case st of St path m fmt want e sk dead -> (case r of
     LF.Same s -> Go (St path m fmt want e s dead)
   | LF.Failed s why -> Stop (St path m fmt want e s dead) why
   | LF.Fresh s -> (case fmt of
       Lines -> Go (St path m fmt want e s dead)
-    | _ -> freshHeader (St path m fmt want e s dead) s)
+    | _ -> _freshHeader (St path m fmt want e s dead) s)
   | LF.Other s -> (case fmt of
-      Lines -> Go (St path m fmt want e s dead)
+      Lines -> _onNewLine (St path m fmt want e s dead) s
     | _ -> Stop (St path m fmt want e (LF.unknown (LF.close s)) dead) "{path} was replaced by a file this store did not write")).
+# A file this store did not leave as it is: another one put in its place, or its
+# own after a write that failed part of the way.  A record must not be glued to
+# half a line, or both are lost.
+_onNewLine : St -> LF.Sink -> Prep .
+_onNewLine st s = case st of St path m fmt want e _ dead ->
+  failing = fn why -> Stop (St path m fmt want e (LF.unknown s) dead) why;
+  (case F.readBytes path of
+      Err why -> failing why
+    | Ok bytes -> (if LF.wholeLines bytes == String.len bytes then Go st
+        else case LF.write s "\n" of
+            Err why -> failing why
+          | Ok s2 -> Go (St path m fmt want e s2 dead))).
 # the path names a new, empty file: a binary log starts it with a header and a
 # fresh numbering (the old file's numbers mean nothing in it)
-freshHeader : St -> LF.Sink -> Prep .
-freshHeader st s = case st of St path m fmt want e _ dead -> (case LF.write s (W.header (levelOf fmt)) of
+_freshHeader : St -> LF.Sink -> Prep .
+_freshHeader st s = case st of St path m fmt want e _ dead -> (case LF.write s (W.header (_levelOf fmt)) of
     Err why -> Stop (St path m fmt want e (LF.unknown s) dead) why
-  | Ok s2 -> Go (St path m fmt want (W.encoder (levelOf fmt)) s2 dead)).
+  | Ok s2 -> Go (St path m fmt want (W.encoder (_levelOf fmt)) s2 dead)).
 
-written : Self Req -> St -> List Write -> List (Reply (Result Unit String)) -> Prep -> (St, String) .
-written self st items waiting r = case r of
-    Stop st2 why -> failed self st2 items waiting why
+_written : Self Req -> St -> List Write -> List (Reply (Result Unit String)) -> Prep -> (St, String) .
+_written self st items waiting r = case r of
+    Stop st2 why -> _failed self st2 items waiting why
   | Go st2 -> (case st2 of St path m fmt want e sk dead ->
-      (case encodeAll fmt e (C.now Unit) items Nil of
-        (pieces, e2) -> wrote self st2 items waiting e2 (strJoin "" pieces))).
-encodeAll : Format -> W.Enc -> Int -> (items : List Write | measure items) -> List String -> (List String, W.Enc) .
-encodeAll fmt e t items acc = case items of
+      (case _encodeAll fmt e (C.now Unit) items Nil of
+        (pieces, e2) -> _wrote self st2 items waiting e2 (strJoin "" pieces))).
+_encodeAll : Format -> W.Enc -> Int -> (items : List Write | measure items) -> List String -> (List String, W.Enc) .
+_encodeAll fmt e t items acc = case items of
     Nil -> (L.reverse acc, e)
-  | Write _ k v :: r -> (case encodeRec fmt e t k v of (b, e2) -> encodeAll fmt e2 t r (b :: acc)).
+  | Write _ k v :: r -> (case _encodeRec fmt e t k v of (b, e2) -> _encodeAll fmt e2 t r (b :: acc))
+  | Group recs :: r -> (case _encodeRec fmt e t KL.together (KL.group recs) of (b, e2) -> _encodeAll fmt e2 t r (b :: acc)).
 
-wrote : Self Req -> St -> List Write -> List (Reply (Result Unit String)) -> W.Enc -> String -> (St, String) .
-wrote self st items waiting e2 bytes = case st of St path m fmt want e sk dead -> (case LF.write sk bytes of
-    Ok sk2 -> _ = answerAll self waiting (Ok Unit); (St path (insertAll items m) fmt want e2 sk2 dead, "")
-  | Err why -> failed self (St path m fmt want e (LF.unknown sk) (case fmt of
+_wrote : Self Req -> St -> List Write -> List (Reply (Result Unit String)) -> W.Enc -> String -> (St, String) .
+_wrote self st items waiting e2 bytes = case st of St path m fmt want e sk dead -> (case LF.write sk bytes of
+    Ok sk2 -> _ = _answerAll self waiting (Ok Unit); (St path (_insertAll items m) fmt want e2 sk2 dead, "")
+  | Err why -> _failed self (St path m fmt want e (LF.unknown sk) (case fmt of
       Lines -> dead
     | _ -> "kvlog: an earlier write failed ({why}); reopen the store to recover what was answered")) items waiting why).
 # nobody waits for a post: its failure is said on stderr, and is the String
-failed : Self Req -> St -> List Write -> List (Reply (Result Unit String)) -> String -> (St, String) .
-failed self st items waiting why =
-  _ = answerAll self waiting (Err why);
-  posts = L.filter (fn it -> case it of Write posted _ _ -> posted) items;
-  _ = L.each (fn it -> Sys.stderr "kvlog: {pathOf st}: a posted write failed: {why}\n") posts;
+_failed : Self Req -> St -> List Write -> List (Reply (Result Unit String)) -> String -> (St, String) .
+_failed self st items waiting why =
+  _ = _answerAll self waiting (Err why);
+  posts = L.filter (fn it -> case it of Write posted _ _ -> posted | Group _ -> False) items;
+  _ = L.each (fn it -> Sys.stderr "kvlog: {_pathOf st}: a posted write failed: {why}\n") posts;
   (st, if L.isEmpty posts then "" else why).
 
-insertAll : (items : List Write | measure items) -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
-insertAll items m = case items of
+_insertAll : (items : List Write | measure items) -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
+_insertAll items m = case items of
     Nil -> m
-  | Write _ k v :: r -> insertAll r (M.insert k v m).
+  | Write _ k v :: r -> _insertAll r (M.insert k v m)
+  | Group recs :: r -> _insertAll r (L.fold (fn m0 rec -> case rec of (k, v) -> M.insert k v m0) m recs).
 
 # ---- compaction ----------------------------------------------------------------------------
 # rewrite the log, in the format compaction writes, keeping the latest record of
 # every key and every record of the keys in keepAll; answers how many went
-rewrite : St -> List String -> (St, Result Int String) .
-rewrite st keepAll = case st of St path m fmt want e sk dead -> (case records path of
+_rewrite : St -> List String -> (St, Result Int String) .
+_rewrite st keepAll = case st of St path m fmt want e sk dead -> (case records path of
     Err why -> (st, Err why)
-  | Ok (recs, _) -> rewriteWith st recs (keepGo recs 0 keepAll (lastIndex recs 0 (M.empty S.compare)) Nil)).
-rewriteWith : St -> List (Int, String, J.Value) -> List (Int, String, J.Value) -> (St, Result Int String) .
-rewriteWith st recs kept = case st of St path m fmt want e sk dead ->
-  (case serialise want kept of
+  | Ok (recs, _) -> _rewriteWith st recs (_keepGo recs 0 keepAll (_lastIndex recs 0 (M.empty S.compare)) Nil)).
+_rewriteWith : St -> List (Int, String, J.Value) -> List (Int, String, J.Value) -> (St, Result Int String) .
+_rewriteWith st recs kept = case st of St path m fmt want e sk dead ->
+  (case _serialise want kept of
     (bytes, e2) -> (case LF.replace path bytes of
       Err why -> (st, Err why)
     | Ok _ -> (St path m want want e2 (LF.replaced sk (String.len bytes)) dead, Ok (listLen recs - listLen kept)))).
 
 # a whole log in `fmt`
-serialise : Format -> List (Int, String, J.Value) -> (String, W.Enc) .
-serialise fmt recs = case fmt of
-    Lines -> (strJoin "" (L.map (fn rec -> case rec of (t, k, v) -> jsonLine t k v) recs), W.encoder W.Fast)
-  | _ -> (case serialiseGo fmt (W.encoder (levelOf fmt)) recs Nil of
-      (pieces, e) -> (String.cat (W.header (levelOf fmt)) (strJoin "" pieces), e)).
-serialiseGo : Format -> W.Enc -> (recs : List (Int, String, J.Value) | measure recs) -> List String -> (List String, W.Enc) .
-serialiseGo fmt e recs acc = case recs of
+_serialise : Format -> List (Int, String, J.Value) -> (String, W.Enc) .
+_serialise fmt recs = case fmt of
+    Lines -> (strJoin "" (L.map (fn rec -> case rec of (t, k, v) -> KL.line t k v) recs), W.encoder W.Fast)
+  | _ -> (case _serialiseGo fmt (W.encoder (_levelOf fmt)) recs Nil of
+      (pieces, e) -> (String.cat (W.header (_levelOf fmt)) (strJoin "" pieces), e)).
+_serialiseGo : Format -> W.Enc -> (recs : List (Int, String, J.Value) | measure recs) -> List String -> (List String, W.Enc) .
+_serialiseGo fmt e recs acc = case recs of
     Nil -> (L.reverse acc, e)
-  | (t, k, v) :: r -> (case encodeRec fmt e t k v of (b, e2) -> serialiseGo fmt e2 r (b :: acc)).
+  | (t, k, v) :: r -> (case _encodeRec fmt e t k v of (b, e2) -> _serialiseGo fmt e2 r (b :: acc)).
 
 # key -> the position of its last record
-lastIndex : (recs : List (Int, String, J.Value) | measure recs) -> Int -> M.SortedMap String Int -> M.SortedMap String Int .
-lastIndex recs i m = case recs of Nil -> m | (_, k, _) :: r -> lastIndex r (i + 1) (M.insert k i m).
+_lastIndex : (recs : List (Int, String, J.Value) | measure recs) -> Int -> M.SortedMap String Int -> M.SortedMap String Int .
+_lastIndex recs i m = case recs of Nil -> m | (_, k, _) :: r -> _lastIndex r (i + 1) (M.insert k i m).
 
 # the records to keep, in their original order
-keepGo : (recs : List (Int, String, J.Value) | measure recs) -> Int -> List String -> M.SortedMap String Int -> List (Int, String, J.Value) -> List (Int, String, J.Value) .
-keepGo recs i keepAll latest acc = case recs of
+_keepGo : (recs : List (Int, String, J.Value) | measure recs) -> Int -> List String -> M.SortedMap String Int -> List (Int, String, J.Value) -> List (Int, String, J.Value) .
+_keepGo recs i keepAll latest acc = case recs of
     Nil -> L.reverse acc
   | (t, k, v) :: r ->
       if L.member k keepAll or M.get k latest == O.Some i then
-        keepGo r (i + 1) keepAll latest ((t, k, v) :: acc)
-      else keepGo r (i + 1) keepAll latest acc.
+        _keepGo r (i + 1) keepAll latest ((t, k, v) :: acc)
+      else _keepGo r (i + 1) keepAll latest acc.
 
 # ---- asking the store ----------------------------------------------------------------------
 # A reply is a MESSAGE: it is dropped once read (or it pins the store's slab for
 # as long as the caller lives), and what is taken out of it to keep is `keep`-copied.
-# Compatibility convenience: a failed append stops the caller instead of claiming
-# success. Use tryPut when the application can handle a storage error explicitly.
-put : String -> J.Value -> KvLog -> Unit .
-put key value db = case tryPut key value db of
-    Ok _ -> Unit
-  | Err why -> error "kvlog: cannot save {key}: {why}".
-
-# On failure the in-memory value is unchanged. An I/O error may still have
-# partially appended bytes; this is not a transactional or fsync guarantee.
+# One record, waited for. On failure the in-memory value is unchanged. An I/O
+# error may still have partially appended bytes; this is not a transactional or
+# fsync guarantee. (`put`, which stopped the caller on a failed append, was
+# removed with the other panic twins on 25 December 2026: a caller that cannot go
+# on writes `Result.unwrap (KvLog.tryPut key value db)`, std/result.)
 tryPut : String -> J.Value -> KvLog -> Result Unit String .
-tryPut key value db = case db of KvLog a _ -> (case T.callWithin 10000 (T.current Unit) a (Put key value) of
-    Err why -> Err why
-  | Ok written -> written).
+tryPut key value db =
+  if key == KL.together then Err (_ownKey key)
+  else case db of KvLog a _ -> (case T.callWithin 10000 (T.current Unit) a (Put key value) of
+      Err why -> Err why
+    | Ok written -> written).
+_ownKey : String -> String .
+_ownKey key = "kvlog: {key} is the store's own key".
+
+# several keys changed together: one record, so what a crash leaves holds all
+# of them or none of them.  A key named twice has its last value.
+tryPutAll : List (String, J.Value) -> KvLog -> Result Unit String .
+tryPutAll recs db = case recs of
+    Nil -> Ok Unit
+  | (key, value) :: Nil -> tryPut key value db
+  | _ -> (if L.any (fn rec -> case rec of (key, _) -> key == KL.together) recs then Err (_ownKey KL.together)
+      else case db of KvLog a _ -> (case T.callWithin 10000 (T.current Unit) a (PutAll recs) of
+          Err why -> Err why
+        | Ok written -> written)).
 
 # a request the owner answers within a budget (10 s; a compaction 60 s): an
 # owner that does not answer in time -- a disk that hangs -- is a named
 # failure of the caller, not a caller held for ever (HARDENING-DIRECTION 2)
-ask : Actor Req -> (Reply r -> Req) -> r .
-ask a q = case T.callWithin 10000 (T.current Unit) a q of
+_ask : Actor Req -> (Reply r -> Req) -> r .
+_ask a q = case T.callWithin 10000 (T.current Unit) a q of
     Ok r -> r
   | Err why -> error "kvlog: the store did not answer: {why}".
 
@@ -420,29 +501,67 @@ ask a q = case T.callWithin 10000 (T.current Unit) a q of
 # sync from the same actor sees it -- and the caller carries on.  For a caller
 # that must not stall on the disk (std/live's register writes while every
 # session waits on it).  Nobody is waiting to hear of a failure, so it is said
-# on stderr.  `sync` returns once every post this actor made has been appended.
+# on stderr, and the next `trySync` answers it.
 post : String -> J.Value -> KvLog -> Unit .
-post key value db = case db of KvLog a _ -> _ = T.tellSure (T.current Unit) a (Post key value); Unit.
-sync : KvLog -> Unit .
-sync db = _ = size db; Unit.
+post key value db =
+  if key == KL.together then Sys.stderr (String.cat (_ownKey key) "\n")
+  else case db of KvLog a _ -> _ = T.tellSure (T.current Unit) a (Post key value); Unit.
 
-# `sync`, and whether a post failed: every post this actor made is appended
-# (or refused) when it answers, and it answers the first failure of a POSTED
-# write -- by any writer -- since the last trySync.  For a writer that posts
-# and must still know (std/durable's save).
+# Wait for the posts, and hear whether one failed: every post this actor made
+# is appended (or refused) when it answers, and it answers the first failure of
+# a POSTED write -- by any writer -- since the last trySync.  For a writer that
+# posts and must still know (std/durable's save).  (`sync` waited the same way
+# and told nothing; it was removed with the panic twins on 25 December 2026.)
 trySync : KvLog -> Result Unit String .
 trySync db = case db of KvLog a _ -> (case T.callWithin 10000 (T.current Unit) a Check of
     Err why -> Err why
   | Ok checked -> checked).
 
+# Append what is waiting, let go of the file and end the store: for a program
+# that opens many logs, or opens one again.  Answers like trySync, so a posted
+# write that was lost is heard of.  A later request to the store fails as one to
+# any ended actor does ("dead actor").
+close : KvLog -> Result Unit String .
+close db = case db of KvLog a _ -> (case T.callWithin 10000 (T.current Unit) a Close of
+    Err why -> Err why
+  | Ok closed -> closed).
+
+# Everything this store has appended is on the device (fsync, a few
+# milliseconds): what a put alone does not say, and what a machine that loses
+# its power keeps.
+toDevice : KvLog -> Result Unit String .
+toDevice db = case db of KvLog a _ -> (case T.callWithin 10000 (T.current Unit) a Device of
+    Err why -> Err why
+  | Ok synced -> synced).
+
+# This store as the three functions a library over any store asks for
+# (std/txn/durable's `Disk`). What `disk` writes survives the program's crash;
+# what `deviceDisk` writes survives a power cut too, for one `toDevice` a write.
+disk db = { fresh = fn u -> "{C.now u}-{Sys.timeUs u}", read = fn start -> Ok (startingWith start db), write = fn recs -> tryPutAll recs db }.
+deviceDisk db = {(disk db) |
+  # What is read must survive a power cut too: an earlier program may have
+  # written it and not waited. A new file is made here, so that its folder has
+  # its name before anything is written to it.
+  read = fn start -> (case F.appendText (path db) "" of
+      Err why -> Err why
+    | Ok _ -> (case F.withOpen (path db) "r" F.sync of
+          Err why -> Err why
+        | Ok _ -> (case F.syncFolder (P.parent (path db)) of Err why -> Err why | Ok _ -> Ok (startingWith start db)))),
+  write = fn recs -> (case tryPutAll recs db of Err why -> Err why | Ok _ -> toDevice db) }.
+
 get : String -> KvLog -> O.Option J.Value .
-get key db = case db of KvLog a _ -> ask a (Get key).
+get key db = case db of KvLog a _ -> _ask a (Get key).
+
+# every key that starts so, with its value, in the keys' order: one question, so
+# they are as they stood together
+startingWith : String -> KvLog -> List (String, J.Value) .
+startingWith start db = case db of KvLog a _ -> _ask a (Starting start).
 
 keys : KvLog -> List String .
-keys db = case db of KvLog a _ -> ask a Keys.
+keys db = case db of KvLog a _ -> _ask a Keys.
 
 size : KvLog -> Int .
-size db = case db of KvLog a _ -> ask a Size.
+size db = case db of KvLog a _ -> _ask a Size.
 
 # rewrite the log keeping the latest record of every key and ALL records of the
 # keys in `keepAll`; answers how many records were dropped

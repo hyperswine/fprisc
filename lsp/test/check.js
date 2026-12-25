@@ -82,7 +82,11 @@ for (const lang of ['fpr', 'sol']) {
   ok(!bad, `${lang}: every regex compiles`, bad);
   const hits = (rule, s) => R[rule] && new RegExp(R[rule].match).test(s);
   ok(hits('typeDecl', 'Ev msg = Type (Msg msg).'), `${lang}: parameterized types`);
-  ok(hits('typeDecl', 'Box 1 a = Type a.'), `${lang}: linear parameterized types`);
+  ok(hits('typeDecl', 'Box a = Type 1 a.'), `${lang}: linear parameterized types`);
+  // the mark is the fourth capture, after the former (it stood second, before the parameters, until 25 Dec 2026)
+  const mark = new RegExp(R.typeDecl.match).exec('Box a = Type 1 a.');
+  ok(mark && mark[3] === 'Type' && mark[4] === '1' && /linear/.test(R.typeDecl.captures['4'].name), `${lang}: the linear mark after Type is scoped`);
+  ok(!new RegExp(R.typeDecl.match).exec('Box a = Type (B a).')[4], `${lang}: no mark, no linear scope`);
   ok(hits('typeDecl', 'Block = Layout { size : Word }.'), `${lang}: Layout`);
   ok(hits('profile', 'profile base.'), `${lang}: profiles`);
   ok(hits('typeSig', 'Os.poll : List Int -> List Int.'), `${lang}: foreign signatures`);
@@ -158,7 +162,13 @@ function lsp(file, probes) {
   // a .fpr program importing a std .fpr module
   const fprFile = path.join(FPRISC, 'tests/memory.fpr');
   if (fs.existsSync(fprFile)) {
-    const [def, hov] = await lsp(fprFile, [{ line: 30, col: 10 }, { line: 49, col: 12, hover: true }]);
+    // found by text, as above: a fixed line and column pointed at `T.tellOrDie`,
+    // and went to the wrong module when the std error policy removed that name
+    const at = (text) => {
+      const before = fs.readFileSync(fprFile, 'utf8').split(text)[0].split('\n');
+      return { line: before.length, col: before.at(-1).length + text.length };
+    };
+    const [def, hov] = await lsp(fprFile, [at('T.tell'), { ...at('Sys.memInfo'), hover: true }]);
     ok(def && /actor\.fpr$/.test(def.uri || ''), 'fpr: `use` resolves into the imported .fpr module', def && def.uri);
     ok(hov && /Sys\.memInfo : Int -> List Int/.test(hov.contents.value), 'fpr: a current builtin hovers with its type');
   }

@@ -3,7 +3,7 @@
 # One that a record, a list or a data type holds, or that a call gives back, is
 # checked where it meets a linear value. Here each value is used exactly once.
 unsafe program.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 unbox w = case w of Box n -> n.
 Store = Sig { make : Int -> t, close : t -> Int }.
 Boxes = Struct Store { make = fn n -> Box n, close = fn w -> unbox w }.

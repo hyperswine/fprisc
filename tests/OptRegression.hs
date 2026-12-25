@@ -336,23 +336,24 @@ g2Records = do
   expectInt "G2 record field fold / loop state" core "run" [10] 10
   expectInt "G2 zero trips" core "run" [0] 0
 
--- G3 (8325512d): VectorRead planning for `case Vector.get ... of (x, v2)`
--- and Vector.at.
+-- G3 (8325512d): VectorRead planning for `case Vector.Lin.get ... of (x, v2)`,
+-- as a case and as a binding. (The second form was `Vector.Lin.at`, the
+-- read's other name, until audit N5 removed it.)
 g3VectorRead :: IO ()
 g3VectorRead = do
   let src = unlines
-        [ "at i v = case Vector.Lin.at i v of (x, next) -> (x, next)."
-        , "get i v = case Vector.Lin.get i v of (x, next) -> (x, next)."
+        [ "get i v = case Vector.Lin.get i v of (x, next) -> (x, next)."
+        , "bound i v = (x, next) = Vector.Lin.get i v; (x, next)."
         ]
-      core = compile "g3" src (S.fromList ["at", "get"])
+      core = compile "g3" src (S.fromList ["get", "bound"])
       after = right (Native.planNativeVectorReads S.empty core)
       defs = closedDefinitions (Native.nativeClosed after)
       vectorReads e = (case T.exprNode e of T.VectorReadPair {} -> 1; _ -> 0) + sum (map vectorReads (exprKids e))
       counts n = let f = defs M.! n
                  in vectorReads (T.functionBody (closedRoot f))
                       + sum [vectorReads (T.codeBody c) | c <- M.elems (closedCode f)]
-  check "G3: case Vector.Lin.at i v of (x, next) is planned as VectorReadPair" (counts "at" == 1)
   check "G3: case Vector.Lin.get i v of (x, next) is planned as VectorReadPair" (counts "get" == 1)
+  check "G3: (x, next) = Vector.Lin.get i v is planned as VectorReadPair" (counts "bound" == 1)
 
 -- G4 (f127db24, 32686306): Callback arg-let lifting, record-of-functions
 -- specialisation, Link multi-round inline gating (behaviour: both the
@@ -693,7 +694,7 @@ hardening = do
   -- Linear Vector fields: a single use through a constructor/record is
   -- accepted and evaluates; a second use is still refused by linearity.
   let linOk = unlines
-        [ "Wrap 1 = Type (Wrap (Vector 1 Int))."
+        [ "Wrap = Type 1 (Wrap (Vector 1 Int))."
         , "run u ="
         , "  p = Wrap (Vector.Lin.new Unit);"
         , "  case p of Wrap v ->"
@@ -702,7 +703,7 @@ hardening = do
         , "    n."
         ]
       linBad = unlines
-        [ "Wrap 1 = Type (Wrap (Vector 1 Int))."
+        [ "Wrap = Type 1 (Wrap (Vector 1 Int))."
         , "run u ="
         , "  p = Wrap (Vector.Lin.new Unit);"
         , "  case p of Wrap v ->"

@@ -1,6 +1,6 @@
 # clause: v1.0 semantics §10 (linear values; decided 26 Nov 2026). send copies
 # its message, also where it is given the actor alone and the message later.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 main =
   a = spawn (fn self -> Unit);
   tell = send a;

@@ -116,6 +116,10 @@ async function request(method, params) {
     const complete = await request('textDocument/completion', { textDocument: { uri }, position: { line: 0, character: 0 } });
     assert.equal(complete.some(x => x.label === 'I32.toInt'), profile === 'fpr');
     assert.equal(complete.some(x => x.label === 'timeNow'), profile === 'sol');
+    // The prelude's own helpers carry the "not for use" mark (v1.0 N4): they
+    // can be hovered like any name, and are never suggested.
+    assert(Object.keys(db).some(name => /^_[A-Za-z0-9]/.test(name)), 'the reference has marked prelude helpers');
+    assert.equal(complete.some(x => /^_[A-Za-z0-9]/.test(x.label)), false, `${profile}: a marked prelude helper was suggested`);
   }
   const operatorUri = pathToFileURL(path.join(dir, 'operators.fpr')).href;
   send('textDocument/didOpen', { textDocument: { uri: operatorUri, languageId: 'fpr', version: 1, text: 'x = I32.(+).\ny = Int.==.' } });

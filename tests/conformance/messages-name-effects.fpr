@@ -1,0 +1,4 @@
+# clause: S7 a refusal names a module's function and its effect as the module does
+profile base, effects.
+R = use "mods/refusing".
+main = print (R.asked 1).

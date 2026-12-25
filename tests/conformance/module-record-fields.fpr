@@ -1,0 +1,8 @@
+# clause: S5 a type of a module may hold a record the module declares; a program that uses the type need not name the record (Sol dropped the record's declaration and refused the program as a type error)
+R = use "mods/records".
+main =
+  rows = [{count = 1, name = "a"}, {count = 41, name = "b"}];
+  _ = print "{R.total (R.Rows rows)} {R.total R.Empty}";
+  _ = print "{case R.Rows rows of R.Rows (row :: _) -> row.name | _ -> "none"}";
+  sheet = R.Sheet {first = {count = 5, name = "f"}, rest = rows};
+  print "{case sheet of R.Sheet held -> held.first.count + List.len held.rest}".

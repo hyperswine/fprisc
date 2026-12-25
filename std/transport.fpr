@@ -46,8 +46,8 @@ deadlineFrom : Int -> Int -> Result Int Failure .
 deadlineFrom now ms = if now < 0 or ms < 0 then Err (Invalid "negative clock or duration") else
   maxUs = 2 ^ 62 - 1;
   if ms > (maxUs - now) / 1000 then Err (Invalid "deadline exceeds Int range") else Ok (now + ms * 1000).
-gate : Budget -> Connection s -> Result Unit Failure .
-gate budget conn = case conn of
+_gate : Budget -> Connection s -> Result Unit Failure .
+_gate budget conn = case conn of
     Shut _ -> Err Closed
   | Open (Backend _ _ _ clock _ valid _) s _ ->
       d = deadline budget;
@@ -60,7 +60,7 @@ gate budget conn = case conn of
 # The backend receives the same absolute budget. It can park on a directional
 # watcher with a kernel deadline, or clip timer fallback to the remaining time.
 pause : Budget -> Interest -> Connection s -> (Result Unit Failure, Connection s) .
-pause budget interest conn = case gate budget conn of
+pause budget interest conn = case _gate budget conn of
     Err why -> (Err why, conn)
   | Ok _ -> (case conn of
       Shut _ -> (Err Closed, conn)
@@ -80,7 +80,7 @@ failed why conn = case conn of
 # a failed operation; callers can run protocol timers before resuming it.
 # Use pause with a shorter wake budget without abandoning the pending read.
 attemptRead budget n conn = if n <= 0 then (Err (Invalid "read attempt size must be positive", ""), conn) else
-  case gate budget conn of
+  case _gate budget conn of
     Err why -> (case failed why conn of (reason, next) -> (Err (reason, ""), next))
   | Ok _ -> (case conn of
       Shut _ -> (Err (Closed, ""), conn)
@@ -91,15 +91,15 @@ attemptRead budget n conn = if n <= 0 then (Err (Invalid "read attempt size must
         case step of
           Data bytes -> if String.len bytes == 0 or String.len bytes > ask then
               (Err (DriverViolation "invalid read progress", ""), c)
-            else (case finishRead budget bytes c of (Ok _, c2) -> (Ok step, c2) | (Err why, c2) -> (Err why, c2))
-        | End -> (case finishRead budget "" c of (Ok _, c2) -> (Ok End, c2) | (Err why, c2) -> (Err why, c2))
+            else (case _finishRead budget bytes c of (Ok _, c2) -> (Ok step, c2) | (Err why, c2) -> (Err why, c2))
+        | End -> (case _finishRead budget "" c of (Ok _, c2) -> (Ok End, c2) | (Err why, c2) -> (Err why, c2))
         | ReadFault why -> (case failed why c of (reason, c2) -> (Err (reason, ""), c2))
         | ReadWait interest -> (Ok step, c))).
 readSome : Budget -> Int -> Connection s -> (Result String (Failure, String), Connection s) .
 readSome budget n conn = if n < 0 then (Err (Invalid "negative read size", ""), conn) else
   Sys.loop (Ok "", conn) (fn st ->
     (_, cur) = st;
-    case gate budget cur of
+    case _gate budget cur of
       Err why -> (False, case failed why cur of (reason, next) -> (Err (reason, ""), next))
     | Ok _ -> if n == 0 then (False, (Ok "", cur)) else (case cur of
         Shut _ -> (False, (Err (Closed, ""), cur))
@@ -109,14 +109,14 @@ readSome budget n conn = if n < 0 then (Err (Invalid "negative read size", ""), 
           c = Open backend next chunk;
           case step of
             Data bytes -> (False, if String.len bytes == 0 or String.len bytes > ask then (Err (DriverViolation "invalid read progress", ""), c)
-              else finishRead budget bytes c)
-          | End -> (False, finishRead budget "" c)
+              else _finishRead budget bytes c)
+          | End -> (False, _finishRead budget "" c)
           | ReadFault why -> (False, case failed why c of (reason, next2) -> (Err (reason, ""), next2))
           | ReadWait interest -> (case pause budget interest c of
               (Err why, c2) -> (False, case failed why c2 of (reason, next2) -> (Err (reason, ""), next2))
             | (Ok _, c2) -> (True, (Ok "", c2)))))).
-finishRead : Budget -> String -> Connection s -> (Result String (Failure, String), Connection s) .
-finishRead budget bytes conn = case gate budget conn of Ok _ -> (Ok bytes, conn) | Err why -> (case failed why conn of (reason, next) -> (Err (reason, bytes), next)).
+_finishRead : Budget -> String -> Connection s -> (Result String (Failure, String), Connection s) .
+_finishRead budget bytes conn = case _gate budget conn of Ok _ -> (Ok bytes, conn) | Err why -> (case failed why conn of (reason, next) -> (Err (reason, bytes), next)).
 
 readExactly : Budget -> Int -> Connection s -> (Result String (Failure, String), Connection s) .
 readExactly budget n conn = if n < 0 then (Err (Invalid "negative read size", ""), conn) else
@@ -136,7 +136,7 @@ writeAll : Budget -> String -> Connection s -> (Result Int (Failure, Int), Conne
 writeAll budget bytes conn =
   (_, res, finalConn) = Sys.loop (0, Ok 0, conn) (fn st ->
     (sent, _, cur) = st;
-    case gate budget cur of
+    case _gate budget cur of
       Err why -> (False, case failed why cur of (reason, next) -> (sent, Err (reason, sent), next))
     | Ok _ -> if sent == String.len bytes then (False, (sent, Ok sent, cur)) else (case cur of
         Shut _ -> (False, (sent, Err (Closed, sent), cur))
@@ -147,7 +147,7 @@ writeAll budget bytes conn =
           c = Open backend next chunk;
           case step of
             Wrote n -> if n <= 0 or n > ask then (False, (sent, Err (DriverViolation "invalid write progress", sent), c))
-              else (case gate budget c of
+              else (case _gate budget c of
                   Err why -> (False, case failed why c of (reason, next2) -> (sent + n, Err (reason, sent + n), next2))
                 | Ok _ -> if sent + n == String.len bytes then (False, (sent + n, Ok (sent + n), c)) else (True, (sent + n, Ok 0, c)))
           | WriteFault why -> (False, case failed why c of (reason, next2) -> (sent, Err (reason, sent), next2))
@@ -197,11 +197,11 @@ resolverNap budget =
 resolve budget host port pool = if port < 1 or port > 65535 then Err (Invalid "invalid TCP port") else
   case resolverGate budget of Err why -> Err why | Ok _ -> (case pool of Pool id ->
     case DnsHost.begin id host port of Err why -> Err (Io why) | Ok job ->
-      result = resolving budget job;
+      result = _resolving budget job;
       cleanup = DnsHost.abandon job;
       case cleanup of Err why -> Err (Io why) | Ok _ -> result).
-resolving : Budget -> Int -> Result (List (Int, String)) Failure .
-resolving budget job =
+_resolving : Budget -> Int -> Result (List (Int, String)) Failure .
+_resolving budget job =
   Sys.loop (Err (Io "again")) (fn _ -> case resolverGate budget of
       Err why -> (False, Err why)
     | Ok _ -> (case DnsHost.poll job of
@@ -217,7 +217,7 @@ socketFailure why = if why == "closed" then Closed else if why == "wrong owner" 
 socketHandle s = case s of SocketState id _ -> id.
 descriptor s = case OS.connFd (socketHandle s) of Ok fd -> Ok fd | Err why -> Err (socketFailure why).
 socketValid s = case descriptor s of Ok _ -> Ok Unit | Err why -> Err why.
-mask interest = case interest of Readable -> 1 | Writable -> 2 | ReadWrite -> 3 | Progress -> 0.
+_mask interest = case interest of Readable -> 1 | Writable -> 2 | ReadWrite -> 3 | Progress -> 0.
 socketReadNow n s = case OS.connRead (socketHandle s) n of
     Ok bytes -> (if String.len bytes == 0 then End else Data bytes, s)
   | Err why -> (if why == "again" then ReadWait Readable else ReadFault (socketFailure why), s).
@@ -234,7 +234,7 @@ timerWait interest budget fd =
   us = if left < 1000 then left else 1000;
   if us <= 0 then Err TimedOut else
   if interest == Progress then _ = Sys.sleepUs us; Ok Unit else
-  case OS.readyFor fd (mask interest) of
+  case OS.readyFor fd (_mask interest) of
     Err why -> Err (Io why)
   | Ok ready -> _ = if ready then T.pauseHere Unit else Sys.sleepUs us; Ok Unit.
 socketNow s = Sys.timeUs Unit.
@@ -249,23 +249,23 @@ connect budget pool host port chunk = connectWith timerWait budget pool host por
 connectWith wait budget pool host port chunk = if chunk <= 0 then Err (Invalid "chunk limit must be positive") else
   case resolve budget host port pool of
     Err why -> Err why
-  | Ok addresses -> attempts wait budget port chunk addresses (Io "no address to connect to").
-attempts : (Interest -> Budget -> Int -> Result Unit Failure) -> Budget -> Int -> Int -> (addresses : List (Int, String) | measure addresses) -> Failure -> Result (Connection SocketState) Failure .
-attempts wait budget port chunk addresses last = case resolverGate budget of
+  | Ok addresses -> _attempts wait budget port chunk addresses (Io "no address to connect to").
+_attempts : (Interest -> Budget -> Int -> Result Unit Failure) -> Budget -> Int -> Int -> (addresses : List (Int, String) | measure addresses) -> Failure -> Result (Connection SocketState) Failure .
+_attempts wait budget port chunk addresses last = case resolverGate budget of
     Err why -> Err why
   | Ok _ -> (case addresses of
       Nil -> Err last
     | (family, address) :: rest -> (case OS.connBegin family address port of
-        Err why -> attempts wait budget port chunk rest (socketFailure why)
+        Err why -> _attempts wait budget port chunk rest (socketFailure why)
       | Ok id ->
-          result = establishing wait budget id;
+          result = _establishing wait budget id;
           case result of
             Ok _ -> fromHandle wait chunk id
           | Err why ->
               _ = OS.connClose id;
-              case why of TimedOut -> Err why | Cancelled -> Err why | _ -> attempts wait budget port chunk rest why)).
-establishing : (Interest -> Budget -> Int -> Result Unit Failure) -> Budget -> Int -> Result Unit Failure .
-establishing wait budget id =
+              case why of TimedOut -> Err why | Cancelled -> Err why | _ -> _attempts wait budget port chunk rest why)).
+_establishing : (Interest -> Budget -> Int -> Result Unit Failure) -> Budget -> Int -> Result Unit Failure .
+_establishing wait budget id =
   Sys.loop (Ok Unit) (fn _ -> case resolverGate budget of
       Err why -> (False, Err why)
     | Ok _ -> (case OS.connStatus id of
@@ -278,7 +278,7 @@ establishing wait budget id =
 # ---- Readiness-watched socket transport ------------------------------------------
 watchFailure why = if why == "timed out" then TimedOut else if why == "cancelled" then Cancelled else Io why.
 watchWait poller interest budget fd = if interest == Progress then _ = resolverNap budget; resolverGate budget else
-  m = mask interest;
+  m = _mask interest;
   result = case budget of
       Uncancelled d -> R.awaitUntil fd m d poller
     | Budget d cancelled -> R.awaitChecking fd m d cancelled poller;

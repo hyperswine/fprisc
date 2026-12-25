@@ -1,0 +1,94 @@
+# Calls examples/notes.fpr through the client its API makes for itself: notes.fpr
+# beside this file, what GET /api/v1/client.fpr answers.
+#   calls first|again|race|unsaved URL SECONDS ADA.json BOB.json CY.json EVE.json
+#
+# Intent: one source, run natively and by Sol against the same server
+# (tests/sol-checks/api.sol), so both can sign, send, and read a typed answer or a
+# failure.  It fails when a retry with an idempotency key makes a second change,
+# a request sent twice is taken twice, one key can use another's rights or limit,
+# a crash forgets any of these, or a client and its server disagree about what is
+# signed.  SECONDS is a time both runs of a server share, for a request that was
+# caught before the crash and sent again after it.
+profile extbase.
+A = use "std/apihttp".
+C = use "std/apiclient".
+N = use "notes".
+L = use "std/list".
+S = use "std/string".
+Program = use "std/program".
+
+say what r = print "{what}: {case r of Ok x -> x | Err why -> "failed, " + C.explain (timeless why)}".
+# times are the run's own
+timeless why = case why of
+    C.Refused 429 _ -> C.Refused 429 "too many"
+  | C.Refused 401 said -> C.Refused 401 (if S.startsWith "fpr-time is" said then "out of time" else said)
+  | other -> other.
+noteText n = "{n.id} {n.text} by {n.by}, {case n.colour of N.Plain -> "plain" | N.Red -> "red" | N.Mixed a b -> "mixed {a} {b}"}".
+mapped f r = case r of Ok x -> Ok (f x) | Err why -> Err why.
+note what r = say what (mapped noteText r).
+page what r = say what (mapped (fn p -> "{p.total}: {strJoin "; " (L.map noteText p.notes)}") r).
+left what r = say what (mapped (fn l -> "{l.left} left") r).
+
+who url file = case A.client url file of Ok c -> c | Err why -> error why.
+
+main = case Program.args Unit of
+    [mode, url, seconds, ada, bob, cy, eve] -> (case (S.toInt seconds, mode) of
+        (Err why, _) -> Program.fail 2 why
+      | (Ok at, "first") -> first url at (who url ada) (who url bob) (who url eve) (A.over url "")
+      | (Ok at, "again") -> again at (who url ada) (who url bob) (A.over url "")
+        # the same change from several programs at once
+      | (_, "race") -> _ = note "one of many" (N.postNotes (C.once "together" (who url cy)) "from all of us" N.Red); 0
+      | (_, "unsaved") -> _ = note "unsaved" (N.postNotes (C.once "no-disk" (who url cy)) "kept?" N.Red); 0
+      | _ -> Program.fail 2 "calls: no mode {mode}")
+  | _ -> Program.fail 2 "usage: calls first|again|race|unsaved URL SECONDS ADA BOB CY EVE".
+
+first url at ada bob eve nobody =
+  _ = page "nothing yet" (N.getNotes nobody N.Newest 1);
+  _ = note "ada adds" (N.postNotes ada "a \"quoted\" \{note\}\nof two lines" N.Plain);
+  _ = note "bob adds" (N.postNotes bob "héllo & 100% + 1" (N.Mixed 3 (-4)));
+  _ = page "newest first" (N.getNotes nobody N.Newest 1);
+  _ = page "oldest first" (N.getNotes nobody N.Oldest 1);
+  _ = page "page two" (N.getNotes nobody N.Newest 2);
+  _ = note "one" (N.getNotesById nobody 2);
+  _ = note "none such" (N.getNotesById nobody 9);
+  # the same change twice, as after a lost answer
+  _ = note "once" (N.postNotes (C.once "monday" ada) "only once" N.Red);
+  _ = note "again" (N.postNotes (C.once "monday" ada) "only once" N.Red);
+  _ = note "the key for another change" (N.postNotes (C.once "monday" ada) "something else" N.Red);
+  _ = note "bob's own monday" (N.postNotes (C.once "monday" bob) "only once" N.Red);
+  # who may do what
+  _ = left "bob removes ada's" (N.postNotesByIdRemove bob 1);
+  _ = left "ada removes hers" (N.postNotesByIdRemove ada 1);
+  _ = left "and again" (N.postNotesByIdRemove ada 1);
+  _ = note "a stranger" (N.postNotes eve "let me in" N.Plain);
+  _ = note "without a key" (N.postNotes nobody "let me in" N.Plain);
+  _ = note "caught" (N.postNotes (still at ada) "caught" N.Plain);
+  _ = note "sent again" (N.postNotes (still at ada) "caught" N.Plain);
+  _ = note "an hour late" (N.postNotes (still (at - 3600) ada) "late" N.Plain);
+  _ = note "an hour early" (N.postNotes (still (at + 3600) ada) "early" N.Plain);
+  _ = note "changed on the way" (N.postNotes (altered ada) "as signed" N.Plain);
+  # ada has added three, and may add five
+  _ = note "fourth" (N.postNotes ada "four" N.Plain);
+  _ = note "fifth" (N.postNotes ada "five" N.Plain);
+  _ = note "sixth" (N.postNotes ada "six" N.Plain);
+  _ = left "another endpoint" (N.postNotesByIdRemove ada 5);
+  _ = note "bob still can" (N.postNotes bob "mine" N.Plain);
+  _ = page "at the end" (N.getNotes nobody N.Oldest 1);
+  _ = note "nobody there" (unreached (N.getNotesById (A.over "http://127.0.0.1:1" "") 1));
+  0.
+
+# after the server was killed and started again over the same store
+again at ada bob nobody =
+  _ = page "still there" (N.getNotes nobody N.Oldest 1);
+  _ = note "sent once more" (N.postNotes (still at ada) "caught" N.Plain);
+  _ = note "monday again" (N.postNotes (C.once "monday" ada) "only once" N.Red);
+  _ = note "still too many" (N.postNotes ada "seven" N.Plain);
+  _ = note "bob adds his fourth" (N.postNotes bob "after" N.Plain);
+  0.
+
+# a request made at a moment: twice, it is the same request to the last byte
+still seconds client = { client | now = fn u -> seconds * 1000000 }.
+# someone on the way changes the body, and leaves the signature
+altered client = { client | send = fn q -> client.send { q | body = S.replace "signed" "sent" q.body } }.
+# the reason is the host's own words
+unreached r = case r of Err (C.NoAnswer _) -> Err (C.NoAnswer "as it should be") | other -> other.

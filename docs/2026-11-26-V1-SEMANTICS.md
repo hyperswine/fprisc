@@ -57,10 +57,30 @@ programs at that tip) and is not yet mapped to clauses.
   variables, record fields. Uppercase first letter: constructors, types,
   module aliases. `A.b` with an uppercase head is a qualified name; `a.b` with
   a lowercase head is a record field access. `_` alone is the wildcard.
+- **[is] A marked name** (since 25 December, audit N4) has one `_` before
+  that first letter, or before a digit: `_go`, `_1`, `_Node`, `_M`. The mark
+  says "not for use outside this file". It is a convention: nothing enforces
+  it, another file may still write `M._go`, and there are no privacy
+  modifiers. The mark does not count for the kind of a name: `_go` and `_1`
+  are values, `_Node` is a type or constructor, `_M` a module alias. Two
+  marks (`__x`) are refused, and so is `_` between the digits of a number
+  (`1_000`). The helpers of `std` and of the prelude carry the mark
+  ([marked names](2026-12-25-MARKED-NAMES.md)). `[test: names-marked,
+  names-marked-twice, names-marked-digits, names-marked-freed]`
 - **[is] Reserved words:** `fn case of if then else Type Sig Struct use`.
   `and`, `or`, `unsafe`, `measure`, `profile`, `deprecated`, `Layout`,
   `program`, `module` are words with a meaning in one position only and may be
   used as names elsewhere.
+- **[is] `toString` is a reserved name** (since 25 December,
+  [render resolution](2026-12-15-RENDER-RESOLUTION-INTENT.md) Q9). It is not
+  a word of the grammar: a program may define it, and today it is an ordinary
+  function that nothing calls for the program. A later version looks in scope
+  for a `toString : T -> String` when a `T` is put into a string, so a
+  definition that such a search would pick, a function of one argument to
+  `String` at the top level or inside a body, gets a warning that names its
+  type. The program is accepted and its output does not change. A function
+  of that name with another shape is not warned about.
+  `[test: names-tostring-reserved; tests/sol-checks/reserved-names.sol]`
 - **[is] Effect words** (added 4 December). `perform`, `forward`, `exit`,
   `get`, `handle`, `with`, `managed`, `as`, `in` and `stage` are syntax only
   where the effects feature is on: a native file that declares
@@ -102,7 +122,7 @@ Definitions may appear in any order.
 |---|---|
 | Value or function | `name pat* = block .` or, with guards, `name pat* \| guard, guard = block .` |
 | Signature | `name : part -> part -> result .`, optionally `unsafe` after the colon and resource bounds after a `\|` |
-| Type | `T a b = Type (A \| B x y).`; `T = Type Int.` is a new type whose constructor is `T`; `T 1 … = Type …` makes it linear |
+| Type | `T a b = Type (A \| B x y).`; `T = Type Int.` is a new type whose constructor is `T`; `T … = Type 1 …` makes it linear (the `1` follows the former; the older `T 1 … = Type …` is refused with the rewrite) |
 | Record shape | `P = Record { x : Int, y : Int }.` |
 | Import | `A = use "path".` or `A = use "path#hash".` |
 | Name alias | `T = M.T.` |
@@ -203,6 +223,8 @@ Precedence, loosest first:
   - `forward E.op a b`, inside a handler arm, passes the operation on to the
     next handler out.
   - `exit v`, inside a handler arm, leaves the enclosing `handle` with `v`.
+    It is refused in a lambda or a local function there, which it could only
+    leave itself (24 December; conformance `exit-local-function`).
   - `handle E.op p q -> block | F.op2 r -> block in { block }` installs
     handlers for the body. An arm's parameters are patterns; the body is a
     braced block or an expression.
@@ -257,9 +279,9 @@ Precedence, loosest first:
 ### Text
 
 - **[is] A `String` is a sequence of bytes.** Lengths and positions count
-  bytes, positions start at 0, slices are half-open. `strlen "é"` is 2.
-  `charAt s i` answers the byte and traps out of range. `substr s off len`
-  clamps. `chr n` makes one byte and traps outside 0..255.
+  bytes, positions start at 0, slices are half-open. `String.len "é"` is 2.
+  `String.at s i` answers the byte and traps out of range. `String.sub s off len`
+  clamps. `String.fromCode n` makes one byte and traps outside 0..255.
 - **[decided 8 Dec 2026] In 1.0 a `String` is bytes**, as the `[is]` clause
   above. The 26 November decision that `String` is valid UTF-8, indexed by
   byte, with code points from explicit `String.codes` / `fromCodes` and
@@ -328,7 +350,8 @@ Precedence, loosest first:
 - **[is] Clauses are tried in source order; the first match wins.** Guards
   are tried left to right; a guard is a Boolean expression or `pat <- e`,
   which binds for the later guards and the body. A failed guard falls through
-  to the next clause.
+  to the next clause or arm, which sees none of the names bound by the failed
+  one (24 December for arms; conformance `case-guards`).
 - **[is] Coverage is checked at compile time and is an error.** A `case` that
   does not cover its type is refused; integer and string arms need a
   catch-all; an arm that cannot be reached is refused. The clauses of a
@@ -414,8 +437,8 @@ Precedence, loosest first:
 - **[is] A broken runtime invariant ends the whole program** from any actor
   (for example receiving on another actor's handle).
 - **[is] What traps:** a zero divisor; `error "msg"`; a failed precondition;
-  an index out of range (`!`, `charAt`, `Vector.get`; **decided 15 Dec 2026: this
-  changes**, see the next clause); `chr` outside a byte; a
+  an index out of range (`!`, `String.at`, `Vector.get`; **decided 15 Dec 2026: this
+  changes**, see the clause on indexing); `String.fromCode` outside a byte; a
   float that does not fit an `Int`; a typed hole; a refutable block pattern
   that does not match; the stack reaching its ceiling (1 GiB); the heap
   exhausted; a render over 4096 bytes. A non-exhaustive match is not among
@@ -425,7 +448,8 @@ Precedence, loosest first:
 - **[decided 26 Nov 2026] Preconditions, by layer.**
   1. A precondition the compiler proves costs nothing at run time.
   2. A precondition that is decidably false is refused in every layer
-     (`1 / 0` does not compile).
+     (`1 / 0` does not compile). False where it is reached: a branch that a known
+     value switches off asks for nothing (case `precond-dead-branch`).
   3. In **Builtin** and in **bounded units**, an unproved precondition is
      refused: no run-time check is inserted, so no precondition trap is
      reachable there and none has to be counted in a bound.
@@ -435,12 +459,13 @@ Precedence, loosest first:
 
   This replaces the two older answers: [failure modes](2026-11-10-FAILURE-MODES.md)
   ("refused everywhere, never a run-time check") and the compiler's
-  behaviour ("a run-time check everywhere, `1 / 0` compiles"). *Not
-  implemented:* rule 2 and rule 3 do not exist in the compiler; rule 4 is
-  today's behaviour, except that an ordinary compile reports nothing (only
-  `fpr commit` prints a one-line count). "Bounded unit" has no definition,
-  declaration syntax or enforcement point yet (core spec §2); rule 3 waits
-  on that. [Division guard costs](2026-11-26-DIVISION-GUARD-COSTS.md)
+  behaviour ("a run-time check everywhere, `1 / 0` compiles"). *All four are
+  in the compiler;* rule 3 since 24 Dec
+  ([proved preconditions](2026-12-24-PROVED-PRECONDITIONS.md)). A bounded unit
+  is a function that a `budget` line of a manifest names; no syntax declares
+  one. One gap: an index in Builtin keeps its run-time guard until the clause
+  on indexing below is settled.
+  [Division guard costs](2026-11-26-DIVISION-GUARD-COSTS.md)
   proposes a further gate inside rule 4 for a check that stays in a hot
   loop; it leaves `1 / 0` open, which rule 2 now settles.
 - **[is] Cleanup when an actor ends:** its received messages are released and
@@ -453,16 +478,20 @@ Precedence, loosest first:
 - **[decided 15 Dec 2026] Indexing has a precondition** (Jack). An index
   that is provably out of range (`[1, 2] ! 5`) is refused at compile time.
   Any other index is guarded at run time, and the guard raises a **runtime
-  error rather than trapping**. **Not implemented:** today the index traps,
-  as the clause above says. **Open:** what "runtime error" means for a
-  program (a trap already prints `[ERR] reason` and ends the actor), and what
-  counts as provable
-  ([pre-1.0 audit](2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md) N6).
-- **[decided 15 Dec 2026] Diagnostics go to standard error,** all of them
-  (Jack), and the tool exits 1. **Not implemented yet:** today parse errors
-  go to standard output for `run`, `build` and `compile`, and type errors go
-  to standard output for `compile`. Standard output is for the program's and
-  the tool's own results
+  error rather than trapping**. **The first half is built** (25 Dec): the
+  facts on the way to an index settle it as they settle any precondition, so
+  one they put outside is refused and one they put in range is not checked.
+  **Open:** what "runtime error" means for a program (today the index traps,
+  as the clause above says), and what counts as provable. Both have a
+  [proposal](2026-12-25-INDEXING-PROPOSAL.md) that waits for Jack.
+- **[is] Diagnostics go to standard error,** all of them, and the tool exits 1
+  (decided 15 Dec 2026, Jack; built 24 Dec). The checker's notes (`use:`,
+  `precond:`, `linear types:`) are diagnostics too, so a refusal leaves
+  standard output empty. Standard output is for the program's and the tool's
+  own results: a finished compile's log, and the reports a flag asks for
+  (`--cost`). `--editor-json` is the exception: standard error carries its
+  JSON, so the text for people goes to standard output. The
+  `refusal-streams` and `conformance` checks hold this
   ([pre-1.0 audit](2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md) N2).
 
 ## 8. Effects and trust
@@ -496,7 +525,16 @@ Precedence, loosest first:
   stale markers removed, a **published shrink target**, and a named owner
   of entry and exit
   ([goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md) §1.6). The target and
-  the owner are not yet published.
+  the owner are not yet published. **[is] 25 Dec 2026:** the list has **104**
+  paths (90 `std/`, 14 `sol/lib/`), and five of them vouch for anything: 108
+  `unsafe` functions and four `| trusted pure` contracts. The prelude is
+  trusted without being listed (58 `unsafe` functions), and a platform may add
+  its own list (`core/trusted-modules.txt`). `std/trust.tsv` says what comes
+  through the list and the prelude, and `trust.sol` holds it, so a new
+  `unsafe` function in a trusted file fails a check. A target and rules for
+  the owner are proposed in
+  [2026-12-25-TRUST-LIST-TARGET.md](2026-12-25-TRUST-LIST-TARGET.md); the
+  number and the name are still not published.
 
 ## 9. Modules
 
@@ -521,6 +559,13 @@ Precedence, loosest first:
   of a module can be linked into one program, and their values do not mix
   (`cannot unify T@… with T@…`). Two files with the same hash are the same
   module. A module alias used as a value is its hash as a `String`.
+- **[is] An import named as a built-in type does not hide the type.** After
+  `Result = use "std/result".` (the line that module's header gives),
+  `Result Int String` in a signature or a constructor's field is still the
+  built-in type, and `Result.map` is the module's function. The same holds
+  for `Option`. Natively this always held; Sol read the type as the module's
+  when the import stood in a module, and refused it, until 25 December 2026.
+  Case `import-named-as-builtin-type`.
 - **[is] `fpr commit file`** stores the source under its hash and records
   `name version hash`. The same hash is a no-op; a signature that only grows
   is a patch; anything else is a major version and needs `--major`.
@@ -549,6 +594,17 @@ Precedence, loosest first:
   type of the messages it takes. `myself Unit` is the running actor, a `Me`. No
   message type holds a `Self`. (Since 13 December 2026,
   [typed actors](2026-12-13-TYPED-ACTORS-T4.md).) `kill a` ends an actor with the reason "killed".
+  Sends to it are refused from then on. One that another core is running goes on
+  until that core lets go of it, for the rest of its time slice or of a call into C.
+  Its end is told after that, so nothing comes from an actor after its
+  `Err "dead actor"` (25 December 2026, case `actor-stopped-is-silent`). An actor
+  that had returned or failed by itself keeps that reason: a `kill` that comes later
+  changes nothing (25 December 2026, case `actor-end-reason-stays`). In the same way one
+  that was killed keeps that one, also when it fails before its core lets go of it (case
+  `actor-stopped-reason-first`). An actor that
+  stops itself ends there, with the same reason: nothing after its own `kill` runs,
+  also when another stops it at that moment (25 December 2026, cases
+  `actor-stops-itself`, `actor-stops-itself-twice`).
 - **[is] `send a m : Result Unit String`** copies `m` into the receiver's
   mailbox and never waits. It answers `Ok`, or `Err "mailbox full"`,
   `Err "dead actor"`, `Err "message too large"`. Library code compares those
@@ -556,8 +612,9 @@ Precedence, loosest first:
 - **[is] Mailbox.** `spawn` gives each sender a ring of 64 messages; a full
   ring refuses. `spawnCap` chooses a fixed or growing ring; the size is
   rounded up to a power of two between 8 and 2^20.
-- **[is] Order.** Messages from one sender arrive in the order sent. Across
-  senders there is no order; `receive` takes from the senders' rings in turn.
+- **[is] Order.** Messages from one sender arrive in the order sent, however many
+  senders there are and whichever of them end (case `actor-one-sender-order`).
+  Across senders there is no order; `receive` takes from the senders' rings in turn.
 - **[is] Receiving.** `receive me` waits for any sender. `receiveFrom me a`
   waits for one sender, forever if that sender ends. `receiveNow` answers
   `Err "empty"` at once. `receiveFromRes me a` answers `Err "dead actor"`
@@ -569,6 +626,20 @@ Precedence, loosest first:
   once: answered, passed on, or given up by name. An address whose type was lost,
   an `AnyActor`, gets it back from `check`, which compares the declaration the
   actor was registered with. (Core spec Q4, done 13 December 2026.)
+- **[is] Only the call that made a request reads its answer** (25 December 2026).
+  `ask`, `T.call` and the other calls of `std/typedactor` send a request that holds
+  a `Reply r` and wait for the answer from the actor that has it. The answer is a
+  message of its own kind: what the service sends its caller besides stays queued,
+  in order, and an answer that comes after the caller stopped waiting is dropped. A
+  request passed on (`T.passOn`) is awaited from the actor that has it now. When
+  that actor ends first, the call answers `Err "dead actor"`, with the reason. Cases
+  `typed-actor-answers`, `typed-actor-late-answers`, `typed-actor-answer-behind`.
+  The new holder has the request before the caller is told of it. So when the one
+  that passes it on is stopped in between, the caller hears of that end, and nobody
+  waits for good. A request whose caller has ended is passed on and worked on all the
+  same; only its answer finds nobody (case `typed-actor-pass-on-late`).
+  `std/actor`'s own `call` answers with an ordinary pair `(id, r)`: a service of that
+  kind must send its caller nothing else.
 - **[is] Supervision** is a library (`std/supervisor`): one monitor per child
   waits on it, restarts by strategy, and fails itself past a restart budget.
   `std/actor` adds request and reply with deadlines.
@@ -583,8 +654,9 @@ Precedence, loosest first:
 
 ### Linear values
 
-- **[is] A type declared `T 1` is linear:** a value of it is used exactly
-  once on every path. Zero uses, two uses, discarding with `_`, and branches
+- **[is] A type declared with `1` after its former (`T = Type 1 …`, cases
+  `decl-linear-mark`, `decl-old-linear`) is linear:** a value of it is used
+  exactly once on every path. Zero uses, two uses, discarding with `_`, and branches
   that disagree are compile errors. A function that captures one is itself
   used once. Operations hand the value back
   (`Vec.len : Vector a -> (Int, Vector a)`). The right side of `and`, `or` or
@@ -712,7 +784,9 @@ used once per path; `unsafe` and `measure`; pins.
 3. **Decide the remaining [decide] clauses.** The meaning of "safe" and
    the trust list (§6, §8) and the module-identity hash (§9) were decided
    in outline on 8 December; what remains is to publish the shrink target
-   and the list owner, and to specify the BLAKE3 migration. Then: the
+   and the list owner (proposed on 25 December:
+   [2026-12-25-TRUST-LIST-TARGET.md](2026-12-25-TRUST-LIST-TARGET.md)), and
+   to specify the BLAKE3 migration. Then: the
    mailbox and ordering contract (§10); the store location; the smaller
    surface items.
 4. **Turn each accepted [is] and [decided] clause into a conformance case** and run it on

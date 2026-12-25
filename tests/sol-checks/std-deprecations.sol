@@ -2,6 +2,11 @@
 # std module removed in the v0.15.0 consolidation (merged, moved to examples/,
 # or retired) is a compile error that names the replacement and the renamed
 # exports; nothing loads in its place, and no deprecated copy is left in std/.
+#
+# The same holds for a MEMBER removed from a std module that stays: the twins
+# that stopped the caller where another function answers a Result (the std
+# error policy, 25 December 2026). Each old name is an error that says what to
+# write, natively and in Sol, and what it says to write compiles.
 H = use "helpers".
 env root work = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")].
 fx root name = "{root}/tests/reliability/std-deprecations/{name}.fpr".
@@ -15,6 +20,26 @@ expectRefused root work env name needle =
   else if not (String.contains needle text) then _ = print "FAIL {name}: the error does not name the replacement\n{text}"; ["{name}:message"]
   else _ = print "PASS {name}"; [].
 moved = ["appearance","checkdemo","gitrevision","mjpeg","money","pagination","printeralertcodes","printeralerts","printertelemetry","sessionauth"].
+# (old name, what its error must say to write)
+twins = [
+  ("T.callOrDie", "Result.unwrap (T.callSure me actor request)"),
+  ("T.tellOrDie", "Result.unwrap (T.tell actor message)"),
+  ("A.sendOrDie", "Result.unwrap (send who message)"),
+  ("Store.put", "write Store.tryPut key value db"),
+  ("Store.sync", "write Store.trySync db"),
+  ("P.await", "write P.awaitResult fd poller"),
+  ("MV.svcCall", "Result.unwrap (MV.svcCallRes me actor request)")].
+solTwins = List.take 2 twins.
+advised text pair = (old, write) = pair;
+  List.any (fn line -> String.contains "unbound name: {old} (removed from std on 25 December 2026" line and String.contains write line) (String.lines text).
+# `fpr check FILE` must fail, and name each replacement on the line of its old name
+expectAdvice root work env label file wanted =
+  ProcessResult code stdout stderr = H.call ["{root}/fpr","check","{root}/tests/reliability/std-deprecations/{file}"] env 180000;
+  text = stdout + stderr;
+  missing = List.filter (fn pair -> not (advised text pair)) wanted;
+  if code == 0 then _ = print "FAIL {label}: accepted; a removed twin must be an error\n{text}"; ["{label}:accepted"]
+  else if missing == [] then _ = print "PASS {label}"; []
+  else _ = print "FAIL {label}: no advice for {List.map (fn pair -> (old, _) = pair; old) missing}\n{text}"; ["{label}:message"].
 >! root = H.root Unit; work = tempDir "fpr-std-deprecations"; e = env root work;
   failed = [];
   failed = List.append failed (expectRefused root work e "bytes-old" "\"std/bytes\" was removed in v0.17.0; use \"std/binary\" instead");
@@ -27,6 +52,11 @@ moved = ["appearance","checkdemo","gitrevision","mjpeg","money","pagination","pr
   # the direct import still compiles
   (cNew, tNew, _) = compile root work e "bytes-new";
   failed = List.append failed (if cNew == 0 then _ = print "PASS bytes-new"; [] else _ = print "FAIL bytes-new: compile exit {cNew}\n{tNew}"; ["bytes-new:compile"]);
+  # removed members: the advice, on both hosts, and the advice compiles
+  failed = List.append failed (expectAdvice root work e "twins-old (native)" "twins-old.fpr" twins);
+  failed = List.append failed (expectAdvice root work e "twins-old (sol)" "twins-old.sol" solTwins);
+  (cTwins, tTwins, _) = compile root work e "twins-new";
+  failed = List.append failed (if cTwins == 0 then _ = print "PASS twins-new"; [] else _ = print "FAIL twins-new: compile exit {cTwins}\n{tTwins}"; ["twins-new:compile"]);
   # no deprecated copy is left in std/
   left = List.filter (fn m -> isOk (readBytes "{root}/std/{m}.fpr")) moved;
   failed = List.append failed (if left == [] then _ = print "PASS no deprecated copies in std"; [] else _ = print "FAIL deprecated copies left: {left}"; left);

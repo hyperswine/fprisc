@@ -33,7 +33,7 @@ a state or a collection; from there on answering it once is the program's to get
 right, and `T.now` gives it back.
 
 An answer names who may give it: at run time a `Reply` is (caller, request id,
-holder), and `passOn` tells the caller the new holder. So a call that was
+holder), and `passOn` sends the request on, then tells the caller the new holder. So a call that was
 passed on ends when the **new** holder dies. That was T0's "not caught" list.
 
 ## A handle whose type was lost
@@ -95,6 +95,51 @@ aliases and recognises spawn signatures, including curried placement and
 capacity variants. It checks function-valued messages passed to send too.
 A closure that only calls `T.address parent` inside the child still captures
 the mailbox. The ticker in `std/termapp` illustrates the migration.
+
+## Answers are messages of their own kind, 25 December 2026
+
+A program with no `unsafe` in it, accepted by the compiler, could end in a
+segmentation fault:
+
+```fpr
+serving st q = case q of Greet who r -> _ = T.tell who 5; _ = T.reply r 42; st.
+# the caller:  T.call me service (Greet (T.address self))
+```
+
+An answer was an ordinary message `(id, r)`, and the call read the next message
+from the service as one: here the number 5. The same happened in the prelude's
+`ask`, in `T.aside` (a helper that tells its starter something) and in `T.tidy`
+(an actor that told itself something). The other way round, an answer that came
+after `T.callUntil` had given up was read by the next `take` as a message.
+
+Now an answer carries a mark in the mailbox, on its pair `(id, answer)`:
+
+| Built-in | What it does |
+|---|---|
+| `Handle.answer to id r` | queues the answer to request `id` |
+| `Handle.moved to id next` | says that `next` has the request now |
+| `Handle.await me holder id deadline` | waits for the answer from the actor that has the request, and follows it when it moves |
+| `Handle.dropLate id` | drops the answers to requests before `id` |
+
+- The ordinary receives never give a marked message to a program. One that they
+  meet is late, and is dropped.
+- Every call drops the late answers first, so they cannot fill the mailbox of a
+  caller that takes no messages.
+- `Handle.await` is somebody's word (that the answer is an `r`), like
+  `Handle.toActor`: a program that uses it says `unsafe`. The library's functions
+  and `ask` do not ask that of their callers.
+- Nothing changes in how a program is written. A request takes about a third less
+  time than before (a call with an `Int` answer 455 to 300 ns, one that is passed
+  on 1,280 to 880 ns, on an M4), because the wait is one call into the runtime.
+- Code that builds or reads answers by hand has to use the library's functions
+  (`T.reply`, `T.awaitAnswer`). `std/actor`'s own `call` and `reply` keep the plain
+  pair `(id, r)`, which services outside this repository write themselves.
+- The runtime's actor plane has two new entries, so its version is 10 (11 with
+  numbered handles). A kernel and its images are built together, as before.
+
+Cases `typed-actor-answers`, `typed-actor-late-answers` and
+`typed-actor-answer-behind`; the runtime's part is at the end of
+`runtime/actors_api.inc`'s receives.
 
 ## What is not caught statically
 

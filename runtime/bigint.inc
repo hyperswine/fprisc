@@ -54,6 +54,21 @@ static V bi_from_u64(uint64_t x) {
   return bi_from_mag(0, &x, 1);
 }
 
+V fpr_int_of_count(uint64_t n) {
+#ifdef FPR_BUILTIN_RAW
+  if (n > (uint64_t)INT_MAX_TAGGED) fpr_trap("a count does not fit an Int");
+  return TAG((sw)n);
+#else
+  return bi_from_u64(n);
+#endif
+}
+uint64_t fpr_count_of_int(V n) {
+  if (ISINT(n)) return UNTAG(n) < 0 ? 0 : (uint64_t)UNTAG(n);
+  if (!n || TID(n) != T_BIGINT) fpr_cpanic("Int: expected Int or BigInt");
+  const bigint_t *b = (const bigint_t *)n;
+  return b->var ? 0 : b->len == 1 ? b->limbs[0] : UINT64_MAX;
+}
+
 static inline void bi_view(V v, int *neg, const uint64_t **limbs, uw *len, uint64_t *tmp) {
   if (ISINT(v)) {
     sw n = UNTAG(v);
@@ -444,17 +459,56 @@ static str_t *bi_to_str(const bigint_t *b) {
   return s;
 }
 
+/* A large Int's size as m * 2^e: m is its 64 highest bits, and m's last bit is
+ * also set when any bit below them is. That is all a rounding looks at, so a
+ * float made from m rounds once: the nearest, ties to even. (Limb by limb, one
+ * number of 130 bits in twelve came out as the neighbour of its nearest F64.) */
+static uint64_t bi_lead(const bigint_t *b, uw *e) {
+  uw n = b->len;
+  uint64_t m = b->limbs[n - 1];
+  *e = 0;
+  if (n == 1) return m;
+  unsigned up = (m >> 32) ? bi_clz32((uint32_t)(m >> 32)) : 32u + bi_clz32((uint32_t)m);
+  uint64_t next = b->limbs[n - 2], below = next << up;
+  if (up) m = m << up | next >> (64 - up);
+  for (uw i = 0; !below && i + 2 < n; i++) below = b->limbs[i];
+  *e = (n - 1) * 64 - up;
+  return m | (below != 0);
+}
+/* d * 2^e, d at least 1: exact, or an infinity */
+static double bi_scale(double d, uw e) {
+  for (; e >= 64 && d <= 1.7976931348623157e308; e -= 64) d *= 18446744073709551616.0;
+  return e < 64 ? d * (double)((uint64_t)1 << (e & 63u)) : d;
+}
+
 static double bi_to_double(V v) {
   if (ISINT(v)) return (double)UNTAG(v);
   if (!v || TID(v) != T_BIGINT) fpr_cpanic("F64.ofInt: not an Int");
   const bigint_t *b = (const bigint_t *)v;
-  double d = 0.0;
-  for (uw i = b->len; i-- > 0;) d = d * 18446744073709551616.0 + (double)b->limbs[i];
+  uw e;
+  double d = (double)bi_lead(b, &e);
+  d = bi_scale(d, e);
   return b->var ? -d : d;
 }
 
+/* By way of a double the Int would round twice. 53 bits that keep the lost
+ * ones' mark in the last are exact in a double, so only the float rounds. */
 static float bi_to_float(V v) {
-  return (float)bi_to_double(v);
+  uw e = 0;
+  uint64_t m;
+  int neg;
+  if (ISINT(v)) {
+    int64_t n = UNTAG(v);
+    neg = n < 0;
+    m = neg ? 0ULL - (uint64_t)n : (uint64_t)n;
+  } else {
+    if (!v || TID(v) != T_BIGINT) fpr_cpanic("F32.ofInt: not an Int");
+    neg = ((const bigint_t *)v)->var != 0;
+    m = bi_lead((const bigint_t *)v, &e);
+  }
+  if (m >> 53) { m = m >> 11 | ((m & 2047u) != 0); e += 11; }
+  double d = bi_scale((double)m, e);
+  return (float)(neg ? -d : d);
 }
 
 static int bi_to_i64_checked(V v, int64_t *out) {

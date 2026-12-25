@@ -1,45 +1,56 @@
 # One actor owns one root. Snapshots and attempts must belong to that root.
 # Point keys only. A deleted key retains its version to distinguish ABA.
+# A version only grows, without a limit: a stored key (std/txn/durable) may be
+# written for years.
 M = use "../map".
 L = use "../list".
 Cells = Type (Cells (M.Map String (Int, Option String))).
-Owner 1 = Type (Root Cells).
-Log 1 = Type (Log Cells (M.Map String Int) (M.Map String (Option String)) (List String)).
+Owner = Type 1 (Root Cells).
+Log = Type 1 (Log Cells (M.Map String Int) (M.Map String (Option String)) (List String)).
 Cause = Type (Conflict | Refused String).
 Outcome a = Type (Installed a (List String) | Discarded Cause).
 
 empty = Root (Cells M.strings).
 begin owner = Root cells = owner; (Log cells M.strings M.strings Nil, Root cells).
-cell key (Cells cells) = case M.get key cells of None -> (0, None) | Some c -> c.
+_cell key (Cells cells) = case M.get key cells of None -> (0, None) | Some c -> c.
 readKey key log =
   Log snapshot seen writes pending = log;
-  (version, value) = cell key snapshot;
+  (version, value) = _cell key snapshot;
   latest = case M.get key writes of Some x -> x | None -> value;
   (latest, Log snapshot (M.insert key version seen) writes pending).
-stage key value log =
+_stage key value log =
   Log snapshot seen writes pending = log;
-  (version, _) = cell key snapshot;
+  (version, _) = _cell key snapshot;
   Log snapshot (M.insert key version seen) (M.insert key value writes) pending.
-put key value log = stage key (Some value) log.
-delete key log = stage key None log.
+put key value log = _stage key (Some value) log.
+delete key log = _stage key None log.
 defer command log =
   Log snapshot seen writes pending = log;
   Log snapshot seen writes (command :: pending).
-current cells valid key version = (v, _) = cell key cells; valid and v == version.
-install cells key value =
-  Cells entries = cells;
-  (version, _) = cell key cells;
-  Cells (M.insert key (version + 1, value) entries).
-# No callback between validation and installation. Return work in FIFO order.
-finish : Result a Cause -> Log -> Owner -> (Outcome a, Owner) | pure .
-finish result log owner =
+_current cells valid key version = (v, _) = _cell key cells; valid and v == version.
+# What a valid log changes, as data: each written key with its next version and
+# its value, every key the log looked at, and its work, oldest first.
+Changes = Type (Changes (List (String, Int, Option String)) (List String) (List String)).
+check : Log -> Owner -> (Result Changes Cause, Owner) | pure .
+check log owner =
   Log snapshot seen writes pending = log;
   Root cells = owner;
-  case result of
-    Err why -> (Discarded why, Root cells)
+  if not (M.fold (_current cells) True seen) then (Err Conflict, Root cells)
+  else (Ok (Changes (M.fold (_next cells) Nil writes) (M.keys seen) (L.reverse pending)), Root cells).
+_next cells written key value = (version, _) = _cell key cells; (key, version + 1, value) :: written.
+# Only for what `check` just answered of this owner, or what was read back from
+# a store (std/txn/durable): it compares nothing.
+apply : List (String, Int, Option String) -> Owner -> Owner | pure .
+apply written owner = Root cells = owner; Root (L.fold _install cells written).
+_install cells (key, version, value) = Cells entries = cells; Cells (M.insert key (version, value) entries).
+_discard log = Log snapshot seen writes pending = log; Unit.
+# No callback between validation and installation. Return work in FIFO order.
+finish : Result a Cause -> Log -> Owner -> (Outcome a, Owner) | pure .
+finish result log owner = case result of
+    Err why -> _ = _discard log; (Discarded why, owner)
   | Ok value ->
-    if not (M.fold (current cells) True seen) then (Discarded Conflict, Root cells)
-    else if M.fold (fn full key _ -> ((v, _) = cell key cells; full or v >= 2147483647)) False writes
-      then (Discarded (Refused "version exhausted"), Root cells)
-    else (Installed value (L.reverse pending), Root (M.fold install cells writes)).
+      (checked, same) = check log owner;
+      case checked of
+        Err why -> (Discarded why, same)
+      | Ok (Changes written _ work) -> (Installed value work, apply written same).
 close owner = Root cells = owner; Unit.

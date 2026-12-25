@@ -1,0 +1,6 @@
+# Intent: Two requests of one `callEachWithin` carry the same number. The judge took the word about
+# one for the word about the other, and refused what is allowed.
+Scenario
+  [ Part 0 [Serve]
+  , Part 0 [Serve]
+  , Part 0 [CallAll 5 [0, 1] [Pass 1, Pass 1] 1, Call Plain 1 [] 2, Call (Until 2) 0 [] 3, Finish 0, Finish 1] ]

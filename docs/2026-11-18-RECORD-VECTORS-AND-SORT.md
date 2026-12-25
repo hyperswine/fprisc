@@ -46,6 +46,11 @@ a known Bool or with equal arms is that arm. Each output field then dualizes
 to its own arithmetic. As with a substituted let that a field does not use,
 a computation no field needs is not evaluated, so its overflow is not raised.
 
+**Since 25 December 2026** (`Core/Opt/Vector/Body.hs`) a local that is named more
+than once is worked out once, and a callback fails where its own code does, whether or
+not a field needs the value. Copying doubled the program at each line like `b = a + a`
+and used up the compiler's memory; case `vector-map-shared-work`.
+
 `tests/bench/apps/sim_vector.fpr` is sim over a `Vector P` (same output),
 built as the `fpr-vector` variant:
 

@@ -1,0 +1,56 @@
+# clause: v1.0 core spec §1.8, semantics §7 -- NaN is neither below a number nor at least it
+# A failed `x < y` was read as `x >= y`, and `x <= x` as always true. With NaN
+# neither holds, so a callee was entered although what it requires was false,
+# and its check had been left out as proved. Each line below calls one with 2.0
+# and 1.0, then with NaN, which has to be stopped by the check.
+T = use "std/typedactor".
+S = use "std/string".
+
+atMost : (a : F64) -> (b : F64 | b <= a) -> Bool .
+atMost a b = b <= a.
+above : (a : F64) -> (b : F64 | b > a) -> Bool .
+above a b = b > a.
+alike : (a : F64) -> (b : F64 | b == a) -> Bool .
+alike a b = b == a.
+other : (a : F64) -> (b : F64 | b != a) -> Bool .
+other a b = b != a.
+
+lessElse : F64 -> F64 -> Bool .
+lessElse x y = if x < y then False else atMost x y.
+atMostElse : F64 -> F64 -> Bool .
+atMostElse x y = if x <= y then False else above y x.
+itself : F64 -> F64 -> Bool .
+itself x y = atMost x x.
+equalItself : F64 -> F64 -> Bool .
+equalItself x y = alike x x.
+clause : F64 -> F64 -> Bool .
+clause x y | x < y = False.
+clause x y = atMost x y.
+neither : F64 -> F64 -> Bool .
+neither x y = if x < y or x > y + 1.0 then False else atMost x y.
+# these two hold for NaN as well: `!=` is what a failed `==` means
+unequal : F64 -> F64 -> Bool .
+unequal x y = if x == y then False else other x y.
+chained : F64 -> F64 -> Bool .
+chained x y = if y < x then (if x < x + 1.0 then above y x else False) else False.
+# the prover still reads a failed comparison of whole numbers
+whole : (a : Int) -> (b : Int | b <= a) -> Bool .
+whole a b = b <= a.
+ints : Int -> Int -> Bool .
+ints x y = if x < y then False else whole x y.
+
+say : String -> (F64 -> F64 -> Bool) -> Unit .
+say name f = print "{name} {told (T.aside (T.current Unit) (fn self -> f 2.0 1.0))} {told (T.aside (T.current Unit) (fn self -> f (0.0 / 0.0) 1.0))}".
+told : Result Bool String -> String .
+told r = case r of Ok b -> "{b}" | Err why -> if S.contains "recondition" why then "stopped" else why.
+main =
+  _ = say "less" lessElse;
+  _ = say "at most" atMostElse;
+  _ = say "itself" itself;
+  _ = say "equal itself" equalItself;
+  _ = say "clause" clause;
+  _ = say "neither" neither;
+  _ = say "unequal" unequal;
+  _ = say "chained" chained;
+  _ = print "whole {ints 2 1} {ints 1 2}";
+  0.

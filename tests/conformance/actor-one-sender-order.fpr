@@ -1,0 +1,73 @@
+# clause: semantics §10: the messages of one sender are taken in the order they were sent
+#
+# A mailbox keeps a ring for each of its first seven senders and one that all
+# later senders share. A sender moves from the shared ring to one of its own when
+# an earlier sender has ended. It used to do so while a message of its own still
+# waited in the shared ring, and the receiver took the newer one first.
+profile base.
+T = use "std/typedactor".
+L = use "std/list".
+AC = use "std/actor".
+
+Step = Type (Say Int | Note Int | Halt).
+
+# holds one of the seven rings until it is stopped
+filler : Actor Int -> Self Unit -> Unit .
+filler hub self = _ = T.tell hub 1; T.take self.
+
+# tells the hub what it is told to say, and then `noted` that it has done so
+speaker : Actor Int -> Actor Int -> Self Step -> Unit .
+speaker hub noted self = Sys.loop Unit (fn _ -> case T.take self of
+    Say n -> _ = T.tell hub n; (True, Unit)
+  | Note n -> _ = T.tell noted n; (True, Unit)
+  | Halt -> (False, Unit)).
+
+relay : Actor Int -> Self Int -> Unit .
+relay hub self = Sys.loop Unit (fn _ -> _ = T.tell hub (T.take self); (True, Unit)).
+
+# what the hub takes when `x` says 10, a filler ends, and `x` says 20 and 30
+moved : (Self Int -> Actor Step -> Int) -> (Int, Int, Int) .
+moved next = T.withMailbox (fn self ->
+  hub = T.address self;
+  fillers = L.map (fn _ -> T.start (filler hub)) (L.range 1 7);
+  _ = L.map (fn f -> T.takeFrom self f) fillers;
+  echo = T.start (relay hub);
+  x = T.start (speaker hub echo);
+  settle = fn n -> _ = T.tell x (Note n); T.takeFrom self echo;
+  _ = T.tell x (Say 10);
+  _ = settle 1;
+  first = case fillers of f :: _ -> T.any f | Nil -> T.any echo;
+  _ = T.stopAny first;
+  _ = T.awaitEnd (AC.nowMs Unit + 5000) first;
+  _ = T.tell x (Say 20);
+  _ = T.tell x (Say 30);
+  _ = settle 2;
+  a = next self x;
+  b = next self x;
+  c = next self x;
+  _ = T.tell x Halt;
+  _ = L.map (fn f -> T.stop f) fillers;
+  _ = T.stop echo;
+  (a, b, c)).
+
+# forty senders that count to thirty and end, each number with its sender
+counter : Actor (Int, Int) -> Int -> Self Unit -> Unit .
+counter hub who self = L.fold (fn u n -> _ = T.tellSure (T.me self) hub (who, n); u) Unit (L.range 1 30).
+
+# how many numbers did not follow the one before from the same sender
+astray : Unit -> Int .
+astray u = T.withMailbox (fn self ->
+  hub = T.address self;
+  _ = L.map (fn who -> T.start (counter hub who)) (L.range 1 40);
+  (_, wrong) = L.fold (fn st _ ->
+    (last, bad) = st;
+    (who, n) = T.take self;
+    before = L.fold (fn got p -> (w, m) = p; if w == who then m else got) 0 last;
+    ((who, n) :: L.filter (fn p -> (w, _) = p; w != who) last, (if n == before + 1 then bad else bad + 1))) ([], 0) (L.range 1 1200);
+  wrong).
+
+main =
+  _ = print (moved (fn self x -> T.take self));
+  _ = print (moved (fn self x -> case T.takeFrom self x of Ok n -> n | Err why -> 0 - 1));
+  _ = print "{astray Unit} out of order";
+  0.

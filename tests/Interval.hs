@@ -193,6 +193,22 @@ producerBoundsFn=Fn "producerBounds" ["s","x"] TInt (BId 0)
      (TRet (VId 8)),
    Block (BId 2) [] [Instr (Just (VId 9,TInt)) (OConstInt (-1))] (TRet (VId 9))]
 
+-- A constructor field that holds the integer itself (Int amendment A10.3): the
+-- load carries the bounds its construction checked. a * 3 + b with both in
+-- 0..100 needs no overflow test; a * a with a up to 2^40 still does.
+rawFieldFn hi=Fn "rawField" ["r"] TInt (BId 0)
+  [Block (BId 0) [(VId 0,TVal)]
+     [Instr (Just (VId 1,TVal)) (OField 0 (VId 0)),Instr (Just (VId 2,TInt)) (OIntOfWord 0 hi (VId 1)),
+      Instr (Just (VId 3,TVal)) (OField 1 (VId 0)),Instr (Just (VId 4,TInt)) (OIntOfWord 0 hi (VId 3)),
+      Instr (Just (VId 5,TInt)) (OArith Mul (VId 2) (VId 2)),
+      Instr (Just (VId 6,TInt)) (OArith Add (VId 5) (VId 4))]
+     (TRet (VId 6))]
+-- The word a field is given, read straight back, is the same integer.
+rawRoundTripFn=Fn "rawRoundTrip" ["n"] TInt (BId 0)
+  [Block (BId 0) [(VId 0,TInt)]
+     [Instr (Just (VId 1,TVal)) (OWordOfInt (VId 0)),Instr (Just (VId 2,TInt)) (OIntOfWord (-9) 9 (VId 1))]
+     (TRet (VId 2))]
+
 -- C6 stage 2: a vector read whose fast path is guarded by 0 <= i < view
 -- length and whose slow path is the C entry ($vec.get.int traps unless
 -- 0 <= i < len). Both arms join in b3, where `i + 1` cannot overflow on
@@ -330,6 +346,9 @@ main=do
       (joinSimpl,_)=either error id (simplifyFnWith on M.empty joinIntersectFn)
       (loopSimpl,_)=either error id (simplifyFnWith on M.empty loopInductFn)
       (prodSimpl,_)=either error id (simplifyFnWith on M.empty producerBoundsFn)
+      (rawSmall,_)=either error id (simplifyFnWith on M.empty (rawFieldFn 100))
+      (rawLarge,_)=either error id (simplifyFnWith on M.empty (rawFieldFn (2^(40::Int))))
+      (rawBack,_)=either error id (simplifyFnWith on M.empty rawRoundTripFn)
   check "stepChain verifies and discharges dominated i + 1 and i + 1 <= n"
     (verifyFn M.empty stepSimpl==Right ()
      && length (unchecked stepSimpl)==1
@@ -346,6 +365,11 @@ main=do
     (verifyFn M.empty prodSimpl==Right ()
      && null (condbrs prodSimpl)
      && length (unchecked prodSimpl)==1)
+  check "a raw field's declared bounds discharge its arithmetic, and only as far as they reach"
+    (verifyFn M.empty rawSmall==Right () && length (unchecked rawSmall)==2 && null [() | OArith {}<-operations rawSmall]
+     && verifyFn M.empty rawLarge==Right () && null (unchecked rawLarge))
+  check "a field's word read straight back is the integer it was made of"
+    (verifyFn M.empty rawBack==Right () && null [() | OWordOfInt _<-operations rawBack] && null [() | OIntOfWord {}<-operations rawBack])
   -- the evaluator sees the same results, traps and texts before and after
   forM_ [("count",[RInt 0,RInt 1000000,RInt 0]),("count",[RInt 5,RInt 5,RInt 7]),
          ("fib",[RInt 20]),("twice",[RInt 3,RInt 4]),("twice",[RInt 9,RInt 4])] $ \(fn,args)->

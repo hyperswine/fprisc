@@ -1,6 +1,6 @@
 # clause: v1.0 semantics §10 (linear values; decided 26 Nov 2026). A type with a
 # linear field is linear without being declared so: here one box has two owners.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 W = Type (W Box).
 free w = case w of W b -> (case b of Box n -> n).
 main = w = W (Box 1); print (free w + free w).

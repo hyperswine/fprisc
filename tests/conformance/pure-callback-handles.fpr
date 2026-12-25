@@ -1,0 +1,40 @@
+# clause: core spec section 5: a callback that handles what it performs, and
+# provides what it reads, is pure: nothing of it shows outside.
+# `parMap` takes only pure callbacks. The check looked at each `perform` alone and
+# refused these, though the handler stood right around it.
+profile base, effects.
+L = use "std/list".
+effect Ask { ask : Int -> Int }.
+effect Pass { pass : Int -> Int }.
+effect Quit { quit : Int -> Int }.
+Step = Coeffect Int.
+
+# in the callback itself
+own : List Int -> List Int.
+own xs = L.parMap (fn k -> handle Ask.ask n -> n + 1 in { (perform Ask.ask k) * 2 }) xs.
+
+# in a function the callback calls, whose own type says what it needs
+twice : Int -> Int | effect Ask.
+twice n = (perform Ask.ask n) + (perform Ask.ask (n + 10)).
+called : List Int -> List Int.
+called xs = L.parMap (fn k -> handle Ask.ask n -> n * 3 in { twice k }) xs.
+
+# in a function value made inside the handled part
+within : List Int -> List (List Int).
+within xs = L.parMap (fn k -> handle Ask.ask n -> n - k in { List.map (fn d -> perform Ask.ask (d + 1)) [k, 10] }) xs.
+
+# a handler that exits, with one inside it
+first : List Int -> List Int.
+first xs = L.parMap (fn k -> handle Quit.quit n -> exit (0 - n) in { handle Pass.pass n -> (if n > 2 then perform Quit.quit n else n) in { 100 + (perform Pass.pass k) } }) xs.
+
+# a value the callback provides
+stepped : List Int -> List Int.
+stepped xs = L.parMap (fn k -> with (k * 10) as Step in { k + (get Step) }) xs.
+
+main =
+  _ = print (own [1, 2, 3]);
+  _ = print (called [1, 2]);
+  _ = print (within [1, 2]);
+  _ = print (first [1, 2, 3]);
+  _ = print (stepped [1, 2]);
+  0.

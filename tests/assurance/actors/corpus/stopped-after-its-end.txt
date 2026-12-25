@@ -1,0 +1,4 @@
+# Intent: A stop that comes after an actor has returned changed the reason that is told.
+Scenario
+  [ Part 0 [Tell 1 1]
+  , Part 0 [TakeFrom 0 Forever, TakeFrom 0 Forever, Stop 0, TakeFrom 0 Forever, Stop 0] ]

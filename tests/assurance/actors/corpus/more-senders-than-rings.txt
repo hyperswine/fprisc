@@ -1,0 +1,8 @@
+# Intent: Seven senders have a ring of their own in a mailbox, the others share one. When one of the
+# seven has ended, one of the others gets its ring, and its new messages overtook the ones
+# that still waited in the shared one.
+Scenario
+  [ Part 0 [TakeFrom 1 Forever, TakeFrom 1 Forever, TakeFrom 2 Forever, TakeFrom 3 Forever, TakeFrom 4 Forever, TakeFrom 5 Forever, TakeFrom 6 Forever, TakeFrom 7 Forever, Tell 8 1, TakeFrom 9 Forever, Take Forever, Take Forever, Take Forever, Take Forever]
+  , Part 0 [Tell 0 11], Part 0 [Tell 0 21], Part 0 [Tell 0 31], Part 0 [Tell 0 41], Part 0 [Tell 0 51], Part 0 [Tell 0 61], Part 0 [Tell 0 71]
+  , Part 0 [Tell 0 81, Tell 0 82, Tell 9 83, Take Forever, Tell 0 84, Tell 0 85]
+  , Part 0 [Take Forever, Tell 0 91] ]

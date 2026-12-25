@@ -299,7 +299,7 @@ migrate kvPath store = if Store.count store > 0 then 0
         # and out of the kvlog: blank the old records and rewrite the file, so
         # neither the file nor any kvlog opened on it carries the log twice
         _ = (if List.isEmpty es then Unit
-             else _ = List.each (fn k -> KvLog.put k Json.Null db) (List.filter (fn k -> k == "model.entries" or String.startsWith "model.entries/" k) (KvLog.keys db));
+             else _ = List.each (fn k -> Result.unwrap (KvLog.tryPut k Json.Null db)) (List.filter (fn k -> k == "model.entries" or String.startsWith "model.entries/" k) (KvLog.keys db));
                   _ = KvLog.compact ("$event" :: Nil) db; Unit);
         List.length es).
 legacy db = case KvLog.get "model.entries" db of

@@ -1,0 +1,25 @@
+# clause: v1.0 core spec §1.8 -- rounding a float to an Int answers the right whole number, not its neighbour
+# `round x` added 0.5 first, and that sum is rounded too: 0.49999999999999994
+# gave 1 and 4503599627370497 gave ...498. `absF` left minus zero as it was.
+Mt = use "std/math".
+same : a -> a .
+same v = v.
+minus : F64 -> F64 .
+minus x = 0.0 - x.
+line : String -> F64 -> Unit .
+line name v = x = same v; print "{name}: {Mt.round x} {Mt.floor x} {Mt.ceiling x} {Mt.truncate x}, minus {Mt.round (minus x)} {Mt.floor (minus x)} {Mt.ceiling (minus x)} {Mt.truncate (minus x)}".
+main =
+  _ = line "below a half" 0.49999999999999994;
+  _ = line "a half" 0.5;
+  _ = line "one and a half" 1.5;
+  _ = line "two and a half" 2.5;
+  _ = line "below one and a half" 1.4999999999999998;
+  _ = line "2^51 + 0.5" 2251799813685248.5;
+  _ = line "2^52 - 0.5" 4503599627370495.5;
+  _ = line "2^52 + 1" 4503599627370497.0;
+  _ = line "2^53 + 2" 9007199254740994.0;
+  _ = line "2^100" (F64.ofInt (2 ^ 100));
+  _ = line "infinite" (1.0 / same 0.0);
+  _ = line "nan" (same 0.0 / same 0.0);
+  _ = print "absF {1.0 / Mt.absF (same 0.0 * (0.0 - 1.0)) > 0.0} {Mt.absF (minus 2.5) == 2.5} {Mt.absF 2.5 == 2.5}";
+  0.

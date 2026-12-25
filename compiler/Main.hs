@@ -2,7 +2,7 @@
 --
 -- Profiles are SUBCOMMANDS of one tool, not separate executables:
 --
---   fpr compile [flags] in.fpr out.s     the AOT pipeline (old fprc)
+--   fpr compile [flags] in.fpr out.s     the AOT pipeline
 --   fpr sol script.sol [args]            the HostedBytecode profile —
 --                                        sol IS a set of configuration
 --                                        options + libraries: the
@@ -19,9 +19,8 @@
 --
 -- The sol pipeline links in as Sol.* modules (same GHC build, same
 -- binary); its argv shape is preserved via withArgs, so everything sol
--- accepted, `fpr sol` accepts.  `fprc`-compatible direct invocation
--- (fpr with flag/file args and no subcommand) still works, so the
--- Makefiles don't care which name they call.
+-- accepted, `fpr sol` accepts.  Flags and files follow a subcommand: on
+-- their own they are refused, with what to type instead.
 module Main (main) where
 
 import qualified Publish
@@ -36,6 +35,7 @@ import qualified Wcet
 import qualified SRS.Main
 import qualified Sol.Main
 import qualified Sol.Http
+import Data.List (isPrefixOf)
 import System.Environment (getArgs, getProgName, withArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
@@ -66,9 +66,10 @@ usage =
       "  fpr run <prog.fpr> [args...]           build and run it; a `profile sol.` program runs on the VM",
       "  fpr compile [flags] <in.fpr> <out.s>   AOT for a --system (bare-metal | qos-native | qos-portable | posix [--host=unix])",
       "    the file declares its profile: `profile builtin|base|extbase|sol.` (docs/2026-09-19-PROFILES.md)",
-      "    --target riscv32imc              scalar RV32 assembly for RV32IMC/ILP32 firmware",
+      "    --target=rv32                       scalar RV32 assembly for RV32IMC/ILP32 firmware",
       "    --profile=builtin --raw             the raw ABI: allocation-free, the C ABI of --lib/--export",
       "    --editor-json                      check only; versioned diagnostics, inputs and inferred types",
+      "    --quiet                             refusals and warnings, without the checker's notes (compile; stderr)",
       "    --callables[=summary|json]          checked callable census/summaries (compile; stderr)",
       "    --trace-fn NAME                     native decisions for one function (compile; stderr)",
       "    --remarks[=hot|all|json]             native optimization remarks (compile/build; stderr)",
@@ -87,9 +88,7 @@ usage =
       "  fpr publish <module.fpr>              publish an immutable host module; --stored NAME uses a commit",
       "  fpr watch <module.fpr> [--once]        publish on saves; --module NAME launches an app",
       "  fpr push <name>                        push committed versions to a pkgstore",
-      "  fpr pull <name>[.vX.Y]                 fetch a version into .fpr/store (PKGSTORE_URL)",
-      "",
-      "bare flags/files (no subcommand) fall through to `compile` for fprc compatibility"
+      "  fpr pull <name>[.vX.Y]                 fetch a version into .fpr/store (PKGSTORE_URL)"
     ]
 
 main :: IO ()
@@ -106,8 +105,8 @@ main = do
     ("srs" : rest) -> SRS.Main.main rest
     ("sol" : rest) -> withArgs rest Sol.Main.main
     _ | invoked `elem` ["sol", "launch-sol"] -> Sol.Main.main
-    -- the VM as a TARGET: `fpr compile --target=bytecode f` (or the
-    -- bare-flags form) routes the shared frontend's output into the
+    -- the VM as a TARGET: `fpr compile --target=bytecode f`
+    -- routes the shared frontend's output into the
     -- Sol pipeline's bytecode emitter — the HostedBytecode profile is
     -- literally one more backend of the one compiler.
     ("compile" : rest) | "--target=bytecode" `elem` rest ->
@@ -138,14 +137,10 @@ main = do
     ("--help" : _) -> putStrLn usage
     (v : _) | v `elem` ["--version", "-V", "version"] -> putStrLn ("fpr " ++ version)
     [] -> hPutStrLn stderr usage >> exitFailure
-    -- A bare file or flag still falls through to `compile` below, which is
-    -- what fprc compatibility means.  But a plain WORD is plainly meant as a
-    -- subcommand, and a mistyped one used to be answered with fprc's usage --
-    -- which names no subcommand at all, so the one thing it could not tell
-    -- you was what you should have typed.
-    (a@(c : _) : _)
-      | c /= '-', '/' `notElem` a, '.' `notElem` a ->
-          hPutStrLn stderr ("fpr: unknown subcommand `" ++ a ++ "`\n") >> hPutStrLn stderr usage >> exitFailure
-    _ | "--target=bytecode" `elem` args ->
-          withArgs ("--asm" : [a | a <- args, a /= "--target=bytecode"]) Sol.Main.main
-      | otherwise -> withArgs args Compile.compileMain -- fprc-compatible fallthrough
+    -- A flag or a file on its own used to mean `compile`. Each refusal says
+    -- what to type; a plain word is a mistyped subcommand, so it lists them.
+    (a : _)
+      | "-" `isPrefixOf` a -> refuse ("unknown option " ++ a ++ ": options follow a subcommand, as in `fpr compile " ++ a ++ "`")
+      | '/' `elem` a || '.' `elem` a -> refuse ("which subcommand? `fpr run " ++ a ++ "`, `fpr check " ++ a ++ "` or `fpr compile " ++ a ++ " OUT.s`")
+      | otherwise -> refuse ("unknown subcommand `" ++ a ++ "`\n\n" ++ usage)
+  where refuse why = hPutStrLn stderr ("fpr: " ++ why) >> exitFailure

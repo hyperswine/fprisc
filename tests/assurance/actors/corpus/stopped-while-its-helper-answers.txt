@@ -1,0 +1,6 @@
+# Intent: An actor on another core is stopped while the helper of its `callWithin` has the answer in
+# hand. The helper can tell it nothing any more and ends, and the actor hears that before its core
+# lets go of it. This once was a fault of the model, not of the runtime.
+Scenario
+  [ Part 0 [Take Forever, Stop 1]
+  , Part 0 [Call (Relay 1000) 0 [] 9, Take Glance] ]

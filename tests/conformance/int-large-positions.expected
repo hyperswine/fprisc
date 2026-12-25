@@ -1,0 +1,23 @@
+list index out of range
+list index 1 out of range
+string at out of range
+string at 1 out of range
+String.sub = 
+String.sub len = bcdef
+String.sub neg = abc
+String.fromCode dead actor: String.fromCode: 18446744073709551681 is not a byte (0..255)
+String.fromCodes dead actor: String.fromCode: 18446744073709551681 is not a byte (0..255)
+Vector.get out of range
+Vector.set out of range
+Vector.Lin.get out of range
+Vector.Lin.set out of range
+Vector.Lin.range = [18446744073709551616, 18446744073709551617, 18446744073709551618]
+take = [1, 2] [] [1, 2] [] ([1, 2], [])
+list get = None [1, 2] [1, 2] 7
+slice = bc  abc abc |
+index from = None
+repeat = |[]
+bits = 0 False
+power = 1 -1 0
+f64 = Some 18446744073709551616
+hash = True

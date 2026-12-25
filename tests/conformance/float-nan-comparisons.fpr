@@ -1,0 +1,37 @@
+# clause: v1.0 core spec §1.8 -- IEEE comparison: NaN is neither less than, equal to nor greater than anything, and a branch must not take "not less" for "at least"
+V = use "std/vector".
+L = use "std/list".
+Mt = use "std/math".
+Ord = use "std/order".
+same : a -> a .
+same v = v.
+six : F64 -> F64 -> String .
+six x y = "{x < y} {x <= y} {x > y} {x >= y} {x == y} {x != y}".
+branch : F64 -> F64 -> String .
+branch x y = "{if x < y then 1 else 0}{if x <= y then 1 else 0}{if x > y then 1 else 0}{if x >= y then 1 else 0}{if x == y then 1 else 0}{if x != y then 1 else 0}".
+notted : F64 -> F64 -> String .
+notted x y = "{if not (x < y) then 1 else 0}{if not (x <= y) then 1 else 0}{if not (x > y) then 1 else 0}{if not (x >= y) then 1 else 0}{if not (x == y) then 1 else 0}{if not (x != y) then 1 else 0}".
+falsely : F64 -> F64 -> String .
+falsely x y = "{if (x < y) == False then 1 else 0}{if (x <= y) == False then 1 else 0}{case x > y of False -> 1 | True -> 0}{case x >= y of False -> 1 | _ -> 0}".
+joined : F64 -> F64 -> String .
+joined x y = "{if x < y or x > y then 1 else 0}{if x < y and x > y then 1 else 0}{if not (x < y or x > y) then 1 else 0}{if not (x < y) and not (x > y) then 1 else 0}{if x <= y or x == y then 1 else 0}".
+loop : (n : Int | measure n) -> F64 -> F64 -> Int -> Int .
+loop n x y acc = if n <= 0 then acc else loop (n - 1) x y (if x < y then acc * 2 else if x >= y then acc * 2 + 1 else acc * 3).
+small : F64 -> F64 -> String .
+small x y = a = F32.ofF64 x; b = F32.ofF64 y; "{a < b} {a <= b} {a > b} {a >= b} {a == b} {a != b} {if a < b then 1 else 0}{if not (a < b) then 1 else 0}{if not (a >= b) then 1 else 0}".
+main =
+  nan = same 0.0 / same 0.0; inf = same 1.0 / same 0.0;
+  show = fn t x y -> (
+    _ = print "{t} {six x y}";
+    _ = print "{t} {branch x y} {notted x y} {falsely x y} {joined x y} {loop 5 x y 1}";
+    print "{t} {small x y}");
+  _ = show "nan 1" nan 1.0;
+  _ = show "1 nan" 1.0 nan;
+  _ = show "nan nan" nan nan;
+  _ = show "inf nan" inf nan;
+  _ = show "inf inf" inf inf;
+  _ = show "0 -0" (same 0.0) (0.0 - same 0.0);
+  _ = show "1 2" (same 1.0) (same 2.0);
+  _ = print "{L.map (fn x -> x < 2.0) [1.0, nan, 3.0]} {L.filter (fn b -> b) (L.map (fn x -> not (x < 2.0)) [1.0, nan, 3.0])}";
+  _ = print "{F64.toInt (Mt.minF nan 1.0)} {F64.toInt (Mt.minF 1.0 nan)} {F64.toInt (Mt.maxF nan 1.0)} {F64.toInt (Mt.maxF 1.0 nan)}";
+  0.

@@ -1,5 +1,5 @@
 # Impossible collection capacities fail visibly (docs/2026-11-10-FAILURE-MODES.md):
-# a clean "capacity out of range" panic on stderr and exit 1, never a size
+# a clean refusal on stderr that names the operation, and exit 1, never a size
 # product that wraps to a tiny allocation (Map.Lin.withCapacity 2^60 used to
 # reach 2^61 slots, whose 2^61 * 8 bytes wrapped to 0, and was OOM-killed).
 H = use "helpers".
@@ -8,7 +8,7 @@ vr n = "main =\n  v = Vector.Lin.range 0 {n};\n  _ = print \"made\";\n  (k, v2) 
 impossible = [("mm-2^60", mm "1152921504606846976", "Map 1: capacity out of range"),
          ("mm-2^61", mm "2305843009213693952", "Map 1: capacity out of range"),
          ("mm-2^62-1", mm "4611686018427387903", "Map 1: capacity out of range"),
-         ("vec-range-2^61", vr "2305843009213693952", "Vector: capacity out of range")].
+         ("vec-range-2^61", vr "2305843009213693952", "Vector.Lin.range: more elements than a vector holds")].
 probe root work env c = case c of (name, text, want) ->
   src = "{work}/{name}.fpr"; exe = "{work}/{name}";
   _ = H.writeFile src (unwrap (Utf8.encode text));

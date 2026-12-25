@@ -1,6 +1,6 @@
 # clause: v1.0 semantics §10 (linear values; decided 26 Nov 2026). A function that is
 # known by a signature alone, as a foreign one is, is given plain data: its type does
 # not say that it uses a value exactly once.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 store : a -> Int.
 main = print (store (Box 1)).

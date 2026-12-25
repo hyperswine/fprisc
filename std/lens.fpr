@@ -43,10 +43,10 @@ J = use "json".
 comp p q =
   { get = fn s -> q.get (p.get s),
     set = fn v s -> p.set (q.set v (p.get s)) s,
-    segs = catL p.segs q.segs }.
+    segs = _catL p.segs q.segs }.
 
-catL : (xs : List a | measure xs) -> List a -> List a .
-catL xs ys = case xs of Nil -> ys | x :: r -> x :: catL r ys.
+_catL : (xs : List a | measure xs) -> List a -> List a .
+_catL xs ys = case xs of Nil -> ys | x :: r -> x :: _catL r ys.
 
 # ---- string equality -------------------------------------------------------
 
@@ -77,12 +77,12 @@ get es p m = case find es p of
 # FIRST space (values may contain spaces; "path" alone -> Err)
 setWords : List _ -> String -> _ -> Result _ String .
 setWords es pv m =
-  cut = spaceAt pv 0;
+  cut = _spaceAt pv 0;
   if cut < 0 then Err "set: want 'path value', got '{pv}'"
   else set es (String.sub pv 0 cut) (String.sub pv (cut + 1) (String.len pv - cut - 1)) m.
 # the 0-based position of the first space at or after i; -1 = none
-spaceAt : String -> Int -> Int .
-spaceAt s i = strIndexFrom " " s i.
+_spaceAt : String -> Int -> Int .
+_spaceAt s i = strIndexFrom " " s i.
 
 # render every leaf as "path=value" lines -- the generic INSPECTOR:
 # walk the schema, no per-app code

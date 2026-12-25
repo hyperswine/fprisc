@@ -2,6 +2,11 @@
 #
 #   Result = use "std/result".
 #   readConfig path |> Result.andThen parse |> Result.withDefault defaults
+#
+# A std function that can fail for a reason outside the program answers a
+# Result and has no twin that stops instead (the std error policy of 25
+# December 2026, docs/2026-12-25-STD-ERROR-POLICY.md). A caller that cannot go
+# on says so itself, with `unwrap`.
 
 ListCore = use "listcore".
 map : (a -> b) -> Result a e -> Result b e .
@@ -31,22 +36,38 @@ isErr : Result a e -> Bool
 isErr (Ok _) = False.
 isErr (Err _) = True.
 
-rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = ListCore.revOnto xs acc.
+# Insist: the value, or stop the actor here with the reason. This is the one
+# way std turns a failure into a stop, so the choice stands in the caller's
+# own code where a reader sees it. In the main actor the program ends with the
+# reason; in a started actor that actor ends and whoever waits on it hears
+# "dead actor: reason".
+unwrap : Result a String -> a .
+unwrap (Ok x) = x.
+unwrap (Err why) = error why.
+
+# The same answer with what was being done in front of a failure:
+# `unwrap (context "saving the cart" (KvLog.tryPut key cart db))` stops with
+# "saving the cart: disk full".
+context : String -> Result a String -> Result a String .
+context _ (Ok x) = Ok x.
+context label (Err why) = Err "{label}: {why}".
+
+_rev : (xs : List a | measure xs) -> List a -> List a .
+_rev xs acc = ListCore.revOnto xs acc.
 
 # every value, or the FIRST failure
 collect : List (Result a e) -> Result (List a) e .
 collect rs = traverse (fn result -> result) rs.
 collectGo : (rs : List (Result a e) | measure rs) -> List a -> Result (List a) e .
-collectGo rs acc = traverseGo (fn result -> result) rs acc.
+collectGo rs acc = _traverseGo (fn result -> result) rs acc.
 
 # keep the successes, drop the failures
 oks : (rs : List (Result a e)) -> List a | size oks <= len rs .
-oks rs = oksGo rs Nil.
-oksGo : (rs : List (Result a e) | measure rs) -> List a -> List a .
-oksGo rs acc = case rs of
-    Nil -> rev acc Nil
-  | r :: rest -> (case r of Ok x -> oksGo rest (x :: acc) | Err _ -> oksGo rest acc).
+oks rs = _oksGo rs Nil.
+_oksGo : (rs : List (Result a e) | measure rs) -> List a -> List a .
+_oksGo rs acc = case rs of
+    Nil -> _rev acc Nil
+  | r :: rest -> (case r of Ok x -> _oksGo rest (x :: acc) | Err _ -> _oksGo rest acc).
 
 # turn a boolean condition into a Result guard
 check : Bool -> e -> Result Unit e .
@@ -55,11 +76,11 @@ check False why = Err why.
 
 # map a fallible function over a list, stopping at the first failure
 traverse : (a -> Result b e) -> List a -> Result (List b) e .
-traverse f xs = traverseGo f xs Nil.
-traverseGo : (a -> Result b e) -> (xs : List a | measure xs) -> List b -> Result (List b) e .
-traverseGo f xs acc = case xs of
-    Nil -> Ok (rev acc Nil)
-  | x :: rest -> (case f x of Ok v -> traverseGo f rest (v :: acc) | Err e -> Err e).
+traverse f xs = _traverseGo f xs Nil.
+_traverseGo : (a -> Result b e) -> (xs : List a | measure xs) -> List b -> Result (List b) e .
+_traverseGo f xs acc = case xs of
+    Nil -> Ok (_rev acc Nil)
+  | x :: rest -> (case f x of Ok v -> _traverseGo f rest (v :: acc) | Err e -> Err e).
 
 # run a fallible step over each element, stopping at the first failure
 each : (a -> Result b e) -> (xs : List a | measure xs) -> Result Unit e .

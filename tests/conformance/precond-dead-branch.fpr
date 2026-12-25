@@ -1,0 +1,31 @@
+# clause: v1.0 semantics §7 rule 2 -- what is refused is a precondition false where it is REACHED
+# A constant may switch a branch off. What that branch asks for is asked by
+# nobody, so it is not refused, although the known value makes it false.
+chunk = 0.
+perChunk : Int -> Int .
+perChunk n = if chunk > 0 then n / chunk else n.
+half : (n : Int | n > 0) -> Int .
+half n = n / 2.
+local : Int -> Int .
+local n = d = 0; if d == 0 then 7 else n / d.
+off : Int -> Int .
+off n = if False then n / 0 else n.
+negative : Int -> Int .
+negative n = r = -5; if r > 0 then half r else n.
+index : Int -> Int .
+index n = i = 7; if i < 3 then ([1, 2, 3] ! i) else n.
+between : Int -> Int .
+between n = if n > 5 then (if n < 3 then 1 / 0 else n) else 0.
+clause : Int -> Int .
+clause n | chunk > 0 = n / chunk.
+clause n = n + 1.
+# a literal's length is a known value too
+within : Int -> Option Int .
+within n = v = Vector.fromList [1, 2, 3, n]; i = 4; if i >= 0 and i < Vector.len v then Some (Vector.get i v) else None.
+letter : Int -> Int .
+letter n = s = "abc"; if String.len s > n and String.len s > 5 then String.at s 5 else String.at s n.
+third : Int -> Int .
+third n = xs = [n, 2]; if List.len xs == 3 then xs ! 2 else xs ! 1.
+main =
+  _ = print (perChunk 3, local 3, off 3, negative 3, index 3, between 9, clause 3);
+  print (within 3, letter 1, third 3).

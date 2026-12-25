@@ -24,7 +24,7 @@ source = unlines
   , "recur n = loop k = if k == 0 then n else loop (k - 1); loop 2."
   , "field record = record.value."
   , "showPoly value = print value."
-  , "Token 1 = Type Int."
+  , "Token = Type 1 Int."
   , "take : Token -> Token."
   , "take token = token."
   ]

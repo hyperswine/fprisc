@@ -316,6 +316,10 @@ written down in a design page this research could cite.
 - Not in `serveApp`: `std/live`'s `Run` (a command in its own actor),
   per-field journals, reload, and protocol 3. A `std/ui` page is recorded at
   about 0.2 s to render in interpreted Sol.
+- **Since 24 December** `serveApp` and `live-room.sol` are gone: Sol runs the same
+  `Live.driver` app that compiles, with `Run`, per-field journals and protocol 3
+  ([One Live app](2026-12-24-ONE-LIVE-APP-SOL-AND-NATIVE.md)). Reload is still
+  not in Sol. Where this report says `serveApp`, read that.
 - ESP32-C3 Builtin has Sol host scripts for build, board check, endurance,
   power, journal and OTA slot install/select
   (`machine/builtin/esp32c3/ota_slot.sol`, 29 November;

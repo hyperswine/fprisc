@@ -19,7 +19,7 @@ await budget id =
           Err "again" -> _ = T.resolverNap budget; (True, Err "again")
         | answer -> (False, answer)).
 
-finish budget begun =
+_finish budget begun =
   case begun of
     Err why -> Err why
   | Ok id ->
@@ -31,7 +31,7 @@ finish budget begun =
 
 random : _ -> _ -> (count : Int | count >= 1 and count <= 4096) -> _ .
 random budget capacity count =
-    case finish budget (CryptoHost.randomBegin count capacity) of
+    case _finish budget (CryptoHost.randomBegin count capacity) of
       Err why -> Err why
     | Ok (_, bytes) -> Ok bytes.
 
@@ -39,6 +39,6 @@ verify budget capacity key message signature =
   if String.len key != 32 or String.len signature != 64 or String.len message > 4096 then
     Err "invalid Ed25519 input lengths"
   else
-    case finish budget (CryptoHost.verifyBegin key message signature capacity) of
+    case _finish budget (CryptoHost.verifyBegin key message signature capacity) of
       Err why -> Err why
     | Ok (valid, _) -> Ok valid.

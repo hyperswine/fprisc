@@ -252,7 +252,13 @@ main = do
     (verifyFn M.empty (editBlock (BId 1) (\b -> b {bInstrs = [Instr (Just (VId 8, TVal)) (OSymbol "")], bTerm = TRet (VId 8)})))
   expectRefusal "const outside the Int range" "outside the Int range"
     (verifyFn M.empty (editBlock (BId 2) (\b -> b {bInstrs = [Instr (Just (VId 4, TInt)) (OConstInt (2 ^ (62 :: Int))), Instr (Just (VId 5, TInt)) (OArith Sub (VId 1) (VId 4)), Instr (Just (VId 6, TVal)) (OTag (VId 5))]})))
-  putStrLn "Typed IR verifier: a well-formed function accepted, 24 malformations refused by name PASS"
+  expectRefusal "a tagged value stored as a field's word" "TInt needed"
+    (verifyFn M.empty (editBlock (BId 1) (\b -> b {bInstrs = [Instr (Just (VId 8, TVal)) (OWordOfInt (VId 0))], bTerm = TRet (VId 8)})))
+  expectRefusal "a field's range upside down" "is no range of small Ints"
+    (verifyFn M.empty (editBlock (BId 1) (\b -> b {bInstrs = [Instr (Just (VId 8, TInt)) (OIntOfWord 5 3 (VId 0)), Instr (Just (VId 9, TVal)) (OTag (VId 8))], bTerm = TRet (VId 9)})))
+  expectRefusal "a field's range past the small one" "is no range of small Ints"
+    (verifyFn M.empty (editBlock (BId 1) (\b -> b {bInstrs = [Instr (Just (VId 8, TInt)) (OIntOfWord 0 (2 ^ (62 :: Int)) (VId 0)), Instr (Just (VId 9, TVal)) (OTag (VId 8))], bTerm = TRet (VId 9)})))
+  putStrLn "Typed IR verifier: a well-formed function accepted, 27 malformations refused by name PASS"
   -- the lowering of the generator's shapes
   let prog = M.fromList [("fib", fibCore), ("sum", sumCore), ("addovf", addCore)]
       (lowered, failures) = lowerProgram m2Policy prog prog M.empty M.empty
@@ -618,8 +624,8 @@ main = do
   check "projection reads the typed field" (ocResult (evalProgram aggIR "field" [made]) == Right (RInt 17))
   check "length counts bytes including NUL" (ocResult (evalProgram aggIR "len" [bytes]) == Right (RInt 4))
   check "String.at is an unsigned byte" (ocResult (evalProgram aggIR "at" [bytes, RInt 1]) == Right (RInt 255))
-  check "String.at reports the exact runtime range trap" (ocResult (evalProgram aggIR "at" [bytes, RInt (-1)]) == Left (Trap "charAt: index out of range (-1, length 4)"))
-  check "String.len reports the exact runtime type trap" (ocResult (evalProgram aggIR "len" [RInt 3]) == Left (Trap "strlen: not a string"))
+  check "String.at reports the exact runtime range trap" (ocResult (evalProgram aggIR "at" [bytes, RInt (-1)]) == Left (Trap "String.at: index out of range (-1, length 4)"))
+  check "String.len reports the exact runtime type trap" (ocResult (evalProgram aggIR "len" [RInt 3]) == Left (Trap "String.len: not a string"))
   _ <- differential "aggregate and string effects" aggIR
     [("make", [RInt 17]), ("field", [made]), ("len", [bytes]),
      ("at", [bytes, RInt 1]), ("at", [bytes, RInt 4]), ("len", [RInt 3])]

@@ -26,8 +26,8 @@ rejectTurn root work src original replacement reason =
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-stdcheck";
   src = readPath "{root}/std/gameframe.fpr";
-  _ = rejectTurn root work src "delay (eventTurn step next outcome)" "eventTurn step next outcome" "must be wrapped in";
-  _ = rejectTurn root work src "consumeTurn rest (force" "consumeTurn events (force" "measure does not decrease";
+  _ = rejectTurn root work src "delay (_eventTurn step next outcome)" "_eventTurn step next outcome" "must be wrapped in";
+  _ = rejectTurn root work src "_consumeTurn rest (force" "_consumeTurn events (force" "measure does not decrease";
   # a statement with no name is outside the fragment, like any other effect
   _ = rejects root "{work}/bare.fpr" "shout : Int -> Int .\nshout n =\n  print n;\n  n + 1.\n" "NOT in the checkable fragment";
   mods = List.append (fprFiles "{root}/std") (fprFiles "{root}/tests/reliability/stdcheck");

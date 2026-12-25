@@ -284,7 +284,7 @@ regionEffects local context shared = (effect receiveNames,effect managedNames)
   where
     contextual = effectCallers context
     effect names = let seeds=S.fromList names in local (seeds <> (contextual seeds `S.intersection` shared))
-    receiveNames = ["receive","receiveFrom","receiveRes","receiveNow","receiveFromRes","receiveFromNow","receiveUntil","receiveFromUntil"]
+    receiveNames = ["receive","receiveFrom","receiveRes","receiveNow","receiveFromRes","receiveFromNow","receiveUntil","receiveFromUntil","Handle.await"]
     managedNames = ["Sys.poolReset","Sys.arena","Sys.loop","Sys.loopWith","$receiveLoop","$loopLeave"]
 
 -- does n apply a value it holds (a parameter, a local, an expression's
@@ -365,11 +365,11 @@ functionAllocation env still group n = let (ps, b) = peProg env M.! n in (iterAl
     spineT = goT [] where goT as (TAp g a) = goT (a:as) g; goT as h = (h,as)
     vectorRead g as = case (g, as) of
       ("$vec.len", [_]) -> Just False
-      (_, [_, CVar h]) | g `elem` ["$vec.at","$vec.get"], flatVector h -> Just False
+      ("$vec.get", [_, CVar h]) | flatVector h -> Just False
       -- a read named for an Int or float element is of a flat column by its type
       (_, [_, _]) | VectorRead.peekElement g /= VectorRead.AnyElement -> Just False
       -- an in-place store into a flat column writes one word (vec.c h_set)
-      (_, [_, _, CVar h]) | g `elem` ["Vector.Lin.set","Vector.Lin.put"], M.notMember g prog, flatVector h -> Just False
+      ("Vector.Lin.set", [_, _, CVar h]) | M.notMember g prog, flatVector h -> Just False
       -- a store named for an Int or float element is into a flat column by its type
       (_, [_, _, _]) | Just (_, element) <- VectorRead.storeElement g, element /= VectorRead.AnyElement -> Just False
       -- Where a float is its bits in the word, float arithmetic, comparison

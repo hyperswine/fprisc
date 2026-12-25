@@ -19,97 +19,97 @@ Packet = Type (Connect String Bool Int | ConnectAuth String Bool Int Credentials
 Decoder = Type (Decoder Int Int String).
 Length = Type (Incomplete | Sized Int Int).
 
-identifier n = n > 0 and n <= 65535.
+_identifier n = n > 0 and n <= 65535.
 
 # Strict UTF-8, no NUL, surrogate or Unicode noncharacter scalars. BOM remains
 # part of the string. This also rejects overlong encodings and bad continuations.
 utf8 : String -> Bool .
-utf8 text = utfGo (String.len text + 1) text 0.
-utfGo : (fuel : Int | measure fuel) -> String -> Int -> Bool .
-utfGo fuel text at | fuel <= 0 = False.
-utfGo fuel text at | at >= String.len text = True.
-utfGo fuel text at =
+utf8 text = _utfGo (String.len text + 1) text 0.
+_utfGo : (fuel : Int | measure fuel) -> String -> Int -> Bool .
+_utfGo fuel text at | fuel <= 0 = False.
+_utfGo fuel text at | at >= String.len text = True.
+_utfGo fuel text at =
   lead = String.at text at;
-  if lead < 128 then lead != 0 and utfGo (fuel - 1) text (at + 1) else
+  if lead < 128 then lead != 0 and _utfGo (fuel - 1) text (at + 1) else
   count = if lead >= 194 and lead <= 223 then 1 else if lead >= 224 and lead <= 239 then 2 else if lead >= 240 and lead <= 244 then 3 else 0;
   if count == 0 or at + count >= String.len text then False else
-  cp = continuation text (at + 1) count (band lead (if count == 1 then 31 else if count == 2 then 15 else 7));
+  cp = _continuation text (at + 1) count (band lead (if count == 1 then 31 else if count == 2 then 15 else 7));
   cp >= (if count == 1 then 128 else if count == 2 then 2048 else 65536) and cp <= 1114111 and
   not (cp >= 55296 and cp <= 57343) and not (cp >= 64976 and cp <= 65007) and band cp 65535 < 65534 and
-  utfGo (fuel - 1) text (at + count + 1).
-continuation : String -> Int -> (left : Int | measure left) -> Int -> Int .
-continuation text at left value | left <= 0 = value.
-continuation text at left value =
+  _utfGo (fuel - 1) text (at + count + 1).
+_continuation : String -> Int -> (left : Int | measure left) -> Int -> Int .
+_continuation text at left value | left <= 0 = value.
+_continuation text at left value =
   b = String.at text at;
-  if b < 128 or b > 191 then 0 - 1 else continuation text (at + 1) (left - 1) (value * 64 + b - 128).
+  if b < 128 or b > 191 then 0 - 1 else _continuation text (at + 1) (left - 1) (value * 64 + b - 128).
 topic text = String.len text > 0 and utf8 text and not (S.contains "+" text) and not (S.contains "#" text).
-filter text = String.len text > 0 and utf8 text and filterLevels (S.split "/" text).
-filterLevels : (levels : List String | measure levels) -> Bool .
-filterLevels levels = case levels of Nil -> True | level :: rest ->
+filter text = String.len text > 0 and utf8 text and _filterLevels (S.split "/" text).
+_filterLevels : (levels : List String | measure levels) -> Bool .
+_filterLevels levels = case levels of Nil -> True | level :: rest ->
   if level == "#" then rest == Nil else
-  if level == "+" then filterLevels rest else
-  not (S.contains "#" level) and not (S.contains "+" level) and filterLevels rest.
-field text = if String.len text > 65535 or not (utf8 text) then Err "invalid MQTT UTF-8 field" else Ok (String.cat (B.putU16be (String.len text)) text).
-takeField bytes = if String.len bytes < 2 then Err "short MQTT field" else
+  if level == "+" then _filterLevels rest else
+  not (S.contains "#" level) and not (S.contains "+" level) and _filterLevels rest.
+_field text = if String.len text > 65535 or not (utf8 text) then Err "invalid MQTT UTF-8 field" else Ok (String.cat (B.putU16be (String.len text)) text).
+_takeField bytes = if String.len bytes < 2 then Err "short MQTT field" else
   n = String.at bytes 0 * 256 + String.at bytes 1;
   if n > String.len bytes - 2 then Err "short MQTT field" else
   text = String.sub bytes 2 n;
   if not (utf8 text) then Err "invalid MQTT UTF-8 field" else Ok (text, String.sub bytes (n + 2) (String.len bytes - n - 2)).
-remaining : Int -> String .
-remaining n = remainingGo 8 n.
-remainingGo : (fuel : Int | measure fuel) -> Int -> String .
-remainingGo fuel n | fuel <= 0 = B.putU8 n.
-remainingGo fuel n | n < 128 = B.putU8 n.
-remainingGo fuel n = String.cat (B.putU8 (n % 128 + 128)) (remainingGo (fuel - 1) (n / 128)).
-frame header body = if String.len body > 268435455 then Err "MQTT packet too large" else Ok (strJoin "" [B.putU8 header, remaining (String.len body), body]).
-fields : (xs : List String | measure xs) -> Result String String .
-fields xs = case xs of Nil -> Ok "" | text :: rest -> case field text of
-  Err why -> Err why | Ok part -> case fields rest of Err why -> Err why | Ok tail -> Ok (String.cat part tail).
-subscriptions : (xs : List (String, Int) | measure xs) -> Result String String .
-subscriptions xs = case xs of Nil -> Ok "" | (text, qos) :: rest ->
+_remaining : Int -> String .
+_remaining n = _remainingGo 8 n.
+_remainingGo : (fuel : Int | measure fuel) -> Int -> String .
+_remainingGo fuel n | fuel <= 0 = B.putU8 n.
+_remainingGo fuel n | n < 128 = B.putU8 n.
+_remainingGo fuel n = String.cat (B.putU8 (n % 128 + 128)) (_remainingGo (fuel - 1) (n / 128)).
+frame header body = if String.len body > 268435455 then Err "MQTT packet too large" else Ok (strJoin "" [B.putU8 header, _remaining (String.len body), body]).
+_fields : (xs : List String | measure xs) -> Result String String .
+_fields xs = case xs of Nil -> Ok "" | text :: rest -> case _field text of
+  Err why -> Err why | Ok part -> case _fields rest of Err why -> Err why | Ok tail -> Ok (String.cat part tail).
+_subscriptions : (xs : List (String, Int) | measure xs) -> Result String String .
+_subscriptions xs = case xs of Nil -> Ok "" | (text, qos) :: rest ->
   if not (filter text) or qos < 0 or qos > 1 then Err "unsupported MQTT filter/QoS" else
-  case field text of Err why -> Err why | Ok part -> case subscriptions rest of Err why -> Err why | Ok tail -> Ok (strJoin "" [part, B.putU8 qos, tail]).
+  case _field text of Err why -> Err why | Ok part -> case _subscriptions rest of Err why -> Err why | Ok tail -> Ok (strJoin "" [part, B.putU8 qos, tail]).
 # MQTT usernames are UTF-8; passwords are length-delimited BINARY bytes,
 # including empty values, NUL and non-UTF-8. Errors never include their values.
-binaryField text = if String.len text > 65535 then Err "MQTT binary field too long" else Ok (String.cat (B.putU16be (String.len text)) text).
-takeBinary bytes = if String.len bytes < 2 then Err "short MQTT binary field" else
+_binaryField text = if String.len text > 65535 then Err "MQTT binary field too long" else Ok (String.cat (B.putU16be (String.len text)) text).
+_takeBinary bytes = if String.len bytes < 2 then Err "short MQTT binary field" else
   n = String.at bytes 0 * 256 + String.at bytes 1;
   if n > String.len bytes - 2 then Err "short MQTT binary field" else Ok (String.sub bytes 2 n, String.sub bytes (n + 2) (String.len bytes - n - 2)).
-credentials auth = case auth of
-    UserName name -> (case field name of Err why -> Err why | Ok user -> Ok (128, user))
-  | UserPassword name secret -> case field name of Err why -> Err why | Ok user ->
-      case binaryField secret of Err why -> Err why | Ok password -> Ok (192, String.cat user password).
-connectPacket client clean keepalive auth = case auth of O.None -> Connect client clean keepalive | O.Some c -> ConnectAuth client clean keepalive c.
-connectBody client clean keepalive flags payload = if String.len client == 0 or keepalive < 0 or keepalive > 65535 then Err "invalid MQTT CONNECT" else
-  case field client of Err why -> Err why | Ok name -> frame 16 (strJoin "" [B.putU16be 4, "MQTT", B.putU8 4, B.putU8 (flags + (if clean then 2 else 0)), B.putU16be keepalive, name, payload]).
+_credentials auth = case auth of
+    UserName name -> (case _field name of Err why -> Err why | Ok user -> Ok (128, user))
+  | UserPassword name secret -> case _field name of Err why -> Err why | Ok user ->
+      case _binaryField secret of Err why -> Err why | Ok password -> Ok (192, String.cat user password).
+_connectPacket client clean keepalive auth = case auth of O.None -> Connect client clean keepalive | O.Some c -> ConnectAuth client clean keepalive c.
+_connectBody client clean keepalive flags payload = if String.len client == 0 or keepalive < 0 or keepalive > 65535 then Err "invalid MQTT CONNECT" else
+  case _field client of Err why -> Err why | Ok name -> frame 16 (strJoin "" [B.putU16be 4, "MQTT", B.putU8 4, B.putU8 (flags + (if clean then 2 else 0)), B.putU16be keepalive, name, payload]).
 encode packet = case packet of
-    Connect client clean keepalive -> connectBody client clean keepalive 0 ""
-  | ConnectAuth client clean keepalive auth -> (case credentials auth of Err why -> Err why | Ok (flags, payload) -> connectBody client clean keepalive flags payload)
+    Connect client clean keepalive -> _connectBody client clean keepalive 0 ""
+  | ConnectAuth client clean keepalive auth -> (case _credentials auth of Err why -> Err why | Ok (flags, payload) -> _connectBody client clean keepalive flags payload)
   | ConnAck present code -> if code < 0 or code > 5 or (present and code != 0) then Err "invalid CONNACK" else frame 32 (String.cat (B.putU8 (if present then 1 else 0)) (B.putU8 code))
   | Publish name data qos id retain dup ->
-      if not (topic name) or qos < 0 or qos > 1 or (qos == 1 and not (identifier id)) or (qos == 0 and (id != 0 or dup)) then Err "invalid/unsupported MQTT PUBLISH" else
-      (case field name of Err why -> Err why | Ok text -> frame (48 + qos * 2 + (if retain then 1 else 0) + (if dup then 8 else 0))
+      if not (topic name) or qos < 0 or qos > 1 or (qos == 1 and not (_identifier id)) or (qos == 0 and (id != 0 or dup)) then Err "invalid/unsupported MQTT PUBLISH" else
+      (case _field name of Err why -> Err why | Ok text -> frame (48 + qos * 2 + (if retain then 1 else 0) + (if dup then 8 else 0))
         (strJoin "" [text, (if qos == 1 then B.putU16be id else ""), data]))
-  | PubAck id -> idPacket 64 id
-  | Subscribe id topics -> if not (identifier id) or topics == Nil then Err "invalid SUBSCRIBE" else
-      (case subscriptions topics of Err why -> Err why | Ok bytes -> frame 130 (String.cat (B.putU16be id) bytes))
-  | SubAck id grants -> if not (identifier id) or grants == Nil or not (L.all (fn q -> q == 0 or q == 1 or q == 2 or q == 128) grants) then Err "invalid SUBACK" else frame 144 (String.cat (B.putU16be id) (strJoin "" (L.map B.putU8 grants)))
-  | Unsubscribe id topics -> if not (identifier id) or topics == Nil or not (L.all filter topics) then Err "invalid UNSUBSCRIBE" else
-      (case fields topics of Err why -> Err why | Ok bytes -> frame 162 (String.cat (B.putU16be id) bytes))
-  | UnsubAck id -> idPacket 176 id
+  | PubAck id -> _idPacket 64 id
+  | Subscribe id topics -> if not (_identifier id) or topics == Nil then Err "invalid SUBSCRIBE" else
+      (case _subscriptions topics of Err why -> Err why | Ok bytes -> frame 130 (String.cat (B.putU16be id) bytes))
+  | SubAck id grants -> if not (_identifier id) or grants == Nil or not (L.all (fn q -> q == 0 or q == 1 or q == 2 or q == 128) grants) then Err "invalid SUBACK" else frame 144 (String.cat (B.putU16be id) (strJoin "" (L.map B.putU8 grants)))
+  | Unsubscribe id topics -> if not (_identifier id) or topics == Nil or not (L.all filter topics) then Err "invalid UNSUBSCRIBE" else
+      (case _fields topics of Err why -> Err why | Ok bytes -> frame 162 (String.cat (B.putU16be id) bytes))
+  | UnsubAck id -> _idPacket 176 id
   | PingReq -> frame 192 ""
   | PingResp -> frame 208 ""
   | Disconnect -> frame 224 "".
-idPacket header id = if identifier id then frame header (B.putU16be id) else Err "invalid MQTT packet identifier".
-lengthAt : String -> (at : Int | measure (5 - at)) -> Int -> Int -> Result Length String .
-lengthAt bytes at value multiplier | at > 4 = Err "MQTT Remaining Length exceeds four bytes".
-lengthAt bytes at value multiplier | at >= String.len bytes = Ok Incomplete.
-lengthAt bytes at value multiplier =
+_idPacket header id = if _identifier id then frame header (B.putU16be id) else Err "invalid MQTT packet identifier".
+_lengthAt : String -> (at : Int | measure (5 - at)) -> Int -> Int -> Result Length String .
+_lengthAt bytes at value multiplier | at > 4 = Err "MQTT Remaining Length exceeds four bytes".
+_lengthAt bytes at value multiplier | at >= String.len bytes = Ok Incomplete.
+_lengthAt bytes at value multiplier =
   b = String.at bytes at;
   total = value + band b 127 * multiplier;
   if b < 128 then
     if at > 1 and b == 0 then Err "noncanonical MQTT Remaining Length" else Ok (Sized (at + 1) total)
-  else if at == 4 then Err "MQTT Remaining Length exceeds four bytes" else lengthAt bytes (at + 1) total (multiplier * 128).
+  else if at == 4 then Err "MQTT Remaining Length exceeds four bytes" else _lengthAt bytes (at + 1) total (multiplier * 128).
 # Limits are the caller's choice, not input: 268435455 is the largest MQTT
 # Remaining Length. The Result stays so callers keep their shape.
 decoder : (packetLimit : Int | packetLimit >= 1 and packetLimit <= 268435455) -> (chunkLimit : Int | chunkLimit >= 1) -> _ .
@@ -117,58 +117,58 @@ decoder packetLimit chunkLimit = Ok (Decoder packetLimit chunkLimit "").
 feed bytes dec = case dec of Decoder packetLimit chunkLimit pending ->
   if String.len bytes > chunkLimit then Err "MQTT input chunk exceeds limit" else
     combined = String.cat pending bytes;
-    decodeFrames (String.len combined + 1) packetLimit chunkLimit combined Nil.
-decodeFrames : (fuel : Int | measure fuel) -> Int -> Int -> String -> List Packet -> Result (List Packet, Decoder) String .
-decodeFrames fuel limit chunk bytes acc | fuel <= 0 = Ok (L.reverse acc, Decoder limit chunk bytes).
-decodeFrames fuel limit chunk bytes acc | String.len bytes < 2 = Ok (L.reverse acc, Decoder limit chunk bytes).
-decodeFrames fuel limit chunk bytes acc =
-  case lengthAt bytes 1 0 1 of
+    _decodeFrames (String.len combined + 1) packetLimit chunkLimit combined Nil.
+_decodeFrames : (fuel : Int | measure fuel) -> Int -> Int -> String -> List Packet -> Result (List Packet, Decoder) String .
+_decodeFrames fuel limit chunk bytes acc | fuel <= 0 = Ok (L.reverse acc, Decoder limit chunk bytes).
+_decodeFrames fuel limit chunk bytes acc | String.len bytes < 2 = Ok (L.reverse acc, Decoder limit chunk bytes).
+_decodeFrames fuel limit chunk bytes acc =
+  case _lengthAt bytes 1 0 1 of
     Err why -> Err why
   | Ok Incomplete -> Ok (L.reverse acc, Decoder limit chunk bytes)
   | Ok (Sized header n) -> if n > limit then Err "MQTT packet exceeds limit" else
       if String.len bytes - header < n then Ok (L.reverse acc, Decoder limit chunk bytes) else
-      case decodePacket (String.at bytes 0) (String.sub bytes header n) of
+      case _decodePacket (String.at bytes 0) (String.sub bytes header n) of
         Err why -> Err why
-      | Ok packet -> decodeFrames (fuel - 1) limit chunk (String.sub bytes (header + n) (String.len bytes - header - n)) (packet :: acc).
-readId bytes = if String.len bytes < 2 then Err "short MQTT identifier" else
+      | Ok packet -> _decodeFrames (fuel - 1) limit chunk (String.sub bytes (header + n) (String.len bytes - header - n)) (packet :: acc).
+_readId bytes = if String.len bytes < 2 then Err "short MQTT identifier" else
   id = String.at bytes 0 * 256 + String.at bytes 1;
-  if identifier id then Ok (id, String.sub bytes 2 (String.len bytes - 2)) else Err "zero MQTT identifier".
-decodeSubscriptions : String -> Result (List (String, Int)) String .
-decodeSubscriptions bytes = decodeSubsGo (String.len bytes + 1) bytes.
-decodeSubsGo : (fuel : Int | measure fuel) -> String -> Result (List (String, Int)) String .
-decodeSubsGo fuel bytes | fuel <= 0 = Ok Nil.
-decodeSubsGo fuel bytes | String.len bytes == 0 = Ok Nil.
-decodeSubsGo fuel bytes = case takeField bytes of
+  if _identifier id then Ok (id, String.sub bytes 2 (String.len bytes - 2)) else Err "zero MQTT identifier".
+_decodeSubscriptions : String -> Result (List (String, Int)) String .
+_decodeSubscriptions bytes = _decodeSubsGo (String.len bytes + 1) bytes.
+_decodeSubsGo : (fuel : Int | measure fuel) -> String -> Result (List (String, Int)) String .
+_decodeSubsGo fuel bytes | fuel <= 0 = Ok Nil.
+_decodeSubsGo fuel bytes | String.len bytes == 0 = Ok Nil.
+_decodeSubsGo fuel bytes = case _takeField bytes of
     Err why -> Err why
   | Ok (text, rest) -> if String.len rest == 0 or not (filter text) or String.at rest 0 > 1 then Err "invalid/unsupported subscription" else
-      case decodeSubsGo (fuel - 1) (String.sub rest 1 (String.len rest - 1)) of Err why -> Err why | Ok tail -> Ok ((text, String.at rest 0) :: tail).
-decodeFields : String -> Result (List String) String .
-decodeFields bytes = decodeFieldsGo (String.len bytes + 1) bytes.
-decodeFieldsGo : (fuel : Int | measure fuel) -> String -> Result (List String) String .
-decodeFieldsGo fuel bytes | fuel <= 0 = Ok Nil.
-decodeFieldsGo fuel bytes | String.len bytes == 0 = Ok Nil.
-decodeFieldsGo fuel bytes = case takeField bytes of
+      case _decodeSubsGo (fuel - 1) (String.sub rest 1 (String.len rest - 1)) of Err why -> Err why | Ok tail -> Ok ((text, String.at rest 0) :: tail).
+_decodeFields : String -> Result (List String) String .
+_decodeFields bytes = _decodeFieldsGo (String.len bytes + 1) bytes.
+_decodeFieldsGo : (fuel : Int | measure fuel) -> String -> Result (List String) String .
+_decodeFieldsGo fuel bytes | fuel <= 0 = Ok Nil.
+_decodeFieldsGo fuel bytes | String.len bytes == 0 = Ok Nil.
+_decodeFieldsGo fuel bytes = case _takeField bytes of
     Err why -> Err why
   | Ok (text, rest) -> if not (filter text) then Err "invalid topic filter" else
-      case decodeFieldsGo (fuel - 1) rest of Err why -> Err why | Ok tail -> Ok (text :: tail).
-decodePacket first body =
+      case _decodeFieldsGo (fuel - 1) rest of Err why -> Err why | Ok tail -> Ok (text :: tail).
+_decodePacket first body =
   kind = first / 16;
   flags = first % 16;
   if kind != 3 and flags != (if kind == 8 or kind == 10 then 2 else 0) then Err "invalid MQTT fixed flags" else
   case kind of
-    1 -> (case takeField body of Err why -> Err why | Ok (protocol, rest) ->
+    1 -> (case _takeField body of Err why -> Err why | Ok (protocol, rest) ->
       if protocol != "MQTT" or String.len rest < 4 or String.at rest 0 != 4 then Err "unsupported MQTT protocol" else
       flags = String.at rest 1;
       if band flags 61 != 0 or (band flags 64 != 0 and band flags 128 == 0) then Err "unsupported/invalid CONNECT flags" else
-      case takeField (String.sub rest 4 (String.len rest - 4)) of Err why -> Err why | Ok (client, tail) ->
+      case _takeField (String.sub rest 4 (String.len rest - 4)) of Err why -> Err why | Ok (client, tail) ->
         if String.len client == 0 then Err "invalid MQTT CONNECT payload" else
         clean = band flags 2 != 0; keepalive = String.at rest 2 * 256 + String.at rest 3;
         if band flags 128 == 0 then
           if tail != "" then Err "invalid MQTT CONNECT payload" else Ok (Connect client clean keepalive)
-        else case takeField tail of Err why -> Err why | Ok (user, more) ->
+        else case _takeField tail of Err why -> Err why | Ok (user, more) ->
           if band flags 64 == 0 then
             if more != "" then Err "invalid MQTT CONNECT payload" else Ok (ConnectAuth client clean keepalive (UserName user))
-          else case takeBinary more of Err why -> Err why | Ok (secret, extra) ->
+          else case _takeBinary more of Err why -> Err why | Ok (secret, extra) ->
             if extra != "" then Err "invalid MQTT CONNECT payload" else Ok (ConnectAuth client clean keepalive (UserPassword user secret)))
   | 2 -> if String.len body != 2 then Err "invalid CONNACK size" else
       present = String.at body 0; code = String.at body 1;
@@ -177,17 +177,17 @@ decodePacket first body =
       qos = band (BITSHIFTR flags 1) 3;
       dup = band flags 8 != 0;
       if qos > 1 or (qos == 0 and dup) then Err "unsupported/invalid PUBLISH QoS" else
-      (case takeField body of Err why -> Err why | Ok (name, rest) ->
+      (case _takeField body of Err why -> Err why | Ok (name, rest) ->
         if not (topic name) then Err "invalid PUBLISH topic" else
         if qos == 0 then Ok (Publish name rest 0 0 (band flags 1 != 0) dup) else
-        (case readId rest of Err why -> Err why | Ok (id, payload) -> Ok (Publish name payload 1 id (band flags 1 != 0) dup)))
-  | 4 -> (case readId body of Err why -> Err why | Ok (id, rest) -> if rest == "" then Ok (PubAck id) else Err "invalid PUBACK size")
-  | 8 -> (case readId body of Err why -> Err why | Ok (id, rest) -> case decodeSubscriptions rest of Err why -> Err why | Ok xs -> if xs == Nil then Err "empty SUBSCRIBE" else Ok (Subscribe id xs))
-  | 9 -> (case readId body of Err why -> Err why | Ok (id, rest) ->
+        (case _readId rest of Err why -> Err why | Ok (id, payload) -> Ok (Publish name payload 1 id (band flags 1 != 0) dup)))
+  | 4 -> (case _readId body of Err why -> Err why | Ok (id, rest) -> if rest == "" then Ok (PubAck id) else Err "invalid PUBACK size")
+  | 8 -> (case _readId body of Err why -> Err why | Ok (id, rest) -> case _decodeSubscriptions rest of Err why -> Err why | Ok xs -> if xs == Nil then Err "empty SUBSCRIBE" else Ok (Subscribe id xs))
+  | 9 -> (case _readId body of Err why -> Err why | Ok (id, rest) ->
       grants = L.map (fn at -> String.at rest at) (L.range 0 (String.len rest - 1));
       if String.len rest == 0 or not (L.all (fn q -> q == 0 or q == 1 or q == 2 or q == 128) grants) then Err "invalid SUBACK grants" else Ok (SubAck id grants))
-  | 10 -> (case readId body of Err why -> Err why | Ok (id, rest) -> case decodeFields rest of Err why -> Err why | Ok xs -> if xs == Nil then Err "empty UNSUBSCRIBE" else Ok (Unsubscribe id xs))
-  | 11 -> (case readId body of Err why -> Err why | Ok (id, rest) -> if rest == "" then Ok (UnsubAck id) else Err "invalid UNSUBACK size")
+  | 10 -> (case _readId body of Err why -> Err why | Ok (id, rest) -> case _decodeFields rest of Err why -> Err why | Ok xs -> if xs == Nil then Err "empty UNSUBSCRIBE" else Ok (Unsubscribe id xs))
+  | 11 -> (case _readId body of Err why -> Err why | Ok (id, rest) -> if rest == "" then Ok (UnsubAck id) else Err "invalid UNSUBACK size")
   | 12 -> if body == "" then Ok PingReq else Err "invalid PINGREQ size"
   | 13 -> if body == "" then Ok PingResp else Err "invalid PINGRESP size"
   | 14 -> if body == "" then Ok Disconnect else Err "invalid DISCONNECT size"
@@ -208,35 +208,35 @@ config client clean keepalive ackMs capacity = configWith O.None client clean ke
 configAuth auth client clean keepalive ackMs capacity = configWith (O.Some auth) client clean keepalive ackMs capacity.
 configWith auth client clean keepalive ackMs capacity =
   if String.len client == 0 or String.len client > 65535 or not (utf8 client) or keepalive < 0 or keepalive > 65535 or ackMs < 1 or capacity < 1 or capacity > 65535 then Err "invalid MQTT session configuration"
-  else case encode (connectPacket client clean keepalive auth) of
+  else case encode (_connectPacket client clean keepalive auth) of
     Err _ -> Err "invalid MQTT authentication configuration"
   | Ok _ -> Ok (Config client clean keepalive ackMs capacity auth).
 initial cfg = {config = cfg, phase = Offline, pending = M.empty Ord.int,
   order = Nil, nextId = 1, lastSent = 0, ping = O.None, epoch = 0, connDeadline = 0}.
-ackMs cfg = case cfg of Config _ _ _ ms _ _ -> ms.
-clean cfg = case cfg of Config _ value _ _ _ _ -> value.
-capacity cfg = case cfg of Config _ _ _ _ n _ -> n.
-keepMs cfg = case cfg of Config _ _ sec _ _ _ -> sec * 1000.
-nextIdentifier id pending = nextIdentifierGo 65535 id pending.
-nextIdentifierGo : (fuel : Int | measure fuel) -> Int -> M.SortedMap Int _ -> Int .
-nextIdentifierGo fuel id pending | fuel <= 0 = id.
-nextIdentifierGo fuel id pending = if M.member id pending then nextIdentifierGo (fuel - 1) (if id == 65535 then 1 else id + 1) pending else id.
-down why state = ({state | phase = Offline, ping = O.None,
-  order = if clean state.config then Nil else state.order,
-  pending = if clean state.config then M.empty Ord.int else state.pending}, [Down state.epoch why]).
-retry id item = case item of
+_ackMs cfg = case cfg of Config _ _ _ ms _ _ -> ms.
+_clean cfg = case cfg of Config _ value _ _ _ _ -> value.
+_capacity cfg = case cfg of Config _ _ _ _ n _ -> n.
+_keepMs cfg = case cfg of Config _ _ sec _ _ _ -> sec * 1000.
+_nextIdentifier id pending = _nextIdentifierGo 65535 id pending.
+_nextIdentifierGo : (fuel : Int | measure fuel) -> Int -> M.SortedMap Int _ -> Int .
+_nextIdentifierGo fuel id pending | fuel <= 0 = id.
+_nextIdentifierGo fuel id pending = if M.member id pending then _nextIdentifierGo (fuel - 1) (if id == 65535 then 1 else id + 1) pending else id.
+_down why state = ({state | phase = Offline, ping = O.None,
+  order = if _clean state.config then Nil else state.order,
+  pending = if _clean state.config then M.empty Ord.int else state.pending}, [Down state.epoch why]).
+_retry id item = case item of
     Publication (Publish topic payload qos packetId retain _) -> Publish topic payload qos packetId retain True
   | Publication packet -> packet
   | Subscription topics -> Subscribe id topics
   | Unsubscription topics -> Unsubscribe id topics.
-resend now state =
-  pending = M.map (fn pair -> case pair of (item, _) -> (item, now + ackMs state.config)) state.pending;
-  effects = L.filterMap (fn id -> case M.get id pending of O.None -> O.None | O.Some (item, _) -> O.Some (Send state.epoch (retry id item))) state.order;
+_resend now state =
+  pending = M.map (fn pair -> case pair of (item, _) -> (item, now + _ackMs state.config)) state.pending;
+  effects = L.filterMap (fn id -> case M.get id pending of O.None -> O.None | O.Some (item, _) -> O.Some (Send state.epoch (_retry id item))) state.order;
   ({state | pending = pending, lastSent = if effects == Nil then state.lastSent else now}, effects).
-admit now item packet id state = case encode packet of
+_admit now item packet id state = case encode packet of
     Err why -> (state, [Rejected why])
   | Ok _ ->
-      pending = if id == 0 then state.pending else M.insert id (item, now + ackMs state.config) state.pending;
+      pending = if id == 0 then state.pending else M.insert id (item, now + _ackMs state.config) state.pending;
       ({state | pending = pending, order = if id == 0 then state.order else L.append state.order [id], lastSent = now, nextId = if id == 0 then state.nextId else if id == 65535 then 1 else id + 1}, [Send state.epoch packet]).
 step event state =
   now = case event of Start n -> n | Received _ n _ -> n | PublishMsg n _ _ _ _ -> n | SubscribeTo n _ -> n | UnsubscribeFrom n _ -> n | Tick n -> n | Lost _ _ -> state.lastSent | Stop n -> n;
@@ -246,67 +246,67 @@ step event state =
       if state.phase != Offline then (state, [Rejected "already connected/connecting"]) else
       (case state.config of Config client clean keepalive _ _ auth ->
         epoch = state.epoch + 1;
-        ({state | phase = Connecting, epoch = epoch, connDeadline = now + ackMs state.config, lastSent = now, ping = O.None}, [Send epoch (connectPacket client clean keepalive auth)]))
-  | Lost epoch why -> if epoch != state.epoch then (state, Nil) else down why state
+        ({state | phase = Connecting, epoch = epoch, connDeadline = now + _ackMs state.config, lastSent = now, ping = O.None}, [Send epoch (_connectPacket client clean keepalive auth)]))
+  | Lost epoch why -> if epoch != state.epoch then (state, Nil) else _down why state
   | Stop _ ->
-      (next, notes) = down "client stopped" state;
+      (next, notes) = _down "client stopped" state;
       (next, if state.phase == Offline then notes else Send state.epoch Disconnect :: notes)
   | PublishMsg _ topic payload qos retain ->
       if state.phase != Online then (state, [Rejected "not connected"]) else
-      if qos == 1 and M.size state.pending >= capacity state.config then (state, [Rejected "MQTT in-flight limit"]) else
-      id = if qos == 1 then nextIdentifier state.nextId state.pending else 0;
+      if qos == 1 and M.size state.pending >= _capacity state.config then (state, [Rejected "MQTT in-flight limit"]) else
+      id = if qos == 1 then _nextIdentifier state.nextId state.pending else 0;
       packet = Publish topic payload qos id retain False;
-      admit now (Publication packet) packet id state
+      _admit now (Publication packet) packet id state
   | SubscribeTo _ topics -> if state.phase != Online then (state, [Rejected "not connected"]) else
-      if M.size state.pending >= capacity state.config then (state, [Rejected "MQTT in-flight limit"]) else
-      id = nextIdentifier state.nextId state.pending;
-      admit now (Subscription topics) (Subscribe id topics) id state
+      if M.size state.pending >= _capacity state.config then (state, [Rejected "MQTT in-flight limit"]) else
+      id = _nextIdentifier state.nextId state.pending;
+      _admit now (Subscription topics) (Subscribe id topics) id state
   | UnsubscribeFrom _ topics -> if state.phase != Online then (state, [Rejected "not connected"]) else
-      if M.size state.pending >= capacity state.config then (state, [Rejected "MQTT in-flight limit"]) else
-      id = nextIdentifier state.nextId state.pending;
-      admit now (Unsubscription topics) (Unsubscribe id topics) id state
-  | Tick _ -> tick now state
+      if M.size state.pending >= _capacity state.config then (state, [Rejected "MQTT in-flight limit"]) else
+      id = _nextIdentifier state.nextId state.pending;
+      _admit now (Unsubscription topics) (Unsubscribe id topics) id state
+  | Tick _ -> _tick now state
   | Received epoch _ packet -> if epoch != state.epoch or state.phase == Offline then (state, Nil) else
       if state.phase == Connecting then (case packet of
-        ConnAck present code -> if code != 0 then down "broker refused CONNECT ({code})" state else
-          if present and clean state.config then down "session present with clean CONNECT" state else
-          (fresh, sends) = resend now {state | phase = Online};
+        ConnAck present code -> if code != 0 then _down "broker refused CONNECT ({code})" state else
+          if present and _clean state.config then _down "session present with clean CONNECT" state else
+          (fresh, sends) = _resend now {state | phase = Online};
           (fresh, Up epoch present :: sends)
-      | _ -> down "expected CONNACK" state)
-      else incoming now packet state.
-incoming now packet state = case packet of
+      | _ -> _down "expected CONNACK" state)
+      else _incoming now packet state.
+_incoming now packet state = case packet of
     Publish pubTopic payload qos id retain dup ->
-      if not (topic pubTopic) or qos < 0 or qos > 1 or (qos == 1 and not (identifier id)) or (qos == 0 and (id != 0 or dup)) then down "invalid server PUBLISH" state else
+      if not (topic pubTopic) or qos < 0 or qos > 1 or (qos == 1 and not (_identifier id)) or (qos == 0 and (id != 0 or dup)) then _down "invalid server PUBLISH" state else
       ({state | lastSent = if qos == 1 then now else state.lastSent},
        Delivered pubTopic payload qos retain dup :: (if qos == 1 then [Send state.epoch (PubAck id)] else Nil))
   | PubAck id -> (case M.get id state.pending of
       O.Some (Publication _, _) -> ({state | pending = M.remove id state.pending, order = L.filter (fn n -> n != id) state.order}, [Acked id])
-    | _ -> down "unexpected PUBACK identifier" state)
+    | _ -> _down "unexpected PUBACK identifier" state)
   | SubAck id grants -> (case M.get id state.pending of
       O.Some (Subscription topics, _) ->
-        if L.length topics != L.length grants or not (L.all (fn pair -> case pair of ((_, requested), grant) -> grant == 128 or (grant >= 0 and grant <= requested)) (L.zip topics grants)) then down "invalid SUBACK grants" state
+        if L.length topics != L.length grants or not (L.all (fn pair -> case pair of ((_, requested), grant) -> grant == 128 or (grant >= 0 and grant <= requested)) (L.zip topics grants)) then _down "invalid SUBACK grants" state
         else ({state | pending = M.remove id state.pending, order = L.filter (fn n -> n != id) state.order}, [Subscribed id grants])
-    | _ -> down "unexpected SUBACK identifier" state)
+    | _ -> _down "unexpected SUBACK identifier" state)
   | UnsubAck id -> (case M.get id state.pending of
       O.Some (Unsubscription _, _) -> ({state | pending = M.remove id state.pending, order = L.filter (fn n -> n != id) state.order}, [Unsubscribed id])
-    | _ -> down "unexpected UNSUBACK identifier" state)
-  | PingResp -> if state.ping == O.None then down "unsolicited PINGRESP" state else ({state | ping = O.None}, Nil)
-  | _ -> down "unexpected server control packet" state.
-tick now state = if state.phase == Connecting then
-  if now >= state.connDeadline then down "CONNACK timed out" state else (state, Nil)
+    | _ -> _down "unexpected UNSUBACK identifier" state)
+  | PingResp -> if state.ping == O.None then _down "unsolicited PINGRESP" state else ({state | ping = O.None}, Nil)
+  | _ -> _down "unexpected server control packet" state.
+_tick now state = if state.phase == Connecting then
+  if now >= state.connDeadline then _down "CONNACK timed out" state else (state, Nil)
   else if state.phase != Online then (state, Nil) else
-  if L.any (fn pair -> case pair of (_, deadline) -> now >= deadline) (M.values state.pending) then down "acknowledgement timed out" state else
+  if L.any (fn pair -> case pair of (_, deadline) -> now >= deadline) (M.values state.pending) then _down "acknowledgement timed out" state else
   case state.ping of
-    O.Some deadline -> if now >= deadline then down "PINGRESP timed out" state else (state, Nil)
-  | O.None -> if keepMs state.config > 0 and now - state.lastSent >= keepMs state.config then
-      ({state | lastSent = now, ping = O.Some (now + ackMs state.config)}, [Send state.epoch PingReq])
+    O.Some deadline -> if now >= deadline then _down "PINGRESP timed out" state else (state, Nil)
+  | O.None -> if _keepMs state.config > 0 and now - state.lastSent >= _keepMs state.config then
+      ({state | lastSent = now, ping = O.Some (now + _ackMs state.config)}, [Send state.epoch PingReq])
     else (state, Nil).
-minDeadline a b = case (a, b) of (O.None, x) -> x | (x, O.None) -> x | (O.Some x, O.Some y) -> O.Some (if x < y then x else y).
-nextDeadline state =
+_minDeadline a b = case (a, b) of (O.None, x) -> x | (x, O.None) -> x | (O.Some x, O.Some y) -> O.Some (if x < y then x else y).
+_nextDeadline state =
   base = if state.phase == Connecting then O.Some state.connDeadline else O.None;
-  pending = M.fold (fn d id pair -> case pair of (_, deadline) -> minDeadline d (O.Some deadline)) base state.pending;
-  ping = case state.ping of O.Some deadline -> O.Some deadline | O.None -> if state.phase == Online and keepMs state.config > 0 then O.Some (state.lastSent + keepMs state.config) else O.None;
-  minDeadline ping pending.
+  pending = M.fold (fn d id pair -> case pair of (_, deadline) -> _minDeadline d (O.Some deadline)) base state.pending;
+  ping = case state.ping of O.Some deadline -> O.Some deadline | O.None -> if state.phase == Online and _keepMs state.config > 0 then O.Some (state.lastSent + _keepMs state.config) else O.None;
+  _minDeadline ping pending.
 
 # ---- Single-owner MQTT pump over Transport -------------------------------------
 # A single-owner MQTT pump over any Transport, including native TLS. next uses
@@ -318,75 +318,75 @@ create config packetLimit chunkLimit connection = case decoder packetLimit chunk
     Err why -> Err (T.Invalid why)
   | Ok decoder -> Ok {session = initial config, decoder = decoder, connection = connection,
       packetLimit = packetLimit, chunkLimit = chunkLimit, outbox = Nil, canSend = True, undelivered = Nil}.
-now u = Sys.timeUs Unit / 1000.
-update event client =
+_now u = Sys.timeUs Unit / 1000.
+_update event client =
   (session, effects) = step event client.session;
   packets = L.filterMap (fn effect -> case effect of Send epoch packet -> if epoch == session.epoch then O.Some packet else O.None | _ -> O.None) effects;
   notices = L.filter (fn effect -> case effect of Send _ _ -> False | _ -> True) effects;
   ({client | session = session, outbox = L.append client.outbox packets}, notices).
-lost why client =
+_lost why client =
   (session, _) = step (Lost client.session.epoch "{why}") client.session;
   (reason, conn) = T.failed why client.connection;
   (_, closed) = T.close conn;
   (Err reason, {client | session = session, connection = closed, outbox = Nil}).
-flush budget client = if not client.canSend then (Ok Unit, client) else flushGo budget client.outbox client.
-flushGo : _ -> (outbox : List Packet | measure outbox) -> _ -> _ .
-flushGo budget outbox client = case outbox of
+_flush budget client = if not client.canSend then (Ok Unit, client) else _flushGo budget client.outbox client.
+_flushGo : _ -> (outbox : List Packet | measure outbox) -> _ -> _ .
+_flushGo budget outbox client = case outbox of
     Nil -> (Ok Unit, {client | outbox = Nil})
   | packet :: rest -> (case encode packet of
-      Err why -> lost (T.Invalid why) client
-    | Ok bytes -> if not (withinLimit client.packetLimit bytes) then lost (T.Invalid "outgoing MQTT packet exceeds limit") client else
+      Err why -> _lost (T.Invalid why) client
+    | Ok bytes -> if not (_withinLimit client.packetLimit bytes) then _lost (T.Invalid "outgoing MQTT packet exceeds limit") client else
         case T.writeAll budget bytes client.connection of
-          (Err (why, _), conn) -> lost why {client | connection = conn}
-        | (Ok _, conn) -> flushGo budget rest {client | connection = conn, outbox = rest}).
-withinLimit limit bytes = case lengthAt bytes 1 0 1 of Ok (Sized _ n) -> n <= limit | _ -> False.
-needsRoom event = case event of PublishMsg _ _ _ _ _ -> True | SubscribeTo _ _ -> True | UnsubscribeFrom _ _ -> True | _ -> False.
-apply budget event client = if needsRoom event and L.length client.outbox >= capacity client.session.config then (Err (T.Invalid "MQTT outgoing queue full"), client) else
-  (updated, notices) = update event client;
-  case flush budget updated of (Err why, next) -> (Err why, next) | (Ok _, next) -> (Ok notices, next).
-begin budget client = apply budget (Start (now Unit)) client.
+          (Err (why, _), conn) -> _lost why {client | connection = conn}
+        | (Ok _, conn) -> _flushGo budget rest {client | connection = conn, outbox = rest}).
+_withinLimit limit bytes = case _lengthAt bytes 1 0 1 of Ok (Sized _ n) -> n <= limit | _ -> False.
+_needsRoom event = case event of PublishMsg _ _ _ _ _ -> True | SubscribeTo _ _ -> True | UnsubscribeFrom _ _ -> True | _ -> False.
+_apply budget event client = if _needsRoom event and L.length client.outbox >= _capacity client.session.config then (Err (T.Invalid "MQTT outgoing queue full"), client) else
+  (updated, notices) = _update event client;
+  case _flush budget updated of (Err why, next) -> (Err why, next) | (Ok _, next) -> (Ok notices, next).
+begin budget client = _apply budget (Start (_now Unit)) client.
 publish budget topic payload qos retain client = if String.len topic > client.packetLimit or String.len payload > client.packetLimit - String.len topic then
   (Err (T.Invalid "outgoing MQTT packet exceeds limit"), client)
-  else apply budget (PublishMsg (now Unit) topic payload qos retain) client.
-subscribe budget topics client = apply budget (SubscribeTo (now Unit) topics) client.
-unsubscribe budget topics client = apply budget (UnsubscribeFrom (now Unit) topics) client.
-received : (packets : List Packet | measure packets) -> _ -> _ .
-received packets client = case packets of
+  else _apply budget (PublishMsg (_now Unit) topic payload qos retain) client.
+subscribe budget topics client = _apply budget (SubscribeTo (_now Unit) topics) client.
+unsubscribe budget topics client = _apply budget (UnsubscribeFrom (_now Unit) topics) client.
+_received : (packets : List Packet | measure packets) -> _ -> _ .
+_received packets client = case packets of
     Nil -> (client, Nil)
   | packet :: rest ->
-      (updated, notices) = update (Received client.session.epoch (now Unit) packet) client;
-      (next, more) = received rest updated;
+      (updated, notices) = _update (Received client.session.epoch (_now Unit) packet) client;
+      (next, more) = _received rest updated;
       (next, L.append notices more).
-wakeBudget budget session =
-  deadline = case nextDeadline session of
+_wakeBudget budget session =
+  deadline = case _nextDeadline session of
     O.None -> T.deadline budget
   | O.Some ms -> if ms * 1000 < T.deadline budget then ms * 1000 else T.deadline budget;
   case budget of T.Uncancelled _ -> T.Uncancelled deadline | T.Budget _ cancelled -> T.Budget deadline cancelled.
 next budget client = case Sys.loop (O.None, client) (fn st ->
     (_, cur) = st;
-    if T.isCancelled budget then (False, (O.Some (lost T.Cancelled cur), cur)) else
+    if T.isCancelled budget then (False, (O.Some (_lost T.Cancelled cur), cur)) else
     if Sys.timeUs Unit >= T.deadline budget then (False, (O.Some (Ok Nil, cur), cur)) else
-    (ticked, notices) = update (Tick (now Unit)) cur;
+    (ticked, notices) = _update (Tick (_now Unit)) cur;
     if ticked.session.phase == Offline then
       (_, closed) = T.close ticked.connection;
       (False, (O.Some (Ok notices, {ticked | connection = closed, outbox = Nil}), {ticked | connection = closed, outbox = Nil}))
-    else case flush budget ticked of
+    else case _flush budget ticked of
       (Err why, fresh) -> (False, (O.Some (Err why, fresh), fresh))
     | (Ok _, fresh) -> (case T.attemptRead budget fresh.chunkLimit fresh.connection of
-        (Err (why, _), conn) -> (False, (O.Some (lost why {fresh | connection = conn}), {fresh | connection = conn}))
+        (Err (why, _), conn) -> (False, (O.Some (_lost why {fresh | connection = conn}), {fresh | connection = conn}))
       | (Ok step, conn) ->
           current = {fresh | connection = conn};
           case step of
-            T.End -> (False, (O.Some (lost T.EndOfStream current), current))
-          | T.ReadFault why -> (False, (O.Some (lost why current), current))
+            T.End -> (False, (O.Some (_lost T.EndOfStream current), current))
+          | T.ReadFault why -> (False, (O.Some (_lost why current), current))
           | T.Data bytes -> (case feed bytes current.decoder of
-              Err why -> (False, (O.Some (lost (T.Invalid why) current), current))
+              Err why -> (False, (O.Some (_lost (T.Invalid why) current), current))
             | Ok (packets, decoder) ->
-                (updated, notes) = received packets {current | decoder = decoder, canSend = True};
+                (updated, notes) = _received packets {current | decoder = decoder, canSend = True};
                 if updated.session.phase == Offline then
                   (_, closed) = T.close updated.connection;
                   (False, (O.Some (Ok notes, {updated | connection = closed, outbox = Nil}), {updated | connection = closed, outbox = Nil}))
-                else case flush budget {updated | undelivered = notes} of
+                else case _flush budget {updated | undelivered = notes} of
                   (Err why, final) -> (False, (O.Some (Err why, final), final))
                 | (Ok _, final) -> if notes == Nil then (True, (O.None, final)) else (False, (O.Some (Ok notes, {final | undelivered = Nil}), {final | undelivered = Nil})))
           | T.ReadWait interest ->
@@ -394,9 +394,9 @@ next budget client = case Sys.loop (O.None, client) (fn st ->
               # A timer can emit PINGREQ while the retained TLS read waits for
               # readable I/O. Flush it before blocking on that read again.
               if waiting.canSend and waiting.outbox != Nil then (True, (O.None, waiting)) else
-              case T.pause (wakeBudget budget waiting.session) interest waiting.connection of
+              case T.pause (_wakeBudget budget waiting.session) interest waiting.connection of
                 (Err T.TimedOut, conn2) -> (True, (O.None, {waiting | connection = conn2}))
-              | (Err why, conn2) -> (False, (O.Some (lost why {waiting | connection = conn2}), {waiting | connection = conn2}))
+              | (Err why, conn2) -> (False, (O.Some (_lost why {waiting | connection = conn2}), {waiting | connection = conn2}))
               | (Ok _, conn2) -> (True, (O.None, {waiting | connection = conn2})))) of
     (O.Some res, _) -> res
   | (O.None, final) -> (Ok Nil, final).
@@ -409,7 +409,7 @@ reattach connection client =
 # these notices on the error path; retries do not imply application deduplication.
 takeNotices client = (client.undelivered, {client | undelivered = Nil}).
 stop budget client =
-  (result, next) = apply budget (Stop (now Unit)) client;
+  (result, next) = _apply budget (Stop (_now Unit)) client;
   (_, closed) = T.close next.connection;
   (if next.outbox != Nil then Err (T.Io "MQTT DISCONNECT was not sent before close") else result, {next | connection = closed, outbox = Nil}).
 
@@ -417,9 +417,9 @@ stop budget client =
 # The raw protocol pump stays a mechanism; this facade owns it linearly.
 # Explicit sum types keep ownership visible in constructor patterns without
 # relying on generic Option/Result's currently shallow linearity shapes.
-Client 1 s = Type (Client s).
-Slot 1 s = Type (Empty | Active (Client s)).
-Created 1 s = Type (Created (Client s) | CreateFailed T.Failure).
+Client s = Type 1 (Client s).
+Slot s = Type 1 (Empty | Active (Client s)).
+Created s = Type 1 (Created (Client s) | CreateFailed T.Failure).
 ownedCreate config packetLimit chunkLimit owner =
   OT.Connection raw = owner;
   case create config packetLimit chunkLimit raw of

@@ -1,5 +1,6 @@
-# std/ed25519 and std/sha's SHA-512: the RFC 8032 test vectors, tampering, and
-# what verification refuses (S >= L, keys that do not decode, wrong lengths).
+# std/ed25519 and std/sha's SHA-512: the RFC 8032 test vectors both ways (the
+# seeds are the RFC's published ones), tampering, and what verification refuses
+# (S >= L, keys that do not decode, wrong lengths).
 #   ./fpr run tests/std/ed25519.fpr
 Ed = use "std/ed25519".
 Sha = use "std/sha".
@@ -36,4 +37,14 @@ main =
   _ = show "a 63-byte signature" (Ed.verify key1 "" (String.sub sig1 0 63));
   _ = show "valid key" (Ed.validKey key1);
   _ = show "y = p (does not decode)" (Ed.validKey (bytes "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"));
-  show "y = 2 (not on the curve)" (Ed.validKey (bytes "0200000000000000000000000000000000000000000000000000000000000000")).
+  _ = show "y = 2 (not on the curve)" (Ed.validKey (bytes "0200000000000000000000000000000000000000000000000000000000000000"));
+  _ = show "the curve's constant" (Ed.md (Ed.d * 121666 + 121665) == 0);
+  # signing: the same three vectors from their seeds
+  seed1 = bytes "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+  seed2 = bytes "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb";
+  seed3 = bytes "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7";
+  _ = show "public keys" (Ed.publicKey seed1 == key1 and Ed.publicKey seed2 == key2 and Ed.publicKey seed3 == key3);
+  _ = show "signatures" (Ed.sign seed1 "" == sig1 and Ed.sign seed2 (bytes "72") == sig2 and Ed.sign seed3 (bytes "af82") == sig3);
+  long = S.repeat 40 "a longer message";
+  _ = show "a longer one verifies" (Ed.verify key1 long (Ed.sign seed1 long));
+  show "a 31-byte seed" (Ed.publicKey (String.sub seed1 0 31) == "" and Ed.sign (String.sub seed1 0 31) "x" == "").

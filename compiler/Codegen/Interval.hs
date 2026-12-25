@@ -131,7 +131,7 @@ buildIntervalEnv width summary = (env, tagFacts, nonZero)
     -- fpr_exhausted) before any length is stored, so this adds no trap and
     -- no runtime cap. So a flat view's length is at most 2^57,
     -- and a vector C entry that returns was given an index in [0, 2^57):
-    -- h_get, h_peek_get, h_at, h_set and h_put trap otherwise. Both facts
+    -- h_get, h_peek_get and h_set trap otherwise. Both facts
     -- relate to one constant node (capNode, exactly 2^57), so a join of a
     -- view's fast path and the C slow path keeps the index's upper bound
     -- and `i + 1` after either is proven not to overflow (C6 stage 2).
@@ -139,7 +139,8 @@ buildIntervalEnv width summary = (env, tagFacts, nonZero)
     capValue = 2 ^ (57 :: Int) :: Integer
     capNode = VId (nextValue summary)
     -- Direct producer bounds: constants, string byte lengths (>= 0), byte reads
-    -- (0..255), and bitwise AND with a non-negative constant mask (in 0..mask).
+    -- (0..255), raw constructor fields, and bitwise AND with a non-negative
+    -- constant mask (in 0..mask).
     producerBounds = M.fromListWith (\(l1, u1) (l2, u2) -> (max l1 l2, min u1 u2)) $
       [(capNode, (capValue, capValue)) | capped]
         ++ [(resolve v, (0, hi)) | v <- M.keys lengthOf]
@@ -149,6 +150,8 @@ buildIntervalEnv width summary = (env, tagFacts, nonZero)
               OVectorView part _ | capped, lengthPart part -> [(resolve v, (0, capValue))]
               OLoadByte _ _ -> [(resolve v, (0, 255))]
               OCharAt _ _ -> [(resolve v, (0, 255))]
+              -- a raw field: its construction checked the declared bounds
+              OIntOfWord l h _ -> [(resolve v, (max lo l, min hi h))]
               OBit BAnd a b
                 | Just m <- M.lookup (resolve b) consts, m >= 0 -> [(resolve v, (0, min hi m))]
                 | Just m <- M.lookup (resolve a) consts, m >= 0 -> [(resolve v, (0, min hi m))]
@@ -242,7 +245,7 @@ shareableOp :: Op -> Bool
 shareableOp op = case op of
   OConstInt {} -> True; ONullary {} -> True; OBits {} -> True
   OAddress {} -> True; OIndex {} -> True; OIndexByte {} -> True; OVectorView {} -> True
-  OField {} -> True; OTag {} -> True; OUntag {} -> True
+  OField {} -> True; OTag {} -> True; OUntag {} -> True; OWordOfInt {} -> True; OIntOfWord {} -> True
   OTruth {} -> True; OBoolOf {} -> True; ONot {} -> True; OIsInt {} -> True
   OTagTest {} -> True; OVariantTest {} -> True; OVariantOf {} -> True
   OSymbol {} -> True; OFunValue {} -> True; OArithU {} -> True; OBit {} -> True; OCmp {} -> True
@@ -252,7 +255,7 @@ lengthPart :: ViewPart -> Bool
 lengthPart part = part `elem` [ViewLength, ViewIntLength, ViewFloatLength]
 
 vectorEntry :: String -> Bool
-vectorEntry n = any (`isPrefixOf` n) ["$vec.get", "$vec.at", "$vec.set", "$vec.put"] || n `elem` ["Vector.Lin.get", "Vector.Lin.at", "Vector.Lin.set", "Vector.Lin.put"]
+vectorEntry n = any (`isPrefixOf` n) ["$vec.get", "$vec.set"] || n `elem` ["Vector.Lin.get", "Vector.Lin.set"]
 
 -- Difference facts established after an arithmetic instruction completes
 -- without trapping: v = x + k => v - x <= k and x - v <= -k.

@@ -1,0 +1,7 @@
+# clause: S7 a refusal tells apart two types of one name: the program's own, and a module's
+profile base, effects.
+R = use "mods/refusing".
+Shape = Type (Round Int | Flat).
+area : Shape -> Int .
+area s = case s of Round r -> r * r | Flat -> 0.
+main = print (area R.Flat).

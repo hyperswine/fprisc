@@ -1,0 +1,23 @@
+# Intent: deadlines, sleeps and clocks on a board that has been up for 12.4 days and
+# more (late_clock.c). On RV32 the count of milliseconds outgrows a small Int while this
+# runs: a deadline after that moment was taken for never, and reading the clock then
+# ended the program.
+T = use "std/typedactor".
+A = use "std/actor".
+small = 2 ^ 30.
+soon what from = took = A.nowMs Unit - from; if took >= 0 and took < 5000 then Unit else error "{what} took {took} ms".
+main : Unit .
+main = T.withMailbox watched.
+watched : Self Int -> Unit .
+watched self =
+  start = A.nowMs Unit;
+  # before the count outgrows it, for a deadline after
+  first = T.takeUntil self (start + 600);
+  crossed = A.nowMs Unit;
+  # and with both past it
+  second = T.takeUntil self (crossed + 50);
+  _ = Sys.sleepUs 20000;
+  woken = A.nowMs Unit;
+  _ = soon "the first wait" start; _ = soon "the second" crossed; _ = soon "the sleep" crossed;
+  ticks = Sys.mtime Unit;
+  print "{start < small} {crossed >= start + 600} {crossed > small} {woken >= crossed + 70} {ticks / 10000 >= woken} {first == None} {second == None} LATE CLOCK".

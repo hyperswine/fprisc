@@ -1,0 +1,11 @@
+# Intent: name the fprisc-48 preset as a cost target without claiming to know
+# its speed. UNQUALIFIED: ns_per_op is a round placeholder (48 clocks an op),
+# not a measurement, so every time judged against this file prints ESTIMATE.
+# A qualified target needs a cycle model of the core
+# (docs/2026-12-12-WCET-TARGET-MANIFEST-INTENT.md, sections 5 and 6).
+name       fprisc-48
+compiler   -
+runtime    -
+hardware   "Tang Nano 20K, SimpleRisc preset fprisc-48: RV32IMC at 48 MHz, SDRAM behind a cache"
+ns_per_op  1000
+assume     "unqualified: no cache, interrupt, refresh or allocator model"

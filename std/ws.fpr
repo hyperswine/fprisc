@@ -26,18 +26,18 @@ L = use "list".
 
 Message = Type (Text String | Binary String | Ping String | Closed Int | Failed String).
 
-rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = ListCore.revOnto xs acc.
+_rev : (xs : List a | measure xs) -> List a -> List a .
+_rev xs acc = ListCore.revOnto xs acc.
 
-headerOf : String -> (hs : List (String, String) | measure hs) -> O.Option String .
-headerOf name hs = case hs of
+_headerOf : String -> (hs : List (String, String) | measure hs) -> O.Option String .
+_headerOf name hs = case hs of
     Nil -> O.None
-  | (k, v) :: r -> (if k == name then O.Some v else headerOf name r).
+  | (k, v) :: r -> (if k == name then O.Some v else _headerOf name r).
 
 # the 101 response head for an upgrade request (lower-case header names, as
 # std/http gives them), or why it is not one
 accept : { headers : List (String, String) | r } -> Result String String .
-accept req = case headerOf "sec-websocket-key" req.headers of
+accept req = case _headerOf "sec-websocket-key" req.headers of
     O.None -> Err "not a websocket upgrade (no Sec-WebSocket-Key)"
   | O.Some key -> (if String.len (S.trim key) != 24 then Err "bad Sec-WebSocket-Key"
       else Ok (strJoin "" ("HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: "
@@ -49,10 +49,10 @@ frame opcode payload =
   n = String.len payload;
   head = (if n < 126 then String.cat (String.fromCode (128 + opcode)) (String.fromCode n)
           else if n < 65536 then strJoin "" (String.fromCode (128 + opcode) :: String.fromCode 126 :: String.fromCode (n / 256) :: String.fromCode (band n 255) :: Nil)
-          else strJoin "" (String.fromCode (128 + opcode) :: String.fromCode 127 :: be64 n));
+          else strJoin "" (String.fromCode (128 + opcode) :: String.fromCode 127 :: _be64 n));
   String.cat head payload.
-be64 : Int -> List String .
-be64 n = String.fromCode 0 :: String.fromCode 0 :: String.fromCode 0 :: String.fromCode (band (BITSHIFTR n 32) 255) :: String.fromCode (band (BITSHIFTR n 24) 255) :: String.fromCode (band (BITSHIFTR n 16) 255) :: String.fromCode (band (BITSHIFTR n 8) 255) :: String.fromCode (band n 255) :: Nil.
+_be64 : Int -> List String .
+_be64 n = String.fromCode 0 :: String.fromCode 0 :: String.fromCode 0 :: String.fromCode (band (BITSHIFTR n 32) 255) :: String.fromCode (band (BITSHIFTR n 24) 255) :: String.fromCode (band (BITSHIFTR n 16) 255) :: String.fromCode (band (BITSHIFTR n 8) 255) :: String.fromCode (band n 255) :: Nil.
 
 sendText : String -> ST.Stream -> Result Unit String .
 sendText s conn = ST.write (frame 1 s) conn.
@@ -67,58 +67,58 @@ sendClose code conn = ST.write (frame 8 (String.cat (String.fromCode (code / 256
 # ---- receiving ------------------------------------------------------------------------
 # the next whole message; pings answered, a close acknowledged
 receive : ST.Reader -> ST.Stream -> (Message, ST.Reader) .
-receive r conn = receiveGo True 0 r conn 0 Nil.
+receive r conn = _receiveGo True 0 r conn 0 Nil.
 
 # the same with a size limit: past it the peer is closed with 1009
 receiveMax : Int -> ST.Reader -> ST.Stream -> (Message, ST.Reader) .
-receiveMax maxBytes r conn = receiveGo True maxBytes r conn 0 Nil.
+receiveMax maxBytes r conn = _receiveGo True maxBytes r conn 0 Nil.
 
 # READ ONLY: nothing is written to the socket, so ANOTHER actor can own the
 # writing side (std/live.fpr: a reader and a writer per session).  A Ping comes
 # back to you to answer (`sendPong`), and a Closed is yours to acknowledge.
 receiveOnly : Int -> ST.Reader -> ST.Stream -> (Message, ST.Reader) .
-receiveOnly maxBytes r conn = receiveGo False maxBytes r conn 0 Nil.
+receiveOnly maxBytes r conn = _receiveGo False maxBytes r conn 0 Nil.
 
 sendPong : String -> ST.Stream -> Result Unit String .
 sendPong payload conn = ST.write (frame 10 payload) conn.
 
 # kind: the opcode of the message being assembled (0 = none); parts newest first
-receiveGo : Bool -> Int -> ST.Reader -> ST.Stream -> Int -> List String -> (Message, ST.Reader) .
-receiveGo auto maxBytes r0 conn kind0 parts0 =
+_receiveGo : Bool -> Int -> ST.Reader -> ST.Stream -> Int -> List String -> (Message, ST.Reader) .
+_receiveGo auto maxBytes r0 conn kind0 parts0 =
   (rFinal, _, _, msg) = Sys.loop (r0, kind0, parts0, Closed 1006) (fn st ->
     (r, kind, parts, _) = st;
-    remaining = if maxBytes > 0 then maxBytes - total parts else 0 - 1;
-    if L.length parts >= 65536 then (case refuse auto 1009 conn r of (m, rx) -> (False, (rx, kind, parts, m))) else
+    remaining = if maxBytes > 0 then maxBytes - _total parts else 0 - 1;
+    if L.length parts >= 65536 then (case _refuse auto 1009 conn r of (m, rx) -> (False, (rx, kind, parts, m))) else
     case readFrameWith remaining r of (res, r2) ->
     (case res of
-        Err "message too large" -> (case refuse auto 1009 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
+        Err "message too large" -> (case _refuse auto 1009 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
       | Err why -> (False, (r2, kind, parts, if why == "closed" then Closed 1006 else Failed why))
       | Ok (fin, opcode, masked, payload) ->
-          (if not masked then (case refuse auto 1002 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
-           else if opcode == 8 then _ = (if auto then sendClose 1000 conn else Ok Unit); (False, (r2, kind, parts, Closed (closeCode payload)))
+          (if not masked then (case _refuse auto 1002 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
+           else if opcode == 8 then _ = (if auto then sendClose 1000 conn else Ok Unit); (False, (r2, kind, parts, Closed (_closeCode payload)))
            else if opcode == 9 then (if auto then _ = sendPong payload conn; (True, (r2, kind, parts, Closed 1006)) else (False, (r2, kind, parts, Ping payload)))
            else if opcode == 10 then (True, (r2, kind, parts, Closed 1006))
-           else if opcode == 0 and kind == 0 then (case refuse auto 1002 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
-           else if opcode != 0 and kind != 0 then (case refuse auto 1002 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
-           else if opcode > 2 then (case refuse auto 1003 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
-           else if maxBytes > 0 and total parts + String.len payload > maxBytes then (case refuse auto 1009 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
-           else if fin then (False, (r2, kind, parts, done (if opcode == 0 then kind else opcode) (strJoin "" (rev (payload :: parts) Nil))))
+           else if opcode == 0 and kind == 0 then (case _refuse auto 1002 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
+           else if opcode != 0 and kind != 0 then (case _refuse auto 1002 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
+           else if opcode > 2 then (case _refuse auto 1003 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
+           else if maxBytes > 0 and _total parts + String.len payload > maxBytes then (case _refuse auto 1009 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
+           else if fin then (False, (r2, kind, parts, _done (if opcode == 0 then kind else opcode) (strJoin "" (_rev (payload :: parts) Nil))))
            else (True, (r2, if opcode == 0 then kind else opcode, payload :: parts, Closed 1006)))));
   (msg, rFinal).
 
-refuse : Bool -> Int -> ST.Stream -> ST.Reader -> (Message, ST.Reader) .
-refuse auto code conn r = _ = (if auto then sendClose code conn else Ok Unit); (Closed code, r).
+_refuse : Bool -> Int -> ST.Stream -> ST.Reader -> (Message, ST.Reader) .
+_refuse auto code conn r = _ = (if auto then sendClose code conn else Ok Unit); (Closed code, r).
 
-done : Int -> String -> Message .
-done kind bytes = if kind == 1 then Text bytes else Binary bytes.
+_done : Int -> String -> Message .
+_done kind bytes = if kind == 1 then Text bytes else Binary bytes.
 
-total : List String -> Int .
-total parts = totalGo parts 0.
-totalGo : (parts : List String | measure parts) -> Int -> Int .
-totalGo parts n = case parts of Nil -> n | p :: r -> totalGo r (n + String.len p).
+_total : List String -> Int .
+_total parts = _totalGo parts 0.
+_totalGo : (parts : List String | measure parts) -> Int -> Int .
+_totalGo parts n = case parts of Nil -> n | p :: r -> _totalGo r (n + String.len p).
 
-closeCode : String -> Int .
-closeCode payload = if String.len payload >= 2 then String.at payload 0 * 256 + String.at payload 1 else 1005.
+_closeCode : String -> Int .
+_closeCode payload = if String.len payload >= 2 then String.at payload 0 * 256 + String.at payload 1 else 1005.
 
 # one frame: (fin, opcode, masked, payload -- unmasked)
 readFrame : ST.Reader -> (Result (Bool, Int, Bool, String) String, ST.Reader) .
@@ -131,33 +131,33 @@ readFrameWith limit r = case ST.readExactly 2 r of (res, r2) ->
         b0 = String.at h 0;
         b1 = String.at h 1;
         (if band b0 112 != 0 then (Err "reserved bits set", r2)
-         else lengthThenWith limit (band b0 128 != 0) (band b0 15) (band b1 128 != 0) (band b1 127) r2)).
+         else _lengthThenWith limit (band b0 128 != 0) (band b0 15) (band b1 128 != 0) (band b1 127) r2)).
 
-lengthThen fin opcode masked len7 r = lengthThenWith (0 - 1) fin opcode masked len7 r.
-lengthThenWith limit fin opcode masked len7 r =
-  if len7 < 126 then bodyThenWith limit fin opcode masked len7 r
+lengthThen fin opcode masked len7 r = _lengthThenWith (0 - 1) fin opcode masked len7 r.
+_lengthThenWith limit fin opcode masked len7 r =
+  if len7 < 126 then _bodyThenWith limit fin opcode masked len7 r
   else (case ST.readExactly (if len7 == 126 then 2 else 8) r of (res, r2) ->
       (case res of
           Err why -> (Err why, r2)
-        | Ok lb -> (case beLength lb 0 0 of
+        | Ok lb -> (case _beLength lb 0 0 of
           Err why -> (Err why, r2)
-        | Ok n -> if (len7 == 126 and n < 126) or (len7 == 127 and n < 65536) then (Err "noncanonical frame length", r2) else bodyThenWith limit fin opcode masked n r2))).
+        | Ok n -> if (len7 == 126 and n < 126) or (len7 == 127 and n < 65536) then (Err "noncanonical frame length", r2) else _bodyThenWith limit fin opcode masked n r2))).
 
 beInt : String -> Int -> Int -> Int .
-beInt s i acc = beIntGo s i (String.len s - i) acc.
-beIntGo : String -> Int -> (rem : Int | measure rem) -> Int -> Int .
-beIntGo s i rem acc = if rem <= 0 then acc else beIntGo s (i + 1) (rem - 1) (acc * 256 + String.at s i).
+beInt s i acc = _beIntGo s i (String.len s - i) acc.
+_beIntGo : String -> Int -> (rem : Int | measure rem) -> Int -> Int .
+_beIntGo s i rem acc = if rem <= 0 then acc else _beIntGo s (i + 1) (rem - 1) (acc * 256 + String.at s i).
 
-beLength : String -> Int -> Int -> Result Int String .
-beLength bytes at n = beLengthGo bytes at (String.len bytes - at) n.
-beLengthGo : String -> Int -> (rem : Int | measure rem) -> Int -> Result Int String .
-beLengthGo bytes at rem n = if rem <= 0 then Ok n else
+_beLength : String -> Int -> Int -> Result Int String .
+_beLength bytes at n = _beLengthGo bytes at (String.len bytes - at) n.
+_beLengthGo : String -> Int -> (rem : Int | measure rem) -> Int -> Result Int String .
+_beLengthGo bytes at rem n = if rem <= 0 then Ok n else
   byte = String.at bytes at;
   maxLen = 2 ^ 62 - 1;
-  if n > (maxLen - byte) / 256 then Err "message too large" else beLengthGo bytes (at + 1) (rem - 1) (n * 256 + byte).
-bodyThenWith limit fin opcode masked n r = if (opcode >= 8 and (not fin or n > 125)) or n < 0 then (Err "invalid control frame", r) else
-  if opcode < 8 and limit >= 0 and n > limit then (Err "message too large", r) else bodyThen fin opcode masked n r.
-bodyThen fin opcode masked n r =
+  if n > (maxLen - byte) / 256 then Err "message too large" else _beLengthGo bytes (at + 1) (rem - 1) (n * 256 + byte).
+_bodyThenWith limit fin opcode masked n r = if (opcode >= 8 and (not fin or n > 125)) or n < 0 then (Err "invalid control frame", r) else
+  if opcode < 8 and limit >= 0 and n > limit then (Err "message too large", r) else _bodyThen fin opcode masked n r.
+_bodyThen fin opcode masked n r =
   case ST.readExactly ((if masked then 4 else 0) + n) r of (res, r2) ->
     (case res of
         Err why -> (Err why, r2)
@@ -165,6 +165,6 @@ bodyThen fin opcode masked n r =
 
 # XOR with the 4-byte key, built in pieces and joined once
 unmask : String -> String -> String .
-unmask key data = strJoin "" (unmaskGo key data (String.len data - 1) Nil).
-unmaskGo : String -> String -> (i : Int | measure (i + 1)) -> List String -> List String .
-unmaskGo key data i acc = if i < 0 then acc else unmaskGo key data (i - 1) (String.fromCode (bxor (String.at data i) (String.at key (band i 3))) :: acc).
+unmask key data = strJoin "" (_unmaskGo key data (String.len data - 1) Nil).
+_unmaskGo : String -> String -> (i : Int | measure (i + 1)) -> List String -> List String .
+_unmaskGo key data i acc = if i < 0 then acc else _unmaskGo key data (i - 1) (String.fromCode (bxor (String.at data i) (String.at key (band i 3))) :: acc).

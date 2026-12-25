@@ -70,9 +70,15 @@ main=do
     require (oSystem host==Just "posix" && oHost host==Nothing) "host flags depend on order"
   let other=parseCompileArguments ["--host=esp-idf"]
   require (oSystem other==Just "posix" && oHost other==Just "esp-idf" && tgtName (oTarget other)/="rv32") "an unknown host must be kept for its refusal and choose no target"
-  forM_ [["--target=riscv32imc"], ["--target","riscv32imc"], ["--target=rv32"]] $ \flags -> do
-    let target = parseCompileArguments (flags ++ ["in.fpr","out.s"])
-    require (oTargetFlag target && tgtName (oTarget target) == "rv32" && oFiles target == ["in.fpr","out.s"]) "RV32 target spelling"
+  let rv = parseCompileArguments ["--target=rv32","in.fpr","out.s"]
+  require (oTargetFlag rv && tgtName (oTarget rv) == "rv32" && oFiles rv == ["in.fpr","out.s"]) "RV32 target spelling"
+  -- A spelling that 1.0 dropped stays among the files, where compileMain refuses
+  -- it by name; what the refusal says to write instead is understood.
+  forM_ retiredOptions $ \(old,now) -> do
+    let kept = parseCompileArguments [old,"in.fpr","out.s"]
+        taken = parseCompileArguments (map (\w -> if w == "--target=NAME" then "--target=rv64" else w) (words now) ++ ["in.fpr","out.s"])
+    require (oFiles kept == [old,"in.fpr","out.s"] && not (oTargetFlag kept) && oSystem kept == Nothing && oProfileFlag kept == Nothing) ("a retired option still works: " ++ old)
+    require (oFiles taken == ["in.fpr","out.s"]) ("the replacement of " ++ old ++ " is not an option: " ++ now)
   let cross=parseCompileArguments ["--system=posix","--target=x64mac"]
       explicit=parseCompileArguments ["--host=unix","--target=rv64"]
   require (oBase cross && oX64 cross && oX64Mac cross && oTargetFlag cross) "explicit hosted cross target replaced"

@@ -1,0 +1,1 @@
+'exit' inside a lambda or a local function would leave only that function

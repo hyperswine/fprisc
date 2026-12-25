@@ -1,0 +1,28 @@
+# Intent: a module that imports std/result and std/option under the names their
+# own headers give (`Result = use "std/result".`), and names the builtin types
+# `Result` and `Option` in its signatures. The import is a value; in a written
+# type the name still means the builtin type. Sol used to read the type as this
+# module's (`Mod.Result`) and refuse the module; FP-RISC accepted it.
+Result = use "std/result".
+Option = use "std/option".
+
+half : Int -> Result Int String .
+half n = if n % 2 == 0 then Ok (n / 2) else Err "{n} is odd".
+
+# a type that holds both, so that constructor fields are covered as well as signatures
+Tried = Type (Tried (Result Int String) (Option Int)).
+
+try : Int -> Tried .
+try n = Tried (half n) (Option.filter (fn h -> h > 2) (Option.fromResult (half n))).
+
+halfOr : Int -> Int -> Int .
+halfOr d n = Result.withDefault d (half n).
+
+big : Tried -> Option Int .
+big t = case t of Tried _ o -> o.
+
+told : Tried -> String .
+told t = case t of
+    Tried (Ok h) (Some b) -> "half {h}, big {b}"
+  | Tried (Ok h) None -> "half {h}"
+  | Tried (Err why) _ -> why.

@@ -30,13 +30,12 @@ failed _=False
 checkVectorReads :: (String -> String -> S.Set String -> (SourceSelection,Native.NativeCore)) -> IO ()
 checkVectorReads compile=do
   let source=unlines
-        ["at i v = (x,next) = Vector.Lin.at i v; (x,next).",
-         "get i v = (x,next) = Vector.Lin.get i v; (x,next).",
+        ["get i v = (x,next) = Vector.Lin.get i v; (x,next).",
          "len v = (n,next) = Vector.Lin.len v; (n,next).",
-         "whole i v = Vector.Lin.at i v.",
+         "whole i v = Vector.Lin.get i v.",
          "computed i make = (x,next) = Vector.Lin.get i (make i); (x,next).",
-         "captured i v = (fn input -> (x,next) = Vector.Lin.at i input; (x,next)) v."]
-      names=S.fromList ["at","get","len","whole","computed","captured"]
+         "captured i v = (fn input -> (x,next) = Vector.Lin.get i input; (x,next)) v."]
+      names=S.fromList ["get","len","whole","computed","captured"]
       (_,before)=compile "typed-vector-reads" source names
       after=right (Native.planNativeVectorReads S.empty before)
       defs=closedDefinitions (Native.nativeClosed after)
@@ -45,7 +44,7 @@ checkVectorReads compile=do
       counts n=let f=defs M.! n in count (T.functionBody (closedRoot f))
         +sum [count (T.codeBody c) | c<-M.elems (closedCode f)]
   check "checked complete closed product" (verifyClosedProgram (Native.nativeClosed after)==Right ())
-  check "at/get/len and closed local code are planned" (all ((==1).counts) ["at","get","len","captured"])
+  check "get/len and closed local code are planned" (all ((==1).counts) ["get","len","captured"])
   check "whole-pair uses and computed handles retain ordinary reads" (all ((==0).counts) ["whole","computed"])
   check "entries, joins and binder identities remain unchanged"
     (M.keysSet (Native.nativeProgram before)==M.keysSet (Native.nativeProgram after)
@@ -64,7 +63,7 @@ checkVectorReads compile=do
         [T.Pattern int "v" (T.Bind value),T.Pattern vec "next" (T.Bind next)])
       readRhs=expr pair (T.Apply
         (expr (TFn vec pair) (T.Apply
-          (expr (TFn int (TFn vec pair)) (T.Var (T.Global "Vector.Lin.at" (Forall [] [] (TFn int (TFn vec pair))))))
+          (expr (TFn int (TFn vec pair)) (T.Var (T.Global "Vector.Lin.get" (Forall [] [] (TFn int (TFn vec pair))))))
           (expr int (T.IntValue 7)))) (ref input))
       body=expr pair (T.TupleValue [ref value,ref next])
       original=T.Function "shadow" [input] (expr pair (T.LetPattern pat readRhs body))
@@ -77,16 +76,16 @@ checkVectorReads compile=do
       replaced rhs=planned {T.functionBody=expr pair (T.LetPattern pat rhs body)}
   check "input and shadowing plan are checked" (all ((==Right ()).verifyFunction context) [original,planned])
   check "an unboxed physical result cannot escape its binding" (failed (verifyFunction context (bad (T.exprNode marked))))
-  forM_ [expr pair (T.VectorReadPair Read.At [] (ref input)),
+  forM_ [expr pair (T.VectorReadPair Read.Get [] (ref input)),
          expr pair (T.VectorReadPair Read.Length [] (expr int (T.IntValue 0))),
-         expr pair (T.VectorReadPair Read.At [expr (TC "Bool") (T.BoolValue True)] (ref input)),
-         expr (TTupT [TC "F64",vec]) (T.VectorReadPair Read.At [expr int (T.IntValue 7)] (ref input))] $ \rhs->
+         expr pair (T.VectorReadPair Read.Get [expr (TC "Bool") (T.BoolValue True)] (ref input)),
+         expr (TTupT [TC "F64",vec]) (T.VectorReadPair Read.Get [expr int (T.IntValue 7)] (ref input))] $ \rhs->
     check "malformed operation contracts refuse" (failed (verifyFunction context (replaced rhs)))
   let primitives=M.fromList
-        [("Vector.Lin.at",(["i","v"],CMk 4 0 [CApp (CApp (CVar "+") (CVar "i")) (CVar "v"),CVar "v"])),
-         ("$vec.at",(["i","v"],CApp (CApp (CVar "+") (CVar "i")) (CVar "v"))),
+        [("Vector.Lin.get",(["i","v"],CMk 4 0 [CApp (CApp (CVar "+") (CVar "i")) (CVar "v"),CVar "v"])),
+         ("$vec.get",(["i","v"],CApp (CApp (CVar "+") (CVar "i")) (CVar "v"))),
          -- the name a read of a Vector Int carries (Core.VectorRead.peekNameAs)
-         ("$vec.at.int",(["i","v"],CApp (CApp (CVar "+") (CVar "i")) (CVar "v")))]
+         ("$vec.get.int",(["i","v"],CApp (CApp (CVar "+") (CVar "i")) (CVar "v")))]
       evaluate fn=let p=M.insert "shadow" (erase fn) primitives
                       (ir,refused)=Lower.lowerProgram m2Policy p p M.empty M.empty
                   in if null refused then E.evalProgram ir "shadow" [E.RInt 100] else error (show refused)

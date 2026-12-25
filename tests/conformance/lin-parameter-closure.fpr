@@ -1,7 +1,7 @@
 # clause: v1.0 semantics §10 (linear values). A parameter's type does not say how
 # often it calls a function it is given, so `outer` cannot give `g` a closure that
 # holds a linear value. It can give it the value: see lin-function-results.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 unbox w = case w of Box n -> n.
 twice f = f 1 + f 2.
 outer g =

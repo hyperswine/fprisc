@@ -62,6 +62,9 @@ Rules that follow:
    which is checked like any other. A script that has statements runs exactly
    those. It used to run a zero-argument `main` after them as well, and now names
    `main` in a statement if it wants that.
+   Since 24 December 2026 the `main` of a portable program (a `.fpr` file) that
+   reaches an immediate operation runs as an immediate statement instead: it has
+   no other way to say `>!`, and was refused. A `.sol` script still is.
 7. **`print` is allowed in a transactional statement.** It is output, not a world
    effect, but output already printed still refuses a retry, as before. Use `log`
    for lines that should appear only after a commit.

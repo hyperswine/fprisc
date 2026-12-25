@@ -1,6 +1,6 @@
 # clause: v1.0 semantics §10 (linear values). Every path uses it, those through a
 # later clause of a local function included.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 unbox w = case w of Box n -> n.
 main =
   pick w n | n > 0, n < 5 = unbox w;

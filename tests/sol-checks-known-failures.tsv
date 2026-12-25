@@ -1,5 +1,6 @@
 # Checks that fail on main for a recorded reason: name<TAB>reason.
 # tests/run.sol still runs them; it fails if one of them starts passing.
+sol-lib-hidden-unsafe:apihttp:effects-trust	No-trust mode rejects std/list's two trusted-pure contracts before the safety pass; normal trust still must compile.
 sol-lib-hidden-unsafe:config:effects-trust	No-trust mode rejects std/list's two trusted-pure contracts before the safety pass; normal trust still must compile.
 sol-lib-hidden-unsafe:live:effects-trust	No-trust mode rejects std/list's two trusted-pure contracts before the safety pass; normal trust still must compile.
 sol-lib-hidden-unsafe:project:effects-trust	No-trust mode rejects std/list's two trusted-pure contracts before the safety pass; normal trust still must compile.

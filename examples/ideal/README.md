@@ -150,7 +150,7 @@ domain-core integrations, not whole-application resource certifications.
 `buffer.fpr` uses an application-specific linear type:
 
 ```fpr
-Samples 1 = Type (Samples (Vector Int)).
+Samples = Type 1 (Samples (Vector Int)).
 
 adjust : (i : Int | i >= 0) -> Int -> Samples -> Samples.
 ```

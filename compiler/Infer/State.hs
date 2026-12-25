@@ -62,6 +62,7 @@ data IEnv = IEnv
     iSiteExpressions :: IM.IntMap ExprId,
     iSiteMarks :: IM.IntMap (Maybe SourceOffset), -- retain their diagnostic anchors
     iSiteOwners :: IM.IntMap (Maybe Name),
+    iDivisions :: IS.IntSet, -- the sites the precondition pass left open (Precond.openDivision)
     -- polymorphic `==` (v1.0 semantics §5): sites whose operand type still
     -- holds type variables, by owner, and every instantiation of a global,
     -- so a call that fixes such a variable to a float-holding type is
@@ -146,7 +147,7 @@ initialIEnv capture = IEnv
   { iFresh=0, iSub=IM.empty, iRSub=IM.empty, iErrs=[], iWarns=[], iNotes=[],
     iHoles=[], iHolesP=[], iHoledCons=S.empty, iNextSite=0,
     iSites=IM.empty, iPendingNumeric=IS.empty, iDefaultWork=0, iSiteExpressions=IM.empty, iSiteMarks=IM.empty, iCarriers=IM.empty,
-    iHere=Nothing, iCurrentOwner=Nothing, iSiteOwners=IM.empty, iEqNeeds=[], iStrNeeds=[], iTransfers=[], iEqInstances=M.empty, iUses=M.empty, iFunctions=M.empty, iClauseTypes=M.empty, iOwners=noOwners, iPairs=IM.empty, iVecPlans=M.empty,
+    iHere=Nothing, iCurrentOwner=Nothing, iSiteOwners=IM.empty, iDivisions=IS.empty, iEqNeeds=[], iStrNeeds=[], iTransfers=[], iEqInstances=M.empty, iUses=M.empty, iFunctions=M.empty, iClauseTypes=M.empty, iOwners=noOwners, iPairs=IM.empty, iVecPlans=M.empty,
     iVecRefs=IM.empty, iVecOwners=IM.empty, iDefTypes=M.empty,
     iLocalLayoutSchemes=M.empty, iLocalLayoutBindings=M.empty, iLayoutContracts=M.empty,
     iOperatorScopes=IM.empty, iCarrierChoices=IM.empty,

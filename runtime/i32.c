@@ -12,7 +12,8 @@ static int32_t s32(V v) { return (int32_t)fpr_i32_bits(v); }
 /* a rotation count is modular (masked); a shift count is not: the compiler
  * proves 0 <= k < 32 at every call (Precond.builtinPres), so the trap here is
  * only for a caller that bypassed it (never a masked or undefined shift) */
-static unsigned count(V v) { return (unsigned)((uw)UNTAG(v) & 31u); }
+static uint32_t low32(V v);
+static unsigned count(V v) { return low32(v) & 31u; }
 static unsigned shiftN(V v) {
   sw n=UNTAG(v);
   if (n<0 || n>=32) fpr_trap("I32: shift count out of range");
@@ -170,12 +171,16 @@ static V ofIntU(V v) {
   return some(fpr_i32_pack((uint32_t)b->limbs[0]));
 #endif
 }
-static V trunc_(V v) {
-  if (ISINT(v)) return fpr_i32_pack((uint32_t)UNTAG(v));
+/* the low 32 bits of an Int of any size, in two's complement */
+static uint32_t low32(V v) {
+  if (ISINT(v)) return (uint32_t)UNTAG(v);
   if (!ISPTR(v) || TID(v)!=T_BIGINT) fpr_cpanic("I32.truncN: not an Int");
   const bigint_t *b=(const bigint_t *)v;
   uint32_t lo=(uint32_t)b->limbs[0];
-  return fpr_i32_pack(b->var ? (0u-lo) : lo);
+  return b->var ? (0u-lo) : lo;
+}
+static V trunc_(V v) {
+  return fpr_i32_pack(low32(v));
 }
 /* Int is exact even when the tagged payload only has 31 bits. */
 static V widen32(uint32_t bits, int negative) {

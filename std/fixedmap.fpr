@@ -92,7 +92,7 @@ insert : k -> v -> FixedMap k v -> (O.Option Unit, FixedMap k v)
   | work insert <= len k + len m * (len k + 1) + 17 | alloc insert <= 80 | live insert <= 80 .
 insert k v m =
   (ok, m1) = fixedmapInsert k v m;
-  (stored ok, m1).
+  (_stored ok, m1).
 
 # insert, or where the key is already there store `f old v` (always succeeds
 # for a key that is there; None only for a new key into a full map)
@@ -100,11 +100,11 @@ insertWith : (v -> v -> v) -> k -> v -> FixedMap k v -> (O.Option Unit, FixedMap
   | work insertWith <= len k + work f + len m * (len k + 1) + 17 | alloc insertWith <= alloc f + 80 | live insertWith <= alloc f + 80 .
 insertWith f k v m =
   (ok, m1) = fixedmapInsertWith f k v m;
-  (stored ok, m1).
+  (_stored ok, m1).
 
-stored : Int -> O.Option Unit
-  | work stored <= 6 | alloc stored <= 32 | live stored <= 32 .
-stored ok = if ok == 1 then O.Some Unit else O.None.
+_stored : Int -> O.Option Unit
+  | work _stored <= 6 | alloc _stored <= 32 | live _stored <= 32 .
+_stored ok = if ok == 1 then O.Some Unit else O.None.
 
 remove : k -> FixedMap k v -> FixedMap k v
   | work remove <= len k + len m + len m * (len k + 1) + 1 | alloc remove <= 0 | live remove <= 0 .
@@ -133,11 +133,11 @@ toList m = fixedmapToList m.
 sortedList : (k -> k -> Ord.Ordering) -> FixedMap k v -> (List (k, v), FixedMap k v) .
 sortedList cmp m =
   (es, m1) = fixedmapToList m;
-  (L.sortWith (byKey cmp) es, m1).
+  (L.sortWith (_byKey cmp) es, m1).
 
-byKey : (k -> k -> Ord.Ordering) -> (k, v) -> (k, v) -> Ord.Ordering
-  | work byKey <= work cmp + 7 | alloc byKey <= alloc cmp | live byKey <= alloc cmp .
-byKey cmp a b = case a of (ka, _) -> (case b of (kb, _) -> cmp ka kb).
+_byKey : (k -> k -> Ord.Ordering) -> (k, v) -> (k, v) -> Ord.Ordering
+  | work _byKey <= work cmp + 7 | alloc _byKey <= alloc cmp | live _byKey <= alloc cmp .
+_byKey cmp a b = case a of (ka, _) -> (case b of (kb, _) -> cmp ka kb).
 
 free : FixedMap k v -> Unit
   | work free <= 1 | alloc free <= 0 | live free <= 0 .

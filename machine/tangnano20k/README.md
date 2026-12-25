@@ -175,10 +175,9 @@ padding, excludes the bitmap, and does not equal the live language payload.
 Cumulative counters have machine-word width. `FPR_GC=1` and `FPR_GC_STRESS`
 are refused by name.
 
-On RV32, `Sys.mtime` returns 10 MHz ticks modulo 2^30 (about 107.37 seconds),
-and `Sys.timeUs` returns host microseconds modulo 2^30 (about 17.90 minutes),
-matching the positive tagged-Int range. Short elapsed-time calculations must
-account for wrap. RPC timeouts and sleeps use the full local 64-bit counter.
+`Sys.mtime` (10 MHz ticks), `Sys.uptimeMs` and `Sys.timeUs` (host microseconds)
+never wrap. On RV32 a count from 2^30 on is an `Int` in a cell: `Sys.mtime` after
+about 107 seconds, `Sys.uptimeMs` after 12.4 days.
 
 `FPR_RVC=1 sol machine/tangnano20k/build.sol ...` explicitly selects compressed
 RV64IMC code for a matching RV64 FPGA image with the C decoder enabled.

@@ -75,7 +75,7 @@ retryFlush p = case p.state of
     Failed _ _ -> { p | state = Idle, forceFlush = True }
   | _ -> requestFlush p.
 
-due nowMs p =
+_due nowMs p =
   if p.revision <= p.durable then False
   else if p.forceFlush then True
   else case p.policy of
@@ -89,7 +89,7 @@ pollFlush nowMs p = case p.state of
     Flushing _ -> (p, None)
   | Failed _ _ -> (p, None)
   | Idle ->
-      if due nowMs p then
+      if _due nowMs p then
         ({ p | state = Flushing p.revision, issued = p.revision, forceFlush = False }, Some (p.revision, p.val))
       else (p, None).
 

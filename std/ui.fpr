@@ -84,18 +84,18 @@ night = { day | canvas = G.Rgb 21 23 28, surface = G.Rgb 29 32 39, raised = G.Rg
           ink = G.Rgb 237 239 243, dim = G.Rgb 154 163 178, faint = G.Rgb 107 114 128, accent = G.Rgb 91 138 240, accentSubtle = G.Rgb 30 42 69,
           success = G.Rgb 76 190 135, warning = G.Rgb 224 169 79, danger = G.Rgb 232 112 111, dark = True }.
 # the token scope a look defines (the names every tone and surface reads)
-themeDecls : Look -> List G.Decl .
-themeDecls t = L.append
+_themeDecls : Look -> List G.Decl .
+_themeDecls t = L.append
   (L.map (fn pair -> case pair of (name, colour) -> G.DefineColour (G.NamedToken name) colour)
     [("bg-canvas", t.canvas), ("bg-surface", t.surface), ("bg-raised", t.raised), ("bd-subtle", t.line), ("bd-strong", t.lineStrong),
      ("tx-1", t.ink), ("tx-2", t.dim), ("tx-3", t.faint), ("ac", t.accent), ("ac-hover", t.accent), ("ac-press", t.accent), ("ac-subtle", t.accentSubtle),
      ("tx-on", t.accentInk), ("success", t.success), ("warning", t.warning), ("danger", t.danger), ("celebration", t.success)])
   (if t.dark then
-    [G.DefineShadows (G.NamedToken "sh-sm") [shadow 1 2 0 0 0 30], G.DefineShadows (G.NamedToken "sh-md") [shadow 4 12 0 0 0 35], G.DefineShadows (G.NamedToken "sh-lg") [shadow 12 32 0 0 0 45]]
+    [G.DefineShadows (G.NamedToken "sh-sm") [_shadow 1 2 0 0 0 30], G.DefineShadows (G.NamedToken "sh-md") [_shadow 4 12 0 0 0 35], G.DefineShadows (G.NamedToken "sh-lg") [_shadow 12 32 0 0 0 45]]
    else
-    [G.DefineShadows (G.NamedToken "sh-sm") [shadow 1 2 30 41 59 6, shadow 1 1 30 41 59 4], G.DefineShadows (G.NamedToken "sh-md") [shadow 4 12 30 41 59 8], G.DefineShadows (G.NamedToken "sh-lg") [shadow 12 32 30 41 59 12]]).
-shadow : Int -> Int -> Int -> Int -> Int -> Int -> G.ShadowPart .
-shadow y blur r g b a = G.ShadowPart (G.Px 0) (G.Px y) (G.Px blur) (G.Px 0) (G.RgbaPercent r g b a).
+    [G.DefineShadows (G.NamedToken "sh-sm") [_shadow 1 2 30 41 59 6, _shadow 1 1 30 41 59 4], G.DefineShadows (G.NamedToken "sh-md") [_shadow 4 12 30 41 59 8], G.DefineShadows (G.NamedToken "sh-lg") [_shadow 12 32 30 41 59 12]]).
+_shadow : Int -> Int -> Int -> Int -> Int -> Int -> G.ShadowPart .
+_shadow y blur r g b a = G.ShadowPart (G.Px 0) (G.Px y) (G.Px blur) (G.Px 0) (G.RgbaPercent r g b a).
 
 # ---- records and their defaults ----------------------------------------------
 # `scroll`: the content scrolls inside; `scrollX`: a row that scrolls sideways (chips on a phone)
@@ -126,26 +126,26 @@ panel = { gap = 3, pad = 4, raised = False, tile = False, vary = Nil }.
 
 # ---- layout ------------------------------------------------------------------
 vstack : Stack -> List G.Node -> G.Node .
-vstack s kids = box G.Column s Nil kids.
+vstack s kids = _box G.Column s Nil kids.
 hstack : Stack -> List G.Node -> G.Node .
-hstack s kids = box G.Row s Nil kids.
+hstack s kids = _box G.Row s Nil kids.
 # the same with std/view attributes (a key, locals, showIf, events) on the node
 vstackWith : Stack -> List G.Attr -> List G.Node -> G.Node .
-vstackWith s attrs kids = box G.Column s attrs kids.
+vstackWith s attrs kids = _box G.Column s attrs kids.
 hstackWith : Stack -> List G.Attr -> List G.Node -> G.Node .
-hstackWith s attrs kids = box G.Row s attrs kids.
+hstackWith s attrs kids = _box G.Row s attrs kids.
 # a column whose content scrolls inside it
 scroll : Stack -> List G.Node -> G.Node .
-scroll s kids = box G.Column { s | scroll = True } Nil kids.
+scroll s kids = _box G.Column { s | scroll = True } Nil kids.
 # a row of a list (a receipt, a product): a hairline under it, a little room
 # above and below, a height it keeps, and it never shrinks when the list is
 # squeezed; `listItem` is the same as a column (a row that opens)
 listRow : Stack -> List G.Attr -> List G.Node -> G.Node .
-listRow s attrs kids = box G.Row s (ruledAttr :: attrs) kids.
+listRow s attrs kids = _box G.Row s (_ruledAttr :: attrs) kids.
 listItem : Stack -> List G.Attr -> List G.Node -> G.Node .
-listItem s attrs kids = box G.Column s (ruledAttr :: attrs) kids.
-ruledAttr : G.Attr .
-ruledAttr = G.utilities [G.BorderBottom (G.Px 1) (G.ThemeColour (G.NamedToken "bd-subtle")), G.PaddingY (G.Px 6), G.MinHeight (G.Px 44),
+listItem s attrs kids = _box G.Column s (_ruledAttr :: attrs) kids.
+_ruledAttr : G.Attr .
+_ruledAttr = G.utilities [G.BorderBottom (G.Px 1) (G.ThemeColour (G.NamedToken "bd-subtle")), G.PaddingY (G.Px 6), G.MinHeight (G.Px 44),
   G.FlexGrow 0, G.FlexShrink 0, G.Basis G.Auto].
 # nothing: the node a branch renders when it has nothing to show
 none : Unit -> G.Node .
@@ -157,25 +157,25 @@ space u = element "div" [G.utilities [G.FlexGrow 1, G.FlexShrink 1, G.Basis (G.P
 keyed : String -> G.Node -> G.Node .
 keyed k n = G.key k n.
 
-box : G.FlexDirection -> Stack -> List G.Attr -> List G.Node -> G.Node .
-box dir s attrs kids = element "div" (G.utilities (stackDecls dir s) :: L.append (variants s.vary) attrs) kids.
+_box : G.FlexDirection -> Stack -> List G.Attr -> List G.Node -> G.Node .
+_box dir s attrs kids = element "div" (G.utilities (_stackDecls dir s) :: L.append (_variants s.vary) attrs) kids.
 
-stackDecls : G.FlexDirection -> Stack -> List G.Decl .
-stackDecls dir s = L.concat [
+_stackDecls : G.FlexDirection -> Stack -> List G.Decl .
+_stackDecls dir s = L.concat [
   [G.Display G.Flex, G.Direction dir, G.Gap (G.Px (spacing s.gap))],
   (if s.pad == 0 then Nil else [G.Padding (G.Px (spacing s.pad))]),
-  [G.AlignItems (alignOf s.align), G.JustifyContent (justifyOf s.justify)],
-  fillDecls s.fill,
+  [G.AlignItems (_alignOf s.align), G.JustifyContent (_justifyOf s.justify)],
+  _fillDecls s.fill,
   (if s.wrap then [G.FlexWrap G.Wrap, G.AlignContent G.AlignStart] else Nil),
   (if s.scroll then [G.Overflow G.OverflowAuto, G.MinHeight (G.Px 0), G.MinWidth (G.Px 0)] else Nil),
   (if s.scrollX then [G.OverflowX G.OverflowAuto, G.PaddingBottom (G.Px 4), G.ScrollbarWidth G.ScrollbarThin] else Nil)].
 
-alignOf : Align -> G.Alignment .
-alignOf a = case a of Start -> G.AlignStart | Center -> G.AlignCenter | End -> G.AlignEnd | Stretch -> G.AlignStretch | Baseline -> G.AlignBaseline.
-justifyOf : Justify -> G.Justification .
-justifyOf j = case j of Lead -> G.JustifyStart | Middle -> G.JustifyCenter | Trail -> G.JustifyEnd | Between -> G.SpaceBetween | Around -> G.SpaceAround | Evenly -> G.SpaceEvenly.
-fillDecls : Fill -> List G.Decl .
-fillDecls f = case f of
+_alignOf : Align -> G.Alignment .
+_alignOf a = case a of Start -> G.AlignStart | Center -> G.AlignCenter | End -> G.AlignEnd | Stretch -> G.AlignStretch | Baseline -> G.AlignBaseline.
+_justifyOf : Justify -> G.Justification .
+_justifyOf j = case j of Lead -> G.JustifyStart | Middle -> G.JustifyCenter | Trail -> G.JustifyEnd | Between -> G.SpaceBetween | Around -> G.SpaceAround | Evenly -> G.SpaceEvenly.
+_fillDecls : Fill -> List G.Decl .
+_fillDecls f = case f of
     Natural -> Nil
   | Grow -> [G.FlexGrow 1, G.FlexShrink 1, G.Basis (G.Pct 0), G.MinHeight (G.Px 0), G.MinWidth (G.Px 0)]
   | Wide -> [G.Width (G.Pct 100)]
@@ -183,31 +183,31 @@ fillDecls f = case f of
   | Slim -> [G.MaxWidth (G.Px 420), G.MarginX G.Auto, G.Width (G.Pct 100)]
   | Reading -> [G.MaxWidth (G.Px 640), G.MarginX G.Auto, G.Width (G.Pct 100)]
   | Broad -> [G.MaxWidth (G.Px 760), G.MarginX G.Auto, G.Width (G.Pct 100)].
-textAlignOf : Align -> G.TextAlignment .
-textAlignOf a = case a of Center -> G.TextCenter | End -> G.TextEnd | _ -> G.TextStart.
+_textAlignOf : Align -> G.TextAlignment .
+_textAlignOf a = case a of Center -> G.TextCenter | End -> G.TextEnd | _ -> G.TextStart.
 
 # ---- variants ----------------------------------------------------------------
-variants : List Variant -> List G.Attr .
-variants vs = L.map variant vs.
-variant : Variant -> G.Attr .
-variant v = case v of
-    Always ts -> G.utilities (tweaks ts)
-  | OnNarrow ts -> G.narrow (tweaks ts)
-  | OnWide ts -> G.wide (tweaks ts)
-  | OnHover ts -> G.hover (tweaks ts)
-  | OnState name value ts -> G.localStyle name value (tweaks ts).
-tweaks : List Tweak -> List G.Decl .
-tweaks ts = L.concat (L.map tweak ts).
-tweak : Tweak -> List G.Decl .
-tweak t = case t of
+_variants : List Variant -> List G.Attr .
+_variants vs = L.map _variant vs.
+_variant : Variant -> G.Attr .
+_variant v = case v of
+    Always ts -> G.utilities (_tweaks ts)
+  | OnNarrow ts -> G.narrow (_tweaks ts)
+  | OnWide ts -> G.wide (_tweaks ts)
+  | OnHover ts -> G.hover (_tweaks ts)
+  | OnState name value ts -> G.localStyle name value (_tweaks ts).
+_tweaks : List Tweak -> List G.Decl .
+_tweaks ts = L.concat (L.map _tweak ts).
+_tweak : Tweak -> List G.Decl .
+_tweak t = case t of
     GapOf n -> [G.Gap (G.Px (spacing n))]
   | PadOf n -> [G.Padding (G.Px (spacing n))]
   | Hidden -> [G.Display G.Hidden]
   | Shown -> [G.Display G.Flex]
   | WrapOf w -> [G.FlexWrap (if w then G.Wrap else G.NoWrap)]
-  | AlignOf a -> [G.AlignItems (alignOf a)]
-  | JustifyOf j -> [G.JustifyContent (justifyOf j)]
-  | FillOf f -> fillDecls f
+  | AlignOf a -> [G.AlignItems (_alignOf a)]
+  | JustifyOf j -> [G.JustifyContent (_justifyOf j)]
+  | FillOf f -> _fillDecls f
   | Inverted -> [G.Background (G.ThemeColour (G.NamedToken "tx-1")), G.Foreground (G.ThemeColour (G.NamedToken "bg-canvas")), G.BorderColour (G.ThemeColour (G.NamedToken "tx-1"))]
   | Dimmed -> [G.Opacity 35, G.PointerEvents G.PointerNone]
   | Rigid -> [G.FlexGrow 0, G.FlexShrink 0, G.Basis G.Auto]
@@ -222,24 +222,24 @@ text : Txt -> String -> G.Node .
 text t v = textWith t Nil v.
 # the same with std/view attributes on the node (an id a script scrolls to)
 labelWith : Txt -> List G.Attr -> String -> G.Node .
-labelWith t attrs s = element "div" (L.append (textAttrs t) attrs) [G.Txt s].
+labelWith t attrs s = element "div" (L.append (_textAttrs t) attrs) [G.Txt s].
 textWith : Txt -> List G.Attr -> String -> G.Node .
-textWith t attrs v = element "div" (L.append (textAttrs t) attrs) [G.Dyn v].
+textWith t attrs v = element "div" (L.append (_textAttrs t) attrs) [G.Dyn v].
 # the page's own value of a client field (`@Client.open`, an entry), shown where it is
 local : Txt -> { segs : List String | r } -> G.Node .
 local t path = localWith t Nil path.
 localWith : Txt -> List G.Attr -> { segs : List String | r } -> G.Node .
-localWith t attrs path = element "div" (L.append (textAttrs t) attrs) [G.text path].
-textAttrs : Txt -> List G.Attr .
-textAttrs t = L.append (if t.hideEmpty then [G.hideEmpty] else Nil) (G.utilities (textDecls t) :: variants t.vary).
-textDecls : Txt -> List G.Decl .
-textDecls t = L.concat [scaleDecls t.size, [G.Foreground (tone t.tone), G.TextAlign (textAlignOf t.align)], fillDecls t.fill,
+localWith t attrs path = element "div" (L.append (_textAttrs t) attrs) [G.text path].
+_textAttrs : Txt -> List G.Attr .
+_textAttrs t = L.append (if t.hideEmpty then [G.hideEmpty] else Nil) (G.utilities (_textDecls t) :: _variants t.vary).
+_textDecls : Txt -> List G.Decl .
+_textDecls t = L.concat [_scaleDecls t.size, [G.Foreground (tone t.tone), G.TextAlign (_textAlignOf t.align)], _fillDecls t.fill,
   (if t.tabular then [G.Numerals G.TabularNumerals] else Nil),
   (if t.wrap then Nil else [G.WhiteSpace G.NoWrapSpace, G.Overflow G.OverflowHidden, G.TextOverflow G.Ellipsis]),
   (if t.pre then [G.WhiteSpace G.PreWrapSpace, G.WordWrap G.WrapAnywhere] else Nil)].
 # the type scale (std/ma's tokens.json roles)
-scaleDecls : Scale -> List G.Decl .
-scaleDecls s = case s of
+_scaleDecls : Scale -> List G.Decl .
+_scaleDecls s = case s of
     Hero -> [G.FontSize (G.Px 32), G.LineHeightLength (G.Px 40), G.FontWeight 600]
   | Title -> [G.FontSize (G.Px 22), G.LineHeightLength (G.Px 28), G.FontWeight 600]
   | Heading -> [G.FontSize (G.Px 17), G.LineHeightLength (G.Px 24), G.FontWeight 600]
@@ -258,16 +258,16 @@ tone t = G.ThemeColour (G.NamedToken (case t of
 # the events are std/view's typed ones: `G.send codec Msg`, `G.sendWith codec
 # Msg @Client.field`, `G.setTo @Client.open "1"`; the message VALUE travels
 button : Btn -> List G.Attr -> String -> G.Node .
-button b events s = element "button" (G.utilities (buttonDecls b) :: L.append (variants b.vary) events) [G.Txt s].
-buttonDecls : Btn -> List G.Decl .
-buttonDecls b = L.concat [
+button b events s = element "button" (G.utilities (_buttonDecls b) :: L.append (_variants b.vary) events) [G.Txt s].
+_buttonDecls : Btn -> List G.Decl .
+_buttonDecls b = L.concat [
   [G.Cursor G.PointerCursor, G.TransitionAll 120],
   (case b.kind of
       Chip -> [G.Radius (G.Px 9999), G.PaddingY (G.Px 4), G.PaddingX (G.Px 12)]
     | Pill -> [G.Radius (G.Px 9999), G.PaddingY (G.Px 8), G.PaddingX (G.Px 12)]
     | _ -> [G.Radius (G.Px 6), G.PaddingY (G.Px 8), G.PaddingX (G.Px 12)]),
   (if b.tall then [G.MinHeight (G.Px 44)] else Nil),
-  scaleDecls b.size,
+  _scaleDecls b.size,
   (case b.kind of
       Plain -> [G.BorderWidth (G.Px 1), G.BorderStyle G.SolidBorder, G.BorderColour (G.ThemeColour (G.NamedToken "bd-subtle")),
                 G.Background (G.ThemeColour (G.NamedToken "bg-surface")), G.Foreground (G.ThemeColour (G.NamedToken "tx-1"))]
@@ -285,27 +285,27 @@ buttonDecls b = L.concat [
 # std/view's (`G.bind @Client.q`, `G.enterWith codec Search @Client.q`).
 input : Field -> List G.Attr -> G.Node .
 input f attrs = if f.rows > 1
-  then element "textarea" (L.append (fieldAttrs f) (G.Att "rows" (str f.rows) :: attrs)) Nil
-  else G.Inp (G.utilities [G.BoxSizing G.BorderBox, G.Margin (G.Px 0)] :: L.append (fieldAttrs f) attrs).
-fieldAttrs : Field -> List G.Attr .
-fieldAttrs f = L.concat [[G.utilities (fieldDecls f), G.focus [G.BorderColour (G.ThemeColour (G.NamedToken "ac"))]],
+  then element "textarea" (L.append (_fieldAttrs f) (G.Att "rows" (str f.rows) :: attrs)) Nil
+  else G.Inp (G.utilities [G.BoxSizing G.BorderBox, G.Margin (G.Px 0)] :: L.append (_fieldAttrs f) attrs).
+_fieldAttrs : Field -> List G.Attr .
+_fieldAttrs f = L.concat [[G.utilities (_fieldDecls f), G.focus [G.BorderColour (G.ThemeColour (G.NamedToken "ac"))]],
   (if String.len f.placeholder == 0 then Nil else [G.Att "placeholder" f.placeholder]),
   (case f.kind of TextField -> Nil | Password -> [G.Att "type" "password"] | Search -> [G.Att "type" "search"] | HiddenField -> [G.Att "type" "hidden"]),
   (if String.len f.suggest == 0 then Nil else [G.Att "autocomplete" f.suggest]),
   (if f.maxLength <= 0 then Nil else [G.Att "maxlength" (str f.maxLength)]),
   (if f.caps then Nil else [G.Att "autocapitalize" "none"]),
   (if f.spell then Nil else [G.Att "spellcheck" "false"]),
-  variants f.vary].
+  _variants f.vary].
 # an input under its small label (a `label` element: tapping the label focuses the input)
 labelled : String -> G.Node -> G.Node .
 labelled name kid = G.El "label" [G.utilities [G.Display G.Flex, G.Direction G.Column, G.Gap (G.Px 4), G.FlexGrow 1, G.FlexShrink 1, G.Basis (G.Pct 0), G.MinWidth (G.Px 0)]]
   [label { txt | size = Overline, tone = Muted } name, kid].
-fieldDecls : Field -> List G.Decl .
+_fieldDecls : Field -> List G.Decl .
 # an input's text is never under 16px (a phone zooms into a smaller one), and
 # an input is never shorter than the 44px a finger needs
-fieldDecls f = L.concat [scaleDecls f.size,
+_fieldDecls f = L.concat [_scaleDecls f.size,
   (case f.size of Body -> [G.FontSize (G.Px 16)] | Strong -> [G.FontSize (G.Px 16)] | Caption -> [G.FontSize (G.Px 16)] | Tag -> [G.FontSize (G.Px 16)] | Mono -> [G.FontSize (G.Px 16)] | _ -> Nil),
-  (case f.size of Mono -> Nil | _ -> [G.FontFamily G.SystemFont]), fillDecls f.fill,
+  (case f.size of Mono -> Nil | _ -> [G.FontFamily G.SystemFont]), _fillDecls f.fill,
   [G.MinHeight (G.Px 44), G.Radius (G.Px 8), G.PaddingY (G.Px 10), G.PaddingX (G.Px 12), G.BorderWidth (G.Px 1), G.BorderStyle G.SolidBorder,
    G.BorderColour (G.ThemeColour (G.NamedToken "bd-subtle")), G.Background (G.ThemeColour (G.NamedToken "bg-surface")),
    G.Foreground (G.ThemeColour (G.NamedToken "tx-1")), G.Resize G.VerticalResize, G.OutlineWidth (G.Px 0)]].
@@ -321,10 +321,10 @@ range : Slider .
 range = { min = 0, max = 100, step = 1, label = "", fill = Grow, vary = Nil }.
 slider : Slider -> { segs : List String, get : c -> Int | r } -> List G.Attr -> G.Node .
 slider s path attrs = G.Inp (L.concat [
-  [G.utilities (L.append [G.BoxSizing G.BorderBox, G.Margin (G.Px 0), G.MinWidth (G.Px 0), G.Cursor G.PointerCursor] (fillDecls s.fill)),
+  [G.utilities (L.append [G.BoxSizing G.BorderBox, G.Margin (G.Px 0), G.MinWidth (G.Px 0), G.Cursor G.PointerCursor] (_fillDecls s.fill)),
    G.Att "type" "range", G.Att "min" (str s.min), G.Att "max" (str s.max), G.Att "step" (str s.step), G.bindInt path],
   (if String.len s.label == 0 then Nil else [G.Att "aria-label" s.label]),
-  variants s.vary, attrs]).
+  _variants s.vary, attrs]).
 
 # the icons std draws: on a 24-unit square, in the colour of the text around
 # them, at the size of a role of the type scale (`Hero` for a large play button)
@@ -335,38 +335,38 @@ icon s i = iconWith s Nil i.
 # the same with std/view attributes (G.showIf: one of two icons by a field)
 iconWith : Scale -> List G.Attr -> Icon -> G.Node .
 iconWith s attrs i =
-  px = iconPx s;
+  px = _iconPx s;
   G.El "svg" (G.Att "viewBox" "0 0 24 24" :: G.Att "aria-hidden" "true" :: G.Att "focusable" "false" ::
     G.utilities [G.Width (G.Px px), G.Height (G.Px px), G.FlexShrink 0, G.Display G.Block] :: attrs)
-    (L.map shapeNode (iconShapes i)).
-iconPx : Scale -> Int .
-iconPx s = case s of Hero -> 56 | Title -> 32 | Heading -> 24 | Overline -> 12 | Caption -> 16 | Tag -> 16 | Mono -> 16 | _ -> 20.
+    (L.map _shapeNode (_iconShapes i)).
+_iconPx : Scale -> Int .
+_iconPx s = case s of Hero -> 56 | Title -> 32 | Heading -> 24 | Overline -> 12 | Caption -> 16 | Tag -> 16 | Mono -> 16 | _ -> 20.
 # a shape is filled, or a line of the icon's stroke, or a line that turns
 # about the icon's centre once every 0.9 s (SVG's own animation: no keyframes)
 Shape = Type (Solid String | Line String | Turning String).
-shapeNode : Shape -> G.Node .
-shapeNode sh = case sh of
+_shapeNode : Shape -> G.Node .
+_shapeNode sh = case sh of
     Solid d -> G.El "path" [G.Att "d" d, G.Att "fill" "currentColor"] Nil
-  | Line d -> G.El "path" (lineAttrs d) Nil
-  | Turning d -> G.El "path" (lineAttrs d) [G.El "animateTransform" [G.Att "attributeName" "transform", G.Att "type" "rotate",
+  | Line d -> G.El "path" (_lineAttrs d) Nil
+  | Turning d -> G.El "path" (_lineAttrs d) [G.El "animateTransform" [G.Att "attributeName" "transform", G.Att "type" "rotate",
       G.Att "from" "0 12 12", G.Att "to" "360 12 12", G.Att "dur" "0.9s", G.Att "repeatCount" "indefinite"] Nil].
-lineAttrs : String -> List G.Attr .
-lineAttrs d = [G.Att "d" d, G.Att "fill" "none", G.Att "stroke" "currentColor", G.Att "stroke-width" "2",
+_lineAttrs : String -> List G.Attr .
+_lineAttrs d = [G.Att "d" d, G.Att "fill" "none", G.Att "stroke" "currentColor", G.Att "stroke-width" "2",
   G.Att "stroke-linecap" "round", G.Att "stroke-linejoin" "round"].
-iconShapes : Icon -> List Shape .
-iconShapes i = case i of
+_iconShapes : Icon -> List Shape .
+_iconShapes i = case i of
     PlayIcon -> [Solid "M8 5.5v13l10.5-6.5z"]
   | PauseIcon -> [Solid "M6.5 5h4v14h-4zM13.5 5h4v14h-4z"]
-  | VolumeIcon -> [Solid speaker, Line "M15.5 9a4 4 0 0 1 0 6", Line "M18 6.5a7.5 7.5 0 0 1 0 11"]
-  | MutedIcon -> [Solid speaker, Line "M16 9.5l5 5M21 9.5l-5 5"]
+  | VolumeIcon -> [Solid _speaker, Line "M15.5 9a4 4 0 0 1 0 6", Line "M18 6.5a7.5 7.5 0 0 1 0 11"]
+  | MutedIcon -> [Solid _speaker, Line "M16 9.5l5 5M21 9.5l-5 5"]
   | FullscreenIcon -> [Line "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"]
   | ExitFullscreenIcon -> [Line "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"]
   | SpinnerIcon -> [Turning "M12 3a9 9 0 1 1-9 9"]
-  | CaptionsIcon -> captionShapes
-  | CaptionsOnIcon -> L.append captionShapes [Line "M6 21.5h12"].
-speaker = "M4 9.5h3.5L12 5.5v13l-4.5-4H4z".
+  | CaptionsIcon -> _captionShapes
+  | CaptionsOnIcon -> L.append _captionShapes [Line "M6 21.5h12"].
+_speaker = "M4 9.5h3.5L12 5.5v13l-4.5-4H4z".
 # a box with "CC" in it; CaptionsOnIcon underlines it
-captionShapes = [Line "M3 6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z",
+_captionShapes = [Line "M3 6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z",
   Line "M10.5 10a2 2 0 1 0 0 4", Line "M16.5 10a2 2 0 1 0 0 4"].
 
 # a button that shows icons and says what it does to whoever cannot see them
@@ -374,13 +374,13 @@ captionShapes = [Line "M3 6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5
 # states draws both icons and shows one by a field (G.showIf on each)
 iconButton : Btn -> String -> List G.Attr -> List G.Node -> G.Node .
 iconButton b label events icons = element "button" (G.Att "type" "button" :: G.Att "aria-label" label :: G.Att "title" label ::
-  G.utilities (L.append (buttonDecls b) [G.Display G.Flex, G.AlignItems G.AlignCenter, G.JustifyContent G.JustifyCenter, G.PaddingY (G.Px 6), G.PaddingX (G.Px 6)])
-  :: L.append (variants b.vary) events) icons.
+  G.utilities (L.append (_buttonDecls b) [G.Display G.Flex, G.AlignItems G.AlignCenter, G.JustifyContent G.JustifyCenter, G.PaddingY (G.Px 6), G.PaddingX (G.Px 6)])
+  :: L.append (_variants b.vary) events) icons.
 
 # a box whose children may lie over one another (a video and its controls):
 # an `overlay` child covers it, or lies along its top or bottom edge
 layers : Stack -> List G.Attr -> List G.Node -> G.Node .
-layers s attrs kids = box G.Column s (G.utilities [G.Position G.Relative] :: attrs) kids.
+layers s attrs kids = _box G.Column s (G.utilities [G.Position G.Relative] :: attrs) kids.
 Place = Type (Cover | AlongTop | AlongBottom).
 # `through`: the overlay lets the pointer through to what is under it (a
 # spinner over a video the viewer may still click)
@@ -388,11 +388,11 @@ Overlay = Record { place : Place, align : Align, justify : Justify, gap : Int, p
 over : Overlay .
 over = { place = Cover, align = Center, justify = Middle, gap = 0, pad = 0, through = False, vary = Nil }.
 overlay : Overlay -> List G.Attr -> List G.Node -> G.Node .
-overlay o attrs kids = element "div" (G.utilities (overlayDecls o) :: L.append (variants o.vary) attrs) kids.
-overlayDecls : Overlay -> List G.Decl .
-overlayDecls o = L.concat [
+overlay o attrs kids = element "div" (G.utilities (_overlayDecls o) :: L.append (_variants o.vary) attrs) kids.
+_overlayDecls : Overlay -> List G.Decl .
+_overlayDecls o = L.concat [
   [G.Position G.Absolute, G.Left (G.Px 0), G.Right (G.Px 0), G.Display G.Flex, G.Direction G.Column, G.Gap (G.Px (spacing o.gap)),
-   G.AlignItems (alignOf o.align), G.JustifyContent (justifyOf o.justify)],
+   G.AlignItems (_alignOf o.align), G.JustifyContent (_justifyOf o.justify)],
   (case o.place of Cover -> [G.Top (G.Px 0), G.Bottom (G.Px 0)] | AlongTop -> [G.Top (G.Px 0)] | AlongBottom -> [G.Bottom (G.Px 0)]),
   (if o.pad == 0 then Nil else [G.Padding (G.Px (spacing o.pad))]),
   (if o.through then [G.PointerEvents G.PointerNone] else Nil)].
@@ -400,25 +400,25 @@ overlayDecls o = L.concat [
 # a link to another page of the application (std/view's nav, std/live's
 # routes): text in a tone, or a column of nodes (a card that opens a page)
 link : Txt -> String -> String -> G.Node .
-link t url s = element "a" (L.append (textAttrs t) (G.nav url)) [G.Txt s].
+link t url s = element "a" (L.append (_textAttrs t) (G.nav url)) [G.Txt s].
 # a link the browser follows itself (a file, an object, another site), not a
 # page of the application: `link` keeps the document, this leaves it
 linkOut : Txt -> String -> String -> G.Node .
-linkOut t url s = element "a" (L.append (textAttrs t) [G.Att "href" url]) [G.Txt s].
+linkOut t url s = element "a" (L.append (_textAttrs t) [G.Att "href" url]) [G.Txt s].
 linkBox : Stack -> String -> List G.Node -> G.Node .
-linkBox s url kids = element "a" (G.utilities (L.append (stackDecls G.Column s) [G.Foreground G.CurrentColour, G.TextDecoration G.NoDecoration])
-  :: L.append (variants s.vary) (G.nav url)) kids.
+linkBox s url kids = element "a" (G.utilities (L.append (_stackDecls G.Column s) [G.Foreground G.CurrentColour, G.TextDecoration G.NoDecoration])
+  :: L.append (_variants s.vary) (G.nav url)) kids.
 
 # a small upper-case pill that names a state or a place, in a tone; `status`
 # is the same with a value from the model (a dynamic slot), as `text` is to `label`
 badge : Tone -> String -> G.Node .
 badge t s = badgeWith t Nil s.
 badgeWith : Tone -> List G.Attr -> String -> G.Node .
-badgeWith t attrs s = element "span" (badgeAttrs t attrs) [G.Txt s].
+badgeWith t attrs s = element "span" (_badgeAttrs t attrs) [G.Txt s].
 status : Tone -> List G.Attr -> String -> G.Node .
-status t attrs v = element "span" (badgeAttrs t attrs) [G.Dyn v].
-badgeAttrs : Tone -> List G.Attr -> List G.Attr .
-badgeAttrs t attrs = G.utilities [G.Display G.InlineBlock, G.PaddingY (G.Px 2), G.PaddingX (G.Px 9), G.Radius (G.Px 9999),
+status t attrs v = element "span" (_badgeAttrs t attrs) [G.Dyn v].
+_badgeAttrs : Tone -> List G.Attr -> List G.Attr .
+_badgeAttrs t attrs = G.utilities [G.Display G.InlineBlock, G.PaddingY (G.Px 2), G.PaddingX (G.Px 9), G.Radius (G.Px 9999),
   G.FontSize (G.Px 11), G.FontWeight 700, G.LetterSpacing (G.Em 60), G.TextCase G.UpperCase,
   G.BorderWidth (G.Px 1), G.BorderStyle G.SolidBorder, G.BorderColour (tone t), G.Foreground (tone t)] :: attrs.
 # a notice from the server in a tone, hidden while it has nothing to say
@@ -465,9 +465,9 @@ screenBody = [G.utilities [G.Margin (G.Px 0), G.Overflow G.OverflowHidden]].
 card : Panel -> List G.Node -> G.Node .
 card p kids = cardWith p Nil kids.
 cardWith : Panel -> List G.Attr -> List G.Node -> G.Node .
-cardWith p attrs kids = element "div" (G.utilities (L.concat [stackDecls G.Column { stack | gap = p.gap, pad = p.pad }, cardDecls p.raised, (if p.tile then [G.MinWidth (G.Px 96)] else Nil)]) :: L.append (variants p.vary) attrs) kids.
-cardDecls : Bool -> List G.Decl .
-cardDecls raised = [G.Background (G.ThemeColour (G.NamedToken (if raised then "bg-raised" else "bg-surface"))),
+cardWith p attrs kids = element "div" (G.utilities (L.concat [_stackDecls G.Column { stack | gap = p.gap, pad = p.pad }, _cardDecls p.raised, (if p.tile then [G.MinWidth (G.Px 96)] else Nil)]) :: L.append (_variants p.vary) attrs) kids.
+_cardDecls : Bool -> List G.Decl .
+_cardDecls raised = [G.Background (G.ThemeColour (G.NamedToken (if raised then "bg-raised" else "bg-surface"))),
   G.BorderWidth (G.Px 1), G.BorderStyle G.SolidBorder, G.BorderColour (G.ThemeColour (G.NamedToken "bd-subtle")),
   G.Radius (G.Px 10), G.ShadowToken (G.NamedToken (if raised then "sh-md" else "sh-sm"))].
 rule : Unit -> G.Node .
@@ -480,13 +480,13 @@ page : Look -> Stack -> List G.Node -> G.Node .
 page t s kids = pageWith t s Nil kids.
 pageWith : Look -> Stack -> List G.Attr -> List G.Node -> G.Node .
 pageWith t s attrs kids = element "div"
-  (G.utilities (themeDecls t)
+  (G.utilities (_themeDecls t)
    :: G.utilities (L.concat [
         [G.MinHeight (G.Vh 100), G.Background (G.ThemeColour (G.NamedToken "bg-canvas")), G.Foreground (G.ThemeColour (G.NamedToken "tx-1")),
          G.FontFamily t.face, G.FontSize (G.Px t.textSize), G.LineHeight t.lineHeight],
         (if L.isEmpty t.backdrop then Nil else [G.BackgroundImages t.backdrop, G.BackgroundAttachment G.FixedBackground, G.BackgroundRepeat G.NoRepeat]),
-        stackDecls G.Column s])
-   :: L.append (variants s.vary) attrs) kids.
+        _stackDecls G.Column s])
+   :: L.append (_variants s.vary) attrs) kids.
 
 # the stylesheet of a page: only the utilities the tree uses (std/view's generator)
 css : G.Node -> String .

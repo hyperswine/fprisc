@@ -5,6 +5,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import qualified Cost as C
 import Core.Syntax
+import Resource.Operands (Comparison(..),Operands(..),Row(..),operands)
 import Safety (Measure(..),MeasureKind(..))
 
 check label yes = unless yes (error ("resource costs: " ++ label))
@@ -92,7 +93,7 @@ checkResourceCosts = do
         , ("callback", (["callback"], app "callback" [CInt 0]))
         , ("unused", ([], CInt 0)) ]
       contract = M.singleton "seed" (C.Declared (Just (C.CN 8)) Nothing Nothing Nothing)
-      (firstQuery, more) = C.costQueries M.empty (S.singleton "seed") mutual contract queryProgram
+      (firstQuery, more) = C.costQueries C.ForPlacement M.empty (S.singleton "seed") mutual contract queryProgram
       direct roots = C.costProgramFor roots mutual contract queryProgram
       report = more (S.fromList ["left","callback","missing"])
   check "an editor query extends checked components with a whole reachable cycle"
@@ -134,6 +135,7 @@ checkResourceCosts = do
       mul a b = C.CMul [a,b]
       neg a = mul (C.CN (-1)) a
       max2 a b = C.CMax [a,b]
+      min2 a b = C.CMin [a,b]
       rejects a b = C.checkBounds a b /= C.Proven
   check "unconstrained signed inputs do not inherit a natural domain"
     (rejects (C.CN 0) n && rejects (allocs signed "grow") (mul (C.CN 16) (add n (C.CN 1))))
@@ -159,6 +161,14 @@ checkResourceCosts = do
     (C.checkBounds (C.CDivC len 2) (add len (C.CN 1)) == C.Proven &&
      C.checkBounds (C.CN 0) (C.CDivC len 2) == C.Proven)
 
+  -- What a substring costs: no more than was asked for, nor than is there.
+  check "either arm of a min bounds it, and nothing smaller does"
+    (all (\b -> C.checkBounds (min2 n m) b == C.Proven) [n,m,min2 m n,max2 n m] &&
+     rejects n (min2 n m) && rejects (min2 n m) (C.CN 0) && rejects (C.CN 0) (min2 len n))
+  check "a min drops an unknown arm, and a constant another arm never undercuts"
+    (C.prettyCost (min2 (C.CO "?") len) == "len xs" && C.prettyCost (min2 (C.CN 0) len) == "0" &&
+     C.prettyCost (min2 (C.CN 4) len) == "min(4, len xs)" && C.hasOmega (min2 (C.CO "f") (C.CO "g")))
+
   -- Independent integer evaluation checks every claimed proof over signed
   -- values and both machine limits. It includes max under negative/signed
   -- products, nested maxima, ceiling division and declaration-only terms.
@@ -174,7 +184,10 @@ checkResourceCosts = do
         max2 (add n m) (C.CN 2),add (max2 n m) (max2 (neg n) (neg m)),
         C.CDivC n 2,C.CDivC len 2,neg (C.CDivC n 2),
         add (mul (C.CN 2) (C.CDivC len 2)) (C.CN 1),
-        mul (C.CDivC n 2) (C.CDivC n 2),C.CNat (C.CDivC n 2)]
+        mul (C.CDivC n 2) (C.CDivC n 2),C.CNat (C.CDivC n 2),
+        min2 n m,min2 len (C.CN 1),min2 (C.CNat n) len,neg (min2 n m),C.CNat (min2 n m),
+        mul (C.CN 2) (min2 (C.CN 2) (C.CNat m)),add (min2 n m) (max2 n m),
+        min2 (max2 n (C.CN 0)) (C.CN 2),mul n (min2 m (C.CN 1)),C.CDivC (min2 n len) 2]
       values = [-(2^63),-(2^62),-3,-1,0,1,3,2^62-1,2^63-1]
       eval x y z expr = case expr of
         C.CN k -> k
@@ -184,6 +197,7 @@ checkResourceCosts = do
         C.CAdd xs -> sum (map (eval x y z) xs)
         C.CMul xs -> product (map (eval x y z) xs)
         C.CMax xs -> maximum (map (eval x y z) xs)
+        C.CMin xs -> minimum (map (eval x y z) xs)
         C.CNat e -> max 0 (eval x y z e)
         C.CDivC e k -> (eval x y z e + k - 1) `div` k
         _ -> error "unexpected resource oracle atom"
@@ -254,3 +268,23 @@ checkResourceCosts = do
          eqs = derive [count,("walk",(["xs","acc"],body))]
                  (M.fromList [("count",structural "count" "ys"),("walk",structural "walk" "xs")])
       in C.hasOmega (work eqs "walk"))
+
+  -- The report prices an operation by what its label says it works on. The
+  -- planner's program has no labels, so its prices stay one step.
+  let labelled op kind = op ++ "#" ++ show kind
+      reported defs = M.map fst (fst (C.costQueries (C.ForReport (C.numbersOn 8 False) M.empty) M.empty (S.fromList (map fst defs)) M.empty M.empty (M.fromList defs)))
+      priced op args = let eqs = reported [("f",(args,app op (map v args)))] in (C.prettyCost (work eqs "f"),C.prettyCost (allocs eqs "f"))
+      rows c b = Rows (Row c b) (Row c b)
+  check "a label reads back, and nothing else is one"
+    (all (\k -> operands (labelled "==" k) == ("==",Just k)) [Compares Text,Compares (Parts 3 True),Compares (Walk "List"),rows 2 24,IntKeys] &&
+     operands "==" == ("==",Nothing) && operands "f#x" == ("f#x",Nothing) && operands "#" == ("#",Nothing))
+  check "a comparison costs what it compares"
+    (map (fst . (`priced` ["a","b"])) ["==",labelled "==" (Compares (Parts 3 False)),labelled "==" (Compares Text),labelled "==" (Compares (Walk "List"))]
+      == ["1","3","len a + 1","\969(== on List)"])
+  check "a row is read column by column, and built again for its reader"
+    (map (`priced` ["i","v"]) [labelled "Vector.Lin.get" (rows 1 0),labelled "Vector.Lin.get" (rows 2 24)]
+      == [("1","24"),("3","48")])
+  -- An arm that always stops is no part of a bound for a run that returns.
+  let stopping = [("boom",(["x"],app "error" [CStr "no"])),("f",(["n"],CIf cond (app "boom" [v "n"]) (CInt 1)))]
+  check "the report leaves out an arm that stops, the planner keeps it"
+    (C.prettyCost (work (reported stopping) "f") == "2" && work (reported stopping) "f" /= work (derive stopping M.empty) "f")

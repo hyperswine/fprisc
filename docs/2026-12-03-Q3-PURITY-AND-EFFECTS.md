@@ -106,7 +106,7 @@ annotation.
 
 | Bug | Status |
 |---|---|
-| 1 `exit` inside a lambda lost | **fixed**: refused unless the lambda is passed where an effectful traversal has an `$exit` twin |
+| 1 `exit` inside a lambda lost | **fixed**: refused unless the lambda is passed where an effectful traversal has an `$exit` twin. The word `exit` itself, in a lambda or a local function inside a handler arm, was still accepted and left only that function: refused since 24 December |
 | 2 name capture in callback summaries | **fixed** |
 | 3 `| pure` with callbacks | **fixed** (aliases still open, §3) |
 | 4 `| effect E` does not bound raw I/O | **needs decision** §4 A3 |

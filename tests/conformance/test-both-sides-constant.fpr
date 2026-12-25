@@ -1,0 +1,15 @@
+# clause: v1.0 semantics §4 -- `and`/`or` answer the truth of their sides, whatever the compiler learns about one
+# Once `yes` is written in place, both ways through `n < 9 or yes 1` answer
+# True, and a loop that stops on False has no way to stop there. The compiler
+# kept the stopping arm with nothing leading to it, and refused its own code.
+L = use "std/list".
+yes : Int -> Bool .
+yes n = True.
+no : Int -> Bool .
+no n = False.
+main =
+  n = List.len [1, 2, 3];
+  xs = ["a", "b"];
+  _ = print "{L.dropWhile (fn x -> n < 9 or yes 1) xs} {L.takeWhile (fn x -> n < 9 or yes 1) xs} {L.filter (fn x -> n > 9 or yes 1) xs}";
+  _ = print "{L.dropWhile (fn x -> n < 9 and no 1) xs} {L.takeWhile (fn x -> n < 9 and no 1) xs} {L.filter (fn x -> n < 9 and no 1) xs}";
+  0.

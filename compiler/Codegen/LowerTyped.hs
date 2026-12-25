@@ -33,6 +33,7 @@ import Data.List (intercalate, isPrefixOf, sort, sortOn)
 import Control.Monad (foldM)
 import qualified Core.Typed.Layout as Record
 import Control.Monad.State.Strict (StateT(..),lift)
+import Compiler.DataLayout (FieldStore, loadOperation, storeOperation)
 import Compiler.VectorLayout (builderRuntimeName)
 import qualified Core.VectorRead as Read
 import Type.Relation (fieldType)
@@ -45,7 +46,7 @@ data Layout = Layout
   { layoutConstructor :: String -> Maybe (Int, Int, Int),
     layoutConstructors :: [String],
     layoutRecords :: M.Map [String] Int, -- record field names (sorted) -> shape id
-    layoutI64 :: String -> [Int] } -- C6 stage 3c: a constructor's fields declared I64, stored raw
+    layoutStores :: String -> [(Int, FieldStore)] } -- a constructor's fields that hold an integer's bits
 
 -- Which of the erased optimizer's rewrites the plan is given, so that it
 -- stands for the Core that optimizer hands to lowering on this target.
@@ -454,8 +455,8 @@ planExpr layout = go
         (tid, var, ar) <- constructor name
         when (ar /= length xs) (Left "typed lowering: a constructor value layout arity")
         (xs', n1) <- goList n xs
-        let raw = layoutI64 layout name
-        pure (PMk tid var [if i `elem` raw then PApp "I64.toField" [x] else x | (i, x) <- zip [0 :: Int ..] xs'], n1)
+        let stores = layoutStores layout name
+        pure (PMk tid var [maybe x (\s -> PApp (storeOperation s) [x]) (lookup i stores) | (i, x) <- zip [0 ..] xs'], n1)
       TupleValue xs -> do
         (tid, var, _) <- constructor ("Tup" ++ show (length xs))
         (xs', n1) <- goList n xs
@@ -686,8 +687,8 @@ patternTarget :: Layout -> Pattern.Target (Either Reason) TE
 patternTarget layout = Pattern.Target
   { Pattern.bind = PLet . KBinder . binderId,
     Pattern.integer = PEqInt, Pattern.string = PStrEq, Pattern.branch = PIf,
-    Pattern.tag = PTag, Pattern.project = PProj, Pattern.loadI64 = \x -> PApp "I64.ofField" [x],
-    Pattern.constructor = planConstructor layout, Pattern.rawFields = layoutI64 layout,
+    Pattern.tag = PTag, Pattern.project = PProj, Pattern.loadStored = \s x -> let (op, constants) = loadOperation s in PApp op (map PInt constants ++ [x]),
+    Pattern.constructor = planConstructor layout, Pattern.storedFields = layoutStores layout,
     Pattern.badArity = Left "typed lowering: a constructor pattern layout arity",
     Pattern.recordBinding = \p name b scrut rest -> do
       next <- rest

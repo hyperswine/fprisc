@@ -1,41 +1,70 @@
 /* ---- channels --------------------------------------------------------- */
 
+/* What chan_for may do: only look, or claim a slot for the sender. A claim must
+ * know whether its caller already holds a->shlock (locks do not nest). */
+enum { CH_FIND, CH_CLAIM, CH_CLAIM_LOCKED };
+
+/* Does the shared ring still hold a message from `key`?  Its sender asks before
+ * it claims a slot: receivers look at the slots first, so a newer message there
+ * would be taken before the older one here.  Only the sender queues under its
+ * own key, so "no" stays true until it sends again.  A ring that holds more than
+ * its first size is not searched: sharing it is always right. */
+static int sh_holds(acb_t *a, chan_t *sh, uw key, int locked) {
+  uint32_t rh = __atomic_load_n(&sh->rh, __ATOMIC_ACQUIRE);
+  uint32_t n = __atomic_load_n(&sh->rt, __ATOMIC_ACQUIRE) - rh;
+  if (!n || n > a->mbcap) return n != 0;
+  /* the lock holds off other producers, growth and a selective receive's shift */
+  if (!locked) fpr_lock(&a->shlock);
+  int found = 0;
+  for (uint32_t k = __atomic_load_n(&sh->rh, __ATOMIC_ACQUIRE); k != sh->rt && !found; k++)
+    found = TAGAT(sh->rv, k) == key;
+  if (!locked) fpr_unlock(&a->shlock);
+  return found;
+}
+
+/* has it ended, with nothing more to come from it?  (actor_gone) */
+static inline int is_gone(acb_t *s) { return __atomic_load_n(&s->gone, __ATOMIC_SEQ_CST) != 0; }
+
 /* the target's channel for messages FROM a given sender; a free slot is
  * claimed by CAS on the sender field -- two first-time senders on
- * different harts race politely for slots.
+ * different harts race politely for slots.  0: no slot has this key
+ * (CH_FIND), or the target has been reaped since its caller looked.
  *
  * SLOT RECLAMATION (the slab-refactor companion fix): the key is the
  * sender identity (a permanent pointer, or in single-hart
- * process mode a non-repeating key resolved against the ledger).  A slot whose sender is DEAD with a drained ring
+ * process mode a non-repeating key resolved against the ledger).  A slot whose sender is gone with a drained ring
  * (rh == rt) is claimable by CAS from the dead key -- without this,
  * every short-lived sender permanently consumed one of the receiver's
  * MAXSND slots, and a spawn/reply/die loop exhausted them at 8. */
-static chan_t *chan_for(acb_t *a, uw skey, int create) {
-  uw key = skey;
+static chan_t *chan_for(acb_t *a, uw key, int how) {
+  chan_t *ch = __atomic_load_n(&a->ch, __ATOMIC_ACQUIRE);
+  if (!ch) return 0;
   for (;;) {
     chan_t *free_slot = 0;
     uw free_expect = 0;
     for (int i = 0; i < SHIDX; i++) {
-      uw s = __atomic_load_n(&a->ch[i].sender, __ATOMIC_ACQUIRE);
-      if (s == key) return &a->ch[i];
+      uw s = __atomic_load_n(&ch[i].sender, __ATOMIC_ACQUIRE);
+      if (s == key) return &ch[i];
       /* Slots are claimed in prefix order and a reclaimed slot changes
        * directly from one sender to another. An unused slot therefore
        * ends the dedicated prefix for this lookup. A concurrent claim
        * is resolved by the CAS below or the receiver's wake/recheck. */
       if (!s) {
-        if (!free_slot) { free_slot = &a->ch[i]; free_expect = 0; }
+        if (!free_slot) { free_slot = &ch[i]; free_expect = 0; }
         break;
       }
-      if (create && !free_slot) {
-        if (__atomic_load_n(&actor_lookup(s)->var, __ATOMIC_ACQUIRE) == ST_DEAD) {
-          chan_t *c = &a->ch[i];
+      if (how != CH_FIND && !free_slot) {
+        if (is_gone(actor_lookup(s))) {
+          chan_t *c = &ch[i];
           uint32_t rt = __atomic_load_n(&c->rt, __ATOMIC_ACQUIRE);
           if (__atomic_load_n(&c->rh, __ATOMIC_ACQUIRE) == rt) { free_slot = c; free_expect = s; } /* dead + drained */
         }
       }
     }
-    if (!create) return 0;
-    if (!free_slot) return sh_chan(a); /* the dedicated slots are taken: share */
+    if (how == CH_FIND) return 0;
+    /* the dedicated slots are taken, or this sender's last message still waits
+     * in the shared ring: share */
+    if (!free_slot || sh_holds(a, &ch[SHIDX], key, how == CH_CLAIM_LOCKED)) return &ch[SHIDX];
     /* chan_init / spawn initialize counters and policy BEFORE publishing
      * the actor. Never write them while merely holding a candidate: another
      * sender can win the CAS and publish a message before our CAS fails.
@@ -53,6 +82,7 @@ static chan_t *chan_for(acb_t *a, uw skey, int create) {
 /* CAS BLOCKED -> READY; the winner ships the actor to its owner hart */
 static void wake(acb_t *a) {
   uint32_t exp = ST_BLOCKED;
+  FPR_SCHED_EVENT(FPR_SCHED_RACE, fpr_hart()->id, a->id);
   if (__atomic_compare_exchange_n(&a->var, &exp, ST_READY, 0,
                                   __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
     TR(a, 1);
@@ -187,15 +217,22 @@ static int direct_handoff(fpr_hart_t *h, acb_t *a) {
   backlog_lock(h);
   if (h->bl_head != b || h->bl_len != 1 || !b->in_bl || b->in_rq || !b->wait_kind ||
       __atomic_load_n(&b->hart, __ATOMIC_ACQUIRE) != h->id ||
-      __atomic_load_n(&b->var, __ATOMIC_ACQUIRE) != ST_READY ||
       __atomic_load_n(&b->running, __ATOMIC_ACQUIRE)) {
+    backlog_unlock(h);
+    return 0;
+  }
+  /* `running` first, then its state: as in hart_loop, a kill on another hart
+   * either sees the one or is seen in the other */
+  if (single_scheduler()) __atomic_store_n(&b->running, (uint32_t)h->id + 1, __ATOMIC_RELEASE);
+  else __atomic_store_n(&b->running, (uint32_t)h->id + 1, __ATOMIC_SEQ_CST);
+  if (__atomic_load_n(&b->var, __ATOMIC_SEQ_CST) != ST_READY) {
+    __atomic_store_n(&b->running, 0, __ATOMIC_RELEASE);
     backlog_unlock(h);
     return 0;
   }
   h->bl_head = h->bl_tail = 0;
   __atomic_store_n(&h->bl_len, 0, __ATOMIC_RELAXED);
   b->in_bl = 0;
-  __atomic_store_n(&b->running, (uint32_t)h->id + 1, __ATOMIC_RELEASE);
   backlog_unlock(h);
   h->wake_hint = 0;
   h->direct_run++;
@@ -216,6 +253,7 @@ static int direct_handoff(fpr_hart_t *h, acb_t *a) {
 
 static int block_unless(acb_t *a, pred_t pred, uw arg, enum wait_kind kind) {
   if (spin_until(a, pred, arg)) return 0; /* it arrived while we looked */
+  FPR_SCHED_EVENT(FPR_SCHED_RACE, fpr_hart()->id, a->id);
   uint32_t exp = ST_READY;
   if (!__atomic_compare_exchange_n(&a->var, &exp, ST_BLOCKED, 0,
                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
@@ -361,17 +399,14 @@ int fpr_io_wait(int fd, int events) {
 }
 
 /* Shared monotonic clock in the scheduler's 10 MHz units. */
-static V a_mtime(V ignored) { (void)ignored; return TAG((sw)hal_mtime()); }
+static V a_mtime(V ignored) { (void)ignored; return fpr_int_of_count(hal_mtime()); }
 FPR_FN(fpr_g_Sys_x2emtime, a_mtime, 1);
 /* Sys.uptimeMs: milliseconds since boot, from the same 10 MHz timebase.
- * The clock for deadlines on every target: as a 31-bit Int on RV32 it
- * lasts 2^30 ms (12.4 days); Sys.mtime's ticks last 107 s there. Past the
- * Int range it fails loudly rather than wrapping into a negative time. */
+ * The clock for deadlines on every target. On RV32 it is a cell after 2^30 ms
+ * (12.4 days), and Sys.mtime after 107 s; the count goes on. */
 static V a_uptime_ms(V ignored) {
   (void)ignored;
-  uint64_t ms = hal_mtime() / 10000;
-  if (ms > (uint64_t)(UINTPTR_MAX >> 2)) fpr_cpanic("Sys.uptimeMs exceeds Int range");
-  return TAG((sw)ms);
+  return fpr_int_of_count(hal_mtime() / 10000);
 }
 FPR_FN(fpr_g_Sys_x2euptimeMs, a_uptime_ms, 1);
 
@@ -437,10 +472,11 @@ static void sleeper_settle(acb_t *a) {
 }
 
 static V a_sleep_us(V usv) {
-  if (!ISINT(usv)) fpr_trap("Sys.sleepUs: microseconds must be an Int");
-  sw us = UNTAG(usv);
-  if (us <= 0) return V_UNIT;
-  if (fpr_plane_actors) {
+  uint64_t us = fpr_count_of_int(usv);
+  if (us == 0) return V_UNIT;
+  if (fpr_plane_actors) { /* the plane takes a word at a time */
+    const uint64_t most = ~(uw)0 >> 2;
+    for (; us > most; us -= most) fpr_plane_actors->sleep_us((uw)most);
     fpr_plane_actors->sleep_us((uw)us);
     return V_UNIT;
   }
@@ -451,6 +487,8 @@ static V a_sleep_us(V usv) {
 #define FPR_PARKED_SLEEP 1 /* 0: the hart-blocking host sleep (the bisecting switch) */
 #endif
   if (!a || !now || !FPR_PARKED_SLEEP) { /* no actor to park, or no clock: the host sleep */
+    const uint64_t most = ~(uw)0 >> 2;
+    for (; us > most; us -= most) fpr_hal_sleep_us((uw)most);
     fpr_hal_sleep_us((uw)us);
     return V_UNIT;
   }
@@ -466,14 +504,15 @@ static V a_sleep_us(V usv) {
    * clearing its doorbell) and parks until the entry is gone. */
   sleeper_settle(a);
   h = fpr_hart(); /* parking may have moved us to another hart */
-  sleeper_link(h, a, now + (uint64_t)us * 10);
+  /* past the clock's last tick there is no waking: it sleeps for good */
+  sleeper_link(h, a, us > (UINT64_MAX - now) / 10 ? UINT64_MAX : now + us * 10);
   while (!p_sleep(a, 0)) block_unless(a, p_sleep, 0, WAIT_ANY);
   sleeper_unlink_local(a);
   return V_UNIT;
 }
 void fpr_actor_sleep_us(uw us) {
   if (fpr_plane_actors) { fpr_plane_actors->sleep_us(us); return; }
-  (void)a_sleep_us(TAG((sw)us));
+  (void)a_sleep_us(fpr_int_of_count(us));
 }
 int fpr_actor_cleanup_set(void (*fn)(void *), void *arg) {
   if (fpr_plane_actors) return fpr_plane_actors->cleanup_set(fn, arg);
@@ -532,23 +571,44 @@ static void why_set(acb_t *a, const char *why) {
   if (why[n] && n >= 4) { a->why[n - 3] = a->why[n - 2] = a->why[n - 1] = '.'; }
   a->why[n] = 0;
 }
+/* The reason is settled once, by the first that ends the actor: itself, when it
+ * returns or fails, or whoever stops it. What comes after changes nothing, so that
+ * everybody who asks, whenever they ask, is told the same. An actor that was stopped
+ * goes on until its hart lets go of it, and may then fail for no other reason than that
+ * nothing reaches it any more (std/actor's `boundary`): it was stopped, and that is what
+ * its watchers hear. */
+static void stopped_for(acb_t *a, const char *why) {
+  uint32_t open = 0;
+  if (!__atomic_compare_exchange_n(&a->ending, &open, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+  why_set(a, why);
+  __atomic_store_n(&a->ending, 2, __ATOMIC_RELEASE);
+}
+/* `failure`: 0, it returned. Answers whether this is its end; not when it was stopped
+ * before. The one that stops it may still be writing the reason, which is read once this
+ * hart has let go: it waits for that. */
+static int ends_itself(acb_t *a, const char *failure) {
+  uint32_t open = 0;
+  if (__atomic_compare_exchange_n(&a->ending, &open, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    if (failure) why_set(a, failure);
+    return 1;
+  }
+  while (__atomic_load_n(&a->ending, __ATOMIC_ACQUIRE) == 1) {}
+  return 0;
+}
 void fpr_actor_fail(const char *why) {
   if (fpr_plane_actors) { fpr_plane_actors->fail(why); for (;;) FPR_PARK(); }
   fpr_hart_t *h = fpr_hart();
   acb_t *a = h ? h->current : 0;
   if (!a || a->id == 0) fpr_cpanic(why);
-  char msg[200];
-  uw n = 0;
-  const char *pre = "actor failed: ";
-  for (const char *c = pre; *c && n < sizeof msg - 1; c++) msg[n++] = *c;
-  for (const char *c = why; *c && n < sizeof msg - 1; c++) msg[n++] = *c;
-  fpr_logput(2, msg, n);
-  why_set(a, why); /* before DEAD is published: a watcher that reads DEAD reads this */
-  (void)a_kill((V)a);
-  /* a_kill returns only when the actor was ALREADY dead: another actor
-   * killed it while it ran here (a kill is advisory until a safepoint).
-   * This failure is that safepoint: switch away, never to run again. */
-  to_sched();
+  if (ends_itself(a, why)) { /* before DEAD is published: a watcher that reads DEAD reads this */
+    char msg[200];
+    uw n = 0;
+    const char *pre = "actor failed: ";
+    for (const char *c = pre; *c && n < sizeof msg - 1; c++) msg[n++] = *c;
+    for (const char *c = why; *c && n < sizeof msg - 1; c++) msg[n++] = *c;
+    fpr_logput(2, msg, n);
+  }
+  (void)a_kill((V)a); /* switches away, also when another actor stopped it while it ran here */
   fpr_cpanic("actors: a failed actor resumed");
   for (;;) FPR_PARK();
 }
@@ -625,13 +685,13 @@ static int sh_has_from(acb_t *a, uw sid, uint32_t *at) {
   return 0;
 }
 static int p_from(acb_t *a, uw sid) {
-  chan_t *c = chan_for(a, sid, 0);
+  chan_t *c = chan_for(a, sid, CH_FIND);
   return (c && ch_avail(c)) || sh_has_from(a, sid, 0);
 }
 
 /* receiveFromRes waits for a message from sid OR for sid's death */
 static int p_from_dead(acb_t *a, uw sid) {
-  return p_from(a, sid) || __atomic_load_n(&actor_lookup(sid)->var, __ATOMIC_SEQ_CST) == ST_DEAD;
+  return p_from(a, sid) || is_gone(actor_lookup(sid));
 }
 
 static int channel_result(chan_t *c, uint32_t *at) {
@@ -783,6 +843,7 @@ void fpr_actors_init(void) { /* hart 0, before fpr_smp_go */
   main_acb.var = ST_READY;
   ended_acb.tid = T_ACTOR;
   ended_acb.var = ST_DEAD;
+  ended_acb.gone = 1;
   main_acb.ch = chb_take();
   if (!main_acb.ch) fpr_cpanic("boot: no memory for actor 0's channels");
   main_acb.scan = 0;
@@ -804,7 +865,7 @@ void fpr_actors_init(void) { /* hart 0, before fpr_smp_go */
   main_acb.parent = 0;
   main_acb.pid = 0;
   main_acb.external_cleanup = 0; main_acb.external_arg = 0;
-  main_acb.why[0] = 0;
+  main_acb.why[0] = 0; main_acb.ending = 0;
   main_acb.resources = 0;
   main_acb.scopes = 0;
   main_acb.rx.roots = 0; main_acb.rx.n = 0; main_acb.rx.cap = 0; main_acb.rx.block = 0;

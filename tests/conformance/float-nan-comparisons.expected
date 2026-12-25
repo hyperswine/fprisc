@@ -1,0 +1,23 @@
+nan 1 False False False False False True
+nan 1 000001 111110 1111 00110 243
+nan 1 False False False False False True 011
+1 nan False False False False False True
+1 nan 000001 111110 1111 00110 243
+1 nan False False False False False True 011
+nan nan False False False False False True
+nan nan 000001 111110 1111 00110 243
+nan nan False False False False False True 011
+inf nan False False False False False True
+inf nan 000001 111110 1111 00110 243
+inf nan False False False False False True 011
+inf inf False True False True True False
+inf inf 010110 101001 1010 00111 63
+inf inf False True False True True False 010
+0 -0 False True False True True False
+0 -0 010110 101001 1010 00111 63
+0 -0 False True False True True False 010
+1 2 True True False False False True
+1 2 110001 001110 0011 10001 32
+1 2 True True False False False True 101
+[True, False, False] [True, True]
+Some 1 None Some 1 None

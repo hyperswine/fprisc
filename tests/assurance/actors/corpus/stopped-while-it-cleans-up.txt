@@ -1,0 +1,6 @@
+# Intent: An actor on another core is stopped while it cleans up. The message it sends itself for
+# that is refused, so it fails with "actor boundary: dead actor". Its watchers must hear "killed".
+# The third night run found an attempt at this rule that told them of the failure.
+Scenario
+  [ Part 0 [Tell 1 1, Tidy, Tidy, Tidy, Tidy, Tidy, Tidy, Tidy, Tidy, Tidy]
+  , Part 0 [Take Forever, Stop 0] ]

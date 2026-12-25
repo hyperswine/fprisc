@@ -42,7 +42,7 @@ import Data.Graph (SCC (..), stronglyConnComp)
 import qualified Data.IntSet as IS
 import qualified Data.IntMap.Strict as IM
 import qualified Data.List
-import Data.List (foldl', intercalate, nub)
+import Data.List (foldl', intercalate, isPrefixOf, nub)
 import Data.Char (isAlphaNum)
 import qualified Data.Map.Strict as M
 import qualified Data.Map.Lazy as Lazy
@@ -64,6 +64,7 @@ import qualified Diagnostic.Syntax as Diag
 import Source.Span (SourceOffset(..))
 import Infer.State
 import Infer.Result
+import Precond (openDivision)
 import Infer.Session
 import Infer.Elaboration
 import Infer.Trace
@@ -285,6 +286,30 @@ inferE ctx e0 = do
   modify (\s -> s {iCurrentOwner=previous})
   pure result
 
+-- `toString` is a reserved name (render resolution, Q9 and section 12 of
+-- docs/2026-12-15-RENDER-RESOLUTION-INTENT.md). A later version looks in
+-- scope for a `toString : T -> String` when a T is put into a string, so a
+-- program that already has such a function for another purpose would print
+-- something else then. Reserving the name after the freeze would break that
+-- program; a warning before it does not. Today the function is an ordinary
+-- one and nothing calls it for the program. Only a function of one argument
+-- to String could ever be chosen, so only that is warned about, at the top
+-- level or inside a body, wherever it is defined.
+reserveToString :: Name -> Type -> I ()
+reserveToString n t0
+  | takeWhile (/= '@') n /= "toString" = pure ()
+  | otherwise = do
+      t <- zonk t0
+      case t of
+        TFn a r | r == tStr -> do
+          shown <- prettyAsWritten (TFn a r)
+          warnCode Diag.ReservedName
+            ( "toString is a reserved name. A later version will call a toString in scope when a value is put into a string (\"{x}\", str, print), and this one has the type for it: "
+                ++ shown
+                ++ ". Nothing calls it for you today. If it is not that rendering, give it another name"
+            )
+        _ -> pure ()
+
 -- The type of a lambda or a local function, for the linearity checker
 -- (sessionUses), which finds it by the mark on the body. A path literal, a
 -- handler or a rewrite makes several functions under one mark, with the same
@@ -317,6 +342,16 @@ inferERaw ctx e0 = case e0 of
     (t, e') <- inferE ctx e
     modify (\s -> s {iHere = old})
     pure (t, SMark o e')
+  -- a division whose divisor is not proved nonzero: whether it can trap
+  -- depends on what it divides, known once its site is resolved
+  -- (Infer.Result.inferenceDivisions). The mark goes no further
+  SApp (SVar mark) division@(SBin _ _ _) | mark == openDivision -> do
+    (t, division') <- inferE ctx division
+    case division' of
+      SBin op _ _ | Just rest <- Data.List.stripPrefix markerPrefix op ->
+        modify (\s -> s {iDivisions = IS.insert (read (takeWhile (/= '#') rest)) (iDivisions s)})
+      _ -> pure ()
+    pure (t, division')
   -- @paths (parsed by the shared grammar as (Path "…")) are URL strings
   -- in the HostedBytecode profile; the AOT tiers expand them
   -- structurally before inference (expandPathLits) and never reach here
@@ -420,13 +455,18 @@ inferERaw ctx e0 = case e0 of
           Nothing -> do
             tops <- gets iTopNames
             let removed = lookup n removedBuiltins
-                guess = case removed of
-                  Just _ -> Nothing
-                  Nothing -> suggestName n (S.unions [M.keysSet (icEnv ctx), M.keysSet (icCons ctx), tops])
+                -- a member that left its std module says what to write instead;
+                -- the hash stays on the names so the error writes them as the
+                -- program names that module (Diagnostic.Syntax.asWritten)
+                twin = removedTwin (\m -> M.member m (icEnv ctx)) n
+                guess = case (removed, twin) of
+                  (Nothing, Nothing) -> suggestName n (S.unions [M.keysSet (icEnv ctx), M.keysSet (icCons ctx), tops])
+                  _ -> Nothing
                 shown = visibleName n
-                message = case removed of
-                  Just why -> "unbound name: " ++ shown ++ " (" ++ why ++ ")"
-                  Nothing -> "I can't find '" ++ shown ++ "' in scope." ++
+                message = case (removed, twin) of
+                  (Just why, _) -> "unbound name: " ++ shown ++ " (" ++ why ++ ")"
+                  (Nothing, Just why) -> "unbound name: " ++ n ++ " (" ++ why ++ ")"
+                  (Nothing, Nothing) -> "I can't find '" ++ shown ++ "' in scope." ++
                     maybe " Check the spelling and imports." (\x -> " Did you mean '" ++ x ++ "'?") guess
             reportFact Diag.UnboundName (Just (Diag.UnknownName shown guess)) message
             (,SVar n) <$> freshT
@@ -490,6 +530,7 @@ inferERaw ctx e0 = case e0 of
         let t = foldr TFn tb pvs
         rhs' <- if null ps then pure rhs0 else rememberFunction ps rhs0 t
         unify ("local " ++ n) a t
+        reserveToString n t
         sc <-
           if null ps && not (isLamE rhs)
             then pure (mono t)
@@ -547,7 +588,8 @@ inferERaw ctx e0 = case e0 of
     -- coverage (Exhaust): unreachable arms and non-exhaustive cases
     -- are errors; the constructor sets come from the same environment
     -- the patterns were typed against
-    mapM_ report (checkArms (siblingsOf (conTable (icCons ctx))) (map fst arms))
+    let guarded = case unmark scrut of SVar v -> guardedCase `isPrefixOf` v; _ -> False
+    mapM_ report (checkArms (siblingsOf (conTable (icCons ctx))) guarded [(p, isCoveredArm e) | (p, e) <- arms])
     pure (res, SCase scrut' arms')
   SBin op a b -> inferBin ctx op a b
   SUnary op a -> do
@@ -813,7 +855,54 @@ removedBuiltins =
   -- is the one thing a user who hit it needs, and costs no name in scope.
   [ ("Vector.Lin." ++ k, "moved in v1.0 to Vector.Lin.Experimental." ++ k ++ ", outside the 1.0 API (the Int-only kernels are experimental)")
   | k <- ["iota", "axpb", "shr", "minS", "maxS", "ges", "eqS", "zipAdd", "zipSub", "zipMul", "zipDiv", "zipMin", "zipMax", "zipLt", "zipEq", "dot", "scale", "absv", "gather", "blend", "slice", "burst"]
+  ] ++
+  -- One of each duplicate pair went (audit N5, 15 Dec 2026): `at` was `get` and
+  -- `put` was `set` under a second name, with the same type and the same code.
+  [ ("Vector.Lin.at", "removed in v1.0: it was a second name of Vector.Lin.get; write Vector.Lin.get"),
+    ("Vector.Lin.put", "removed in v1.0: it was a second name of Vector.Lin.set; write Vector.Lin.set")
   ]
+
+-- D11 for a member of a std module: the twins that stopped the caller where
+-- another function answers a Result left std on 25 December 2026 (the std
+-- error policy, docs/2026-12-25-STD-ERROR-POLICY.md). The old name is unbound,
+-- and the error says what to write.
+--
+-- A member's name inside the compiler carries its module (`callOrDie@hash`
+-- natively, `T.callOrDie` in Sol), never the module's path. So the module is
+-- known by members it still has: `callOrDie` asked of a module that defines
+-- `callSure` and `callVia`. That reads the same on both hosts and needs no
+-- file lookup; a program's own module shaped like std's gets the same advice,
+-- which holds there too. An unqualified name is never matched: `put` and
+-- `sync` are ordinary names in a program.
+removedTwin :: (Name -> Bool) -> Name -> Maybe String
+removedTwin defined n = do
+  (member, other) <- memberOf n
+  case [advice other | (m, siblings, advice) <- removedTwins, m == member, all (defined . other) siblings] of
+    why : _ -> Just why
+    [] -> Nothing
+  where
+    memberOf name = case break (== '@') name of
+      (m, at@('@' : _)) -> Just (m, (++ at))
+      _ -> case break (== '.') (reverse name) of
+        (m, '.' : place) | not (null m), not (null place) -> Just (reverse m, ((reverse place ++ ".") ++))
+        _ -> Nothing
+
+removedTwins :: [(String, [String], (String -> String) -> String)]
+removedTwins =
+  [ ("sendOrDie", ["sendRetry", "sendSureResult"], \_ -> stop "send who message"),
+    ("tellOrDie", ["tell", "tellSure"], \o -> stop (o "tell" ++ " actor message")),
+    ("callOrDie", ["callSure", "callVia"], \o -> stop (o "callSure" ++ " me actor request")),
+    ("put", ["tryPut", "tryPutAll"], \o -> gone ++ "write " ++ o "tryPut" ++ " key value db and handle its Result, or Result.unwrap of it to stop on a failure" ++ result),
+    ("sync", ["trySync", "tryPut"], \o -> gone ++ "write " ++ o "trySync" ++ " db, which waits the same way and answers whether a posted write failed"),
+    ("await", ["awaitResult", "stop"], \o -> gone ++ "write " ++ o "awaitResult" ++ " fd poller, which answers Err when the poller was stopped"),
+    ("svcCall", ["svcCallRes", "withViewport"], \o -> stop (o "svcCallRes" ++ " me actor request")),
+    ("portSync", ["portSyncRes", "withViewport"], \o -> stop (o "portSyncRes" ++ " me port")),
+    ("serviceValue", ["svcCallRes", "withViewport"], \_ -> stop "Result.context label result")
+  ]
+  where
+    gone = "removed from std on 25 December 2026; "
+    result = ", with Result = use \"std/result\""
+    stop call = gone ++ "to stop on a failure write Result.unwrap (" ++ call ++ ")" ++ result
 
 -- Helpers
 
@@ -1063,6 +1152,12 @@ sessionInferSCC se cons written env ns = do
     actual <- gets (M.lookup n . iDefTypes)
     tz <- zonk (maybe t id actual)
     modify (\st -> st {iDefTypes = M.insert n tz (iDefTypes st)})
+    -- said where the definition stands and as its own, as the coverage
+    -- report is: outside a body there is no owner and no place
+    (oldHere, oldOwner) <- gets (\s -> (iHere s, iCurrentOwner s))
+    modify (\s -> s {iHere = firstMark (clauses n), iCurrentOwner = Just n})
+    reserveToString n tz
+    modify (\s -> s {iHere = oldHere, iCurrentOwner = oldOwner})
   -- generalize against the OUTER env
   newEnv <- forM (zip ns mvs) $ \(n, mv) -> do
     sc <- case M.lookup n env of

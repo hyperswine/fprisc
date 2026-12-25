@@ -173,12 +173,17 @@ callFn width program name args = do
           bs <- string env "String.at" str
           n <- int env index
           when (n < 0 || n >= toInteger (length bs))
-            (trap ("charAt: index out of range (" ++ show n ++ ", length " ++ show (length bs) ++ ")"))
+            (trap ("String.at: index out of range (" ++ show n ++ ", length " ++ show (length bs) ++ ")"))
           pure (Just (VInt (toInteger (bs !! fromInteger n))))
         OTag v -> int env v >>= \n -> pure (Just (VVal (RInt n)))
         OUntag v -> val env v >>= \case
           RInt n -> pure (Just (VInt n))
           x -> stuck ("untag of an object " ++ show x)
+        -- the evaluator has no words: the field holds the integer
+        OWordOfInt v -> int env v >>= \n -> pure (Just (VVal (RInt n)))
+        OIntOfWord lo hi v -> val env v >>= \case
+          RInt n | n >= lo && n <= hi -> pure (Just (VInt n))
+          x -> stuck ("a raw field outside its range " ++ show lo ++ ".." ++ show hi ++ ": " ++ show x)
         OBoolOf v -> predicate env v >>= \b -> pure (Just (VVal (rvBool b)))
         OTruth v -> val env v >>= \case
           RObj 1 b [] -> pure (Just (VPred (b /= 0)))
@@ -326,13 +331,13 @@ callFn width program name args = do
       stringEntry c args' = case (calleeKind c, args') of
         (Foreign "fpr_g_strlen_call1", [VVal s]) -> Just $ case s of
           RString bs -> pure (Just (VVal (RInt (toInteger (length bs)))))
-          _ -> trap "strlen: not a string"
+          _ -> trap "String.len: not a string"
         (Foreign "fpr_g_charAt_call2", [VVal s, VVal (RInt n)]) -> Just $ case s of
           RString bs -> do
             when (n < 0 || n >= toInteger (length bs))
-              (trap ("charAt: index out of range (" ++ show n ++ ", length " ++ show (length bs) ++ ")"))
+              (trap ("String.at: index out of range (" ++ show n ++ ", length " ++ show (length bs) ++ ")"))
             pure (Just (VVal (RInt (toInteger (bs !! fromInteger n)))))
-          _ -> trap "charAt: not a string"
+          _ -> trap "String.at: not a string"
         (Foreign "fpr_g_BITSHIFTL_call2", [VVal (RInt x), VVal (RInt n)]) -> Just (Just . VVal . RInt <$> exactShiftInt Shl x n)
         (Foreign "fpr_g_BITSHIFTR_call2", [VVal (RInt x), VVal (RInt n)]) -> Just (Just . VVal . RInt <$> exactShiftInt Shr x n)
         _ -> Nothing

@@ -174,9 +174,9 @@ vectorBuilder = ScalarVector.Builder emit (fst <$> newBlock []) newBlock1 newBlo
 
 
 
--- An element read (`$vec.get`, `$vec.at`, and their names for an Int or a
--- float element) or an in-place store (`Vector.set`, `Vector.put`) of a flat
--- vector, lowered through the handle's view.
+-- An element read (`$vec.get`, and its names for an Int or a float element)
+-- or an in-place store (`Vector.Lin.set`) of a flat vector, lowered through
+-- the handle's view.
 data VectorAccess = ReadElement VectorRead.Element Callee Plan.TE Plan.TE | StoreElement VectorRead.Element Callee Plan.TE Plan.TE Plan.TE
 
 vectorAccess :: Cx -> Env -> Core -> Maybe VectorAccess
@@ -469,7 +469,7 @@ foreignName h = not (any (`isPrefixOf` h) expanded) && h `notElem` inlined
     -- paths and guards are generated code, not a C call):
     -- the builtin adapters, the indexed
     -- memory forms, link-time symbols and the inlined entry tick. F64/F32 use the declared runtime V ABI, not raw FP registers.
-    -- A `$`-name outside them ($receiveLoop, $vec.at/get/len)
+    -- A `$`-name outside them ($receiveLoop, $vec.get/len)
     -- is a direct C entry
     expanded = ["$arc.", "$mem.", linkerSymbolPrefix, "$trmc.", entryTickName]
     -- the plain names lowered in place (arithOps, cmpOps, bitOps, shiftOps, the string primitives, deprecated int bounds)
@@ -1091,6 +1091,18 @@ applicationValue cx env headExpr arguments = case form env headExpr of
           y <- value b >>= asVal >>= i64Bits
           p <- emit TPred (OI64Cmp o x y)
           pure (p, TPred)
+      -- Int amendment A10.3: a field declared with a bounded refined Int holds
+      -- the integer itself, so both ways are a move. The load says what the
+      -- construction checked, and Codegen.Interval reads it; a check build
+      -- (FPR_ASSUME_CHECK=1) trusts no more than that the word is a small Int.
+      | isPrim cx env h, h == "Int.toField", [a] <- arguments -> do
+          word <- value a >>= asInt >>= emit TVal . OWordOfInt
+          pure (word, TVal)
+      | isPrim cx env h, h == "Int.ofField", [_, _, a] <- arguments, [IntegerWord lo, IntegerWord hi, _] <- shapes -> do
+          word <- value a >>= asVal
+          let (lo', hi') = if polAssumeCheck (cxPolicy cx) then intBounds (policyWidth (cxPolicy cx)) else (lo, hi)
+          n <- emit TInt (OIntOfWord lo' hi' word)
+          pure (n, TInt)
       | isPrim cx env h, h == "I64.toField", policyWidth (cxPolicy cx) == W64, [a] <- arguments -> do
           box <- value a >>= asVal
           addr <- emit TAddr (OAddress box)

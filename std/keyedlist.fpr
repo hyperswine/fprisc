@@ -25,10 +25,10 @@ find : k -> (Map.Map 1 k v, List k) -> (O.Option v, (Map.Map 1 k v, List k)) .
 find k t = case t of (m, ord) -> (case Map.Lin.get k m of (r, m1) -> (r, (m1, ord))).
 
 findLazy : (Unit -> k) -> (Map.Map 1 k v, List k) -> (O.Option v, (Map.Map 1 k v, List k)) .
-findLazy kf t = case t of (m, ord) -> (case findLazyIn kf m of (r, m1) -> (r, (m1, ord))).
+findLazy kf t = case t of (m, ord) -> (case _findLazyIn kf m of (r, m1) -> (r, (m1, ord))).
 
-findLazyIn : (Unit -> k) -> Map.Map 1 k v -> (O.Option v, Map.Map 1 k v) .
-findLazyIn kf m =
+_findLazyIn : (Unit -> k) -> Map.Map 1 k v -> (O.Option v, Map.Map 1 k v) .
+_findLazyIn kf m =
   (n, m1) = mapLinSize m;
   if n == 0 then (O.None, m1) else Map.Lin.get (kf Unit) m1.
 
@@ -38,51 +38,51 @@ insertNew k v t = case t of (m, ord) -> (mapLinInsert k v m, k :: ord).
 
 # the entry under k becomes f of it; nothing when there is none
 update : k -> (v -> v) -> (Map.Map 1 k v, List k) -> (Map.Map 1 k v, List k) .
-update k f t = case t of (m, ord) -> (updateIn k f m, ord).
+update k f t = case t of (m, ord) -> (_updateIn k f m, ord).
 
-updateIn : k -> (v -> v) -> Map.Map 1 k v -> Map.Map 1 k v
-  | work updateIn <= len k + work f + len m * (len k + 1) + 15 | alloc updateIn <= alloc f + 48 .
-updateIn k f m =
+_updateIn : k -> (v -> v) -> Map.Map 1 k v -> Map.Map 1 k v
+  | work _updateIn <= len k + work f + len m * (len k + 1) + 15 | alloc _updateIn <= alloc f + 48 .
+_updateIn k f m =
   (i, m1) = mapLinSlot k m;
   if i < 0 then m1 else
   (old, m2) = mapLinValueAt i m1;
   mapLinSetAt i (f old) m2.
 
 updateLazy : (Unit -> k) -> (v -> v) -> (Map.Map 1 k v, List k) -> (Map.Map 1 k v, List k) .
-updateLazy kf f t = case t of (m, ord) -> (updateLazyIn kf f m, ord).
+updateLazy kf f t = case t of (m, ord) -> (_updateLazyIn kf f m, ord).
 
-updateLazyIn : (Unit -> k) -> (v -> v) -> Map.Map 1 k v -> Map.Map 1 k v .
-updateLazyIn kf f m =
+_updateLazyIn : (Unit -> k) -> (v -> v) -> Map.Map 1 k v -> Map.Map 1 k v .
+_updateLazyIn kf f m =
   (n, m1) = mapLinSize m;
-  if n == 0 then m1 else updateIn (kf Unit) f m1.
+  if n == 0 then m1 else _updateIn (kf Unit) f m1.
 
 remove : k -> (Map.Map 1 k v, List k) -> (Map.Map 1 k v, List k) .
 remove k t = case t of (m, ord) -> (mapLinRemove k m, ord).
 
 removeLazy : (Unit -> k) -> (Map.Map 1 k v, List k) -> (Map.Map 1 k v, List k) .
-removeLazy kf t = case t of (m, ord) -> (removeLazyIn kf m, ord).
+removeLazy kf t = case t of (m, ord) -> (_removeLazyIn kf m, ord).
 
-removeLazyIn : (Unit -> k) -> Map.Map 1 k v -> Map.Map 1 k v .
-removeLazyIn kf m =
+_removeLazyIn : (Unit -> k) -> Map.Map 1 k v -> Map.Map 1 k v .
+_removeLazyIn kf m =
   (n, m1) = mapLinSize m;
   if n == 0 then m1 else mapLinRemove (kf Unit) m1.
 
 # the list the fold would have built: newest first, each key at its newest place
 toList : (Map.Map 1 k v, List k) -> List v .
-toList t = case t of (m, ord) -> emit ord m Nil.
+toList t = case t of (m, ord) -> _emit ord m Nil.
 
 # each key of the order at its first (newest) place: an entry is taken out of
 # the table as it is emitted, so an older place of the same key finds nothing
-emit : (ord : List k | measure ord) -> Map.Map 1 k v -> List v -> List v .
-emit ord m acc = case ord of
-    Nil -> emitDone m acc
+_emit : (ord : List k | measure ord) -> Map.Map 1 k v -> List v -> List v .
+_emit ord m acc = case ord of
+    Nil -> _emitDone m acc
   | k :: rest ->
       (i, m1) = mapLinSlot k m;
-      if i < 0 then emit rest m1 acc else
+      if i < 0 then _emit rest m1 acc else
       (v, m2) = mapLinValueAt i m1;
-      emit rest (mapLinRemoveAt i m2) (v :: acc).
+      _emit rest (mapLinRemoveAt i m2) (v :: acc).
 
-emitDone : Map.Map 1 k v -> List v -> List v .
-emitDone m acc =
+_emitDone : Map.Map 1 k v -> List v -> List v .
+_emitDone m acc =
   _ = mapLinFree m;
   L.reverse acc.

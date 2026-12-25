@@ -25,15 +25,15 @@ S = use "string".
 # a failure: the path to it (innermost LAST) and what was wrong
 Decoder a = Type (Decoder (J.Value -> Result a (List String, String))).
 
-rev : (xs : List a | measure xs) -> List a -> List a .
-rev xs acc = ListCore.revOnto xs acc.
+_rev : (xs : List a | measure xs) -> List a -> List a .
+_rev xs acc = ListCore.revOnto xs acc.
 
-apply : Decoder a -> J.Value -> Result a (List String, String) .
-apply (Decoder f) v = f v.
+_apply : Decoder a -> J.Value -> Result a (List String, String) .
+_apply (Decoder f) v = f v.
 
 # ---- running ---------------------------------------------------------------------
 run : Decoder a -> J.Value -> Result a String .
-run d v = case apply d v of
+run d v = case _apply d v of
     Ok x -> Ok x
   | Err (path, why) -> Err (case path of Nil -> why | _ -> "{strJoin "." path}: {why}").
 
@@ -41,20 +41,20 @@ run d v = case apply d v of
 fromString : Decoder a -> String -> Result a String .
 fromString d text = case J.parse text of Err why -> Err why | Ok v -> run d v.
 
-kind : J.Value -> String .
-kind v = case v of
+_kind : J.Value -> String .
+_kind v = case v of
     J.Null -> "null" | J.Boolean _ -> "a boolean" | J.Integer _ -> "an integer" | J.Real _ -> "a number"
   | J.Text _ -> "a string" | J.Sequence _ -> "a list" | J.Object _ -> "an object".
 
-wrong : String -> J.Value -> Result a (List String, String) .
-wrong wanted v = Err (Nil, "expected {wanted}, found {kind v}").
+_wrong : String -> J.Value -> Result a (List String, String) .
+_wrong wanted v = Err (Nil, "expected {wanted}, found {_kind v}").
 
 # ---- the leaves ------------------------------------------------------------------
-string = Decoder (fn v -> case v of J.Text s -> Ok s | _ -> wrong "a string" v).
-int = Decoder (fn v -> case v of J.Integer n -> Ok n | _ -> wrong "an integer" v).
-bool = Decoder (fn v -> case v of J.Boolean b -> Ok b | _ -> wrong "a boolean" v).
+string = Decoder (fn v -> case v of J.Text s -> Ok s | _ -> _wrong "a string" v).
+int = Decoder (fn v -> case v of J.Integer n -> Ok n | _ -> _wrong "an integer" v).
+bool = Decoder (fn v -> case v of J.Boolean b -> Ok b | _ -> _wrong "a boolean" v).
 # a number's text ("1.5e3"), for you to convert
-number = Decoder (fn v -> case v of J.Real t -> Ok t | J.Integer n -> Ok (str n) | _ -> wrong "a number" v).
+number = Decoder (fn v -> case v of J.Real t -> Ok t | J.Integer n -> Ok (str n) | _ -> _wrong "a number" v).
 # the Value itself, undecoded
 value = Decoder (fn v -> Ok v).
 
@@ -68,84 +68,84 @@ fail why = Decoder (fn v -> Err (Nil, why)).
 nullable : Decoder a -> Decoder (O.Option a) .
 nullable d = Decoder (fn v -> case v of
     J.Null -> Ok O.None
-  | _ -> (case apply d v of Ok x -> Ok (O.Some x) | Err e -> Err e)).
+  | _ -> (case _apply d v of Ok x -> Ok (O.Some x) | Err e -> Err e)).
 
 # ---- structure -------------------------------------------------------------------
-under : String -> Result a (List String, String) -> Result a (List String, String) .
-under _ (Ok x) = Ok x.
-under seg (Err (path, why)) = Err (seg :: path, why).
+_under : String -> Result a (List String, String) -> Result a (List String, String) .
+_under _ (Ok x) = Ok x.
+_under seg (Err (path, why)) = Err (seg :: path, why).
 
 # a REQUIRED key of an object
 field : String -> Decoder a -> Decoder a .
 field k d = Decoder (fn v -> case v of
     J.Object m -> (case M.get k m of
         O.None -> Err (k :: Nil, "missing")
-      | O.Some inner -> under k (apply d inner))
-  | _ -> wrong "an object" v).
+      | O.Some inner -> _under k (_apply d inner))
+  | _ -> _wrong "an object" v).
 
 # a key that may be absent (or null): then the default
 optional : String -> a -> Decoder a -> Decoder a .
 optional k dflt d = Decoder (fn v -> case v of
     J.Object m -> (case M.get k m of
         O.None -> Ok dflt
-      | O.Some inner -> (case inner of J.Null -> Ok dflt | _ -> under k (apply d inner)))
-  | _ -> wrong "an object" v).
+      | O.Some inner -> (case inner of J.Null -> Ok dflt | _ -> _under k (_apply d inner)))
+  | _ -> _wrong "an object" v).
 
 # a path of keys
 at : List String -> Decoder a -> Decoder a .
-at path d = atGo (rev path Nil) d.
-atGo : (revPath : List String | measure revPath) -> Decoder a -> Decoder a .
-atGo revPath d = case revPath of Nil -> d | k :: r -> atGo r (field k d).
+at path d = _atGo (_rev path Nil) d.
+_atGo : (revPath : List String | measure revPath) -> Decoder a -> Decoder a .
+_atGo revPath d = case revPath of Nil -> d | k :: r -> _atGo r (field k d).
 
 list : Decoder a -> Decoder (List a) .
 list d = Decoder (fn v -> case v of
-    J.Sequence items -> listGo d items 0 Nil
-  | _ -> wrong "a list" v).
-listGo : Decoder a -> (xs : List J.Value | measure xs) -> Int -> List a -> Result (List a) (List String, String) .
-listGo d xs i acc = case xs of
-    Nil -> Ok (rev acc Nil)
-  | x :: r -> (case apply d x of
-        Ok y -> listGo d r (i + 1) (y :: acc)
-      | Err e -> under (str i) (Err e)).
+    J.Sequence items -> _listGo d items 0 Nil
+  | _ -> _wrong "a list" v).
+_listGo : Decoder a -> (xs : List J.Value | measure xs) -> Int -> List a -> Result (List a) (List String, String) .
+_listGo d xs i acc = case xs of
+    Nil -> Ok (_rev acc Nil)
+  | x :: r -> (case _apply d x of
+        Ok y -> _listGo d r (i + 1) (y :: acc)
+      | Err e -> _under (str i) (Err e)).
 
 # an object's entries, every value decoded the same way, keys ascending
 dict : Decoder a -> Decoder (List (String, a)) .
 dict d = Decoder (fn v -> case v of
-    J.Object m -> dictGo d (M.entries m) Nil
-  | _ -> wrong "an object" v).
-dictGo : Decoder a -> (kvs : List (String, J.Value) | measure kvs) -> List (String, a) -> Result (List (String, a)) (List String, String) .
-dictGo d kvs acc = case kvs of
-    Nil -> Ok (rev acc Nil)
-  | (k, x) :: r -> (case apply d x of
-        Ok y -> dictGo d r ((k, y) :: acc)
-      | Err e -> under k (Err e)).
+    J.Object m -> _dictGo d (M.entries m) Nil
+  | _ -> _wrong "an object" v).
+_dictGo : Decoder a -> (kvs : List (String, J.Value) | measure kvs) -> List (String, a) -> Result (List (String, a)) (List String, String) .
+_dictGo d kvs acc = case kvs of
+    Nil -> Ok (_rev acc Nil)
+  | (k, x) :: r -> (case _apply d x of
+        Ok y -> _dictGo d r ((k, y) :: acc)
+      | Err e -> _under k (Err e)).
 
 # ---- combining -------------------------------------------------------------------
 map : (a -> b) -> Decoder a -> Decoder b .
-map f d = Decoder (fn v -> case apply d v of Ok x -> Ok (f x) | Err e -> Err e).
+map f d = Decoder (fn v -> case _apply d v of Ok x -> Ok (f x) | Err e -> Err e).
 
 # decode, then decide how to go on from what was found
 andThen : (a -> Decoder b) -> Decoder a -> Decoder b .
-andThen f d = Decoder (fn v -> case apply d v of Ok x -> apply (f x) v | Err e -> Err e).
+andThen f d = Decoder (fn v -> case _apply d v of Ok x -> _apply (f x) v | Err e -> Err e).
 
 # decode, then VALIDATE: the check answers Ok, or Err with what is wrong
 check : (a -> Result a String) -> Decoder a -> Decoder a .
-check ok d = Decoder (fn v -> case apply d v of
+check ok d = Decoder (fn v -> case _apply d v of
     Err e -> Err e
   | Ok x -> (case ok x of Ok y -> Ok y | Err why -> Err (Nil, why))).
 
 # the first that succeeds; all failing, the LAST one's reason
 oneOf : List (Decoder a) -> Decoder a .
-oneOf ds = Decoder (fn v -> oneOfGo ds v (Err (Nil, "no decoder given"))).
-oneOfGo : (ds : List (Decoder a) | measure ds) -> J.Value -> Result a (List String, String) -> Result a (List String, String) .
-oneOfGo ds v lastErr = case ds of
+oneOf ds = Decoder (fn v -> _oneOfGo ds v (Err (Nil, "no decoder given"))).
+_oneOfGo : (ds : List (Decoder a) | measure ds) -> J.Value -> Result a (List String, String) -> Result a (List String, String) .
+_oneOfGo ds v lastErr = case ds of
     Nil -> lastErr
-  | d :: r -> (case apply d v of Ok x -> Ok x | Err e -> oneOfGo r v (Err e)).
+  | d :: r -> (case _apply d v of Ok x -> Ok x | Err e -> _oneOfGo r v (Err e)).
 
 map2 : (a -> b -> c) -> Decoder a -> Decoder b -> Decoder c .
-map2 f da db = Decoder (fn v -> case apply da v of
+map2 f da db = Decoder (fn v -> case _apply da v of
     Err e -> Err e
-  | Ok a -> (case apply db v of Err e -> Err e | Ok b -> Ok (f a b))).
+  | Ok a -> (case _apply db v of Err e -> Err e | Ok b -> Ok (f a b))).
 
 map3 : (a -> b -> c -> d) -> Decoder a -> Decoder b -> Decoder c -> Decoder d .
 map3 f da db dc = andMap dc (map2 f da db).
@@ -159,9 +159,9 @@ map5 f da db dc dd de = andMap de (map4 f da db dc dd).
 # one more argument for a decoder of functions: how records of any width are built
 #   Decode.succeed Person |> Decode.andMap (field "name" string) |> Decode.andMap (field "age" int)
 andMap : Decoder a -> Decoder (a -> b) -> Decoder b .
-andMap da df = Decoder (fn v -> case apply df v of
+andMap da df = Decoder (fn v -> case _apply df v of
     Err e -> Err e
-  | Ok f -> (case apply da v of Err e -> Err e | Ok a -> Ok (f a))).
+  | Ok f -> (case _apply da v of Err e -> Err e | Ok a -> Ok (f a))).
 
 # ---- untyped sources -------------------------------------------------------------
 # Environment variables and command lines are all strings.  This gives a

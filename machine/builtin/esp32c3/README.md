@@ -17,7 +17,7 @@ What stays in this directory is shared by the bare-metal builds and checks:
 - `main/`: C shared with the bare-metal link: the journal format (`log.c`,
   `flash_log.c`, built with `-DFPR_C3_BAREMETAL`), the Builtin memory hooks
   (`memory.c`) and `compile.cmake`, which runs `fpr compile
-  --system=bare-metal --profile=builtin --target riscv32imc` and assembles
+  --system=bare-metal --profile=builtin --target=rv32` and assembles
   the program and its imported units.
 - Board checks run by `fpr sol`: `check_board.sol` (the esptool and serial
   helpers the others `use`), `check_journal.sol`, `check_endurance.sol` and

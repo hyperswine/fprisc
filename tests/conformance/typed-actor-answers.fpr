@@ -1,0 +1,59 @@
+# clause: semantics §10: a call reads the answer to its own request and nothing else; what the service tells its caller first stays queued, in order
+#
+# Every way to ask, with a service that tells its caller a number before it answers
+# with a text. The number used to be read as the answer: with an answer that is a
+# pointer, the compiled program crashed.
+profile base.
+T = use "std/typedactor".
+AC = use "std/actor".
+L = use "std/list".
+S = use "std/string".
+
+Query = Type (Greet Int (Actor Int) (Reply String)).
+
+# `on`: an actor that answers instead, once this one has said its number too
+greeter : Option (Actor Query) -> Self Query -> Unit .
+greeter on self = T.serveEach self (fn u q -> case q of Greet n who r ->
+  _ = T.tell who n;
+  case on of
+      None -> _ = T.reply r (S.repeat n "ab"); Unit
+    | Some b -> T.passOn (T.me self) r b (Greet (n + 1) who)) Unit.
+
+# what the caller hears: the length of its answer, and then its messages from `a`
+heard : Self Int -> Actor Query -> Result String String -> String .
+heard self a answer =
+  text = (case answer of Ok s -> str (String.len s) | Err why -> why);
+  told = (case T.takeFromNow self a of Ok n -> str n | Err why -> why);
+  "{text}, told {told}, then {T.takeFromNow self a}".
+
+main = T.withMailbox (fn self ->
+  me = T.me self;
+  home = T.address self;
+  soon = fn u -> AC.nowMs Unit + 5000;
+  a = T.start (greeter None);
+  _ = print "call: {heard self a (T.call me a (Greet 3 home))}";
+  _ = print "callSure: {heard self a (T.callSure me a (Greet 4 home))}";
+  _ = print "callUntil: {heard self a (T.callUntil (soon Unit) me a (Greet 5 home))}";
+  _ = print "callWithin: {heard self a (T.callWithin 5000 me a (Greet 3000 home))}";
+  _ = print "ask: {heard self a (Ok (ask me a (Greet 6 home)))}";
+  via = T.openSession me;
+  _ = print "callVia: {heard self a (T.callVia via (soon Unit) me a (Greet 2000 home))}";
+  _ = print "callVia: {heard self a (T.callVia via (soon Unit) me a (Greet 7 home))}";
+  _ = T.closeSession via;
+  # passed on: both have told the caller something
+  back = T.start (greeter None);
+  front = T.start (greeter (Some back));
+  _ = print "passed on: {heard self front (T.call me front (Greet 10 home))}";
+  _ = print "and the other: {T.takeFromNow self back}";
+  _ = print "within: {heard self front (T.callWithin 5000 me front (Greet 20 home))}";
+  _ = print "and the other: {T.takeFromNow self back}";
+  # forty at once, more than one round of helpers
+  many = L.map (fn n -> T.start (greeter None)) (L.range 1 40);
+  _ = (case T.callEachWithin 5000 me many (Greet 8 home) of
+      Err why -> print why
+    | Ok texts -> print "each: {L.sum (L.map (fn s -> String.len s) texts)}");
+  _ = print "told: {L.sum (L.map (fn b -> case T.takeFrom self b of Ok n -> n | Err why -> 0) many)}";
+  # an actor of its own that tells its starter something and returns a text
+  _ = print "aside: {T.aside me (fn mine -> _ = T.tell home 5; "done")}, told {T.takeNow self}";
+  _ = L.map (fn b -> T.stop b) (front :: back :: a :: many);
+  0).

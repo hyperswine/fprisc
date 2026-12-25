@@ -1,0 +1,6 @@
+# clause: v1.0 patterns A (2 Dec 2026), `when`: the scrutinee cannot be owned, as
+# a failed guard hands it on to the next arm.
+Token = Type 1 (Token Int).
+spend : Token -> Int .
+spend t = case t of Token n when n > 0 -> n | Token n -> 0 - n.
+main = print "{spend (Token 3)}".

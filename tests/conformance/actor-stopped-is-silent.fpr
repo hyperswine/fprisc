@@ -1,0 +1,31 @@
+# clause: an actor's end is told after the last thing it did (semantics §10)
+#
+# Natively the teller runs on another core when it is stopped, and it goes on
+# until that core lets go of it. Its end was reported at once, so its messages
+# came after it, and a new sender could be given the mailbox slot it still wrote to.
+T = use "std/typedactor".
+L = use "std/list".
+teller : Actor Int -> Self Unit -> Unit .
+teller home self = _ = Sys.loop 1 (fn n -> _ = T.tell home (n + work n); (True, n + 1)); Unit.
+# a little time between two messages, so that the reader catches up
+work : Int -> Int .
+work n = Sys.loop (0, 0) (fn st -> (i, sum) = st; (i < 60, (i + 1, (sum + i * n) % 2))) |> second.
+second : (a, Int) -> Int .
+second p = case p of (_, b) -> b.
+reason : Self Int -> Actor Unit -> String .
+reason self a = Sys.loop "" (fn _ -> case T.takeFrom self a of Ok n -> (True, "") | Err why -> (False, why)).
+# what still comes from it in the next 200 microseconds
+later : Self Int -> Actor Unit -> Int .
+later self a = Sys.loop (Sys.uptimeMs Unit + 1, 0) (fn st -> (until, n) = st;
+  (Sys.uptimeMs Unit < until, case T.takeFromNow self a of Ok m -> (until, n + 1) | Err why -> (until, n))) |> second.
+round : Self Int -> Int -> (String, Int) .
+round self i =
+  a = T.startOn 1 (teller (T.address self));
+  _ = T.take self;
+  _ = T.stop a;
+  why = reason self a;
+  (why, later self a).
+main = T.withMailbox (fn self ->
+  ends = L.map (fn i -> round self i) (L.range 1 20);
+  _ = print "stopped: {List.len (L.filter (fn e -> case e of (why, _) -> why == "dead actor: killed") ends)} of 20";
+  print "heard after its end: {L.sum (L.map second ends)}").

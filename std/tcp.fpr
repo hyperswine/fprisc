@@ -29,16 +29,16 @@ port l = case l of Listener f -> (case OS.localPort f of Ok p -> p | Err _ -> 0)
 
 # the next connection and who it is from
 accept : Listener -> Result (ST.Stream, String) String .
-accept l = case l of Listener f -> acceptGo f 100.
-acceptGo : Int -> Int -> Result (ST.Stream, String) String .
-acceptGo f wait0 =
+accept l = case l of Listener f -> _acceptGo f 100.
+_acceptGo : Int -> Int -> Result (ST.Stream, String) String .
+_acceptGo f wait0 =
   (_, res) = Sys.loop (wait0, Err "again") (fn st ->
     (wait, _) = st;
     if IO.ready f
       then (case OS.accept f of
           Ok (c, peer) -> (False, (100, Ok (ST.Stream c, peer)))
         | Err why -> (if why == "again" then (True, (100, Err why)) else
-            if busy why then _ = shortage why; (True, (100, Err why)) else (False, (wait, Err why))))
+            if _busy why then _ = _shortage why; (True, (100, Err why)) else (False, (wait, Err why))))
       else _ = Sys.sleepUs wait; (True, (if wait >= 4000 then 4000 else wait * 2, Err "again")));
   res.
 
@@ -47,10 +47,10 @@ acceptGo f wait0 =
 # accept loop, so a server that ran out of descriptors under load stopped
 # serving for good.  Said on stderr -- a limit is never silent -- and backed
 # off a little, so a full table is not spun on.
-busy : String -> Bool .
-busy why = strIndexOf "busy: " why == 0.
-shortage : String -> Unit .
-shortage why = _ = Sys.stderr "tcp: accept: {String.sub why 6 (String.len why - 6)} (still serving)\n"; Sys.sleepUs 20000.
+_busy : String -> Bool .
+_busy why = strIndexOf "busy: " why == 0.
+_shortage : String -> Unit .
+_shortage why = _ = Sys.stderr "tcp: accept: {String.sub why 6 (String.len why - 6)} (still serving)\n"; Sys.sleepUs 20000.
 
 stop : Listener -> Result Unit String .
 stop l = case l of Listener f -> IO.close f.
@@ -73,16 +73,16 @@ serveOn p l handler = case l of Listener f ->
   Sys.loop "" (fn _ ->
     case PL.awaitResult f p of
       Err why -> (False, why)
-    | Ok _ -> (case acceptAll f handler of
+    | Ok _ -> (case _acceptAll f handler of
         "" -> (True, "")
       | why -> (False, why))).
 
 # one wake, EVERY connection that is waiting: a burst must not sit in the
 # kernel's backlog (128 on macOS) while we take one per poller turn.  "" = the
 # backlog is empty; anything else is why accepting failed.
-acceptAll : Int -> (ST.Stream -> String -> a) -> String .
-acceptAll f handler = Sys.loop "" (fn _ -> case OS.accept f of
+_acceptAll : Int -> (ST.Stream -> String -> a) -> String .
+_acceptAll f handler = Sys.loop "" (fn _ -> case OS.accept f of
     Ok (c, peer) ->
       _ = spawn (fn self -> _ = handler (ST.Stream c) peer; ST.close (ST.Stream c));
       (True, "")
-  | Err why -> (False, if why == "again" then "" else if busy why then _ = shortage why; "" else why)).
+  | Err why -> (False, if why == "again" then "" else if _busy why then _ = _shortage why; "" else why)).

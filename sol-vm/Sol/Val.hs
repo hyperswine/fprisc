@@ -155,8 +155,8 @@ vBool b = if b then vTrue else vFalse
 veq :: Value -> Value -> Bool
 veq (VInt a) (VInt b) = a == b
 veq (VNum a) (VNum b) = a == b
-veq (VInt a) (VNum b) = fromIntegral a == b -- Numeric: 1 == 1.0
-veq (VNum a) (VInt b) = a == fromIntegral b
+veq (VInt a) (VNum b) = intToDouble a == b -- Numeric: 1 == 1.0
+veq (VNum a) (VInt b) = a == intToDouble b
 veq (VStr a) (VStr b) = a == b
 veq (VBytes a) (VBytes b) = a == b
 veq (VData t v fs) (VData t' v' fs') =
@@ -363,6 +363,26 @@ newVec = VVec <$> newIORef (VecStore 0 [] RUnset)
 fitsI64Val :: Integer -> Bool
 fitsI64Val x = x >= toInteger (minBound :: Int64) && x <= toInteger (maxBound :: Int64)
 
+-- An Int has no largest value, and `fromInteger` keeps only the low 64 bits of
+-- one: a position 2^64 became position 0. Nothing here is as long as a machine
+-- word counts, so for a position, a length or a time the end of the word's range
+-- means the same as any number past it.
+nearInt :: Integer -> Int
+nearInt = fromInteger . max (toInteger (minBound :: Int)) . min (toInteger (maxBound :: Int))
+
+-- a number in a refusal, as native writes it (runtime/prims.inc put_int): the end
+-- of a very long one is left out
+shownInt :: Integer -> String
+shownInt i = let s = show i in if length s <= 48 then s else take 45 s ++ "..."
+
+-- the F64 nearest an Int, ties to even: rounded once. `fromInteger` rounds a
+-- number past 64 bits a word at a time, which can answer its neighbour.
+intToDouble :: Integer -> Double
+intToDouble x = if fitsI64Val x then fromIntegral (fromInteger x :: Int64) else fromRational (fromInteger x)
+
+intToFloat :: Integer -> Float
+intToFloat x = if fitsI64Val x then fromIntegral (fromInteger x :: Int64) else fromRational (fromInteger x)
+
 kindOf :: Value -> ColKind
 kindOf (VInt x) = if fitsI64Val x then KInt else KBox
 kindOf (VNum _) = KNum
@@ -386,7 +406,7 @@ writeCol (CI _ _) _ v = ioError (userError ("*** SOL PANIC: Vec: Int column got 
 writeCol (CD _ fp) i (VNum x) = withForeignPtr fp $ \p -> pokeElemOff p i x
 -- numeric contagion: an exact int pushed into an inexact column promotes
 -- on contact, exactly as `+` would ([1.5, 2] is a Numeric column)
-writeCol (CD _ fp) i (VInt x) = withForeignPtr fp $ \p -> pokeElemOff p i (fromIntegral x)
+writeCol (CD _ fp) i (VInt x) = withForeignPtr fp $ \p -> pokeElemOff p i (intToDouble x)
 writeCol (CD _ _) _ v = ioError (userError ("*** SOL PANIC: Vec: Numeric column got " ++ render v ++ " ***"))
 writeCol (CB _ a) i v = writeArray a i v
 
@@ -493,7 +513,7 @@ getVec :: IORef VecStore -> Int -> IO Value
 getVec ref i = do
   st <- readIORef ref
   if i < 0 || i >= vLen st
-    then ioError (userError ("*** SOL PANIC: Vec: index " ++ show (i + 1) ++ " out of range (len " ++ show (vLen st) ++ ") ***"))
+    then ioError (userError ("*** SOL PANIC: Vector.Lin.get: index out of range (" ++ show i ++ ", length " ++ show (vLen st) ++ ") ***"))
     else readRow st i
 
 -- the element at an index that is in range
@@ -527,9 +547,9 @@ toListVec ref = do
 -- KInt column, no per-element interpretation.  `Vector.range 1 n |>
 -- Vector.map f` is the fast spelling of "generate n samples": the fill is
 -- this loop, the shaping is the JIT/GPU tier's map.
-vecRange :: Int64 -> Int64 -> IO Value
-vecRange lo hi = do
-  let n = max 0 (fromIntegral (hi - lo + 1))
+-- `lo`, `lo + 1`, ... : n Ints, all of which fit the column
+vecRange :: Int64 -> Int -> IO Value
+vecRange lo n = do
   fp <- mallocForeignPtrArray (max 1 n)
   withForeignPtr fp $ \p -> mapM_ (\i -> pokeElemOff p i (lo + fromIntegral i)) [0 .. n - 1]
   VVec <$> newIORef (VecStore n [CI (max 1 n) fp] (RScalar KInt))

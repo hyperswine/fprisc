@@ -141,7 +141,7 @@ emitKeepingCall sym args res = do
 keepsRegisters :: X64Config -> Callee -> Bool
 keepsRegisters cfg c = case calleeKind c of
   Foreign _ -> keepingEnabled cfg && length (calleeParams c) <= 3
-    && any (`isPrefixOf` calleeName c) ["$vec.get", "$vec.at", "$vec.set", "$vec.put", "Vector.Lin.set", "Vector.Lin.put"]
+    && any (`isPrefixOf` calleeName c) ["$vec.get", "$vec.set", "Vector.Lin.set"]
   _ -> False
 
 keepingEnabled :: X64Config -> Bool
@@ -464,6 +464,8 @@ selectInstr cfg facts (Instr d op) = case op of
   ORvvLanes _ _ -> refuse "RISC-V vector lanes on x86-64"
   ORvvSumLoaded _ -> refuse "a RISC-V vector sum on x86-64"
   OAddress v -> x64Def d op (\r' -> emitI (mov r' (vreg v)))
+  OWordOfInt v -> x64Def d op (\r' -> emitI (mov r' (vreg v)))
+  OIntOfWord _ _ v -> x64Def d op (\r' -> emitI (mov r' (vreg v)))
   OVectorView {} -> refuse "internal: a vector view reached selection unexpanded"
   OIndex a i -> x64Def d op $ \r' -> do
     offset <- freshV False

@@ -1,0 +1,57 @@
+# clause: v1.0 effects (3 Dec 2026): `exit` ends the `handle` whose arm uses it. An arm
+# may perform an effect of a handler further out, and when that one exits, both end.
+# The compiler asked only whether an effect's own arm says `exit`, and refused these
+# with "The types Int and Result Int Bool do not match".
+profile base, effects.
+effect Ask { ask : Int -> Int }.
+effect Quit { quit : Int -> Int }.
+effect Note { note : Int -> Int }.
+
+# the inner arm always leaves; what stands after the inner handler never runs
+leaves : Int -> Int .
+leaves n = handle Quit.quit d -> exit (d * 10) in {
+  x = (handle Ask.ask v -> perform Quit.quit (v + 1) in { 5 + perform Ask.ask n });
+  x + error "after an exit" }.
+
+# it leaves or answers, and the outer arm does too
+either : Int -> Int .
+either n = handle Quit.quit d -> (if d > 8 then exit (0 - d) else d * 2) in {
+  x = (handle Ask.ask v -> (if v > 2 then 1 + perform Quit.quit v else v) in { 100 + perform Ask.ask n });
+  x + 1000 }.
+
+# through a function, whose contract is worked out from its body
+refer v = if v % 2 == 0 then perform Quit.quit v else v.
+called : Int -> Bool .
+called n = handle Quit.quit d -> exit (d > 100) in { (handle Ask.ask v -> refer v + 1 in { perform Ask.ask n > 3 }) }.
+
+# three deep: each arm performs the next one's effect
+deep : Int -> String .
+deep n = handle Quit.quit d -> exit "out {d}" in {
+  t = (handle Note.note k -> perform Quit.quit (k * 2) in {
+    u = (handle Ask.ask v -> (if v > 5 then perform Note.note v else v) in { perform Ask.ask n });
+    "note {u}" });
+  "in {t}" }.
+
+# the inner handler exits as well: each `exit` ends its own
+two : Int -> String .
+two n = handle Quit.quit d -> exit "outer {d}" in {
+  t = (handle Ask.ask v -> (if v == 1 then exit "inner" else if v == 2 then perform Quit.quit 7 else v + 40) in { "[{perform Ask.ask n}]" });
+  "({t})" }.
+
+# the inner body never asks
+unasked : Int -> Bool .
+unasked n = handle Quit.quit d -> (if d > n then exit (d > 0) else 7) in {
+  (handle Ask.ask v -> v + perform Quit.quit (0 - 2) in { n > 1 }) }.
+
+# an outer handler that never exits, for the same inner arm
+resumed : Int -> Int .
+resumed n = handle Note.note k -> k * 3 in { (handle Ask.ask v -> 1 + perform Note.note v in { 5 + perform Ask.ask n }) }.
+
+main =
+  _ = print (leaves 3);
+  _ = print (List.map either [1, 3, 9]);
+  _ = print (List.map called [3, 4, 200]);
+  _ = print (List.map deep [2, 6]);
+  _ = print (List.map two [0, 1, 2]);
+  _ = print (List.map unasked [1, 2]);
+  print (resumed 4).

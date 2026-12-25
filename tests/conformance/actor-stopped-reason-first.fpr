@@ -1,0 +1,24 @@
+# clause: V1-SEMANTICS §10. The first end of an actor is its end: one that was stopped is
+# told as "killed", whatever it still does before its core lets go of it.
+#
+# Natively the worker runs on another core. The message it sends itself to clean up is
+# refused once it has been stopped, so it fails. That failure must not become its reason.
+T = use "std/typedactor".
+A = use "std/actor".
+L = use "std/list".
+worker : Actor Int -> Self Unit -> Unit .
+worker home self =
+  _ = T.tell home 1;
+  _ = Sys.loop (0, A.Tidy 0 0) (fn st -> (True, T.tidy self st));
+  Unit.
+reason : Self Int -> Actor Unit -> String .
+reason self a = Sys.loop "" (fn _ -> case T.takeFrom self a of Ok n -> (True, "") | Err why -> (False, why)).
+round : Self Int -> Int -> String .
+round self i =
+  a = T.startOn 1 (worker (T.address self));
+  _ = T.take self;
+  _ = T.stop a;
+  reason self a.
+main = T.withMailbox (fn self ->
+  ends = L.map (fn i -> round self i) (L.range 1 300);
+  print "stopped: {List.len (L.filter (fn why -> why == "dead actor: killed") ends)} of 300").

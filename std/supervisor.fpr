@@ -50,16 +50,16 @@ Req = Type (Exited AnyActor String | Lookup String (Reply (Result AnyActor Strin
 # (it would have to know the monitor) is dropped and the wait goes on
 # tells `owner` `told reason` when `a` ends
 monitor : Actor q -> (String -> q) -> AnyActor -> Unit .
-monitor owner told a = _ = T.start (fn self -> watch self owner told a); Unit.
-watch : Self p -> Actor q -> (String -> q) -> AnyActor -> Unit .
-watch self owner told a =
+monitor owner told a = _ = T.start (fn self -> _watch self owner told a); Unit.
+_watch : Self p -> Actor q -> (String -> q) -> AnyActor -> Unit .
+_watch self owner told a =
   _ = Sys.loop Unit (fn _ -> case T.takeFrom self (T.untyped a) of
       Ok m -> _ = T.unanswered m; (True, Unit)
-    | Err why -> _ = T.tellSure (T.me self) owner (told (reasonOf why)); (False, Unit));
+    | Err why -> _ = T.tellSure (T.me self) owner (told (_reasonOf why)); (False, Unit));
   Unit.
 # "dead actor: <why>" is why; a bare "dead actor" is a return
-reasonOf : String -> String .
-reasonOf why = if why == "dead actor" then "returned"
+_reasonOf : String -> String .
+_reasonOf why = if why == "dead actor" then "returned"
   else if String.len why > 12 and String.sub why 0 12 == "dead actor: " then String.sub why 12 (String.len why - 12)
   else why.
 
@@ -67,63 +67,63 @@ reasonOf why = if why == "dead actor" then "returned"
 State = Record { spec : Spec, live : List (Child, AnyActor), history : List Int }.
 
 start : Spec -> Actor Req .
-start sp = T.startWith (A.Dynamic 64) (fn self -> run self sp).
-run : Self Req -> Spec -> Unit .
-run self sp =
-  _ = Sys.loop { spec = sp, live = startAll (T.address self) sp.children, history = Nil } (supTurn self);
+start sp = T.startWith (A.Dynamic 64) (fn self -> _run self sp).
+_run : Self Req -> Spec -> Unit .
+_run self sp =
+  _ = Sys.loop { spec = sp, live = _startAll (T.address self) sp.children, history = Nil } (_supTurn self);
   Unit.
-startAll : Actor Req -> List Child -> List (Child, AnyActor) .
-startAll self kids = L.map (fn c -> (c, startOne self c)) kids.
-startOne : Actor Req -> Child -> AnyActor .
-startOne self c = a = c.run Unit; _ = monitor self (Exited a) a; a.
+_startAll : Actor Req -> List Child -> List (Child, AnyActor) .
+_startAll self kids = L.map (fn c -> (c, _startOne self c)) kids.
+_startOne : Actor Req -> Child -> AnyActor .
+_startOne self c = a = c.run Unit; _ = monitor self (Exited a) a; a.
 
-supTurn : Self Req -> State -> (Bool, State) .
-supTurn self st = case T.take self of
-      Lookup name to -> _ = T.reply to (lookupIn st.live name); (True, st)
-    | Stop to -> _ = killAll st.live; _ = T.reply to Unit; (False, st)
-    | Exited a why -> (case nameOf st.live a of
+_supTurn : Self Req -> State -> (Bool, State) .
+_supTurn self st = case T.take self of
+      Lookup name to -> _ = T.reply to (_lookupIn st.live name); (True, st)
+    | Stop to -> _ = _killAll st.live; _ = T.reply to Unit; (False, st)
+    | Exited a why -> (case _nameOf st.live a of
           "" -> (True, st)   # a child this supervisor replaced already: its kill, reported
-        | name -> (True, restart (T.address self) st name why)).
+        | name -> (True, _restart (T.address self) st name why)).
 
-lookupIn : List (Child, AnyActor) -> String -> Result AnyActor String .
-lookupIn live name = case L.filter (fn pair -> case pair of (c, _) -> c.name == name) live of
+_lookupIn : List (Child, AnyActor) -> String -> Result AnyActor String .
+_lookupIn live name = case L.filter (fn pair -> case pair of (c, _) -> c.name == name) live of
     (_, a) :: _ -> Ok a
   | Nil -> Err "supervisor: no child named {name}".
-nameOf : List (Child, AnyActor) -> AnyActor -> String .
-nameOf live a = case L.filter (fn pair -> case pair of (_, x) -> T.same x a) live of
+_nameOf : List (Child, AnyActor) -> AnyActor -> String .
+_nameOf live a = case L.filter (fn pair -> case pair of (_, x) -> T.same x a) live of
     (c, _) :: _ -> c.name
   | Nil -> "".
-killAll : List (Child, AnyActor) -> Unit .
-killAll live = L.fold (fn u pair -> case pair of (_, a) -> T.stopAny a) Unit live.
+_killAll : List (Child, AnyActor) -> Unit .
+_killAll live = L.fold (fn u pair -> case pair of (_, a) -> T.stopAny a) Unit live.
 
 # a child died: inside the budget it (and what the strategy says) starts
 # again; past it the supervisor gives up, by name
-restart : Actor Req -> State -> String -> String -> State .
-restart self st name why =
+_restart : Actor Req -> State -> String -> String -> State .
+_restart self st name why =
   now = Sys.uptimeMs Unit;
   recent = L.filter (fn at -> at > now - st.spec.windowMs) st.history;
   n = L.length recent;
   if n >= st.spec.restarts then
-    _ = killAll st.live;
+    _ = _killAll st.live;
     error "supervisor: {name} died ({why}); {n} restarts in {st.spec.windowMs} ms: giving up"
   else
     _ = Sys.stderr "[supervisor] {name} died: {why}; restarted ({n + 1} of {st.spec.restarts} in {st.spec.windowMs} ms)\n";
-    { st | live = again self st.spec.strategy st.live name, history = now :: recent }.
-again : Actor Req -> Strategy -> List (Child, AnyActor) -> String -> List (Child, AnyActor) .
-again self strategy live name = case strategy of
-    OneForOne -> L.map (fn pair -> case pair of (c, a) -> (if c.name == name then (c, startOne self c) else (c, a))) live
-  | OneForAll -> _ = killAll (L.filter (fn pair -> case pair of (c, _) -> c.name != name) live);
-                 L.map (fn pair -> case pair of (c, _) -> (c, startOne self c)) live
-  | RestForOne -> rest self live name False.
+    { st | live = _again self st.spec.strategy st.live name, history = now :: recent }.
+_again : Actor Req -> Strategy -> List (Child, AnyActor) -> String -> List (Child, AnyActor) .
+_again self strategy live name = case strategy of
+    OneForOne -> L.map (fn pair -> case pair of (c, a) -> (if c.name == name then (c, _startOne self c) else (c, a))) live
+  | OneForAll -> _ = _killAll (L.filter (fn pair -> case pair of (c, _) -> c.name != name) live);
+                 L.map (fn pair -> case pair of (c, _) -> (c, _startOne self c)) live
+  | RestForOne -> _rest self live name False.
 # RestForOne: from the dead child on, every child is killed (the dead one is
 # dead already) and started again, in order
-rest : Actor Req -> (live : List (Child, AnyActor) | measure live) -> String -> Bool -> List (Child, AnyActor) .
-rest self live name from = case live of
+_rest : Actor Req -> (live : List (Child, AnyActor) | measure live) -> String -> Bool -> List (Child, AnyActor) .
+_rest self live name from = case live of
     Nil -> Nil
   | (c, a) :: more ->
       here = from or c.name == name;
       _ = (if here and c.name != name then T.stopAny a else Unit);
-      (if here then (c, startOne self c) else (c, a)) :: rest self more name here.
+      (if here then (c, _startOne self c) else (c, a)) :: _rest self more name here.
 
 # ---- the callers' side -----------------------------------------------------------
 lookup : Me -> Actor Req -> Mailbox q -> String -> Result (Actor q) String .

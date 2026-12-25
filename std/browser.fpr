@@ -47,161 +47,161 @@ Handler = Type (On String (List Effect) | Every Int (List Effect) |
   OnSuspend (List Effect) | Key Target String (List Effect) |
   Click Target (List Effect)).
 
-n name = JS.Name name.
-t text = JS.Text text.
-f target name = JS.Field target name.
-num value = JS.Number value.
-call name args = JS.Call (n name) args.
-method target name args = JS.Call (f target name) args.
-doMethod target name args = JS.Do (method target name args).
-assign target value = JS.Assign target value.
-neg value = JS.Unary JS.Not value.
-equal = JS.Binary JS.Equal.
-object = JS.Object Nil.
-empty u = method (n "Object") "create" [JS.Null].
-queue body = doMethod (n "_writes") "push" [JS.Function Nil body].
-writeAll u = doMethod (n "_writes") "forEach" [JS.Function ["write"] [JS.Do (call "write" Nil)]].
-errorEvent = doMethod (n "document") "dispatchEvent" [JS.New (n "CustomEvent") [t "fpr:client-error", JS.Object [("detail", JS.Object [("message", call "String" [f (n "error") "message"])])]]].
+_n name = JS.Name name.
+_t text = JS.Text text.
+_f target name = JS.Field target name.
+_num value = JS.Number value.
+_call name args = JS.Call (_n name) args.
+_method target name args = JS.Call (_f target name) args.
+_doMethod target name args = JS.Do (_method target name args).
+_assign target value = JS.Assign target value.
+_neg value = JS.Unary JS.Not value.
+_equal = JS.Binary JS.Equal.
+_object = JS.Object Nil.
+_empty u = _method (_n "Object") "create" [JS.Null].
+_queue body = _doMethod (_n "_writes") "push" [JS.Function Nil body].
+_writeAll u = _doMethod (_n "_writes") "forEach" [JS.Function ["write"] [JS.Do (_call "write" Nil)]].
+_errorEvent = _doMethod (_n "document") "dispatchEvent" [JS.New (_n "CustomEvent") [_t "fpr:client-error", JS.Object [("detail", JS.Object [("message", _call "String" [_f (_n "error") "message"])])]]].
 # Copies isolate computed state; DOM writes commit after all calculations pass.
-invokeWrap : Bool -> List JS.Statement -> JS.Expr .
-invokeWrap persistent stmts = JS.Function ["_event", "_scope"]
-  (L.append [JS.Const "_n" (JS.Binary JS.Or (n "_scope") (n "document")),
-    JS.Const "_copies" (if persistent then method (n "_state") "map" [JS.Function ["s"] [JS.Return (method (n "Object") "assign" [empty Unit, n "s"])]] else JS.Array [empty Unit, empty Unit, empty Unit, empty Unit]),
-    JS.Const "_ns" (JS.Index (n "_copies") (num 0)), JS.Const "_ss" (JS.Index (n "_copies") (num 1)),
-    JS.Const "_ls" (JS.Index (n "_copies") (num 2)), JS.Const "_ts" (JS.Index (n "_copies") (num 3)), JS.Const "_writes" (JS.Array Nil)]
-    (L.append (accessorNodes Unit) [JS.Try (L.append stmts (L.append (if persistent then [assign (n "_state") (n "_copies")] else Nil) [writeAll Unit])) "error" [errorEvent] Nil])).
-invokeAst : Bool -> List Effect -> JS.Expr .
-invokeAst persistent effects = invokeWrap persistent (emitNodes effects).
-invoke effects = JS.expr (invokeAst True effects).
-accessor name table label = JS.Define name ["k"]
-  [JS.If (neg (method (n "Object") "hasOwn" [n table, n "k"])) [JS.Throw (call "Error" [JS.Binary JS.Add (t "BrowserCalc: missing {label} ") (n "k")])] Nil,
-   JS.Return (JS.Index (n table) (n "k"))].
-accessorNodes u = [accessor "_number" "_ns" "number", accessor "_string" "_ss" "text", accessor "_sequence" "_ls" "sequence", accessor "_textSequence" "_ts" "text sequence"].
+_invokeWrap : Bool -> List JS.Statement -> JS.Expr .
+_invokeWrap persistent stmts = JS.Function ["_event", "_scope"]
+  (L.append [JS.Const "_n" (JS.Binary JS.Or (_n "_scope") (_n "document")),
+    JS.Const "_copies" (if persistent then _method (_n "_state") "map" [JS.Function ["s"] [JS.Return (_method (_n "Object") "assign" [_empty Unit, _n "s"])]] else JS.Array [_empty Unit, _empty Unit, _empty Unit, _empty Unit]),
+    JS.Const "_ns" (JS.Index (_n "_copies") (_num 0)), JS.Const "_ss" (JS.Index (_n "_copies") (_num 1)),
+    JS.Const "_ls" (JS.Index (_n "_copies") (_num 2)), JS.Const "_ts" (JS.Index (_n "_copies") (_num 3)), JS.Const "_writes" (JS.Array Nil)]
+    (L.append (accessorNodes Unit) [JS.Try (L.append stmts (L.append (if persistent then [_assign (_n "_state") (_n "_copies")] else Nil) [_writeAll Unit])) "error" [_errorEvent] Nil])).
+_invokeAst : Bool -> List Effect -> JS.Expr .
+_invokeAst persistent effects = _invokeWrap persistent (_emitNodes effects).
+invoke effects = JS.expr (_invokeAst True effects).
+_accessor name table label = JS.Define name ["k"]
+  [JS.If (_neg (_method (_n "Object") "hasOwn" [_n table, _n "k"])) [JS.Throw (_call "Error" [JS.Binary JS.Add (_t "BrowserCalc: missing {label} ") (_n "k")])] Nil,
+   JS.Return (JS.Index (_n table) (_n "k"))].
+accessorNodes u = [_accessor "_number" "_ns" "number", _accessor "_string" "_ss" "text", _accessor "_sequence" "_ls" "sequence", _accessor "_textSequence" "_ts" "text sequence"].
 accessors u = JS.program (accessorNodes u).
 program initial handlers = JS.program [JS.Do (JS.Call (JS.Function Nil
   (L.append (runtimeNodes Unit)
-    [JS.Let "_state" (JS.Array [empty Unit, empty Unit, empty Unit, empty Unit]), JS.Let "_running" (JS.Boolean False),
-     JS.Const "_cleanups" (JS.Array Nil), JS.Const "_timeouts" (JS.New (n "Set") Nil),
-     JS.Define "_later" ["fn", "ms"] [JS.Const "id" (call "setTimeout" [JS.Function Nil [doMethod (n "_timeouts") "delete" [n "id"], JS.If (n "_running") [JS.Do (call "fn" Nil)] Nil], n "ms"]), doMethod (n "_timeouts") "add" [n "id"]],
-     JS.Do (JS.Call (invokeAst True initial) [JS.Null]),
-     JS.Define "_start" Nil (L.append [JS.If (n "_running") [JS.ReturnVoid] Nil, assign (n "_running") (JS.Boolean True)] (L.concatMap subscriptionNodes handlers)),
-     JS.Define "_stop" Nil (L.append [JS.If (neg (n "_running")) [JS.ReturnVoid] Nil, assign (n "_running") (JS.Boolean False)]
-       (L.append (L.concatMap suspendedNodes handlers)
-         [doMethod (method (n "_cleanups") "splice" [num 0]) "forEach" [JS.Function ["cleanup"] [JS.Do (call "cleanup" Nil)]], doMethod (n "_timeouts") "forEach" [n "clearTimeout"], doMethod (n "_timeouts") "clear" Nil])),
-     doMethod (n "window") "addEventListener" [t "pagehide", n "_stop"], doMethod (n "window") "addEventListener" [t "pageshow", JS.Function ["e"] [JS.If (f (n "e") "persisted") [JS.Do (call "_start" Nil)] Nil]], JS.Do (call "_start" Nil)])) Nil)].
-onLocals effects = if ownsTimeouts effects then error "BrowserCalc: deferred effects require program" else
+    [JS.Let "_state" (JS.Array [_empty Unit, _empty Unit, _empty Unit, _empty Unit]), JS.Let "_running" (JS.Boolean False),
+     JS.Const "_cleanups" (JS.Array Nil), JS.Const "_timeouts" (JS.New (_n "Set") Nil),
+     JS.Define "_later" ["fn", "ms"] [JS.Const "id" (_call "setTimeout" [JS.Function Nil [_doMethod (_n "_timeouts") "delete" [_n "id"], JS.If (_n "_running") [JS.Do (_call "fn" Nil)] Nil], _n "ms"]), _doMethod (_n "_timeouts") "add" [_n "id"]],
+     JS.Do (JS.Call (_invokeAst True initial) [JS.Null]),
+     JS.Define "_start" Nil (L.append [JS.If (_n "_running") [JS.ReturnVoid] Nil, _assign (_n "_running") (JS.Boolean True)] (L.concatMap _subscriptionNodes handlers)),
+     JS.Define "_stop" Nil (L.append [JS.If (_neg (_n "_running")) [JS.ReturnVoid] Nil, _assign (_n "_running") (JS.Boolean False)]
+       (L.append (L.concatMap _suspendedNodes handlers)
+         [_doMethod (_method (_n "_cleanups") "splice" [_num 0]) "forEach" [JS.Function ["cleanup"] [JS.Do (_call "cleanup" Nil)]], _doMethod (_n "_timeouts") "forEach" [_n "clearTimeout"], _doMethod (_n "_timeouts") "clear" Nil])),
+     _doMethod (_n "window") "addEventListener" [_t "pagehide", _n "_stop"], _doMethod (_n "window") "addEventListener" [_t "pageshow", JS.Function ["e"] [JS.If (_f (_n "e") "persisted") [JS.Do (_call "_start" Nil)] Nil]], JS.Do (_call "_start" Nil)])) Nil)].
+onLocals effects = if _ownsTimeouts effects then error "BrowserCalc: deferred effects require program" else
   JS.program [JS.Do (JS.Call (JS.Function Nil (L.append (runtimeNodes Unit)
-    [doMethod (n "document") "addEventListener" [t "live:locals", invokeAst False effects]])) Nil)].
-listener name callback capture = [JS.Const "listener" callback,
-  doMethod (n "document") "addEventListener" [t name, n "listener", JS.Boolean capture],
-  doMethod (n "_cleanups") "push" [JS.Function Nil [doMethod (n "document") "removeEventListener" [t name, n "listener", JS.Boolean capture]]]].
-subscriptionNodes handler = [JS.Scope (case handler of
-    On name effects -> listener name (invokeAst True effects) False
+    [_doMethod (_n "document") "addEventListener" [_t "live:locals", _invokeAst False effects]])) Nil)].
+_listener name callback capture = [JS.Const "listener" callback,
+  _doMethod (_n "document") "addEventListener" [_t name, _n "listener", JS.Boolean capture],
+  _doMethod (_n "_cleanups") "push" [JS.Function Nil [_doMethod (_n "document") "removeEventListener" [_t name, _n "listener", JS.Boolean capture]]]].
+_subscriptionNodes handler = [JS.Scope (case handler of
+    On name effects -> _listener name (_invokeAst True effects) False
   | Every ms effects -> if not (validInterval ms) then error "BrowserCalc.Every: interval 1..2147483647 ms" else
-      [JS.Const "timer" (call "setInterval" [invokeAst True effects, num ms]), doMethod (n "_cleanups") "push" [JS.Function Nil [JS.Do (call "clearInterval" [n "timer"])]]]
+      [JS.Const "timer" (_call "setInterval" [_invokeAst True effects, _num ms]), _doMethod (_n "_cleanups") "push" [JS.Function Nil [JS.Do (_call "clearInterval" [_n "timer"])]]]
   | OnSuspend _ -> Nil
-  | Key target key effects -> listener "keydown" (JS.Function ["e"]
-      [JS.If (JS.Binary JS.And (equal (f (n "e") "key") (t key)) (JS.Binary JS.And (JS.Binary JS.InstanceOf (f (n "e") "target") (n "Element")) (method (f (n "e") "target") "matches" [selectorAst target])))
-        [JS.Do (JS.Call (invokeAst True effects) [n "e", f (n "e") "target"])] Nil]) True
-  | Click target effects -> listener "click" (JS.Function ["e"]
-      [JS.Const "node" (JS.Choose (JS.Binary JS.InstanceOf (f (n "e") "target") (n "Element")) (method (f (n "e") "target") "closest" [selectorAst target]) JS.Null), JS.If (n "node") [JS.Do (JS.Call (invokeAst True effects) [n "e", n "node"])] Nil]) True)].
-subscription handler = JS.program (subscriptionNodes handler).
-suspendedNodes handler = case handler of OnSuspend effects -> [JS.Do (JS.Call (invokeAst True effects) [JS.Null])] | _ -> Nil.
-suspended handler = JS.program (suspendedNodes handler).
+  | Key target key effects -> _listener "keydown" (JS.Function ["e"]
+      [JS.If (JS.Binary JS.And (_equal (_f (_n "e") "key") (_t key)) (JS.Binary JS.And (JS.Binary JS.InstanceOf (_f (_n "e") "target") (_n "Element")) (_method (_f (_n "e") "target") "matches" [_selectorAst target])))
+        [JS.Do (JS.Call (_invokeAst True effects) [_n "e", _f (_n "e") "target"])] Nil]) True
+  | Click target effects -> _listener "click" (JS.Function ["e"]
+      [JS.Const "node" (JS.Choose (JS.Binary JS.InstanceOf (_f (_n "e") "target") (_n "Element")) (_method (_f (_n "e") "target") "closest" [_selectorAst target]) JS.Null), JS.If (_n "node") [JS.Do (JS.Call (_invokeAst True effects) [_n "e", _n "node"])] Nil]) True)].
+subscription handler = JS.program (_subscriptionNodes handler).
+_suspendedNodes handler = case handler of OnSuspend effects -> [JS.Do (JS.Call (_invokeAst True effects) [JS.Null])] | _ -> Nil.
+suspended handler = JS.program (_suspendedNodes handler).
 validInterval : Int -> Bool .
 validInterval ms = ms >= 1 and (ms / 1000000000 < 2 or (ms / 1000000000 == 2 and ms % 1000000000 <= 147483647)).
 runtime u = JS.program (runtimeNodes u).
 runtimeNodes u =
-  [JS.Define "_int" ["n"] [JS.If (JS.Binary JS.Or (JS.Binary JS.Less (n "n") (JS.BigInteger (0 - (2 ^ 62)))) (JS.Binary JS.Greater (n "n") (JS.BigInteger (2 ^ 62 - 1)))) [JS.Throw (call "Error" [t "BrowserCalc: Int overflow"])] Nil, JS.Return (n "n")],
-   JS.Define "_at" ["xs", "i"] [JS.If (outOfBounds Unit) [JS.Throw (call "Error" [t "ClientCalc.At: index out of bounds"])] Nil, JS.Return (JS.Index (n "xs") (call "Number" [n "i"]))],
-   JS.Define "_textAt" ["xs", "i"] [JS.Return (JS.Choose (outOfBounds Unit) (t "") (JS.Index (n "xs") (call "Number" [n "i"])))],
-   JS.Define "_loadTexts" ["key"] [JS.Try [JS.Const "xs" (method (n "JSON") "parse" [JS.Binary JS.Or (method (n "localStorage") "getItem" [n "key"]) (t "[]")]), JS.Return (JS.Choose (JS.Binary JS.And (method (n "Array") "isArray" [n "xs"]) (method (n "xs") "every" [JS.Function ["x"] [JS.Return (equal (JS.Unary JS.TypeOf (n "x")) (t "string"))]])) (n "xs") (JS.Array Nil))] "e" [JS.Return (JS.Array Nil)] Nil],
-   JS.Define "_parse" ["s", "local"] [JS.If (JS.Binary JS.Or (JS.Binary JS.NotEqual (JS.Unary JS.TypeOf (n "s")) (t "string")) (JS.Binary JS.Or (neg (method (JS.Pattern "^-?[0-9]+$" "") "test" [n "s"])) (JS.Binary JS.NotEqual (method (n "s") "trim" Nil) (n "s")))) [JS.If (n "local") [JS.Return (JS.BigInteger 0)] Nil, JS.Throw (call "Error" [t "BrowserCalc: expected decimal attribute"])] Nil, JS.Return (call "_int" [call "BigInt" [n "s"]])]].
-outOfBounds u = JS.Binary JS.Or (JS.Binary JS.Less (n "i") (JS.BigInteger 0)) (JS.Binary JS.GreaterEqual (n "i") (call "BigInt" [f (n "xs") "length"])).
-selector target = JS.expr (selectorAst target).
-selectorAst (Attribute name) = JS.Binary JS.Add (JS.Binary JS.Add (t "[") (method (n "CSS") "escape" [t name])) (t "]").
-selectorAst (Id name) = JS.Binary JS.Add (t "#") (method (n "CSS") "escape" [t name]).
-emit effects = JS.program (emitNodes effects).
-emitNodes : (effects : List Effect | measure effects) -> List JS.Statement .
-emitNodes effects = case effects of
+  [JS.Define "_int" ["n"] [JS.If (JS.Binary JS.Or (JS.Binary JS.Less (_n "n") (JS.BigInteger (0 - (2 ^ 62)))) (JS.Binary JS.Greater (_n "n") (JS.BigInteger (2 ^ 62 - 1)))) [JS.Throw (_call "Error" [_t "BrowserCalc: Int overflow"])] Nil, JS.Return (_n "n")],
+   JS.Define "_at" ["xs", "i"] [JS.If (_outOfBounds Unit) [JS.Throw (_call "Error" [_t "ClientCalc.At: index out of bounds"])] Nil, JS.Return (JS.Index (_n "xs") (_call "Number" [_n "i"]))],
+   JS.Define "_textAt" ["xs", "i"] [JS.Return (JS.Choose (_outOfBounds Unit) (_t "") (JS.Index (_n "xs") (_call "Number" [_n "i"])))],
+   JS.Define "_loadTexts" ["key"] [JS.Try [JS.Const "xs" (_method (_n "JSON") "parse" [JS.Binary JS.Or (_method (_n "localStorage") "getItem" [_n "key"]) (_t "[]")]), JS.Return (JS.Choose (JS.Binary JS.And (_method (_n "Array") "isArray" [_n "xs"]) (_method (_n "xs") "every" [JS.Function ["x"] [JS.Return (_equal (JS.Unary JS.TypeOf (_n "x")) (_t "string"))]])) (_n "xs") (JS.Array Nil))] "e" [JS.Return (JS.Array Nil)] Nil],
+   JS.Define "_parse" ["s", "local"] [JS.If (JS.Binary JS.Or (JS.Binary JS.NotEqual (JS.Unary JS.TypeOf (_n "s")) (_t "string")) (JS.Binary JS.Or (_neg (_method (JS.Pattern "^-?[0-9]+$" "") "test" [_n "s"])) (JS.Binary JS.NotEqual (_method (_n "s") "trim" Nil) (_n "s")))) [JS.If (_n "local") [JS.Return (JS.BigInteger 0)] Nil, JS.Throw (_call "Error" [_t "BrowserCalc: expected decimal attribute"])] Nil, JS.Return (_call "_int" [_call "BigInt" [_n "s"]])]].
+_outOfBounds u = JS.Binary JS.Or (JS.Binary JS.Less (_n "i") (JS.BigInteger 0)) (JS.Binary JS.GreaterEqual (_n "i") (_call "BigInt" [_f (_n "xs") "length"])).
+selector target = JS.expr (_selectorAst target).
+_selectorAst (Attribute name) = JS.Binary JS.Add (JS.Binary JS.Add (_t "[") (_method (_n "CSS") "escape" [_t name])) (_t "]").
+_selectorAst (Id name) = JS.Binary JS.Add (_t "#") (_method (_n "CSS") "escape" [_t name]).
+emit effects = JS.program (_emitNodes effects).
+_emitNodes : (effects : List Effect | measure effects) -> List JS.Statement .
+_emitNodes effects = case effects of
     Nil -> Nil
-  | effect :: rest -> JS.Scope (effectNodes effect) :: emitNodes rest.
-statement effect = JS.program [JS.Scope (effectNodes effect)].
-selected target body = method (n "_n") "querySelectorAll" [selectorAst target] |> (fn nodes -> JS.Do (method nodes "forEach" [JS.Function ["node"] body])).
-set table key value = assign (JS.Index (n table) (t key)) value.
-effectNodes : (effect : Effect | measure effect) -> List JS.Statement .
-effectNodes effect = case effect of
-    SetNumber key value -> [set "_ns" key (C.astInt value)]
-  | SetText key value -> [set "_ss" key (C.astText value)]
-  | ReadAttribute key attr -> [set "_ns" key (call "_parse" [method (n "_n") "getAttribute" [t attr], JS.Boolean False])]
-  | ReadLocal key local -> [set "_ns" key (call "_parse" [JS.Index (JS.Binary JS.Or (f (n "_event") "detail") object) (C.astText local), JS.Boolean True])]
-  | ReadTextAttribute key attr -> [set "_ss" key (JS.Binary JS.Or (method (n "_n") "getAttribute" [t attr]) (t ""))]
-  | Each target body -> [JS.Do (method (method (n "_n") "querySelectorAll" [selectorAst target]) "forEach" [JS.Function ["_n"] (emitNodes body)])]
-  | PutText target value -> [JS.Const "text" (C.astText value), selected target [queue [assign (f (n "node") "textContent") (n "text")]]]
-  | Show target value -> [JS.Const "show" (C.astBool value), selected target [queue [assign (f (f (n "node") "style") "display") (JS.Choose (n "show") (t "") (t "none"))]]]
-  | SetSequence key value -> [set "_ls" key (C.astList value)]
-  | ReadClock key -> [set "_ns" key (call "_int" [call "BigInt" [method (n "Math") "floor" [JS.Binary JS.Multiply (method (n "performance") "now" Nil) (num 1000)]]])]
-  | When condition body -> [JS.If (C.astBool condition) (emitNodes body) Nil]
-  | PutVisibleText target value -> [selected target [JS.If (f (method (n "node") "getClientRects" Nil) "length") [JS.Const "text" (C.astText value), queue [assign (f (n "node") "textContent") (n "text")]] Nil]]
-  | SetTexts key value -> [set "_ts" key (C.astTexts value)]
-  | LoadStoredTexts key storage -> [set "_ts" key (call "_loadTexts" [t storage])]
-  | SaveStoredTexts key value -> [JS.Const "texts" (C.astTexts value), queue [JS.Try [doMethod (n "localStorage") "setItem" [t key, method (n "JSON") "stringify" [n "texts"]]] "e" Nil Nil]]
-  | ReadValue key -> [set "_ss" key (f (n "_n") "value")]
-  | SetValue value -> [JS.Const "value" (C.astText value), JS.Const "node" (n "_n"), queue [assign (f (n "node") "value") (n "value"), inputEvent Unit]]
-  | ClearValueLater -> [JS.Const "node" (n "_n"), JS.Const "value" (f (n "node") "value"), queue [JS.Do (call "_later" [JS.Function Nil [JS.If (JS.Binary JS.And (f (n "node") "isConnected") (equal (f (n "node") "value") (n "value"))) [assign (f (n "node") "value") (t ""), inputEvent Unit] Nil], num 0])]]
-  | PreventDefault -> [queue [doMethod (n "_event") "preventDefault" Nil]]
-  | Ancestor target body -> [JS.Const "parent" (JS.Choose (JS.Binary JS.InstanceOf (n "_n") (n "Element")) (method (n "_n") "closest" [selectorAst target]) JS.Null), JS.If (n "parent") [JS.Do (JS.Call (JS.Function ["_n"] (emitNodes body)) [n "parent"])] Nil]
+  | effect :: rest -> JS.Scope (_effectNodes effect) :: _emitNodes rest.
+statement effect = JS.program [JS.Scope (_effectNodes effect)].
+_selected target body = _method (_n "_n") "querySelectorAll" [_selectorAst target] |> (fn nodes -> JS.Do (_method nodes "forEach" [JS.Function ["node"] body])).
+_set table key value = _assign (JS.Index (_n table) (_t key)) value.
+_effectNodes : (effect : Effect | measure effect) -> List JS.Statement .
+_effectNodes effect = case effect of
+    SetNumber key value -> [_set "_ns" key (C.astInt value)]
+  | SetText key value -> [_set "_ss" key (C.astText value)]
+  | ReadAttribute key attr -> [_set "_ns" key (_call "_parse" [_method (_n "_n") "getAttribute" [_t attr], JS.Boolean False])]
+  | ReadLocal key local -> [_set "_ns" key (_call "_parse" [JS.Index (JS.Binary JS.Or (_f (_n "_event") "detail") _object) (C.astText local), JS.Boolean True])]
+  | ReadTextAttribute key attr -> [_set "_ss" key (JS.Binary JS.Or (_method (_n "_n") "getAttribute" [_t attr]) (_t ""))]
+  | Each target body -> [JS.Do (_method (_method (_n "_n") "querySelectorAll" [_selectorAst target]) "forEach" [JS.Function ["_n"] (_emitNodes body)])]
+  | PutText target value -> [JS.Const "text" (C.astText value), _selected target [_queue [_assign (_f (_n "node") "textContent") (_n "text")]]]
+  | Show target value -> [JS.Const "show" (C.astBool value), _selected target [_queue [_assign (_f (_f (_n "node") "style") "display") (JS.Choose (_n "show") (_t "") (_t "none"))]]]
+  | SetSequence key value -> [_set "_ls" key (C.astList value)]
+  | ReadClock key -> [_set "_ns" key (_call "_int" [_call "BigInt" [_method (_n "Math") "floor" [JS.Binary JS.Multiply (_method (_n "performance") "now" Nil) (_num 1000)]]])]
+  | When condition body -> [JS.If (C.astBool condition) (_emitNodes body) Nil]
+  | PutVisibleText target value -> [_selected target [JS.If (_f (_method (_n "node") "getClientRects" Nil) "length") [JS.Const "text" (C.astText value), _queue [_assign (_f (_n "node") "textContent") (_n "text")]] Nil]]
+  | SetTexts key value -> [_set "_ts" key (C.astTexts value)]
+  | LoadStoredTexts key storage -> [_set "_ts" key (_call "_loadTexts" [_t storage])]
+  | SaveStoredTexts key value -> [JS.Const "texts" (C.astTexts value), _queue [JS.Try [_doMethod (_n "localStorage") "setItem" [_t key, _method (_n "JSON") "stringify" [_n "texts"]]] "e" Nil Nil]]
+  | ReadValue key -> [_set "_ss" key (_f (_n "_n") "value")]
+  | SetValue value -> [JS.Const "value" (C.astText value), JS.Const "node" (_n "_n"), _queue [_assign (_f (_n "node") "value") (_n "value"), _inputEvent Unit]]
+  | ClearValueLater -> [JS.Const "node" (_n "_n"), JS.Const "value" (_f (_n "node") "value"), _queue [JS.Do (_call "_later" [JS.Function Nil [JS.If (JS.Binary JS.And (_f (_n "node") "isConnected") (_equal (_f (_n "node") "value") (_n "value"))) [_assign (_f (_n "node") "value") (_t ""), _inputEvent Unit] Nil], _num 0])]]
+  | PreventDefault -> [_queue [_doMethod (_n "_event") "preventDefault" Nil]]
+  | Ancestor target body -> [JS.Const "parent" (JS.Choose (JS.Binary JS.InstanceOf (_n "_n") (_n "Element")) (_method (_n "_n") "closest" [_selectorAst target]) JS.Null), JS.If (_n "parent") [JS.Do (JS.Call (JS.Function ["_n"] (_emitNodes body)) [_n "parent"])] Nil]
   | After ms body -> if ms != 0 and not (validInterval ms) then error "BrowserCalc.After: delay 0..2147483647 ms" else
-      [JS.Const "scope" (n "_n"), JS.Const "event" (n "_event"), queue [JS.Do (call "_later" [JS.Function Nil [JS.Do (JS.Call (invokeWrap True (emitNodes body)) [n "event", n "scope"])], num ms])]]
-  | AtDocument body -> [JS.Do (JS.Call (JS.Function ["_n"] (emitNodes body)) [n "document"])]
-  | ScrollBottom target -> [selected target [queue [JS.If (f (method (n "node") "getClientRects" Nil) "length") [assign (f (n "node") "scrollTop") (f (n "node") "scrollHeight")] Nil]]]
-  | ScrollStart target behavior -> [selected target [queue [JS.If (f (method (n "node") "getClientRects" Nil) "length") [doMethod (n "node") "scrollIntoView" [JS.Object [("block", t "start"), ("behavior", t (scrollBehavior behavior))]]] Nil]]].
-inputEvent u = doMethod (n "node") "dispatchEvent" [JS.New (n "Event") [t "input", JS.Object [("bubbles", JS.Boolean True)]]].
-scrollBehavior : ScrollBehavior -> String .
-scrollBehavior Instant = "instant".
-scrollBehavior Smooth = "smooth".
-ownsTimeouts : (effects : List Effect | measure effects) -> Bool .
-ownsTimeouts effects = case effects of
+      [JS.Const "scope" (_n "_n"), JS.Const "event" (_n "_event"), _queue [JS.Do (_call "_later" [JS.Function Nil [JS.Do (JS.Call (_invokeWrap True (_emitNodes body)) [_n "event", _n "scope"])], _num ms])]]
+  | AtDocument body -> [JS.Do (JS.Call (JS.Function ["_n"] (_emitNodes body)) [_n "document"])]
+  | ScrollBottom target -> [_selected target [_queue [JS.If (_f (_method (_n "node") "getClientRects" Nil) "length") [_assign (_f (_n "node") "scrollTop") (_f (_n "node") "scrollHeight")] Nil]]]
+  | ScrollStart target behavior -> [_selected target [_queue [JS.If (_f (_method (_n "node") "getClientRects" Nil) "length") [_doMethod (_n "node") "scrollIntoView" [JS.Object [("block", _t "start"), ("behavior", _t (_scrollBehavior behavior))]]] Nil]]].
+_inputEvent u = _doMethod (_n "node") "dispatchEvent" [JS.New (_n "Event") [_t "input", JS.Object [("bubbles", JS.Boolean True)]]].
+_scrollBehavior : ScrollBehavior -> String .
+_scrollBehavior Instant = "instant".
+_scrollBehavior Smooth = "smooth".
+_ownsTimeouts : (effects : List Effect | measure effects) -> Bool .
+_ownsTimeouts effects = case effects of
     Nil -> False
-  | effect :: rest -> ownsTimeout effect or ownsTimeouts rest.
-ownsTimeout : (effect : Effect | measure effect) -> Bool .
-ownsTimeout effect = case effect of
+  | effect :: rest -> _ownsTimeout effect or _ownsTimeouts rest.
+_ownsTimeout : (effect : Effect | measure effect) -> Bool .
+_ownsTimeout effect = case effect of
     After _ _ -> True | ClearValueLater -> True
-  | Each _ body -> ownsTimeouts body | When _ body -> ownsTimeouts body
-  | Ancestor _ body -> ownsTimeouts body | AtDocument body -> ownsTimeouts body
+  | Each _ body -> _ownsTimeouts body | When _ body -> _ownsTimeouts body
+  | Ancestor _ body -> _ownsTimeouts body | AtDocument body -> _ownsTimeouts body
   | _ -> False.
 
 # ---- Browser console & pager ---------------------------------------------------
 # Console history policy and browser effects, expressed as FP-RISC values.
 
-history = C.TextSequence "history".
-size = C.TextLength history.
-cursor = C.Number "cursor".
-command = C.StringVar "command".
+_history = C.TextSequence "history".
+_size = C.TextLength _history.
+_cursor = C.Number "cursor".
+_command = C.StringVar "command".
 # Blank commands do not change history or its cursor. Consecutive duplicates
 # do reset the cursor to the newest entry, without taking another slot.
 consoleRemembered : (limit : Int | limit >= 1) -> C.TextListExpr .
 consoleRemembered limit =
-  normalized = C.Trim command;
-  C.IfTexts (C.TextEqual normalized (C.Text "")) history
+  normalized = C.Trim _command;
+  C.IfTexts (C.TextEqual normalized (C.Text "")) _history
     (C.TextTakeLast limit
-      (C.IfTexts (C.TextEqual (C.TextAt history (C.Sub size (C.Literal 1))) normalized)
-        history (C.TextSnoc history normalized))).
+      (C.IfTexts (C.TextEqual (C.TextAt _history (C.Sub _size (C.Literal 1))) normalized)
+        _history (C.TextSnoc _history normalized))).
 consoleRecallIndex : Int -> C.IntExpr .
 consoleRecallIndex delta =
-  moved = C.Add cursor (C.Literal delta);
+  moved = C.Add _cursor (C.Literal delta);
   C.IfInt (C.Less moved (C.Literal 0)) (C.Literal 0)
-    (C.IfInt (C.Less size moved) size moved).
+    (C.IfInt (C.Less _size moved) _size moved).
 consoleRemember : (limit : Int | limit >= 1) -> String -> List Effect .
 consoleRemember limit key =
-  [ReadValue "command", SetText "command" (C.Trim command),
-   When (C.Not (C.TextEqual command (C.Text "")))
+  [ReadValue "command", SetText "command" (C.Trim _command),
+   When (C.Not (C.TextEqual _command (C.Text "")))
      [SetTexts "history" (consoleRemembered limit),
-      SetNumber "cursor" size, SaveStoredTexts key history],
+      SetNumber "cursor" _size, SaveStoredTexts key _history],
    ClearValueLater].
-recall delta =
-  [When (C.Less (C.Literal 0) size)
-    [SetNumber "cursor" (consoleRecallIndex delta), SetValue (C.TextAt history cursor), PreventDefault]].
+_recall delta =
+  [When (C.Less (C.Literal 0) _size)
+    [SetNumber "cursor" (consoleRecallIndex delta), SetValue (C.TextAt _history _cursor), PreventDefault]].
 console : {scope : Target, input : Target, run : Target, output : Target,
   storageKey : String, limit : Int} -> String .
 console cfg =
@@ -211,10 +211,10 @@ console cfg =
   bottom = [Each cfg.scope [ScrollBottom cfg.output]];
   program (L.append
     [LoadStoredTexts "history" cfg.storageKey,
-     SetTexts "history" (C.TextTakeLast limit history), SetNumber "cursor" size] bottom)
+     SetTexts "history" (C.TextTakeLast limit _history), SetNumber "cursor" _size] bottom)
     [Key cfg.input "Enter" run, Click cfg.run run,
-     Key cfg.input "ArrowUp" [Ancestor cfg.scope [Each cfg.input (recall (0 - 1))]],
-     Key cfg.input "ArrowDown" [Ancestor cfg.scope [Each cfg.input (recall 1)]],
+     Key cfg.input "ArrowUp" [Ancestor cfg.scope [Each cfg.input (_recall (0 - 1))]],
+     Key cfg.input "ArrowDown" [Ancestor cfg.scope [Each cfg.input (_recall 1)]],
      On "live:frame" bottom, On "live:locals" bottom].
 pager : Target -> Target -> Target -> String .
 pager scope button list = program Nil
@@ -229,24 +229,24 @@ pager scope button list = program Nil
 storage storageKey local input = JS.program [JS.Do (JS.Call (JS.Function Nil
   [JS.Let "ready" (JS.Boolean False),
    JS.Let "refused" (JS.Boolean False),
-   JS.Define "stored" Nil [JS.Try [JS.Return (JS.Binary JS.Or (method (n "localStorage") "getItem" [t storageKey]) (t ""))] "error" [JS.Assign (n "refused") (JS.Boolean True), JS.Return (t "")] Nil],
-   JS.Define "save" ["value"] [JS.Try [JS.If (n "value") [JS.Do (method (n "localStorage") "setItem" [t storageKey, n "value"])] [JS.Do (method (n "localStorage") "removeItem" [t storageKey])]] "error" Nil Nil],
+   JS.Define "stored" Nil [JS.Try [JS.Return (JS.Binary JS.Or (_method (_n "localStorage") "getItem" [_t storageKey]) (_t ""))] "error" [JS.Assign (_n "refused") (JS.Boolean True), JS.Return (_t "")] Nil],
+   JS.Define "save" ["value"] [JS.Try [JS.If (_n "value") [JS.Do (_method (_n "localStorage") "setItem" [_t storageKey, _n "value"])] [JS.Do (_method (_n "localStorage") "removeItem" [_t storageKey])]] "error" Nil Nil],
    JS.Define "restore" Nil
-     [JS.Assign (n "refused") (JS.Boolean False),
-      JS.Const "token" (call "stored" Nil), JS.Const "el" (method (n "document") "querySelector" [selectorAst input]),
-      JS.If (JS.Binary JS.And (n "token") (n "el"))
-        [JS.Assign (f (n "el") "value") (n "token"), JS.Do (method (n "el") "dispatchEvent" [JS.New (n "Event") [t "input"]])]
-        [JS.If (n "token") [JS.Do (method (n "document") "dispatchEvent" [JS.New (n "CustomEvent") [t "live:set", JS.Object [("detail", JS.Object [(local, n "token")])]]])] Nil],
-      JS.Assign (n "ready") (JS.Boolean True),
-      JS.If (JS.Unary JS.Not (f (n "window") "__LV_SOURCES__")) [JS.Assign (f (n "window") "__LV_SOURCES__") (empty Unit)] Nil,
-      JS.Const "outcome" (JS.Object [("name", t storageKey), ("ok", JS.Boolean True), ("refused", n "refused")]),
-      JS.Assign (JS.Index (f (n "window") "__LV_SOURCES__") (t storageKey)) (n "outcome"),
-      JS.Do (method (n "document") "dispatchEvent" [JS.New (n "CustomEvent") [t "live:source-ready", JS.Object [("detail", n "outcome")]]])],
-   JS.Do (method (n "document") "addEventListener" [t "live:locals", JS.Function ["event"] [JS.If (JS.Unary JS.Not (n "ready")) [JS.ReturnVoid] Nil,
-     JS.Const "value" (JS.Binary JS.Or (JS.Index (f (n "event") "detail") (t local)) (t "")),
-     JS.If (JS.Binary JS.NotEqual (n "value") (call "stored" Nil)) [JS.Do (call "save" [n "value"])] Nil]]),
-   JS.Do (method (n "document") "addEventListener" [t "live:retry", n "restore"]),
-   JS.Do (call "restore" Nil)]) Nil)].
+     [JS.Assign (_n "refused") (JS.Boolean False),
+      JS.Const "token" (_call "stored" Nil), JS.Const "el" (_method (_n "document") "querySelector" [_selectorAst input]),
+      JS.If (JS.Binary JS.And (_n "token") (_n "el"))
+        [JS.Assign (_f (_n "el") "value") (_n "token"), JS.Do (_method (_n "el") "dispatchEvent" [JS.New (_n "Event") [_t "input"]])]
+        [JS.If (_n "token") [JS.Do (_method (_n "document") "dispatchEvent" [JS.New (_n "CustomEvent") [_t "live:set", JS.Object [("detail", JS.Object [(local, _n "token")])]]])] Nil],
+      JS.Assign (_n "ready") (JS.Boolean True),
+      JS.If (JS.Unary JS.Not (_f (_n "window") "__LV_SOURCES__")) [JS.Assign (_f (_n "window") "__LV_SOURCES__") (_empty Unit)] Nil,
+      JS.Const "outcome" (JS.Object [("name", _t storageKey), ("ok", JS.Boolean True), ("refused", _n "refused")]),
+      JS.Assign (JS.Index (_f (_n "window") "__LV_SOURCES__") (_t storageKey)) (_n "outcome"),
+      JS.Do (_method (_n "document") "dispatchEvent" [JS.New (_n "CustomEvent") [_t "live:source-ready", JS.Object [("detail", _n "outcome")]]])],
+   JS.Do (_method (_n "document") "addEventListener" [_t "live:locals", JS.Function ["event"] [JS.If (JS.Unary JS.Not (_n "ready")) [JS.ReturnVoid] Nil,
+     JS.Const "value" (JS.Binary JS.Or (JS.Index (_f (_n "event") "detail") (_t local)) (_t "")),
+     JS.If (JS.Binary JS.NotEqual (_n "value") (_call "stored" Nil)) [JS.Do (_call "save" [_n "value"])] Nil]]),
+   JS.Do (_method (_n "document") "addEventListener" [_t "live:retry", _n "restore"]),
+   JS.Do (_call "restore" Nil)]) Nil)].
 
 # ---- Browser form fill ---------------------------------------------------------
 # Structured browser form-fill capability. FP-RISC syntax values are authoritative.
@@ -254,43 +254,43 @@ storage storageKey local input = JS.program [JS.Do (JS.Call (JS.Function Nil
 
 
 formFill u = JS.program [
-  JS.Do (JS.Call (JS.Function Nil (setupNodes Unit)) Nil)
+  JS.Do (JS.Call (JS.Function Nil (_setupNodes Unit)) Nil)
 ].
 
-applyInputValue u = [
-  JS.Do (JS.AssignValue (f (n "el") "value") (JS.Index (n "pending") (n "n"))),
-  doMethod (n "el") "dispatchEvent" [JS.New (n "Event") [t "input"]]
+_applyInputValue u = [
+  JS.Do (JS.AssignValue (_f (_n "el") "value") (JS.Index (_n "pending") (_n "n"))),
+  _doMethod (_n "el") "dispatchEvent" [JS.New (_n "Event") [_t "input"]]
 ].
 
-fillField u = [
-  JS.Var "els" (method (n "document") "querySelectorAll" [
-    JS.Binary JS.Add (JS.Binary JS.Add (t "[data-input=\"") (n "n")) (t "\"]")
+_fillField u = [
+  JS.Var "els" (_method (_n "document") "querySelectorAll" [
+    JS.Binary JS.Add (JS.Binary JS.Add (_t "[data-input=\"") (_n "n")) (_t "\"]")
   ]),
-  JS.If (JS.Unary JS.Not (f (n "els") "length")) [JS.ReturnVoid] Nil,
-  doMethod (n "els") "forEach" [JS.Function ["el"] (applyInputValue Unit)],
-  JS.Do (JS.Unary JS.Delete (JS.Index (n "pending") (n "n")))
+  JS.If (JS.Unary JS.Not (_f (_n "els") "length")) [JS.ReturnVoid] Nil,
+  _doMethod (_n "els") "forEach" [JS.Function ["el"] (_applyInputValue Unit)],
+  JS.Do (JS.Unary JS.Delete (JS.Index (_n "pending") (_n "n")))
 ].
 
-fillPending u = [
-  doMethod (method (n "Object") "keys" [n "pending"]) "forEach" [JS.Function ["n"] (fillField Unit)]
+_fillPending u = [
+  _doMethod (_method (_n "Object") "keys" [_n "pending"]) "forEach" [JS.Function ["n"] (_fillField Unit)]
 ].
 
-recordPendingKey u = [
-  JS.Do (JS.AssignValue (JS.Index (n "pending") (n "n")) (JS.Index (n "vals") (n "n")))
+_recordPendingKey u = [
+  JS.Do (JS.AssignValue (JS.Index (_n "pending") (_n "n")) (JS.Index (_n "vals") (_n "n")))
 ].
 
-onLiveSet u = [
-  JS.Var "vals" (method (n "JSON") "parse" [f (n "e") "detail"]),
-  doMethod (method (n "Object") "keys" [n "vals"]) "forEach" [JS.Function ["n"] (recordPendingKey Unit)],
-  JS.Do (call "fill" Nil)
+_onLiveSet u = [
+  JS.Var "vals" (_method (_n "JSON") "parse" [_f (_n "e") "detail"]),
+  _doMethod (_method (_n "Object") "keys" [_n "vals"]) "forEach" [JS.Function ["n"] (_recordPendingKey Unit)],
+  JS.Do (_call "fill" Nil)
 ].
 
-setupNodes u = [
-  JS.Var "pending" (method (n "Object") "create" [JS.Null]),
-  JS.Define "fill" Nil (fillPending Unit),
-  doMethod (n "document") "addEventListener" [t "live:set", JS.Function ["e"] (onLiveSet Unit)],
-  doMethod (JS.New (n "MutationObserver") [n "fill"]) "observe" [
-    method (n "document") "getElementById" [t "lv-root"],
+_setupNodes u = [
+  JS.Var "pending" (_method (_n "Object") "create" [JS.Null]),
+  JS.Define "fill" Nil (_fillPending Unit),
+  _doMethod (_n "document") "addEventListener" [_t "live:set", JS.Function ["e"] (_onLiveSet Unit)],
+  _doMethod (JS.New (_n "MutationObserver") [_n "fill"]) "observe" [
+    _method (_n "document") "getElementById" [_t "lv-root"],
     JS.Object [("childList", JS.Boolean True), ("subtree", JS.Boolean True)]
   ]
 ].
@@ -301,143 +301,143 @@ setupNodes u = [
 
 
 feedback u = JS.program [
-  JS.Do (JS.Call (JS.Function Nil (setupFeedback Unit)) Nil)
+  JS.Do (JS.Call (JS.Function Nil (_setupFeedback Unit)) Nil)
 ].
 
-readThemeVar u = [
-  JS.Var "p" (method (n "root") "querySelector" [t "[data-theme]"]),
-  JS.Return (JS.Choose (n "p") (method (call "getComputedStyle" [n "p"]) "getPropertyValue" [n "v"]) (t ""))
+_readThemeVar u = [
+  JS.Var "p" (_method (_n "root") "querySelector" [_t "[data-theme]"]),
+  JS.Return (JS.Choose (_n "p") (_method (_call "getComputedStyle" [_n "p"]) "getPropertyValue" [_n "v"]) (_t ""))
 ].
 
-cancelAnimation u = [
-  doMethod (n "a") "cancel" Nil
+_cancelAnimation u = [
+  _doMethod (_n "a") "cancel" Nil
 ].
 
-clearPendingState u = [
-  JS.Do (call "clearTimeout" [n "showT"]),
-  JS.Do (JS.AssignValue (n "showT") JS.Null),
-  JS.Do (call "clearTimeout" [n "failT"]),
-  JS.Do (JS.AssignValue (n "failT") JS.Null),
-  JS.If (n "anim") [doMethod (n "anim") "cancel" Nil, JS.Do (JS.AssignValue (n "anim") JS.Null)] Nil,
-  JS.Do (JS.AssignValue (f (f (n "bar") "style") "display") (t (G.displayCss G.Hidden))),
-  doMethod (n "pulses") "forEach" [JS.Function ["a"] (cancelAnimation Unit)],
-  JS.Do (JS.AssignValue (n "pulses") (JS.Array Nil)),
-  JS.If (n "faded") [
-    JS.Do (JS.AssignValue (f (f (n "faded") "style") "opacity") (t "")),
-    JS.Do (JS.AssignValue (n "faded") JS.Null)
+_clearPendingState u = [
+  JS.Do (_call "clearTimeout" [_n "showT"]),
+  JS.Do (JS.AssignValue (_n "showT") JS.Null),
+  JS.Do (_call "clearTimeout" [_n "failT"]),
+  JS.Do (JS.AssignValue (_n "failT") JS.Null),
+  JS.If (_n "anim") [_doMethod (_n "anim") "cancel" Nil, JS.Do (JS.AssignValue (_n "anim") JS.Null)] Nil,
+  JS.Do (JS.AssignValue (_f (_f (_n "bar") "style") "display") (_t (G.displayCss G.Hidden))),
+  _doMethod (_n "pulses") "forEach" [JS.Function ["a"] (_cancelAnimation Unit)],
+  JS.Do (JS.AssignValue (_n "pulses") (JS.Array Nil)),
+  JS.If (_n "faded") [
+    JS.Do (JS.AssignValue (_f (_f (_n "faded") "style") "opacity") (_t "")),
+    JS.Do (JS.AssignValue (_n "faded") JS.Null)
   ] Nil
 ].
 
-showPendingVisuals u = [
-  JS.Do (JS.AssignValue (n "showT") JS.Null),
-  JS.Do (JS.AssignValue (f (f (n "bar") "style") "background")
-    (JS.Binary JS.Or (call "theme" [t "--ink"]) (t (G.colourCss (G.Rgb 136 136 136))))),
-  JS.Do (JS.AssignValue (f (f (n "bar") "style") "display") (t (G.displayCss G.Block))),
-  JS.Do (JS.AssignValue (n "anim") (method (n "bar") "animate" [
+_showPendingVisuals u = [
+  JS.Do (JS.AssignValue (_n "showT") JS.Null),
+  JS.Do (JS.AssignValue (_f (_f (_n "bar") "style") "background")
+    (JS.Binary JS.Or (_call "theme" [_t "--ink"]) (_t (G.colourCss (G.Rgb 136 136 136))))),
+  JS.Do (JS.AssignValue (_f (_f (_n "bar") "style") "display") (_t (G.displayCss G.Block))),
+  JS.Do (JS.AssignValue (_n "anim") (_method (_n "bar") "animate" [
     JS.Array [
-      JS.Object [("transform", t (G.transformCss [G.TranslateX (G.Pct (0 - 100))]))],
-      JS.Object [("transform", t (G.transformCss [G.TranslateX (G.Pct 340)]))]
+      JS.Object [("transform", _t (G.transformCss [G.TranslateX (G.Pct (0 - 100))]))],
+      JS.Object [("transform", _t (G.transformCss [G.TranslateX (G.Pct 340)]))]
     ],
-    JS.Object [("duration", num 900), ("iterations", n "Infinity"), ("easing", t "ease-in-out")]
+    JS.Object [("duration", _num 900), ("iterations", _n "Infinity"), ("easing", _t "ease-in-out")]
   ])),
-  JS.If (JS.Binary JS.And (n "el") (method (n "document") "contains" [n "el"])) [
-    doMethod (n "pulses") "push" [method (n "el") "animate" [
+  JS.If (JS.Binary JS.And (_n "el") (_method (_n "document") "contains" [_n "el"])) [
+    _doMethod (_n "pulses") "push" [_method (_n "el") "animate" [
       JS.Array [
-        JS.Object [("opacity", num 1)],
+        JS.Object [("opacity", _num 1)],
         JS.Object [("opacity", JS.Real "0.45")],
-        JS.Object [("opacity", num 1)]
+        JS.Object [("opacity", _num 1)]
       ],
-      JS.Object [("duration", num 800), ("iterations", n "Infinity")]
+      JS.Object [("duration", _num 800), ("iterations", _n "Infinity")]
     ]]
   ] Nil,
-  JS.Do (JS.AssignValue (n "faded") (method (n "root") "querySelector" [t "[data-lv-key=\"items\"]"])),
-  JS.If (n "faded") [
-    JS.Do (JS.AssignValue (f (f (n "faded") "style") "transition")
-      (t (G.declCss (G.TransitionOpacity 150) |> (fn css -> String.sub css 11 (String.len css - 11))))),
-    JS.Do (JS.AssignValue (f (f (n "faded") "style") "opacity") (t ".55"))
+  JS.Do (JS.AssignValue (_n "faded") (_method (_n "root") "querySelector" [_t "[data-lv-key=\"items\"]"])),
+  JS.If (_n "faded") [
+    JS.Do (JS.AssignValue (_f (_f (_n "faded") "style") "transition")
+      (_t (G.declCss (G.TransitionOpacity 150) |> (fn css -> String.sub css 11 (String.len css - 11))))),
+    JS.Do (JS.AssignValue (_f (_f (_n "faded") "style") "opacity") (_t ".55"))
   ] Nil
 ].
 
-startWaiting u = [
-  JS.If (n "paused") [JS.ReturnVoid] Nil,
-  JS.Do (call "clearTimeout" [n "failT"]),
-  JS.Do (JS.AssignValue (n "failT") (call "setTimeout" [n "done", n "ms"])),
-  JS.If (JS.Binary JS.Or (n "showT") (n "anim")) [JS.ReturnVoid] Nil,
-  JS.Do (JS.AssignValue (n "showT") (call "setTimeout" [JS.Function Nil (showPendingVisuals Unit), num 100]))
+_startWaiting u = [
+  JS.If (_n "paused") [JS.ReturnVoid] Nil,
+  JS.Do (_call "clearTimeout" [_n "failT"]),
+  JS.Do (JS.AssignValue (_n "failT") (_call "setTimeout" [_n "done", _n "ms"])),
+  JS.If (JS.Binary JS.Or (_n "showT") (_n "anim")) [JS.ReturnVoid] Nil,
+  JS.Do (JS.AssignValue (_n "showT") (_call "setTimeout" [JS.Function Nil (_showPendingVisuals Unit), _num 100]))
 ].
 
 feedbackOnPointerDown u = [
-  JS.If (n "paused") [JS.ReturnVoid] Nil,
-  JS.Var "b" (JS.Binary JS.And (f (f (n "e") "target") "closest")
-    (method (f (n "e") "target") "closest" [t "#lv-root button"])),
-  JS.If (n "b") [doMethod (n "b") "animate" [
+  JS.If (_n "paused") [JS.ReturnVoid] Nil,
+  JS.Var "b" (JS.Binary JS.And (_f (_f (_n "e") "target") "closest")
+    (_method (_f (_n "e") "target") "closest" [_t "#lv-root button"])),
+  JS.If (_n "b") [_doMethod (_n "b") "animate" [
     JS.Array [
-      JS.Object [("transform", t (G.transformCss [G.Scale 100]))],
-      JS.Object [("transform", t (G.transformCss [G.Scale 94]))],
-      JS.Object [("transform", t (G.transformCss [G.Scale 100]))]
+      JS.Object [("transform", _t (G.transformCss [G.Scale 100]))],
+      JS.Object [("transform", _t (G.transformCss [G.Scale 94]))],
+      JS.Object [("transform", _t (G.transformCss [G.Scale 100]))]
     ],
-    JS.Object [("duration", num 160), ("easing", t "ease-out")]
+    JS.Object [("duration", _num 160), ("easing", _t "ease-out")]
   ]] Nil
 ].
 
-onClickAction u = [
-  JS.Var "b" (JS.Binary JS.And (f (f (n "e") "target") "closest")
-    (method (f (n "e") "target") "closest" [t "#lv-root [data-click], #lv-root button[data-sync-now]"])),
-  JS.If (n "b") [JS.Do (call "waiting" [n "b", num 2500])] Nil
+_onClickAction u = [
+  JS.Var "b" (JS.Binary JS.And (_f (_f (_n "e") "target") "closest")
+    (_method (_f (_n "e") "target") "closest" [_t "#lv-root [data-click], #lv-root button[data-sync-now]"])),
+  JS.If (_n "b") [JS.Do (_call "waiting" [_n "b", _num 2500])] Nil
 ].
 
-onSyncInput u = [
-  JS.If (JS.Binary JS.And (f (f (n "e") "target") "hasAttribute")
-    (method (f (n "e") "target") "hasAttribute" [t "data-sync-now"]))
-    [JS.Do (call "waiting" [JS.Null, num 1200])] Nil
+_onSyncInput u = [
+  JS.If (JS.Binary JS.And (_f (_f (_n "e") "target") "hasAttribute")
+    (_method (_f (_n "e") "target") "hasAttribute" [_t "data-sync-now"]))
+    [JS.Do (_call "waiting" [JS.Null, _num 1200])] Nil
 ].
 
-onEnterKey u = [
+_onEnterKey u = [
   JS.If (JS.Binary JS.And
-    (JS.Binary JS.And (JS.Binary JS.Equal (f (n "e") "key") (t "Enter")) (f (f (n "e") "target") "hasAttribute"))
-    (method (f (n "e") "target") "hasAttribute" [t "data-enter"]))
-    [JS.Do (call "waiting" [JS.Null, num 2500])] Nil
+    (JS.Binary JS.And (JS.Binary JS.Equal (_f (_n "e") "key") (_t "Enter")) (_f (_f (_n "e") "target") "hasAttribute"))
+    (_method (_f (_n "e") "target") "hasAttribute" [_t "data-enter"]))
+    [JS.Do (_call "waiting" [JS.Null, _num 2500])] Nil
 ].
 
-syncLinkBadge u = [
-  JS.Var "up" (JS.Binary JS.Equal (f (n "link") "textContent") (t "live")),
-  JS.Do (JS.AssignValue (f (f (n "link") "style") "display")
-    (JS.Choose (n "up") (t (G.displayCss G.Hidden)) (t (G.displayCss G.Block)))),
-  JS.If (JS.Unary JS.Not (n "up")) [
+_syncLinkBadge u = [
+  JS.Var "up" (JS.Binary JS.Equal (_f (_n "link") "textContent") (_t "live")),
+  JS.Do (JS.AssignValue (_f (_f (_n "link") "style") "display")
+    (JS.Choose (_n "up") (_t (G.displayCss G.Hidden)) (_t (G.displayCss G.Block)))),
+  JS.If (JS.Unary JS.Not (_n "up")) [
     JS.Do (JS.Binary JS.And
-      (JS.Binary JS.Less (method (f (n "link") "textContent") "indexOf" [t "reconnecting"]) (num 0))
-      (JS.AssignValue (f (n "link") "textContent") (t "reconnecting")))
+      (JS.Binary JS.Less (_method (_f (_n "link") "textContent") "indexOf" [_t "reconnecting"]) (_num 0))
+      (JS.AssignValue (_f (_n "link") "textContent") (_t "reconnecting")))
   ] Nil
 ].
 
-setupFeedback u = [
-  JS.Var "root" (method (n "document") "getElementById" [t "lv-root"]),
+_setupFeedback u = [
+  JS.Var "root" (_method (_n "document") "getElementById" [_t "lv-root"]),
   JS.Var "paused" (JS.Boolean False),
-  JS.Define "theme" ["v"] (readThemeVar Unit),
-  JS.Var "bar" (method (method (n "root") "querySelector" [t "[data-pending-bar]"]) "cloneNode" [JS.Boolean True]),
+  JS.Define "theme" ["v"] (_readThemeVar Unit),
+  JS.Var "bar" (_method (_method (_n "root") "querySelector" [_t "[data-pending-bar]"]) "cloneNode" [JS.Boolean True]),
   JS.Var "anim" JS.Null,
   JS.Var "showT" JS.Null,
   JS.Var "failT" JS.Null,
   JS.Var "pulses" (JS.Array Nil),
   JS.Var "faded" JS.Null,
-  JS.Do (JS.AssignValue (f (f (n "bar") "style") "display") (t (G.displayCss G.Hidden))),
-  doMethod (f (n "document") "body") "appendChild" [n "bar"],
-  JS.Define "done" Nil (clearPendingState Unit),
-  JS.Define "waiting" ["el", "ms"] (startWaiting Unit),
-  doMethod (n "document") "addEventListener" [t "live:frame", n "done"],
-  doMethod (n "document") "addEventListener" [t "pointerdown", JS.Function ["e"] (feedbackOnPointerDown Unit), JS.Boolean True],
-  doMethod (n "document") "addEventListener" [t "click", JS.Function ["e"] (onClickAction Unit), JS.Boolean True],
-  doMethod (n "document") "addEventListener" [t "input", JS.Function ["e"] (onSyncInput Unit), JS.Boolean True],
-  doMethod (n "document") "addEventListener" [t "keydown", JS.Function ["e"] (onEnterKey Unit), JS.Boolean True],
-  JS.Var "link" (method (method (n "root") "querySelector" [t "[data-pending-link]"]) "cloneNode" [JS.Boolean True]),
-  JS.Do (JS.AssignValue (f (n "link") "id") (t "lv-link")),
-  JS.Do (JS.AssignValue (f (f (n "link") "style") "display") (t (G.displayCss G.Hidden))),
-  doMethod (f (n "document") "body") "appendChild" [n "link"],
-  JS.Var "observer" (JS.New (n "MutationObserver") [JS.Function Nil (syncLinkBadge Unit)]),
-  JS.Define "observe" Nil [doMethod (n "observer") "observe" [n "link", JS.Object [("childList", JS.Boolean True), ("characterData", JS.Boolean True), ("subtree", JS.Boolean True)]]],
-  JS.Do (call "observe" Nil),
-  doMethod (n "window") "addEventListener" [t "pagehide", JS.Function Nil [JS.Assign (n "paused") (JS.Boolean True), JS.Do (call "done" Nil), doMethod (n "observer") "disconnect" Nil]],
-  doMethod (n "window") "addEventListener" [t "pageshow", JS.Function Nil [JS.Assign (n "paused") (JS.Boolean False), JS.Do (call "observe" Nil), JS.Do (JS.Call (JS.Function Nil (syncLinkBadge Unit)) Nil)]]
+  JS.Do (JS.AssignValue (_f (_f (_n "bar") "style") "display") (_t (G.displayCss G.Hidden))),
+  _doMethod (_f (_n "document") "body") "appendChild" [_n "bar"],
+  JS.Define "done" Nil (_clearPendingState Unit),
+  JS.Define "waiting" ["el", "ms"] (_startWaiting Unit),
+  _doMethod (_n "document") "addEventListener" [_t "live:frame", _n "done"],
+  _doMethod (_n "document") "addEventListener" [_t "pointerdown", JS.Function ["e"] (feedbackOnPointerDown Unit), JS.Boolean True],
+  _doMethod (_n "document") "addEventListener" [_t "click", JS.Function ["e"] (_onClickAction Unit), JS.Boolean True],
+  _doMethod (_n "document") "addEventListener" [_t "input", JS.Function ["e"] (_onSyncInput Unit), JS.Boolean True],
+  _doMethod (_n "document") "addEventListener" [_t "keydown", JS.Function ["e"] (_onEnterKey Unit), JS.Boolean True],
+  JS.Var "link" (_method (_method (_n "root") "querySelector" [_t "[data-pending-link]"]) "cloneNode" [JS.Boolean True]),
+  JS.Do (JS.AssignValue (_f (_n "link") "id") (_t "lv-link")),
+  JS.Do (JS.AssignValue (_f (_f (_n "link") "style") "display") (_t (G.displayCss G.Hidden))),
+  _doMethod (_f (_n "document") "body") "appendChild" [_n "link"],
+  JS.Var "observer" (JS.New (_n "MutationObserver") [JS.Function Nil (_syncLinkBadge Unit)]),
+  JS.Define "observe" Nil [_doMethod (_n "observer") "observe" [_n "link", JS.Object [("childList", JS.Boolean True), ("characterData", JS.Boolean True), ("subtree", JS.Boolean True)]]],
+  JS.Do (_call "observe" Nil),
+  _doMethod (_n "window") "addEventListener" [_t "pagehide", JS.Function Nil [JS.Assign (_n "paused") (JS.Boolean True), JS.Do (_call "done" Nil), _doMethod (_n "observer") "disconnect" Nil]],
+  _doMethod (_n "window") "addEventListener" [_t "pageshow", JS.Function Nil [JS.Assign (_n "paused") (JS.Boolean False), JS.Do (_call "observe" Nil), JS.Do (JS.Call (JS.Function Nil (_syncLinkBadge Unit)) Nil)]]
 ].
 
 # the page's day or night, which the feedback it draws follows
@@ -453,230 +453,230 @@ feedbackPrototypes palette = G.El "div" [G.utilities [G.Display G.Hidden]]
 
 
 autocomplete u = JS.program [
-  JS.Do (JS.Call (JS.Function Nil (setupAutocomplete Unit)) Nil)
+  JS.Do (JS.Call (JS.Function Nil (_setupAutocomplete Unit)) Nil)
 ].
 
-onSuggestEvent u = [
-  JS.Try [JS.Do (JS.AssignValue (n "lists") (method (n "JSON") "parse" [f (n "e") "detail"]))] "x" Nil Nil,
-  JS.Do (call "refresh" Nil)
+_onSuggestEvent u = [
+  JS.Try [JS.Do (JS.AssignValue (_n "lists") (_method (_n "JSON") "parse" [_f (_n "e") "detail"]))] "x" Nil Nil,
+  JS.Do (_call "refresh" Nil)
 ].
 
-inputKind u = [
-  JS.Return (JS.Choose (JS.Binary JS.And (n "el") (f (n "el") "getAttribute")) (method (n "el") "getAttribute" [t "data-ac"]) JS.Null)
+_inputKind u = [
+  JS.Return (JS.Choose (JS.Binary JS.And (_n "el") (_f (_n "el") "getAttribute")) (_method (_n "el") "getAttribute" [_t "data-ac"]) JS.Null)
 ].
 
-scopedInputValue u = [
-  JS.Var "scope" (JS.Binary JS.And (n "cur") (method (n "cur") "closest" [t "[data-ac-scope]"])),
-  JS.Var "e" (JS.Binary JS.And (n "scope") (method (n "scope") "querySelector" [JS.Binary JS.Add (JS.Binary JS.Add (t "[data-input=\"") (n "name")) (t "\"]")])),
-  JS.Return (JS.Choose (n "e") (f (n "e") "value") (t ""))
+_scopedInputValue u = [
+  JS.Var "scope" (JS.Binary JS.And (_n "cur") (_method (_n "cur") "closest" [_t "[data-ac-scope]"])),
+  JS.Var "e" (JS.Binary JS.And (_n "scope") (_method (_n "scope") "querySelector" [JS.Binary JS.Add (JS.Binary JS.Add (_t "[data-input=\"") (_n "name")) (_t "\"]")])),
+  JS.Return (JS.Choose (_n "e") (_f (_n "e") "value") (_t ""))
 ].
 
-activePrefix u = [
-  JS.Var "v" (f (n "el") "value"),
-  JS.Return (method (method (JS.Choose (JS.Binary JS.Equal (call "kind" [n "el"]) (t "tags"))
-    (method (n "v") "slice" [JS.Binary JS.Add (method (n "v") "lastIndexOf" [t ","]) (num 1)])
-    (n "v")) "trim" Nil) "toLowerCase" Nil)
+_activePrefix u = [
+  JS.Var "v" (_f (_n "el") "value"),
+  JS.Return (_method (_method (JS.Choose (JS.Binary JS.Equal (_call "kind" [_n "el"]) (_t "tags"))
+    (_method (_n "v") "slice" [JS.Binary JS.Add (_method (_n "v") "lastIndexOf" [_t ","]) (_num 1)])
+    (_n "v")) "trim" Nil) "toLowerCase" Nil)
 ].
 
-notInHere u = [
-  JS.Return (JS.Binary JS.Less (method (n "here") "indexOf" [n "x"]) (num 0))
+_notInHere u = [
+  JS.Return (JS.Binary JS.Less (_method (_n "here") "indexOf" [_n "x"]) (_num 0))
 ].
 
-normalizeTag u = [
-  JS.Return (method (method (n "t") "trim" Nil) "toLowerCase" Nil)
+_normalizeTag u = [
+  JS.Return (_method (_method (_n "t") "trim" Nil) "toLowerCase" Nil)
 ].
 
-notInHave u = [
-  JS.Return (JS.Binary JS.Less (method (n "have") "indexOf" [n "t"]) (num 0))
+_notInHave u = [
+  JS.Return (JS.Binary JS.Less (_method (_n "have") "indexOf" [_n "t"]) (_num 0))
 ].
 
-candidatePool u = [
-  JS.Var "k" (call "kind" [n "el"]),
-  JS.Var "sub" (JS.Binary JS.Or (f (n "lists") "sub") (JS.Object Nil)),
-  JS.If (JS.Binary JS.Equal (n "k") (t "loc")) [JS.Return (JS.Binary JS.Or (f (n "lists") "loc") (JS.Array Nil))] Nil,
-  JS.If (JS.Binary JS.Equal (n "k") (t "sub")) [
-    JS.Var "here" (JS.Binary JS.Or (JS.Index (n "sub") (method (method (call "valueOf" [t "loc"]) "trim" Nil) "toLowerCase" Nil)) (JS.Array Nil)),
-    JS.Return (method (n "here") "concat" [method (JS.Binary JS.Or (JS.Index (n "sub") (t "*")) (JS.Array Nil)) "filter" [JS.Function ["x"] (notInHere Unit)]])
+_candidatePool u = [
+  JS.Var "k" (_call "kind" [_n "el"]),
+  JS.Var "sub" (JS.Binary JS.Or (_f (_n "lists") "sub") (JS.Object Nil)),
+  JS.If (JS.Binary JS.Equal (_n "k") (_t "loc")) [JS.Return (JS.Binary JS.Or (_f (_n "lists") "loc") (JS.Array Nil))] Nil,
+  JS.If (JS.Binary JS.Equal (_n "k") (_t "sub")) [
+    JS.Var "here" (JS.Binary JS.Or (JS.Index (_n "sub") (_method (_method (_call "valueOf" [_t "loc"]) "trim" Nil) "toLowerCase" Nil)) (JS.Array Nil)),
+    JS.Return (_method (_n "here") "concat" [_method (JS.Binary JS.Or (JS.Index (_n "sub") (_t "*")) (JS.Array Nil)) "filter" [JS.Function ["x"] (_notInHere Unit)]])
   ] Nil,
-  JS.If (JS.Binary JS.Equal (n "k") (t "tags")) [
-    JS.Var "have" (method (method (method (f (n "el") "value") "split" [t ","]) "slice" [num 0, JS.Unary JS.Minus (num 1)]) "map" [JS.Function ["t"] (normalizeTag Unit)]),
-    JS.Return (method (JS.Binary JS.Or (f (n "lists") "tags") (JS.Array Nil)) "filter" [JS.Function ["t"] (notInHave Unit)])
+  JS.If (JS.Binary JS.Equal (_n "k") (_t "tags")) [
+    JS.Var "have" (_method (_method (_method (_f (_n "el") "value") "split" [_t ","]) "slice" [_num 0, JS.Unary JS.Minus (_num 1)]) "map" [JS.Function ["t"] (_normalizeTag Unit)]),
+    JS.Return (_method (JS.Binary JS.Or (_f (_n "lists") "tags") (JS.Array Nil)) "filter" [JS.Function ["t"] (_notInHave Unit)])
   ] Nil,
   JS.Return (JS.Array Nil)
 ].
 
-bucketCandidate u = [
-  JS.Var "l" (method (n "x") "toLowerCase" Nil),
-  JS.If (JS.Binary JS.Equal (n "l") (n "p")) [JS.ReturnVoid] Nil,
-  JS.If (JS.Binary JS.Or (JS.Unary JS.Not (n "p")) (JS.Binary JS.Equal (method (n "l") "indexOf" [n "p"]) (num 0)))
-    [doMethod (n "a") "push" [n "x"]]
-    [JS.If (JS.Binary JS.GreaterEqual (method (n "l") "indexOf" [JS.Binary JS.Add (t " ") (n "p")]) (num 0))
-      [doMethod (n "b") "push" [n "x"]]
-      [JS.If (JS.Binary JS.GreaterEqual (method (n "l") "indexOf" [n "p"]) (num 0))
-        [doMethod (n "c") "push" [n "x"]] Nil]]
+_bucketCandidate u = [
+  JS.Var "l" (_method (_n "x") "toLowerCase" Nil),
+  JS.If (JS.Binary JS.Equal (_n "l") (_n "p")) [JS.ReturnVoid] Nil,
+  JS.If (JS.Binary JS.Or (JS.Unary JS.Not (_n "p")) (JS.Binary JS.Equal (_method (_n "l") "indexOf" [_n "p"]) (_num 0)))
+    [_doMethod (_n "a") "push" [_n "x"]]
+    [JS.If (JS.Binary JS.GreaterEqual (_method (_n "l") "indexOf" [JS.Binary JS.Add (_t " ") (_n "p")]) (_num 0))
+      [_doMethod (_n "b") "push" [_n "x"]]
+      [JS.If (JS.Binary JS.GreaterEqual (_method (_n "l") "indexOf" [_n "p"]) (_num 0))
+        [_doMethod (_n "c") "push" [_n "x"]] Nil]]
 ].
 
-rankCandidates u = [
-  JS.Var "p" (call "part" [n "el"]),
-  JS.Var "all" (call "pool" [n "el"]),
+_rankCandidates u = [
+  JS.Var "p" (_call "part" [_n "el"]),
+  JS.Var "all" (_call "pool" [_n "el"]),
   JS.Var "a" (JS.Array Nil),
   JS.Var "b" (JS.Array Nil),
   JS.Var "c" (JS.Array Nil),
-  doMethod (n "all") "forEach" [JS.Function ["x"] (bucketCandidate Unit)],
-  JS.Return (method (method (n "a") "concat" [n "b", n "c"]) "slice" [num 0, num 6])
+  _doMethod (_n "all") "forEach" [JS.Function ["x"] (_bucketCandidate Unit)],
+  JS.Return (_method (_method (_n "a") "concat" [_n "b", _n "c"]) "slice" [_num 0, _num 6])
 ].
 
-hidePopup u = [
-  JS.Do (JS.AssignValue (f (f (n "box") "style") "display") (t "none")),
-  JS.Do (JS.AssignValue (n "opts") (JS.Array Nil))
+_hidePopup u = [
+  JS.Do (JS.AssignValue (_f (_f (_n "box") "style") "display") (_t "none")),
+  JS.Do (JS.AssignValue (_n "opts") (JS.Array Nil))
 ].
 
-clearBoxAttribute u = [
-  JS.If (JS.Binary JS.NotEqual (f (n "a") "name") (t "style")) [doMethod (n "box") "removeAttribute" [f (n "a") "name"]] Nil
+_clearBoxAttribute u = [
+  JS.If (JS.Binary JS.NotEqual (_f (_n "a") "name") (_t "style")) [_doMethod (_n "box") "removeAttribute" [_f (_n "a") "name"]] Nil
 ].
 
-copyFrameAttribute u = [
-  doMethod (n "box") "setAttribute" [f (n "a") "name", f (n "a") "value"]
+_copyFrameAttribute u = [
+  _doMethod (_n "box") "setAttribute" [_f (_n "a") "name", _f (_n "a") "value"]
 ].
 
-onOptionPointerDown u = [
-  doMethod (n "e") "preventDefault" Nil,
-  JS.Do (call "take" [n "i"])
+_onOptionPointerDown u = [
+  _doMethod (_n "e") "preventDefault" Nil,
+  JS.Do (_call "take" [_n "i"])
 ].
 
-appendOptionButton u = [
-  JS.Var "b" (method (method (n "prototypes") "querySelector" [
-    JS.Binary JS.Add (JS.Binary JS.Add (t "[data-ac-option=\"")
-      (JS.Choose (JS.Binary JS.Equal (n "i") (n "sel")) (t "selected") (t "normal"))) (t "\"]")
+_appendOptionButton u = [
+  JS.Var "b" (_method (_method (_n "prototypes") "querySelector" [
+    JS.Binary JS.Add (JS.Binary JS.Add (_t "[data-ac-option=\"")
+      (JS.Choose (JS.Binary JS.Equal (_n "i") (_n "sel")) (_t "selected") (_t "normal"))) (_t "\"]")
   ]) "cloneNode" [JS.Boolean True]),
-  JS.Do (JS.AssignValue (f (n "b") "textContent") (n "o")),
-  doMethod (n "b") "addEventListener" [t "pointerdown", JS.Function ["e"] (onOptionPointerDown Unit)],
-  doMethod (n "box") "appendChild" [n "b"]
+  JS.Do (JS.AssignValue (_f (_n "b") "textContent") (_n "o")),
+  _doMethod (_n "b") "addEventListener" [_t "pointerdown", JS.Function ["e"] (_onOptionPointerDown Unit)],
+  _doMethod (_n "box") "appendChild" [_n "b"]
 ].
 
-refreshPopup u = [
-  JS.If (JS.Binary JS.Or (JS.Binary JS.Or (JS.Unary JS.Not (n "cur")) (JS.Unary JS.Not (method (n "document") "contains" [n "cur"])))
-    (JS.Binary JS.NotEqual (f (n "document") "activeElement") (n "cur")))
-    [JS.Do (call "hide" Nil), JS.ReturnVoid] Nil,
-  JS.Var "scope" (method (n "cur") "closest" [t "[data-ac-scope]"]),
-  JS.Var "prototypes" (JS.Binary JS.And (n "scope") (method (n "scope") "querySelector" [t "[data-ac-prototypes]"])),
-  JS.Var "frame" (JS.Binary JS.And (n "prototypes") (method (n "prototypes") "querySelector" [t "[data-ac-frame]"])),
-  JS.If (JS.Unary JS.Not (n "frame")) [JS.Do (call "hide" Nil), JS.ReturnVoid] Nil,
-  JS.Do (JS.AssignValue (n "opts") (call "rank" [n "cur"])),
-  JS.If (JS.Binary JS.GreaterEqual (n "sel") (f (n "opts") "length")) [JS.Do (JS.AssignValue (n "sel") (num 0))] Nil,
-  JS.If (JS.Unary JS.Not (f (n "opts") "length")) [JS.Do (call "hide" Nil), JS.ReturnVoid] Nil,
-  doMethod (method (n "Array") "from" [f (n "box") "attributes"]) "forEach" [JS.Function ["a"] (clearBoxAttribute Unit)],
-  doMethod (method (n "Array") "from" [f (n "frame") "attributes"]) "forEach" [JS.Function ["a"] (copyFrameAttribute Unit)],
-  doMethod (n "box") "setAttribute" [t "data-ac-popup", t ""],
-  doMethod (n "box") "replaceChildren" Nil,
-  doMethod (n "opts") "forEach" [JS.Function ["o", "i"] (appendOptionButton Unit)],
-  JS.Var "hint" (method (method (n "prototypes") "querySelector" [t "[data-ac-hint]"]) "cloneNode" [JS.Boolean True]),
-  JS.Do (JS.AssignValue (f (n "hint") "textContent")
-    (JS.Choose (f (call "matchMedia" [t "(pointer: coarse)"]) "matches")
-      (t "tap the field again for the first")
-      (t "tab takes the highlighted one"))),
-  doMethod (n "box") "appendChild" [n "hint"],
-  JS.Var "r" (method (n "cur") "getBoundingClientRect" Nil),
-  JS.Do (JS.AssignValue (f (f (n "box") "style") "left") (JS.Binary JS.Add (JS.Binary JS.Add (f (n "r") "left") (n "scrollX")) (t "px"))),
-  JS.Do (JS.AssignValue (f (f (n "box") "style") "top") (JS.Binary JS.Add (JS.Binary JS.Add (JS.Binary JS.Add (f (n "r") "bottom") (n "scrollY")) (num 4)) (t "px"))),
-  JS.Do (JS.AssignValue (f (f (n "box") "style") "width") (JS.Binary JS.Add (f (n "r") "width") (t "px"))),
-  JS.Do (JS.AssignValue (f (f (n "box") "style") "display") (t "flex"))
+_refreshPopup u = [
+  JS.If (JS.Binary JS.Or (JS.Binary JS.Or (JS.Unary JS.Not (_n "cur")) (JS.Unary JS.Not (_method (_n "document") "contains" [_n "cur"])))
+    (JS.Binary JS.NotEqual (_f (_n "document") "activeElement") (_n "cur")))
+    [JS.Do (_call "hide" Nil), JS.ReturnVoid] Nil,
+  JS.Var "scope" (_method (_n "cur") "closest" [_t "[data-ac-scope]"]),
+  JS.Var "prototypes" (JS.Binary JS.And (_n "scope") (_method (_n "scope") "querySelector" [_t "[data-ac-prototypes]"])),
+  JS.Var "frame" (JS.Binary JS.And (_n "prototypes") (_method (_n "prototypes") "querySelector" [_t "[data-ac-frame]"])),
+  JS.If (JS.Unary JS.Not (_n "frame")) [JS.Do (_call "hide" Nil), JS.ReturnVoid] Nil,
+  JS.Do (JS.AssignValue (_n "opts") (_call "rank" [_n "cur"])),
+  JS.If (JS.Binary JS.GreaterEqual (_n "sel") (_f (_n "opts") "length")) [JS.Do (JS.AssignValue (_n "sel") (_num 0))] Nil,
+  JS.If (JS.Unary JS.Not (_f (_n "opts") "length")) [JS.Do (_call "hide" Nil), JS.ReturnVoid] Nil,
+  _doMethod (_method (_n "Array") "from" [_f (_n "box") "attributes"]) "forEach" [JS.Function ["a"] (_clearBoxAttribute Unit)],
+  _doMethod (_method (_n "Array") "from" [_f (_n "frame") "attributes"]) "forEach" [JS.Function ["a"] (_copyFrameAttribute Unit)],
+  _doMethod (_n "box") "setAttribute" [_t "data-ac-popup", _t ""],
+  _doMethod (_n "box") "replaceChildren" Nil,
+  _doMethod (_n "opts") "forEach" [JS.Function ["o", "i"] (_appendOptionButton Unit)],
+  JS.Var "hint" (_method (_method (_n "prototypes") "querySelector" [_t "[data-ac-hint]"]) "cloneNode" [JS.Boolean True]),
+  JS.Do (JS.AssignValue (_f (_n "hint") "textContent")
+    (JS.Choose (_f (_call "matchMedia" [_t "(pointer: coarse)"]) "matches")
+      (_t "tap the field again for the first")
+      (_t "tab takes the highlighted one"))),
+  _doMethod (_n "box") "appendChild" [_n "hint"],
+  JS.Var "r" (_method (_n "cur") "getBoundingClientRect" Nil),
+  JS.Do (JS.AssignValue (_f (_f (_n "box") "style") "left") (JS.Binary JS.Add (JS.Binary JS.Add (_f (_n "r") "left") (_n "scrollX")) (_t "px"))),
+  JS.Do (JS.AssignValue (_f (_f (_n "box") "style") "top") (JS.Binary JS.Add (JS.Binary JS.Add (JS.Binary JS.Add (_f (_n "r") "bottom") (_n "scrollY")) (_num 4)) (_t "px"))),
+  JS.Do (JS.AssignValue (_f (_f (_n "box") "style") "width") (JS.Binary JS.Add (_f (_n "r") "width") (_t "px"))),
+  JS.Do (JS.AssignValue (_f (_f (_n "box") "style") "display") (_t "flex"))
 ].
 
-acceptOption u = [
-  JS.Var "o" (JS.Index (n "opts") (n "i")),
-  JS.Var "v" (f (n "cur") "value"),
-  JS.If (JS.Binary JS.Equal (n "o") (n "undefined")) [JS.ReturnVoid] Nil,
-  JS.If (JS.Binary JS.Equal (call "kind" [n "cur"]) (t "tags")) [
-    JS.Var "head" (method (method (n "v") "slice" [num 0, JS.Binary JS.Add (method (n "v") "lastIndexOf" [t ","]) (num 1)]) "trim" Nil),
-    JS.Do (JS.AssignValue (f (n "cur") "value")
-      (JS.Binary JS.Add (JS.Binary JS.Add (JS.Choose (n "head") (JS.Binary JS.Add (n "head") (t " ")) (t "")) (n "o")) (t ", ")))
+_acceptOption u = [
+  JS.Var "o" (JS.Index (_n "opts") (_n "i")),
+  JS.Var "v" (_f (_n "cur") "value"),
+  JS.If (JS.Binary JS.Equal (_n "o") (_n "undefined")) [JS.ReturnVoid] Nil,
+  JS.If (JS.Binary JS.Equal (_call "kind" [_n "cur"]) (_t "tags")) [
+    JS.Var "head" (_method (_method (_n "v") "slice" [_num 0, JS.Binary JS.Add (_method (_n "v") "lastIndexOf" [_t ","]) (_num 1)]) "trim" Nil),
+    JS.Do (JS.AssignValue (_f (_n "cur") "value")
+      (JS.Binary JS.Add (JS.Binary JS.Add (JS.Choose (_n "head") (JS.Binary JS.Add (_n "head") (_t " ")) (_t "")) (_n "o")) (_t ", ")))
   ] [
-    JS.Do (JS.AssignValue (f (n "cur") "value") (n "o"))
+    JS.Do (JS.AssignValue (_f (_n "cur") "value") (_n "o"))
   ],
-  JS.Do (JS.AssignValue (n "sel") (num 0)),
-  JS.Do (JS.AssignValue (n "moved") (JS.Boolean False)),
-  doMethod (n "cur") "dispatchEvent" [JS.New (n "Event") [t "input", JS.Object [("bubbles", JS.Boolean True)]]],
-  JS.If (JS.Binary JS.Equal (call "kind" [n "cur"]) (t "tags")) [JS.Do (call "refresh" Nil)] [JS.Do (call "hide" Nil)]
+  JS.Do (JS.AssignValue (_n "sel") (_num 0)),
+  JS.Do (JS.AssignValue (_n "moved") (JS.Boolean False)),
+  _doMethod (_n "cur") "dispatchEvent" [JS.New (_n "Event") [_t "input", JS.Object [("bubbles", JS.Boolean True)]]],
+  JS.If (JS.Binary JS.Equal (_call "kind" [_n "cur"]) (_t "tags")) [JS.Do (_call "refresh" Nil)] [JS.Do (_call "hide" Nil)]
 ].
 
-onFocusIn u = [
-  JS.If (call "kind" [f (n "e") "target"])
-    [JS.Do (JS.AssignValue (n "cur") (f (n "e") "target")), JS.Do (JS.AssignValue (n "sel") (num 0)), JS.Do (JS.AssignValue (n "moved") (JS.Boolean False)), JS.Do (call "refresh" Nil)]
-    [JS.Do (JS.AssignValue (n "cur") JS.Null), JS.Do (call "hide" Nil)]
+_onFocusIn u = [
+  JS.If (_call "kind" [_f (_n "e") "target"])
+    [JS.Do (JS.AssignValue (_n "cur") (_f (_n "e") "target")), JS.Do (JS.AssignValue (_n "sel") (_num 0)), JS.Do (JS.AssignValue (_n "moved") (JS.Boolean False)), JS.Do (_call "refresh" Nil)]
+    [JS.Do (JS.AssignValue (_n "cur") JS.Null), JS.Do (_call "hide" Nil)]
 ].
 
-onFocusOut u = [
-  JS.If (JS.Binary JS.Equal (f (n "e") "target") (n "cur")) [JS.Do (call "setTimeout" [n "refresh", num 0])] Nil
+_onFocusOut u = [
+  JS.If (JS.Binary JS.Equal (_f (_n "e") "target") (_n "cur")) [JS.Do (_call "setTimeout" [_n "refresh", _num 0])] Nil
 ].
 
-onInputEdit u = [
-  JS.If (JS.Binary JS.Equal (f (n "e") "target") (n "cur"))
-    [JS.Do (JS.AssignValue (n "sel") (num 0)), JS.Do (JS.AssignValue (n "moved") (JS.Boolean False)), JS.Do (call "refresh" Nil)] Nil
+_onInputEdit u = [
+  JS.If (JS.Binary JS.Equal (_f (_n "e") "target") (_n "cur"))
+    [JS.Do (JS.AssignValue (_n "sel") (_num 0)), JS.Do (JS.AssignValue (_n "moved") (JS.Boolean False)), JS.Do (_call "refresh" Nil)] Nil
 ].
 
-onKeyDown u = [
-  JS.If (JS.Binary JS.Or (JS.Binary JS.Or (JS.Unary JS.Not (n "cur")) (JS.Binary JS.NotEqual (f (n "e") "target") (n "cur"))) (JS.Unary JS.Not (f (n "opts") "length")))
+_onKeyDown u = [
+  JS.If (JS.Binary JS.Or (JS.Binary JS.Or (JS.Unary JS.Not (_n "cur")) (JS.Binary JS.NotEqual (_f (_n "e") "target") (_n "cur"))) (JS.Unary JS.Not (_f (_n "opts") "length")))
     [JS.ReturnVoid] Nil,
-  JS.If (JS.Binary JS.Or (JS.Binary JS.Equal (f (n "e") "key") (t "ArrowDown")) (JS.Binary JS.Equal (f (n "e") "key") (t "ArrowUp"))) [
-    JS.Do (JS.AssignValue (n "sel") (JS.Binary JS.Modulo
-      (JS.Binary JS.Add (n "sel") (JS.Choose (JS.Binary JS.Equal (f (n "e") "key") (t "ArrowDown")) (num 1) (JS.Binary JS.Subtract (f (n "opts") "length") (num 1))))
-      (f (n "opts") "length"))),
-    JS.Do (JS.AssignValue (n "moved") (JS.Boolean True)),
-    doMethod (n "e") "preventDefault" Nil,
-    JS.Do (call "refresh" Nil)
+  JS.If (JS.Binary JS.Or (JS.Binary JS.Equal (_f (_n "e") "key") (_t "ArrowDown")) (JS.Binary JS.Equal (_f (_n "e") "key") (_t "ArrowUp"))) [
+    JS.Do (JS.AssignValue (_n "sel") (JS.Binary JS.Modulo
+      (JS.Binary JS.Add (_n "sel") (JS.Choose (JS.Binary JS.Equal (_f (_n "e") "key") (_t "ArrowDown")) (_num 1) (JS.Binary JS.Subtract (_f (_n "opts") "length") (_num 1))))
+      (_f (_n "opts") "length"))),
+    JS.Do (JS.AssignValue (_n "moved") (JS.Boolean True)),
+    _doMethod (_n "e") "preventDefault" Nil,
+    JS.Do (_call "refresh" Nil)
   ] [
-    JS.If (JS.Binary JS.And (JS.Binary JS.And (JS.Binary JS.Equal (f (n "e") "key") (t "Tab")) (JS.Unary JS.Not (f (n "e") "shiftKey")))
-      (JS.Binary JS.Or (call "part" [n "cur"]) (n "moved")))
-      [doMethod (n "e") "preventDefault" Nil, JS.Do (call "take" [n "sel"])]
-      [JS.If (JS.Binary JS.And (JS.Binary JS.Equal (f (n "e") "key") (t "Enter")) (n "moved"))
-        [doMethod (n "e") "preventDefault" Nil, JS.Do (call "take" [n "sel"])]
-        [JS.If (JS.Binary JS.Equal (f (n "e") "key") (t "Escape")) [JS.Do (call "hide" Nil)] Nil]]
+    JS.If (JS.Binary JS.And (JS.Binary JS.And (JS.Binary JS.Equal (_f (_n "e") "key") (_t "Tab")) (JS.Unary JS.Not (_f (_n "e") "shiftKey")))
+      (JS.Binary JS.Or (_call "part" [_n "cur"]) (_n "moved")))
+      [_doMethod (_n "e") "preventDefault" Nil, JS.Do (_call "take" [_n "sel"])]
+      [JS.If (JS.Binary JS.And (JS.Binary JS.Equal (_f (_n "e") "key") (_t "Enter")) (_n "moved"))
+        [_doMethod (_n "e") "preventDefault" Nil, JS.Do (_call "take" [_n "sel"])]
+        [JS.If (JS.Binary JS.Equal (_f (_n "e") "key") (_t "Escape")) [JS.Do (_call "hide" Nil)] Nil]]
   ]
 ].
 
 autocompleteOnPointerDown u = [
-  JS.Do (JS.AssignValue (n "touchAgain") (JS.Binary JS.And (JS.Binary JS.And
-    (JS.Binary JS.And (JS.Binary JS.NotEqual (f (n "e") "pointerType") (t "mouse")) (call "kind" [f (n "e") "target"]))
-    (JS.Binary JS.Equal (f (n "e") "target") (n "cur")))
-    (JS.Binary JS.Equal (f (n "document") "activeElement") (n "cur"))))
+  JS.Do (JS.AssignValue (_n "touchAgain") (JS.Binary JS.And (JS.Binary JS.And
+    (JS.Binary JS.And (JS.Binary JS.NotEqual (_f (_n "e") "pointerType") (_t "mouse")) (_call "kind" [_f (_n "e") "target"]))
+    (JS.Binary JS.Equal (_f (_n "e") "target") (_n "cur")))
+    (JS.Binary JS.Equal (_f (_n "document") "activeElement") (_n "cur"))))
 ].
 
-onClickTap u = [
-  JS.If (JS.Binary JS.And (JS.Binary JS.And (n "touchAgain") (JS.Binary JS.Equal (f (n "e") "target") (n "cur"))) (f (n "opts") "length"))
-    [JS.Do (call "take" [n "sel"])] Nil,
-  JS.Do (JS.AssignValue (n "touchAgain") (JS.Boolean False))
+_onClickTap u = [
+  JS.If (JS.Binary JS.And (JS.Binary JS.And (_n "touchAgain") (JS.Binary JS.Equal (_f (_n "e") "target") (_n "cur"))) (_f (_n "opts") "length"))
+    [JS.Do (_call "take" [_n "sel"])] Nil,
+  JS.Do (JS.AssignValue (_n "touchAgain") (JS.Boolean False))
 ].
 
-setupAutocomplete u = [
+_setupAutocomplete u = [
   JS.Var "lists" (JS.Object [("loc", JS.Array Nil), ("sub", JS.Object Nil), ("tags", JS.Array Nil)]),
   JS.Var "cur" JS.Null,
   JS.Var "opts" (JS.Array Nil),
-  JS.Var "sel" (num 0),
+  JS.Var "sel" (_num 0),
   JS.Var "moved" (JS.Boolean False),
   JS.Var "touchAgain" (JS.Boolean False),
-  JS.Var "box" (method (n "document") "createElement" [t "div"]),
-  JS.Do (JS.AssignValue (f (f (n "box") "style") "display") (t "none")),
-  doMethod (f (n "document") "body") "appendChild" [n "box"],
-  doMethod (n "document") "addEventListener" [t "live:suggest", JS.Function ["e"] (onSuggestEvent Unit)],
-  JS.Define "kind" ["el"] (inputKind Unit),
-  JS.Define "valueOf" ["name"] (scopedInputValue Unit),
-  JS.Define "part" ["el"] (activePrefix Unit),
-  JS.Define "pool" ["el"] (candidatePool Unit),
-  JS.Define "rank" ["el"] (rankCandidates Unit),
-  JS.Define "hide" Nil (hidePopup Unit),
-  JS.Define "refresh" Nil (refreshPopup Unit),
-  JS.Define "take" ["i"] (acceptOption Unit),
-  doMethod (n "document") "addEventListener" [t "focusin", JS.Function ["e"] (onFocusIn Unit)],
-  doMethod (n "document") "addEventListener" [t "focusout", JS.Function ["e"] (onFocusOut Unit)],
-  doMethod (n "document") "addEventListener" [t "input", JS.Function ["e"] (onInputEdit Unit)],
-  JS.Do (call "addEventListener" [t "resize", n "refresh"]),
-  JS.Do (call "addEventListener" [t "scroll", n "refresh", JS.Boolean True]),
-  doMethod (n "document") "addEventListener" [t "live:frame", n "refresh"],
-  JS.Do (call "addEventListener" [t "pagehide", n "hide"]),
-  doMethod (n "document") "addEventListener" [t "keydown", JS.Function ["e"] (onKeyDown Unit), JS.Boolean True],
-  doMethod (n "document") "addEventListener" [t "pointerdown", JS.Function ["e"] (autocompleteOnPointerDown Unit), JS.Boolean True],
-  doMethod (n "document") "addEventListener" [t "click", JS.Function ["e"] (onClickTap Unit), JS.Boolean True]
+  JS.Var "box" (_method (_n "document") "createElement" [_t "div"]),
+  JS.Do (JS.AssignValue (_f (_f (_n "box") "style") "display") (_t "none")),
+  _doMethod (_f (_n "document") "body") "appendChild" [_n "box"],
+  _doMethod (_n "document") "addEventListener" [_t "live:suggest", JS.Function ["e"] (_onSuggestEvent Unit)],
+  JS.Define "kind" ["el"] (_inputKind Unit),
+  JS.Define "valueOf" ["name"] (_scopedInputValue Unit),
+  JS.Define "part" ["el"] (_activePrefix Unit),
+  JS.Define "pool" ["el"] (_candidatePool Unit),
+  JS.Define "rank" ["el"] (_rankCandidates Unit),
+  JS.Define "hide" Nil (_hidePopup Unit),
+  JS.Define "refresh" Nil (_refreshPopup Unit),
+  JS.Define "take" ["i"] (_acceptOption Unit),
+  _doMethod (_n "document") "addEventListener" [_t "focusin", JS.Function ["e"] (_onFocusIn Unit)],
+  _doMethod (_n "document") "addEventListener" [_t "focusout", JS.Function ["e"] (_onFocusOut Unit)],
+  _doMethod (_n "document") "addEventListener" [_t "input", JS.Function ["e"] (_onInputEdit Unit)],
+  JS.Do (_call "addEventListener" [_t "resize", _n "refresh"]),
+  JS.Do (_call "addEventListener" [_t "scroll", _n "refresh", JS.Boolean True]),
+  _doMethod (_n "document") "addEventListener" [_t "live:frame", _n "refresh"],
+  JS.Do (_call "addEventListener" [_t "pagehide", _n "hide"]),
+  _doMethod (_n "document") "addEventListener" [_t "keydown", JS.Function ["e"] (_onKeyDown Unit), JS.Boolean True],
+  _doMethod (_n "document") "addEventListener" [_t "pointerdown", JS.Function ["e"] (autocompleteOnPointerDown Unit), JS.Boolean True],
+  _doMethod (_n "document") "addEventListener" [_t "click", JS.Function ["e"] (_onClickTap Unit), JS.Boolean True]
 ].
 
 # ---- the hooks the script reads -----------------------------------------------------
@@ -702,10 +702,10 @@ autocompletePrototypes palette = G.El "div" [autocompleteReset, G.Att "data-ac-p
         G.BorderWidth (G.Px 1), G.BorderStyle G.SolidBorder, G.BorderColour (G.ThemeColour G.Line),
         G.Shadow (G.Px 0) (G.Px 8) (G.Px 24) (G.Px 0) (G.RgbaPercent 0 0 0 18),
         G.FontFamily G.ReadingFont, G.FontSize (G.Px 15), G.LineHeight 155] :: palette) Nil
-  , option False, option True
+  , _option False, _option True
   , G.El "span" [autocompleteReset, G.Att "data-ac-hint" "", G.utilities [G.FontSize (G.Px 11), G.Foreground (G.ThemeColour G.Dim), G.AlignSelf G.AlignCenter]] Nil ].
 autocompleteReset = G.utilities [G.BoxSizing G.BorderBox, G.Margin (G.Px 0)].
-option selected = G.El "button"
+_option selected = G.El "button"
   [G.utilities [G.BoxSizing G.BorderBox, G.Margin (G.Px 0), G.FontFamily G.InheritFont, G.FontSize G.Inherit],
    G.Att "data-ac-option" (if selected then "selected" else "normal"), G.Att "type" "button", G.Att "role" "option",
    G.Att "tabindex" "-1", G.Att "aria-selected" (if selected then "true" else "false"), G.utilities [G.MinHeight (G.Px 34)],
@@ -717,7 +717,7 @@ option selected = G.El "button"
    G.hover (if selected then Nil else [G.Foreground (G.ThemeColour G.Ink), G.BorderColour (G.ThemeColour G.Line)])] Nil.
 
 # ---- Browser media -------------------------------------------------------------
-mediaCall callee args = JS.Call callee args.
+_mediaCall callee args = JS.Call callee args.
 
 # Owned browser media. Policy and image presentation are FP-RISC values;
 # JavaScript is generated through a syntax tree with no foreign-source escape.
@@ -740,93 +740,93 @@ mediaPhase signals hasSource previous = if not (mediaEvaluate signals mediaActiv
   if signals.selected then Paused else Off
   else if hasSource then previous else Connecting.
 mediaMessage labels mediaPhase = case mediaPhase of Off -> labels.off | Paused -> labels.paused | Connecting -> labels.connecting | Connected -> labels.connected | Failed -> labels.failed.
-ruleExpr : (rule : Rule | measure rule) -> JS.Expr .
-ruleExpr rule = case rule of
+_ruleExpr : (rule : Rule | measure rule) -> JS.Expr .
+_ruleExpr rule = case rule of
     Signal Selected -> JS.Name "selected" | Signal Visible -> JS.Name "visible" | Signal Live -> JS.Name "live"
-  | Both a b -> JS.Binary JS.And (ruleExpr a) (ruleExpr b)
-  | Either a b -> JS.Binary JS.Or (ruleExpr a) (ruleExpr b)
-  | Negate a -> JS.Unary JS.Not (ruleExpr a).
-attr target name = method target "getAttribute" [t name].
-removeSource state = doMethod (f state "img") "removeAttribute" [t "src"].
-stopSource state = [JS.Do (mediaCall (n "clearTimeout") [f state "retry"]), JS.Assign (f state "retry") JS.Null, removeSource state].
-setMessage cfg mediaPhase = JS.Assign (f (n "state") "text") (t (mediaMessage cfg.labels mediaPhase)).
+  | Both a b -> JS.Binary JS.And (_ruleExpr a) (_ruleExpr b)
+  | Either a b -> JS.Binary JS.Or (_ruleExpr a) (_ruleExpr b)
+  | Negate a -> JS.Unary JS.Not (_ruleExpr a).
+_attr target name = _method target "getAttribute" [_t name].
+_removeSource state = _doMethod (_f state "img") "removeAttribute" [_t "src"].
+_stopSource state = [JS.Do (_mediaCall (_n "clearTimeout") [_f state "retry"]), JS.Assign (_f state "retry") JS.Null, _removeSource state].
+_setMessage cfg mediaPhase = JS.Assign (_f (_n "state") "text") (_t (mediaMessage cfg.labels mediaPhase)).
 # Hook selectors identify capability targets, never appearance. Escape both
 # hook names and values, even though the application's hooks are constants.
-mediaSelector name = JS.Binary JS.Add (JS.Binary JS.Add (t "[") (method (n "CSS") "escape" [t name])) (t "]").
-imageHtml image = case G.renderStyled image of (ss, ds) ->
+_mediaSelector name = JS.Binary JS.Add (JS.Binary JS.Add (_t "[") (_method (_n "CSS") "escape" [_t name])) (_t "]").
+_imageHtml image = case G.renderStyled image of (ss, ds) ->
   if ds != Nil then error "BrowserMedia.image: expected static presentation" else strJoin "" ss.
 Retry = Record {attribute : String, value : String, delayMs : Int, connected : String, failed : String}.
 media cfg = mediaWithRetry {attribute = "data-media-retry", value = "", delayMs = 0, connected = cfg.labels.connected, failed = cfg.labels.failed} cfg.
 # Native streams recover with bounded backoff; snapshot labels/cadence remain distinct.
 Reconnect = Record {delayMs : Int, maxDelayMs : Int, failed : String}.
 mediaWithRetry retry cfg = mediaWithReconnect retry {delayMs = 0, maxDelayMs = 0, failed = cfg.labels.failed} cfg.
-mediaWithReconnect retry reconnect cfg = JS.program [JS.Do (mediaCall (JS.Function Nil (definitions retry reconnect cfg)) Nil)].
-baseDelay retry reconnect = JS.Choose (retryEnabled retry) (JS.Number retry.delayMs) (JS.Number reconnect.delayMs).
-retryEnabled retry = JS.Binary JS.And (JS.Boolean (retry.delayMs > 0)) (equal (attr (n "host") retry.attribute) (t retry.value)).
-definitions retry reconnect cfg =
-  [JS.Const "media" (JS.New (n "Map") Nil), JS.Let "sequence" (JS.Number 0), JS.Let "queued" (JS.Boolean False), JS.Let "running" (JS.Boolean True),
-   JS.Define "stopMedia" Nil [JS.ForOf "state" (method (n "media") "values" Nil) (stopSource (n "state"))],
-   JS.Define "schedule" Nil [JS.If (JS.Binary JS.And (n "running") (neg (n "queued")))
-      [JS.Assign (n "queued") (JS.Boolean True), JS.Do (mediaCall (n "queueMicrotask") [n "sync"])] Nil],
-   JS.Define "sync" Nil (sync retry reconnect cfg),
-   JS.Const "root" (method (n "document") "getElementById" [t cfg.rootId]),
-   JS.Const "link" (method (n "document") "getElementById" [t cfg.linkId]),
-   JS.Const "treeObserver" (JS.New (n "MutationObserver") [n "schedule"]),
-   JS.If (n "root") [doMethod (n "treeObserver") "observe" [n "root", JS.Object [("childList",JS.Boolean True),("subtree",JS.Boolean True),("attributes",JS.Boolean True),("attributeFilter",JS.Array [t cfg.onAttribute])]]] Nil,
-   JS.Const "linkObserver" (JS.New (n "MutationObserver") [n "schedule"]),
-   JS.If (n "link") [doMethod (n "linkObserver") "observe" [n "link", JS.Object [("childList",JS.Boolean True),("subtree",JS.Boolean True),("characterData",JS.Boolean True)]]] Nil,
-   doMethod (n "document") "addEventListener" [t "visibilitychange",n "schedule"],
-   doMethod (n "window") "addEventListener" [t "pagehide", JS.Function Nil [JS.Assign (n "running") (JS.Boolean False), JS.Do (mediaCall (n "stopMedia") Nil)]],
-   doMethod (n "window") "addEventListener" [t "pageshow", JS.Function ["event"] [JS.If (f (n "event") "persisted") [JS.Assign (n "running") (JS.Boolean True), JS.Do (mediaCall (n "schedule") Nil)] Nil]],
-   JS.Do (mediaCall (n "schedule") Nil)].
-sync retry reconnect cfg =
-  [JS.Assign (n "queued") (JS.Boolean False), JS.If (neg (n "running")) [JS.Return JS.Null] Nil,
-   JS.Const "link" (method (n "document") "getElementById" [t cfg.linkId]),
-   JS.Const "live" (JS.Binary JS.And (n "link") (equal (f (n "link") "textContent") (t "live"))),
-   JS.Const "visible" (neg (f (n "document") "hidden")),
-   JS.ForOf "entry" (n "media")
-    [JS.Const "host" (JS.Index (n "entry") (JS.Number 0)), JS.Const "state" (JS.Index (n "entry") (JS.Number 1)),
-     JS.If (neg (f (n "host") "isConnected")) (L.append (stopSource (n "state")) [doMethod (n "media") "delete" [n "host"]]) Nil],
-   JS.ForOf "host" (method (n "document") "querySelectorAll" [mediaSelector cfg.hostAttribute]) (syncHost retry reconnect cfg)].
-syncHost retry reconnect cfg =
-  [JS.Const "id" (attr (n "host") cfg.hostAttribute), JS.Let "label" JS.Null,
-   JS.ForOf "candidate" (method (n "document") "querySelectorAll" [mediaSelector cfg.statusAttribute])
-     [JS.If (equal (attr (n "candidate") cfg.statusAttribute) (n "id")) [JS.Assign (n "label") (n "candidate")] Nil],
-   JS.Let "state" (method (n "media") "get" [n "host"]),
-   JS.If (neg (n "state")) (attach retry reconnect cfg) Nil,
-   JS.Const "selected" (equal (attr (n "host") cfg.onAttribute) (t "true")),
-   JS.If (neg (ruleExpr mediaActive))
-     (L.append (stopSource (n "state")) [JS.Assign (f (n "state") "delay") (baseDelay retry reconnect), JS.Assign (f (n "state") "text") (JS.Choose (n "selected") (t cfg.labels.paused) (t cfg.labels.off))])
-     [JS.If (neg (method (f (n "state") "img") "hasAttribute" [t "src"]))
-       [setMessage cfg Connecting,
-        JS.Assign (n "sequence") (JS.Binary JS.Add (n "sequence") (JS.Number 1)),
-        JS.Const "route" (JS.Binary JS.Add (JS.Binary JS.Add (t cfg.routePrefix) (mediaCall (n "encodeURIComponent") [n "id"])) (t cfg.routeSuffix)),
+mediaWithReconnect retry reconnect cfg = JS.program [JS.Do (_mediaCall (JS.Function Nil (_definitions retry reconnect cfg)) Nil)].
+_baseDelay retry reconnect = JS.Choose (_retryEnabled retry) (JS.Number retry.delayMs) (JS.Number reconnect.delayMs).
+_retryEnabled retry = JS.Binary JS.And (JS.Boolean (retry.delayMs > 0)) (_equal (_attr (_n "host") retry.attribute) (_t retry.value)).
+_definitions retry reconnect cfg =
+  [JS.Const "media" (JS.New (_n "Map") Nil), JS.Let "sequence" (JS.Number 0), JS.Let "queued" (JS.Boolean False), JS.Let "running" (JS.Boolean True),
+   JS.Define "stopMedia" Nil [JS.ForOf "state" (_method (_n "media") "values" Nil) (_stopSource (_n "state"))],
+   JS.Define "schedule" Nil [JS.If (JS.Binary JS.And (_n "running") (_neg (_n "queued")))
+      [JS.Assign (_n "queued") (JS.Boolean True), JS.Do (_mediaCall (_n "queueMicrotask") [_n "sync"])] Nil],
+   JS.Define "sync" Nil (_sync retry reconnect cfg),
+   JS.Const "root" (_method (_n "document") "getElementById" [_t cfg.rootId]),
+   JS.Const "link" (_method (_n "document") "getElementById" [_t cfg.linkId]),
+   JS.Const "treeObserver" (JS.New (_n "MutationObserver") [_n "schedule"]),
+   JS.If (_n "root") [_doMethod (_n "treeObserver") "observe" [_n "root", JS.Object [("childList",JS.Boolean True),("subtree",JS.Boolean True),("attributes",JS.Boolean True),("attributeFilter",JS.Array [_t cfg.onAttribute])]]] Nil,
+   JS.Const "linkObserver" (JS.New (_n "MutationObserver") [_n "schedule"]),
+   JS.If (_n "link") [_doMethod (_n "linkObserver") "observe" [_n "link", JS.Object [("childList",JS.Boolean True),("subtree",JS.Boolean True),("characterData",JS.Boolean True)]]] Nil,
+   _doMethod (_n "document") "addEventListener" [_t "visibilitychange",_n "schedule"],
+   _doMethod (_n "window") "addEventListener" [_t "pagehide", JS.Function Nil [JS.Assign (_n "running") (JS.Boolean False), JS.Do (_mediaCall (_n "stopMedia") Nil)]],
+   _doMethod (_n "window") "addEventListener" [_t "pageshow", JS.Function ["event"] [JS.If (_f (_n "event") "persisted") [JS.Assign (_n "running") (JS.Boolean True), JS.Do (_mediaCall (_n "schedule") Nil)] Nil]],
+   JS.Do (_mediaCall (_n "schedule") Nil)].
+_sync retry reconnect cfg =
+  [JS.Assign (_n "queued") (JS.Boolean False), JS.If (_neg (_n "running")) [JS.Return JS.Null] Nil,
+   JS.Const "link" (_method (_n "document") "getElementById" [_t cfg.linkId]),
+   JS.Const "live" (JS.Binary JS.And (_n "link") (_equal (_f (_n "link") "textContent") (_t "live"))),
+   JS.Const "visible" (_neg (_f (_n "document") "hidden")),
+   JS.ForOf "entry" (_n "media")
+    [JS.Const "host" (JS.Index (_n "entry") (JS.Number 0)), JS.Const "state" (JS.Index (_n "entry") (JS.Number 1)),
+     JS.If (_neg (_f (_n "host") "isConnected")) (L.append (_stopSource (_n "state")) [_doMethod (_n "media") "delete" [_n "host"]]) Nil],
+   JS.ForOf "host" (_method (_n "document") "querySelectorAll" [_mediaSelector cfg.hostAttribute]) (_syncHost retry reconnect cfg)].
+_syncHost retry reconnect cfg =
+  [JS.Const "id" (_attr (_n "host") cfg.hostAttribute), JS.Let "label" JS.Null,
+   JS.ForOf "candidate" (_method (_n "document") "querySelectorAll" [_mediaSelector cfg.statusAttribute])
+     [JS.If (_equal (_attr (_n "candidate") cfg.statusAttribute) (_n "id")) [JS.Assign (_n "label") (_n "candidate")] Nil],
+   JS.Let "state" (_method (_n "media") "get" [_n "host"]),
+   JS.If (_neg (_n "state")) (_attach retry reconnect cfg) Nil,
+   JS.Const "selected" (_equal (_attr (_n "host") cfg.onAttribute) (_t "true")),
+   JS.If (_neg (_ruleExpr mediaActive))
+     (L.append (_stopSource (_n "state")) [JS.Assign (_f (_n "state") "delay") (_baseDelay retry reconnect), JS.Assign (_f (_n "state") "text") (JS.Choose (_n "selected") (_t cfg.labels.paused) (_t cfg.labels.off))])
+     [JS.If (_neg (_method (_f (_n "state") "img") "hasAttribute" [_t "src"]))
+       [_setMessage cfg Connecting,
+        JS.Assign (_n "sequence") (JS.Binary JS.Add (_n "sequence") (JS.Number 1)),
+        JS.Const "route" (JS.Binary JS.Add (JS.Binary JS.Add (_t cfg.routePrefix) (_mediaCall (_n "encodeURIComponent") [_n "id"])) (_t cfg.routeSuffix)),
         # A reconnect must open a new response, not reuse a cached/broken image.
-        JS.Assign (f (f (n "state") "img") "src")
-          (JS.Binary JS.Add (n "route") (JS.Binary JS.Add
-            (JS.Choose (method (n "route") "includes" [t "?"]) (t "&") (t "?"))
-            (JS.Binary JS.Add (t "_media=") (JS.Binary JS.Add (method (n "Date") "now" Nil)
-              (JS.Binary JS.Add (t "-") (n "sequence"))))))] Nil],
-   JS.If (JS.Binary JS.And (n "label") (JS.Binary JS.NotEqual (f (n "label") "textContent") (f (n "state") "text")))
-     [JS.Assign (f (n "label") "textContent") (f (n "state") "text")] Nil].
-attach retry reconnect cfg =
-  [JS.Const "shadow" (method (n "host") "attachShadow" [JS.Object [("mode",t "open")]]),
-   JS.Assign (f (n "shadow") "innerHTML") (t (imageHtml cfg.image)),
-   JS.Const "img" (method (n "shadow") "querySelector" [t "img"]),
-   JS.Assign (f (n "img") "alt") (JS.Binary JS.Or (attr (n "host") "aria-label") (t "Camera")),
-   JS.Assign (n "state") (JS.Object [("img",n "img"),("text",t cfg.labels.off),("retry",JS.Null),("delay",baseDelay retry reconnect)]),
-   JS.Assign (f (n "img") "onload") (JS.Function Nil [JS.Do (mediaCall (n "clearTimeout") [f (n "state") "retry"]), JS.Assign (f (n "state") "retry") JS.Null, JS.Assign (f (n "state") "delay") (baseDelay retry reconnect), JS.Assign (f (n "state") "text")
-     (JS.Choose (retryEnabled retry) (t retry.connected) (t cfg.labels.connected)), JS.Do (mediaCall (n "schedule") Nil)]),
-   JS.Assign (f (n "img") "onerror") (JS.Function Nil [
-     JS.If (JS.Binary JS.And (JS.Binary JS.Or (retryEnabled retry) (JS.Boolean (reconnect.delayMs > 0))) (method (n "img") "hasAttribute" [t "src"]))
-       [JS.If (equal (f (n "state") "retry") JS.Null) [
-        JS.Assign (f (n "state") "text") (JS.Choose (retryEnabled retry) (t retry.failed) (t reconnect.failed)),
-        JS.Assign (f (n "state") "retry") (mediaCall (n "setTimeout") [JS.Function Nil
-          (L.append (stopSource (n "state")) [JS.Do (mediaCall (n "schedule") Nil)]), JS.Choose (retryEnabled retry) (JS.Number retry.delayMs) (f (n "state") "delay")]),
-        JS.Assign (f (n "state") "delay") (JS.Choose (retryEnabled retry) (JS.Number retry.delayMs)
-          (method (n "Math") "min" [JS.Number reconnect.maxDelayMs, JS.Binary JS.Multiply (f (n "state") "delay") (JS.Number 2)]))] Nil]
-       [setMessage cfg Failed], JS.Do (mediaCall (n "schedule") Nil)]),
-   doMethod (n "media") "set" [n "host",n "state"]].
+        JS.Assign (_f (_f (_n "state") "img") "src")
+          (JS.Binary JS.Add (_n "route") (JS.Binary JS.Add
+            (JS.Choose (_method (_n "route") "includes" [_t "?"]) (_t "&") (_t "?"))
+            (JS.Binary JS.Add (_t "_media=") (JS.Binary JS.Add (_method (_n "Date") "now" Nil)
+              (JS.Binary JS.Add (_t "-") (_n "sequence"))))))] Nil],
+   JS.If (JS.Binary JS.And (_n "label") (JS.Binary JS.NotEqual (_f (_n "label") "textContent") (_f (_n "state") "text")))
+     [JS.Assign (_f (_n "label") "textContent") (_f (_n "state") "text")] Nil].
+_attach retry reconnect cfg =
+  [JS.Const "shadow" (_method (_n "host") "attachShadow" [JS.Object [("mode",_t "open")]]),
+   JS.Assign (_f (_n "shadow") "innerHTML") (_t (_imageHtml cfg.image)),
+   JS.Const "img" (_method (_n "shadow") "querySelector" [_t "img"]),
+   JS.Assign (_f (_n "img") "alt") (JS.Binary JS.Or (_attr (_n "host") "aria-label") (_t "Camera")),
+   JS.Assign (_n "state") (JS.Object [("img",_n "img"),("text",_t cfg.labels.off),("retry",JS.Null),("delay",_baseDelay retry reconnect)]),
+   JS.Assign (_f (_n "img") "onload") (JS.Function Nil [JS.Do (_mediaCall (_n "clearTimeout") [_f (_n "state") "retry"]), JS.Assign (_f (_n "state") "retry") JS.Null, JS.Assign (_f (_n "state") "delay") (_baseDelay retry reconnect), JS.Assign (_f (_n "state") "text")
+     (JS.Choose (_retryEnabled retry) (_t retry.connected) (_t cfg.labels.connected)), JS.Do (_mediaCall (_n "schedule") Nil)]),
+   JS.Assign (_f (_n "img") "onerror") (JS.Function Nil [
+     JS.If (JS.Binary JS.And (JS.Binary JS.Or (_retryEnabled retry) (JS.Boolean (reconnect.delayMs > 0))) (_method (_n "img") "hasAttribute" [_t "src"]))
+       [JS.If (_equal (_f (_n "state") "retry") JS.Null) [
+        JS.Assign (_f (_n "state") "text") (JS.Choose (_retryEnabled retry) (_t retry.failed) (_t reconnect.failed)),
+        JS.Assign (_f (_n "state") "retry") (_mediaCall (_n "setTimeout") [JS.Function Nil
+          (L.append (_stopSource (_n "state")) [JS.Do (_mediaCall (_n "schedule") Nil)]), JS.Choose (_retryEnabled retry) (JS.Number retry.delayMs) (_f (_n "state") "delay")]),
+        JS.Assign (_f (_n "state") "delay") (JS.Choose (_retryEnabled retry) (JS.Number retry.delayMs)
+          (_method (_n "Math") "min" [JS.Number reconnect.maxDelayMs, JS.Binary JS.Multiply (_f (_n "state") "delay") (JS.Number 2)]))] Nil]
+       [_setMessage cfg Failed], JS.Do (_mediaCall (_n "schedule") Nil)]),
+   _doMethod (_n "media") "set" [_n "host",_n "state"]].
 
 # ---- Live metrics --------------------------------------------------------------
 # Observable Live send-to-next-accepted-frame latency. Policy is FP-RISC

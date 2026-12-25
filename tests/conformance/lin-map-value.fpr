@@ -1,7 +1,7 @@
 # clause: v1.0 semantics §10 (linear values; decided 26 Nov 2026). An insert into a
 # `Map 1` drops the value that the key had, so a map does not hold linear values.
 M = use "std/map".
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 main =
   m = M.Lin.insert 1 (Box 2) (M.Lin.ints Unit);
   (entries, rest) = M.Lin.toList m;

@@ -6,7 +6,7 @@
 -- Shares `Frontend.Desugar.Typed`, `Core.Typed.Pipeline`, and `Core.Typed.Erase`
 -- with the native compiler, running only portable passes (`PassCaseKnown`,
 -- `PassNormalize`, `PassResolveKnown`) and supplying Sol's per-run sequential
--- constructor/shape layouts (`constructorI64 = const []`).
+-- constructor/shape layouts (`constructorStores = const []`).
 module Sol.TypedLower
   ( lowerTypedSol,
     lowerTypedSolWithSigs,
@@ -132,7 +132,7 @@ eraseClosedSol closed = M.traverseWithKey eraseOne entries
                 constructorLayout = constructor,
                 recordLayouts = shapeLayouts layouts,
                 registerJoin = \_ _ _ -> lift (Left "sol typed Core: erasure manufactured an implicit join"),
-                constructorI64 = const []
+                constructorStores = const []
               }
       evalStateT (eraseVerifiedFunctionWithCasts identityCast contracts types layout fn) 0 >>= id
 

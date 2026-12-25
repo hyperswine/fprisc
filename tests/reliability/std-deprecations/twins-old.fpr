@@ -1,0 +1,32 @@
+# Compile fixture: the twins that stopped the caller where another function
+# answers a Result, removed from std on 25 December 2026 (the std error
+# policy). Each old name must be an error that says what to write instead, in
+# the words the program uses for that module (T.callSure, Store.tryPut). It
+# catches a twin that comes back, and a removal that only says "I can't find".
+profile extbase.
+T = use "std/typedactor".
+A = use "std/actor".
+Store = use "std/kvlog".
+P = use "std/poller".
+MV = use "std/gameframe".
+J = use "std/json".
+Query = Type (Count (Reply Int)).
+
+counter : Self Query -> Unit .
+counter self = case T.take self of Count r -> _ = T.reply r 1; Unit.
+adder : Self Int -> Unit .
+adder self = _ = T.take self; Unit.
+
+main =
+  me = T.current Unit;
+  a = T.start counter;
+  n = T.callOrDie me a Count;
+  b = T.start adder;
+  _ = T.tellOrDie b 1;
+  _ = A.sendOrDie b 2;
+  _ = (case Store.open "twins.kvlog" of
+      Ok db -> _ = Store.put "k" (J.Integer n) db; Store.sync db
+    | Err why -> Unit);
+  _ = P.await 0 (P.start Unit);
+  _ = MV.svcCall me a Count;
+  print n.

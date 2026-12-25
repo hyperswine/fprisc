@@ -3,7 +3,7 @@
 # moves what it holds, in a record, a generic type and a recursive one. A function in
 # a field holds nothing of what it takes or gives back, so a type with one is plain.
 unsafe program.
-Box 1 = Type (Box Int).
+Box = Type 1 (Box Int).
 free b = case b of Box n -> n.
 Buf = Type (Buf (Vector 1 Int) Int).
 add x buf = case buf of Buf v n -> Buf (Vector.Lin.push x v) (n + 1).

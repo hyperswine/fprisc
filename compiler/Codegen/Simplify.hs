@@ -103,7 +103,7 @@ passesWith options=
        | stringScan options]
     ++ [("carry-raw-ints", carryRawAll)]
     ++ [("carry-raw-i64", \s -> let f = summaryFn s in if summaryCyclic s && hasI64Box f then forwardI64Bits (summarize (dropUnusedParameters (dropDeadPure (carryRawI64With s)))) else f)]
-    ++ [("fold-constant-arithmetic", cleanAfter foldConstantArith)]
+    ++ [("fold-constant-arithmetic", cleanAfter foldConstants)]
     ++ [("fold-constant-divisors", cleanAfter foldDivisionConversions)]
     ++ [("fuse-float-trees", cleanAfter fuseFloatTrees)]
     ++ [("forward-empty-blocks-again", on forwardEmptyBlocks)]
@@ -482,6 +482,8 @@ dropPhantomLoopRegions summaries =
         OCharAt {} -> False
         OTag {} -> False
         OUntag {} -> False
+        OWordOfInt {} -> False
+        OIntOfWord {} -> False
         OBoolOf {} -> False
         OTruth {} -> False
         ONot {} -> False
@@ -670,6 +672,8 @@ foldConversions summary =
             OUntag w | Just (OTag u) <- M.lookup w defs -> Just u
             OTag w | Just (OUntag u) <- M.lookup w defs -> Just u
             OTruth w | Just (OBoolOf u) <- M.lookup w defs -> Just u
+            OIntOfWord _ _ w | Just (OWordOfInt u) <- M.lookup w defs -> Just u
+            OWordOfInt w | Just (OIntOfWord _ _ u) <- M.lookup w defs -> Just u
             OArithU Add x z | isZero z -> Just x
             OArithU Add z x | isZero z -> Just x
             OArithU Sub x z | isZero z -> Just x
@@ -725,9 +729,13 @@ lowerEqValToIntCmp flow fn =
 
 -- ---- pass 2: branch on the comparison ---------------------------------------
 
+-- A join whose every edge passes the same constant leaves its other arm with
+-- no way in (`p or True`, once a call that answers True is inlined): that arm,
+-- and what only it reaches, goes with the join.
 threadBooleanJoins :: Summary -> Fn
-threadBooleanJoins input = foldl' (threadJoin (instructionDefs current)) fn joins
+threadBooleanJoins input = if null joins then fn else pruneUnreachable (carry current threaded)
   where
+    threaded = foldl' (threadJoin (instructionDefs current)) fn joins
     current = after forwardIntoBoolJoins input
     fn = summaryFn current
     joins = [bId b | b <- fnBlocks fn, isBoolJoin current b]
@@ -1097,7 +1105,7 @@ sharePureAcrossBlocksWith inlineFloats summary =
 
 crossShareable :: Op -> Bool
 crossShareable = \case
-  OUntag {} -> True; OTag {} -> True; OField {} -> True
+  OUntag {} -> True; OTag {} -> True; OField {} -> True; OWordOfInt {} -> True; OIntOfWord {} -> True
   OTruth {} -> True; OBoolOf {} -> True; ONot {} -> True; OIsInt {} -> True
   OTagTest {} -> True; OVariantTest {} -> True; OVariantOf {} -> True
   OAddress {} -> True; OIndex {} -> True; OIndexByte {} -> True; OVectorView {} -> True
@@ -1176,6 +1184,17 @@ foldDivisors summary=fn {fnBlocks=map block (fnBlocks fn)}
       Instr d@(Just (v,_)) (OArith Mul l r) | Just _<-product' v -> Instr d (OArithU Mul l r)
       Instr d@(Just _) (OArith Sub x p) | Just x'<-product' p, x'==x -> Instr d (OArithU Sub x p)
       _ -> i
+
+-- Fold until nothing folds: a result can be the next operation's operand, in
+-- the same block or carried into the next one, and one that comes to 0 or 1 can
+-- make that operation go (`x + (3 * 4 - 12)` is `x`).
+foldConstants :: Summary -> Fn
+foldConstants s
+  | folded == summaryFn s = folded
+  | otherwise = simplifyExact (again foldConstants (again forwardSingleValued (carry s folded)))
+  where
+    folded = foldConstantArith s
+    again pass t = carry t (pass t)
 
 -- Exact Int +, -, * of two literals whose result is a small Int on every
 -- target width: `ctrl keyC` after inlining is `4000 + 46`

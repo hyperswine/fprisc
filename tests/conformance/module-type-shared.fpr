@@ -1,0 +1,12 @@
+# clause: types: a module that two names reach is one module; a signature and a constructor may use its types by the name written there
+profile base.
+J = use "std/json".
+M = use "std/sortedmap".
+Kept = Type (Kept (M.SortedMap String J.Value) | Other J.Value).
+count : M.SortedMap String J.Value -> Int .
+count m = M.size m.
+opened : J.Value -> Kept .
+opened v = case v of J.Object m -> Kept m | other -> Other other.
+main = case J.parse "\{\"a\": 1, \"b\": [2]}" of
+    Ok v -> (case opened v of Kept m -> print (count m) | Other _ -> print "no object")
+  | Err e -> print e.

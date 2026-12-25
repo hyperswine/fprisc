@@ -4,7 +4,7 @@
 #
 # The defining rule: std contains NO operation whose worst-case
 # behavior is unbounded.  Recursion is the explicit-measure/scheme
-# kind (`fprc --stdcheck` certifies it), waits are bounded retries
+# kind (`fpr stdcheck` certifies it), waits are bounded retries
 # with a stated equation, and anything reaching core/builtin is
 # outside this file by construction.
 #
@@ -42,9 +42,13 @@ backoffMs base cap i = clampInt 0 cap (base * pow2 (i - 1)).
 pow2 : (n : Int | n >= 0) -> Int.
 pow2 n = foldRange 1 n (fn i acc -> acc * 2) 1.
 
+# A field carries no precondition, so `backoff` tests what backoffMs asks of
+# its caller; the Builtin profile has no run-time check to do it.
 Std = Struct {
   fold = fn lo hi f acc -> foldRange lo hi f acc,
   clamp = fn lo hi x -> clampInt lo hi x,
   retry = fn n step -> retryN n step,
-  backoff = fn base cap i -> backoffMs base cap i
+  backoff = fn base cap i -> if base > 0 and cap > 0 and i >= 1
+    then backoffMs base cap i
+    else error "Std.backoff: base and cap must be positive, and i at least 1"
 }.

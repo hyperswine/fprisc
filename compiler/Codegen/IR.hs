@@ -219,6 +219,9 @@ data Op
   | OCharAt VId VId -- checked String and TInt byte index -> TInt
   | OTag VId -- TInt -> TVal: box as 2n+1
   | OUntag VId -- TVal -> TInt: the value is an Int by typing; a representation change, not a check
+  | OWordOfInt VId -- TInt -> TVal: the integer's own bits, for a constructor field stored raw (Compiler.DataLayout.SmallBits); no value, so
+                   -- nothing but a field store or OIntOfWord may use it
+  | OIntOfWord Integer Integer VId -- TVal -> TInt: the integer such a field holds, known to lie between the two (its construction checked it)
   | OBoolOf VId -- TPred -> TVal: fpr_true / fpr_false
   | OTruth VId -- TVal -> TPred: a Bool object's variant
   | ONot VId -- TPred -> TPred
@@ -395,6 +398,8 @@ opEffect = \case
   OCharAt _ _ -> MayTrap
   OTag _ -> Pure
   OUntag _ -> Pure
+  OWordOfInt _ -> Pure
+  OIntOfWord _ _ _ -> Pure
   OBoolOf _ -> Pure
   OTruth _ -> Pure
   ONot _ -> Pure
@@ -485,6 +490,8 @@ opUses = \case
   OCharAt s n -> [s, n]
   OTag v -> [v]
   OUntag v -> [v]
+  OWordOfInt v -> [v]
+  OIntOfWord _ _ v -> [v]
   OBoolOf v -> [v]
   OTruth v -> [v]
   ONot v -> [v]
@@ -584,6 +591,8 @@ mapOpUses f = \case
   OCharAt s n -> OCharAt (f s) (f n)
   OTag v -> OTag (f v)
   OUntag v -> OUntag (f v)
+  OWordOfInt v -> OWordOfInt (f v)
+  OIntOfWord lo hi v -> OIntOfWord lo hi (f v)
   OBoolOf v -> OBoolOf (f v)
   OTruth v -> OTruth (f v)
   ONot v -> ONot (f v)

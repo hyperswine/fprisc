@@ -3,6 +3,7 @@
 -- known-constructor/vector-read/normalization/local-product/TRMC/field-worker
 -- passes, owned maps and lists, region placement, register returns, reuse,
 -- and local packs so each stage sees the invariants left by earlier stages.
+-- Private code that a stage has left without a caller is dropped between them.
 module Compiler.Compile.Link (linkAndOptimize) where
 
 import qualified Codegen as Backend (tgtW)
@@ -77,10 +78,13 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
           else do
             inlined3 <- checkedStage "checked Base inlining round 3" (Linked.inlineLinkedWithDecisions (remarkMode /= Remark.Off) 1 24 64 specialized3)
             (\q -> (q, looks)) <$> simplifyCases "checked case of known constructor" inlined3
+  -- All callbacks have the copies they get. What a copy was made from, or an earlier
+  -- copy, is often called by nobody now: no pass below has to work on it.
+  (specialized, unusedFirst) <- unused S.empty inlined
   vectors <-
     if usesRawAbi opts || not (Options.cgVecPeek codegen)
-      then pure inlined
-      else checkedStage "checked vector reads" (Linked.planVectorReadsLinked inlined)
+      then pure specialized
+      else checkedStage "checked vector reads" (Linked.planVectorReadsLinked specialized)
   normalized <-
     if usesRawAbi opts || oBuiltin opts || Backend.tgtW (oTarget opts) /= 8 || not (Options.cgReuse codegen)
       then pure vectors
@@ -138,7 +142,8 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
     Just _ -> checkedStage "checked owned lists" (Linked.ownedListsLinked ownedMaps)
     _ -> pure (ownedMaps, [])
   let ownedNotes = ownedMapNotes ++ ownedListNotes
-  (regioned, plan) <- checkedStage "checked regions" (regions owned)
+  (remaining, unusedNext) <- unused S.empty owned
+  (regioned, plan) <- checkedStage "checked regions" (regions remaining)
   -- A function that answers one product on every path answers its fields in
   -- registers to the pattern bindings that take it apart
   -- (FPR_NO_PAIR_RETURNS=1 keeps the allocation).
@@ -170,6 +175,11 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
       (out, n) <- checkedStage "checked local packs" (Linked.localPacksLinked packed variants)
       pure (out, ["# typed local packs: artifacts=" ++ show n | n > 0])
     _ -> pure (variants, [])
-  pure (packs, plan, notes, ["# typed map lookups: " ++ show lookups | lookups > 0] ++ localNotes ++ trmcNotes ++ fieldNotes ++ ownedNotes ++ returnNotes ++ reuseNotes ++ variantNotes ++ packNotes)
+  -- The twins have taken the calls of what they stand for. A planned loop stays: the
+  -- plan's helpers are made from it.
+  (final, unusedLast) <- unused (loopMembers plan) packs
+  let dropped = unusedFirst + unusedNext + unusedLast
+  pure (final, plan, notes, ["# typed map lookups: " ++ show lookups | lookups > 0] ++ localNotes ++ trmcNotes ++ fieldNotes ++ ownedNotes ++ returnNotes ++ reuseNotes ++ variantNotes ++ packNotes ++ ["# typed unused code: " ++ show dropped | dropped > 0])
   where
+    unused kept = checkedStage "unused code" . Linked.unusedCodeLinked kept
     checkedStage label = either (Left . ((label ++ ": ") ++)) Right

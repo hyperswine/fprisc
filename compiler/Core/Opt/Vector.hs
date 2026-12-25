@@ -10,10 +10,11 @@ import Codegen.IR (arityCeiling)
 import Control.Monad (guard)
 import Control.Monad.State.Strict (lift)
 import Control.Monad.Writer.Strict (WriterT, runWriterT, tell)
-import Core.LoweringPlan (TE(..),Key(KFact),keyName,planSpine,substitutePlan,planOccurs,traversePlanChildren,foldPlanChildren)
+import Core.LoweringPlan (TE(..),Key(KFact),keyName,planSpine,substitutePlan,planOccurs)
 import Core.Syntax
 import Core.Primitives
 import Core.Analysis
+import Core.Opt.Vector.Body
 import qualified Core.Opt.Vector.Site as Site
 import Core.Opt.Vector.Site (siteSpine, Atom(Named,Number,Product))
 import Core.Opt.Vector.Plan
@@ -25,7 +26,6 @@ import qualified Control.Monad.State.Lazy as Cache
 import qualified Data.Map.Strict as M
 import qualified Data.Map.Lazy as ML
 import qualified Data.Set as S
-import Data.Functor.Identity (Identity(..))
 import Data.Graph (SCC(..), stronglyConnComp)
 import Data.List (sort)
 import Data.Monoid (All(..))
@@ -37,10 +37,11 @@ data Callbacks = Callbacks
   { callbackSource :: Prog,
     definitions :: M.Map Name (Maybe ([Key],TE)),
     scalarPlans :: M.Map Name (Maybe ([Name],Projected,Bool)),
-    scalarBodies :: Bodies }
+    scalarBodies :: Bodies,
+    rowHelpers :: Helpers }
 
 checkedCallbacks :: Prog -> M.Map Name (Either String ([Key],TE)) -> Callbacks
-checkedCallbacks prog owners = Callbacks prog defs plans (ML.map (fmap body) plans)
+checkedCallbacks prog owners = Callbacks prog defs plans (ML.map (fmap body) plans) (helpersOf prog defs)
   where
     defs = ML.mapWithKey definition prog
     definition name (params,_) = do
@@ -65,7 +66,7 @@ definitionOf callbacks name = M.lookup name (definitions callbacks) >>= id
 -- outermost-first, just like source evaluation; stages execute innermost-first.
 -- Captures and seed must already be values, so let nesting cannot move effects.
 pipelinePlan :: CheckedKinds -> Callbacks -> (String -> Bool) -> TE -> Maybe (SpecPlan,[TE])
-pipelinePlan checked callbacks@(Callbacks prog _ _ _) local expr = do
+pipelinePlan checked callbacks@(Callbacks prog _ _ _ _) local expr = do
   (stages,args,kinds,acc,vector) <- collect True 0 expr
   -- Start with genuinely mixed, filtering pipelines. Keep map-only chains
   -- (including map/fold) on their existing SIMD/worker paths.
@@ -159,7 +160,7 @@ vectorPlanner fusion checked fields callbacks local e = case if fusion then pipe
       _ -> pure Nothing
 
 checkedCallbackPlan :: CheckedKinds -> ColumnKinds -> Callbacks -> CallbackKey -> Maybe SpecPlan
-checkedCallbackPlan checked fields callbacks@(Callbacks prog _ _ _) (CallbackKey op f k shape) = do
+checkedCallbackPlan checked fields callbacks@(Callbacks prog _ _ _ _) (CallbackKey op f k shape) = do
   (params,_) <- M.lookup f prog
   let arity = k + elementCallbackArity op
   guard (length params == arity && arity <= scalarKernelArgumentLimit)
@@ -248,7 +249,7 @@ typePlan checked fields callbacks captureShape p
       pure sig
 
 specialSite :: Bool -> CheckedKinds -> Callbacks -> (Name -> Bool) -> TE -> Maybe (SpecPlan,[TE])
-specialSite fusion checked callbacks@(Callbacks prog _ _ _) isLocal e = case siteSpine e of
+specialSite fusion checked callbacks@(Callbacks prog _ _ _ _) isLocal e = case siteSpine e of
   (Named "Vector.Lin.mapAs", [descriptor, fe, v])
     | (Site.Text layout,[]) <- siteSpine descriptor, (Named f, caps) <- siteSpine fe,
       okOp "Vector.Lin.mapAs", okFn f (length caps + 1), length caps + 1 <= scalarKernelArgumentLimit ->
@@ -381,13 +382,13 @@ soaDualCaps callbacks f k = do
   (params, body0) <- definitionOf callbacks f
   [acc,el] <- Just (drop k params)
   guard (acc /= el)
-  rowCallback callbacks FoldRow (take k params ++ [acc]) el (peelAliases body0)
+  rowCallback callbacks FoldRow (take k params ++ [acc]) el (foldBody (rowHelpers callbacks) f body0)
 
 soaDualPred :: Callbacks -> String -> Maybe ([Int], [String], Projected, (Int, Int), S.Set String)
 soaDualPred callbacks f = do
   ([el], body) <- definitionOf callbacks f
   result@(_, _, rewritten, _, closure) <- rowCallback callbacks PredicateRow [] el
-    (peelAliases (inlineRowHelpers callbacks f (Just el) (peelAliases body)))
+    (predicateBody (rowHelpers callbacks) f el body)
   guard (floatWidthOf callbacks closure == Nothing && not (usesPrimitive fPrims (projectedBody rewritten)))
   pure result
 
@@ -396,7 +397,7 @@ soaDualPred callbacks f = do
 data RowMode = FoldRow | PredicateRow | MapField (Int,Int) (Maybe Key) (Maybe (Int,Int))
 
 rowCallback :: Callbacks -> RowMode -> [Key] -> Key -> TE -> Maybe ([Int], [Name], Projected, (Int,Int), S.Set Name)
-rowCallback callbacks@(Callbacks prog _ _ _) mode leading el body = do
+rowCallback callbacks@(Callbacks prog _ _ _ _) mode leading el body = do
   (rewritten, (_, reads, tests)) <- runWriterT (columnBody mode el body)
   let columns = S.toAscList (S.fromList reads)
       params = map keyName leading ++ map columnName columns
@@ -454,73 +455,6 @@ columnBody mode el = go
       PRef _ -> pure expr
       PErr _ -> pure expr
       _ -> lift Nothing
-
--- Map fields expand saturated helpers inside constructors. Predicates only
--- expand calls that would otherwise take the whole row.
-inlineRowHelpers :: Callbacks -> Name -> Maybe Key -> TE -> TE
-inlineRowHelpers callbacks owner predicateRow = inline (8 :: Int)
-  where
-    inline 0 e = e
-    inline depth e = case planSpine e [] of
-      (PGlobal h,args@(_:_))
-        | h /= owner, Just (ps,body) <- definitionOf callbacks h,
-          length ps == length args, maybe True (\row -> any (planOccurs row) args) predicateRow,
-          let replacements = M.fromList (zip ps args),
-          and [demands p body || discardable (callbackSource callbacks) a | (p,a) <- zip ps args],
-          safeToInsert args body ->
-            inline (depth-1) (peelAliases (substitutePlan PLet replacements body))
-      _ -> case (predicateRow,e) of
-        (Just _,PMk {}) -> e
-        _ -> mapChildren (inline depth) e
-    -- Generated scrutinee keys can repeat across independently prepared
-    -- functions. Decline inlining when a callee binder could capture an input.
-    safeToInsert args e = case e of
-      PLet k _ _ | any (planOccurs k) args -> False
-      PLam ks _ | any (\k -> any (planOccurs k) args) ks -> False
-      _ -> foldPlanChildren (\x rest -> safeToInsert args x && rest) True e
-
--- A known Boolean result can still require strict work to produce.
-knownBool :: TE -> Maybe Bool
-knownBool (PBool b) = Just b
-knownBool (PIf _ yes no) = do
-  b <- knownBool yes
-  guard (knownBool no == Just b)
-  pure b
-knownBool _ = Nothing
-
--- Inlining a strict initializer into just one arm would make its effects
--- conditional. A use in the test, or in both arms, remains strict.
-demands :: Key -> TE -> Bool
-demands key e = case e of
-  PRef k -> k == key
-  PIf c t f -> needs c || case knownBool c of
-    Just b -> needs (if b then t else f)
-    Nothing -> needs t && needs f
-  PLet k a b -> needs a || (k /= key && needs b)
-  PLam {} -> False
-  _ -> foldPlanChildren (\x rest -> needs x || rest) False e
-  where needs = demands key
-
--- Simplifying a dead let or an equal-arm branch discards strict work.
--- Calls to program definitions (even ones named like primitives) and
--- arithmetic that can trap must still execute.
-discardable :: Prog -> TE -> Bool
-discardable prog e = case e of
-  PRef _ -> True
-  PBool _ -> True
-  PInt _ -> True
-  PStr _ -> True
-  PEqInt x _ -> quiet x
-  PTag _ _ x -> quiet x
-  PIf c t f -> all quiet [c,t,f]
-  _ -> case planSpine e [] of
-    (PGlobal h,args@(_:_)) -> M.notMember h prog && h `elem` trapFreePrimitives &&
-      safePrimitiveArity h == Just (length args) && all quiet args
-    _ -> False
-  where quiet = discardable prog
-
-mapChildren :: (TE -> TE) -> TE -> TE
-mapChildren f = runIdentity . traversePlanChildren (const (Identity . f))
 
 -- map-over-SoA with one captured record: dualize
 --   f cap el = <inline everything> = Mk etid evar [e0..e_{n-1}]
@@ -580,15 +514,13 @@ composePlans inner outer = do
       guard (length params <= arityCeiling)
       let projected = Projected (substitutePlan PLet replacements (projectedBody body))
             (S.unions (projectedCalls body : [projectedCalls field | (_,(_,field)) <- inputs]))
+      -- `f (f (f (f v)))` can copy its columns twice at each step
+      guard (small (projectedBody projected))
       pure ((captures',columns'),(params,projected))
 
 soaDualMapOn :: Callbacks -> Name -> Maybe Key -> Key -> Maybe (Int, Int) -> TE -> Maybe MvPlan
 soaDualMapOn callbacks f cap el capShape body0 = do
-  -- peel alias lets again AFTER inlining: a helper taking the whole
-  -- element (`total r`) inlines to `let r' = el in ..`, and an unpeeled
-  -- alias reads as the element escaping
-  let body1 = peelAliases (takeApartProducts (callbackSource callbacks) (peelAliases (inlineRowHelpers callbacks f Nothing (peelAliases body0))))
-  (tv, fs) <- strip cap el Nothing body1
+  (tv, fs) <- strip cap el Nothing (mapBody (rowHelpers callbacks) f body0)
   let n = length fs
   if n == 0 then Nothing else Just () -- any width: cursors and results are frame slots
   duals <- mapM (dualField tv cap el) fs
@@ -605,6 +537,12 @@ soaDualMapOn callbacks f cap el capShape body0 = do
     -- first arm regardless planned a two-field kernel for a four-field
     -- vector (tests/base/vecwide.fpr, found 2026-10-03).
     strip cap el tv e = case e of
+      -- A local of the whole body goes to the fields that name it, and to the
+      -- first one when it can fail: a row's fields are worked out in order.
+      PLet x a b | x /= el, Just x /= cap -> do
+        (shape,fields) <- strip cap el tv b
+        let first = canFail (callbackSource callbacks) a
+        pure (shape,[if planOccurs x f || (first && i == 0) then PLet x a f else f | (i,f) <- zip [0 :: Int ..] fields])
       PIf (PTag t v (PRef x)) th rest
         | x == el, soleCandidate rest -> strip cap el (tv `orKeep` Just (t, v)) th
         | x == el -> Nothing
@@ -635,53 +573,6 @@ soaDualMapOn callbacks f cap el capShape body0 = do
       guard (length ps <= arityCeiling) -- args 8+ ride the hart spill cells
       plan <- projectScalar (callbackSource callbacks) (S.fromList ps) e1
       Just ((ms', ks'), (ps, plan))
-
-substE :: Key -> TE -> TE -> TE
-substE x v = substitutePlan PLet (M.singleton x v)
-
--- A helper that answers a tuple, taken apart at once: `(x, vx) = bounce p v`
--- is a let of the inlined `if .. then (a, b) else (c, d)`, a tag test on
--- it and a projection per name.  The per-field duals need the field's own
--- arithmetic, so the lets are substituted (as strip does for its spine)
--- and projections and tag tests move into the branches until they meet the
--- construction: `proj 0 (if c then (a, b) else (c', d))` is
--- `if c then a else c'`, a tuple's tag test is True.  An `if` on a known
--- Bool, or whose arms are equal, is its arm.  Only what the duals compute
--- changes shape: each field keeps the operations, in order, that it had.
--- (sim's `move`, docs/2026-11-18-RECORD-VECTORS-AND-SORT.md.)
-takeApartProducts :: Prog -> TE -> TE
-takeApartProducts prog e0 = let e1 = go e0 in if e1 == e0 then e0 else takeApartProducts prog e1
-  where
-    true = PBool True
-    false = PBool False
-    go e = case e of
-      PLet x a b ->
-        let value = go a
-            body = go b
-        in if demands x body || discardable prog value then substE x value body else PLet x value body
-      PProj k x -> proj k (go x)
-      PTag t v x -> tagEq t v (go x)
-      PIf c a b -> iff (go c) (go a) (go b)
-      _ -> mapChildren go e
-    proj k x = case x of
-      PMk _ _ fs | k >= 0 && k < length fs -> fs !! k
-      PIf c a b -> PIf c (proj k a) (proj k b)
-      PErr _ -> x
-      _ -> PProj k x
-    tagEq t v x = case x of
-      PMk t' v' fs | t' /= 1 || not (null fs) -> if t == t' && v == v' then true else false
-      PIf c a b -> PIf c (tagEq t v a) (tagEq t v b)
-      PErr _ -> x
-      _ -> PTag t v x
-    iff c a b
-      | c == true = a
-      | c == false = b
-      | a == b && discardable prog c = a
-      | otherwise = PIf c a b
-
-peelAliases :: TE -> TE
-peelAliases (PLet x v@(PRef _) b) = peelAliases (substE x v b)
-peelAliases e = mapChildren peelAliases e
 
 isGpuPairSum :: SpecPlan -> Bool
 isGpuPairSum p = case spSoa p of

@@ -1,0 +1,10 @@
+# clause: v1.0 semantics §4 -- a function's answer depends on its arguments, all of each
+# Sol remembers the answers of a recursive function of numbers. It kept only the
+# low 64 bits of each argument, so `g (2^64 + 5) 12` was answered with `g 5 12`.
+same : a -> a .
+same v = v.
+g : Int -> (n : Int | measure n) -> Int .
+g k n = if n < 2 then k + n else g k (n - 1) + g k (n - 2).
+main =
+  _ = print "{g (same 5) 12} {g (same (18446744073709551616 + 5)) 12} {g (same 5) 12}";
+  0.

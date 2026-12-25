@@ -27,11 +27,11 @@ finding name line =
       path :: location :: _ -> if String.endsWith ".sol" path or String.endsWith ".fpr" path then String.trim location else fnName
     | _ -> fnName);
   "{moduleName}:{at}".
-# These three modules import std/list transitively. The no-trust switch
+# These four modules import std/list transitively. The no-trust switch
 # rejects both of its trusted-pure contracts before running safety.
 # Recognize only that pair, not arbitrary effects errors or compiler failures.
 effectsTrustBlocked name code said =
-  qualifier = (case name of "config.sol" -> "Audit.J.L" | "live.sol" -> "Audit.G.L" | "project.sol" -> "Audit.J.L" | _ -> "");
+  qualifier = (case name of "apihttp.sol" -> "Audit.C.L" | "config.sol" -> "Audit.J.L" | "live.sol" -> "Audit.Core.L" | "project.sol" -> "Audit.J.L" | _ -> "");
   detail = ": '| trusted pure' is allowed only in modules on the trust list; use '| pure', which is checked";
   errors = List.filter (String.startsWith "  * ") said;
   code == 1 and qualifier != "" and List.has "=== EFFECTS: ERRORS ===" said

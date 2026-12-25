@@ -99,8 +99,8 @@ rows = M.fromList $
   ++ [ ("Vector.Lin.map", Variables [Moved, Moved]) ] -- (a -> b) -> Vector 1 a -> Vector 1 b
   ++ [ (f, Variables [element what])
        | (f, what) <-
-           [ ("Vector.Lin.get", staysToo), ("Vector.Lin.at", staysToo),
-             ("Vector.Lin.set", replaces), ("Vector.Lin.put", replaces),
+           [ ("Vector.Lin.get", staysToo),
+             ("Vector.Lin.set", replaces),
              ("Vector.Lin.filter", turnedDown),
              ("Vector.Lin.free", "frees the vector and releases nothing that its elements own"),
              ("Vector.Lin.dup", "copies the elements"),
@@ -152,6 +152,7 @@ rows = M.fromList $
        -- neither a Vector nor anything holding one (or any other
        -- linear value) is shared
        ("sendFrozen", Argument 1 (Asks id (const "sendFrozen shares its message without copying it and the receiver reads it while the sender keeps running, so it must be deeply immutable: a linear value (a Vector, or anything holding one) is refused; move it with sendLinear, or send a copy"))),
+       ("Handle.answer", Argument 2 (Asks copiedOf (const "an answer is copied to the actor that asked, so a linear value would have two owners"))),
        -- std/typedactor's own step from a message that owes an answer
        -- to plain data: the one use, after which it may be copied
        ("Handle.message", Argument 0 (Asks copiedOf (const "Handle.message takes plain data: this value owns a resource"))) ]
@@ -185,7 +186,7 @@ rows = M.fromList $
        | f <- "Vector.Lin.mmul" : map ("Vector.Lin.Experimental." ++) ["zipAdd", "zipSub", "zipMul", "dot", "scale"] ]
   -- A page gives its model to its functions for each view and each event.
   ++ [ (f, Variables (replicate n (Asks id (++ " gives its model, and what its functions make of it, to them any number of times, so none of it can be a linear value"))))
-       | (f, n) <- [("View.serve", 6), ("View.live", 1), ("View.liveApp", 2)] ]
+       | (f, n) <- [("View.serve", 6), ("View.liveApp", 3)] ]
   -- a pointer under the type of another view of its memory (Frontend.MemoryLayout)
   ++ [ ("$cast", Variables [Moved]) ]
   where

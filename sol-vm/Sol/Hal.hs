@@ -6,12 +6,12 @@
 -- dispatch stay separate from the host primitive surface.
 module Sol.Hal
   ( BStrTable, globalBst, bstInsert, bstLookup, bstDelete, veqIO,
-    mtimeT, vmPanic, mkHal, recordStatementResult, lookupStatementResult, setTraceSink, isTracingEnabled
+    mtimeT, vmPanic, mkHal, recordStatementResult, lookupStatementResult, scriptName, setTraceSink, isTracingEnabled
   ) where
 
 import Control.Monad (forM_, unless, when)
 import Data.Array ((!))
-import Data.Bits (complement, shiftL, shiftR, xor, (.&.), (.|.))
+import Data.Bits (clearBit, complement, setBit, shiftL, shiftR, testBit, xor, (.&.), (.|.))
 import Data.Word (Word32)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.UTF8 as BSU
@@ -117,46 +117,40 @@ veqIO bst a b = do
 -- surface generated code can reach the outside world through. Path/Handle
 -- tids are passed in because the front-end assigns user-type ids in
 -- declaration order (prelude declares them first).
--- Native's bit operations on Int (runtime/bits.c), reproduced exactly.
--- band/bor/bxor and the two shifts are exact on any Int. The others take a
--- small Int (the 63-bit tagged range) and a bit index in 0..63, panicking
--- otherwise by native's names; they work on the 64-bit word, unsigned, and
--- the result is cut back to the 63-bit range, as TAG((sw)(uw ...)) does.
-smallInt :: Integer -> Bool
-smallInt v = v >= -(2 ^ (62 :: Int)) && v < 2 ^ (62 :: Int)
-
-word64 :: Integer -> Integer
-word64 v = v `mod` (2 ^ (64 :: Int))
-
-tag63 :: Integer -> Integer
-tag63 x = let y = x `mod` (2 ^ (63 :: Int)) in if y >= 2 ^ (62 :: Int) then y - 2 ^ (63 :: Int) else y
-
-bit63 :: Integer -> Integer
-bit63 k = 2 ^ k
-
-bitWith :: String -> (Integer -> Integer -> Integer) -> Integer -> Integer -> IO Integer
-bitWith who f v k
-  | k < 0 || k > 63 = vmPanic (who ++ ": " ++ (if who `elem` ["BITSHIFTL", "BITSHIFTR"] then "shift" else "bit index") ++ " must be 0..63")
-  | not (smallInt v) = vmPanic (who ++ ": not an Int")
-  | otherwise = pure (tag63 (word64 (f (word64 v) k)))
+-- Native's bit operations on Int (runtime/bits.c): exact on any Int, which is
+-- an endless row of bits with its sign repeated at the top. The one refusal is
+-- of a negative index or count, in native's words.
+bitWith :: String -> Bool -> Integer -> Integer -> IO Integer
+bitWith who on v k = do
+  already <- bitTest who v k
+  if already == on then pure v
+    else if k > toInteger (maxBound :: Int) then vmPanic "Int: shift size overflow"
+    else pure ((if on then setBit else clearBit) v (fromInteger k))
 
 -- the shifts are exact on any Int, as natively (runtime/bigint.inc):
--- a * 2^k and floor (a / 2^k); a negative count panics
-shiftExact :: String -> (Integer -> Integer -> Integer) -> Integer -> Integer -> IO Integer
-shiftExact who f v k
-  | k < 0 = vmPanic (who ++ ": shift must not be negative")
-  | otherwise = pure (f v k)
+-- a * 2^k and floor (a / 2^k); a negative count panics. A count no machine
+-- word holds moves every bit out, or needs more memory than there is.
+shiftLeft, shiftDown :: Integer -> Integer -> IO Integer
+shiftLeft v k
+  | k < 0 = vmPanic "BITSHIFTL: shift must not be negative"
+  | v == 0 = pure 0
+  | k > toInteger (maxBound :: Int) = vmPanic "Int: shift size overflow"
+  | otherwise = pure (v `shiftL` fromInteger k)
+shiftDown v k
+  | k < 0 = vmPanic "BITSHIFTR: shift must not be negative"
+  | k > toInteger (maxBound :: Int) = pure (if v < 0 then -1 else 0)
+  | otherwise = pure (v `shiftR` fromInteger k)
 
-bitTest :: Integer -> Integer -> IO Bool
-bitTest b k
-  | k < 0 || k > 63 = vmPanic "BITTEST: bit index must be 0..63"
-  | not (smallInt b) = vmPanic "BITTEST: not an Int"
-  | otherwise = pure (odd (word64 b `div` 2 ^ k))
+bitTest :: String -> Integer -> Integer -> IO Bool
+bitTest who b k
+  | k < 0 = vmPanic (who ++ ": bit index must not be negative")
+  | k > toInteger (maxBound :: Int) = pure (b < 0)
+  | otherwise = pure (testBit b (fromInteger k))
 
 bitMask :: Integer -> Integer -> IO Integer
 bitMask w o
-  | w < 0 || w > 63 || o < 0 || o > 63 = vmPanic "BITMASK: bad width/offset"
-  | otherwise = pure (tag63 (word64 ((if w == 63 then 2 ^ (63 :: Int) - 1 else 2 ^ w - 1) * 2 ^ o)))
+  | w < 0 || o < 0 = vmPanic "BITMASK: width and offset must not be negative"
+  | otherwise = shiftLeft 1 w >>= \top -> shiftLeft (top - 1) o
 
 -- Bytes readers and writers: (width in bytes, big-endian)
 byteWidths, byteWriters :: [(String, (Int, Bool))]
@@ -175,6 +169,11 @@ crc32 = complement . BS.foldl' step 0xFFFFFFFF
   where
     step c x = let c0 = c `xor` fromIntegral x in iterate bit c0 !! 8
     bit c = if c .&. 1 /= 0 then (c `shiftR` 1) `xor` 0xEDB88320 else c `shiftR` 1
+
+-- the script's file name without its extension: what `Sys.name` answers
+{-# NOINLINE scriptName #-}
+scriptName :: IORef String
+scriptName = unsafePerformIO (newIORef "sol")
 
 -- The committed result of each statement, by statement index: `x = > e.`
 -- reads its slot through Stmt.result (docs/2026-11-27-SOL-STATEMENT-RESULTS.md).
@@ -205,7 +204,7 @@ mkHal cons scriptArgs tx preempts rt =
       -- byte order, -1 / 0 / 1 (runtime.c g_strCompare; std/order's String comparison): UTF-8 keeps
       -- code point order, so comparing the characters answers what comparing the bytes does
       ("strCompare", (2, \[a, b] -> (\x y -> VInt (case compare x y of LT -> -1; EQ -> 0; GT -> 1)) <$> vsStr a <*> vsStr b)),
-      ("String.len", (1, \[v] -> case stringLength v of Just n -> pure (VInt (fromIntegral n)); Nothing -> vmPanic "strlen: not a String")),
+      ("String.len", (1, \[v] -> case stringLength v of Just n -> pure (VInt (fromIntegral n)); Nothing -> vmPanic "String.len: not a String")),
       -- MapLin's hashes (Sol.MapLin; the native 64-bit values, Strings as UTF-8)
       ("strHash", (1, \[v] -> MM.strHashV <$> vsStr v)),
       ("intHash", (1, \[v] -> case v of VInt i -> pure (MM.intHashV i); _ -> vmPanic "intHash: not an Int")),
@@ -223,13 +222,13 @@ mkHal cons scriptArgs tx preempts rt =
       -- split "" = [], a trailing separator ends the list, indexOf is
       -- 0-based with -1 = miss and "" found at 0 (as native), replace is leftmost
       -- non-overlapping, case folding is ASCII, trim strips 32/9/10/13)
-      ("strSplit", (2, \[VInt c, sv] -> vsStr sv >>= \s -> pure (strList (splitCodes (toEnum (fromIntegral c)) s)))),
+      ("strSplit", (2, \[VInt c, sv] -> vsStr sv >>= \s -> pure (strList (splitCodes c s)))),
       -- the first match at or after a 0-based position; -1 = none (runtime.c g_strIndexFrom)
       -- positions count UTF-8 bytes, as charAt/substr/strlen do
       -- (docs/2026-11-27-SOL-BYTE-STRINGS.md)
       ("strIndexFrom", (3, \[pv, sv, iv] -> case iv of
           VInt i0 -> liftA2 (\p s ->
-            let from = max 0 (fromIntegral i0) :: Int
+            let from = max 0 (nearInt i0)
                 sb = BS.pack (encodeRoundTrip s)
                 hit = byteIndexOf (BS.pack (encodeRoundTrip p)) (BS.drop from sb)
              in VInt (fromIntegral (if from > BS.length sb then -1 else if null p then from else if hit < 0 then -1 else hit + from))) (vsStr pv) (vsStr sv)
@@ -247,7 +246,7 @@ mkHal cons scriptArgs tx preempts rt =
       -- bytes, as native's String.codes today (v1.0 semantics §5)
       ("strCodes", (1, \[v] -> vsStr v >>= \s -> pure (foldr (\b acc -> VData listT 1 [VInt (fromIntegral b), acc]) (VData listT 0 []) (encodeRoundTrip s)))),
       -- one byte, as native: a byte >= 128 alone is not UTF-8, so it is held as an escape
-      ("String.fromCode", (1, \[VInt c] -> if c < 0 || c > 255 then vmPanic "chr: byte outside 0..255" else pure (VStr (decodeRoundTrip [fromIntegral c])))),
+      ("String.fromCode", (1, \[VInt c] -> if c < 0 || c > 255 then vmPanic ("String.fromCode: " ++ shownInt c ++ " is not a byte (0..255)") else pure (VStr (decodeRoundTrip [fromIntegral c])))),
       -- ---- BStr ops: the fast byte-buffer string tier ----
       -- At the Sol level, BStr looks like `BStr Int` (the Int is a ref-table
       -- key). The HAL dispatches via mkBStr/withBStr/consumeBStr.
@@ -262,10 +261,10 @@ mkHal cons scriptArgs tx preempts rt =
           r <- newIORef (BStrStore cap n (bs <> BS.replicate (max 0 (cap - n)) 0))
           mkBStr r)),
       ("BStr.len", (1, \[v] -> withBStr v (\r -> do n <- bsCpLen r; pure (VData 4 0 [VInt (fromIntegral n), v])))),
-      ("BStr.at", (2, \[v, VInt i] -> withBStr v (\r -> do c <- bsCpAt r (fromIntegral i); pure (VData 4 0 [VInt (fromIntegral c), v])))),
+      ("BStr.at", (2, \[v, VInt i] -> withBStr v (\r -> do c <- bsCpAt r (nearInt i); pure (VData 4 0 [VInt (fromIntegral c), v])))),
       ("BStr.sub", (3, \[v, VInt i, VInt j] -> withBStr v (\r -> do
           s <- bsContent r
-          let lo = fromIntegral i; hi = fromIntegral j
+          let lo = nearInt i; hi = nearInt j
           if lo < 0 || hi > length s || lo > hi
             then vmPanic "BStr.sub: index out of range"
             else do let bs = BSU.fromString (take (hi - lo) (drop lo s)); n = BS.length bs; cap = max initialBsCap (n * 2)
@@ -410,12 +409,12 @@ mkHal cons scriptArgs tx preempts rt =
       ("band", (2, \[VInt a, VInt b] -> pure (VInt (a .&. b)))),
       ("bor", (2, \[VInt a, VInt b] -> pure (VInt (a .|. b)))),
       ("bxor", (2, \[VInt a, VInt b] -> pure (VInt (a `xor` b)))),
-      ("BITTEST", (2, \[VInt b, VInt i] -> vBool <$> bitTest b i)),
-      ("BITSET", (2, \[VInt b, VInt i] -> VInt <$> bitWith "BITSET" (\w k -> w .|. bit63 k) b i)),
-      ("BITCLEAR", (2, \[VInt b, VInt i] -> VInt <$> bitWith "BITCLEAR" (\w k -> w .&. complement (bit63 k)) b i)),
+      ("BITTEST", (2, \[VInt b, VInt i] -> vBool <$> bitTest "BITTEST" b i)),
+      ("BITSET", (2, \[VInt b, VInt i] -> VInt <$> bitWith "BITSET" True b i)),
+      ("BITCLEAR", (2, \[VInt b, VInt i] -> VInt <$> bitWith "BITCLEAR" False b i)),
       ("BITMASK", (2, \[VInt w, VInt o] -> VInt <$> bitMask w o)),
-      ("BITSHIFTL", (2, \[VInt v, VInt k] -> VInt <$> shiftExact "BITSHIFTL" (\x n -> x * 2 ^ n) v k)),
-      ("BITSHIFTR", (2, \[VInt v, VInt k] -> VInt <$> shiftExact "BITSHIFTR" (\x n -> x `div` 2 ^ n) v k)),
+      ("BITSHIFTL", (2, \[VInt v, VInt k] -> VInt <$> shiftLeft v k)),
+      ("BITSHIFTR", (2, \[VInt v, VInt k] -> VInt <$> shiftDown v k)),
       ("Num.bits", (1, \[a] -> pure (VInt (fromIntegral (fromIntegral (castDoubleToWord64 (toD a)) :: Int64))))),
       -- F64/F32 as native names them (docs/2026-11-27-SOL-F64.md): the
       -- same kernels as Num.* (Sol.FMath, bit for bit with runtime.c);
@@ -448,7 +447,8 @@ mkHal cons scriptArgs tx preempts rt =
       ("F32.log2", (1, \[a] -> pure (VNum (f32 (FMath.flog2 (toD a)))))),
       ("F32.pow", (2, \[a, b] -> pure (VNum (f32 (FMath.fpow (toD a) (toD b)))))),
       ("F32.atan2", (2, \[a, b] -> pure (VNum (f32 (FMath.fatan2 (toD a) (toD b)))))),
-      ("F32.ofInt", (1, \[a] -> pure (VNum (f32 (toD a))))),
+      -- not by way of an F64, which would round the Int twice
+      ("F32.ofInt", (1, \[a] -> pure (VNum (case a of VInt i -> float2Double (intToFloat i); _ -> f32 (toD a))))),
       ("F32.toInt", (1, \[a] -> floatToInt (toD a))),
       ("F32.ofF64", (1, \[a] -> pure (VNum (f32 (toD a))))),
       ("F32.str", (1, \[a] -> pure (VStr (FMath.dtoa (toD a) 7)))),
@@ -678,6 +678,16 @@ mkHal cons scriptArgs tx preempts rt =
       (ScriptIO.renameNow source target False)
       (\_ -> ("rename " ++ target ++ " back to " ++ source, either (Left . show) Right <$> ScriptIO.renameNow target source False))
       (const vUnit) [source, target]
+    scriptHal "Sys.args" [_] = pure (strList scriptArgs)
+    scriptHal "Sys.name" [_] = VStr <$> readIORef scriptName
+    scriptHal "Sys.exit" [code] = scriptHal "Script.exit" [code]
+    scriptHal "Sys.stderr" [text] = vUnit <$ scriptHal "IO.stderrText" [text]
+    -- a line as long as a frame or a file line may be; "eof" is the runtime's
+    -- word for the end of input (machine/posix/base.c)
+    scriptHal "Sys.readLine" [_] = direct "Sys.readLine" $ do
+      io <- runtime
+      r <- ScriptIO.readTextLine io 16777216
+      pure (resultV VStr (r >>= maybe (Left "eof") Right))
     scriptHal "Script.exit" [VInt code] = ScriptIO.requestExit (if code >= 0 && code <= 255 then fromInteger code else -1)
     scriptHal "Script.abort" [VInt code] = ScriptIO.requestAbort (if code >= 1 && code <= 255 then fromInteger code else -1)
     scriptHal "Fs.copyNow" [VStr source, VStr target, VInt cap] = fileImmediate "Fs.copyNow" "copy" target $ do
@@ -837,7 +847,7 @@ mkHal cons scriptArgs tx preempts rt =
       Just "/dev/log" -> txLog tx (render v) >> pure vUnit
       Just "/dev/sh" -> withS v (\c -> txShq tx c >> pure vUnit)
       Just "/dev/clock" -> case v of
-        VInt ms -> threadDelay (fromIntegral ms * 1000) >> pure vUnit
+        VInt ms -> threadDelay (nearInt (ms * 1000)) >> pure vUnit
         bad -> vmPanic ("write /dev/clock: expected ms Int, got " ++ render bad)
       Just p -> case v of
         VStr s -> txWriteWhole p s
@@ -868,7 +878,7 @@ mkHal cons scriptArgs tx preempts rt =
             ++ "guarantees anything about that path")
       pure vUnit
 
-    toD (VInt i) = fromIntegral i
+    toD (VInt i) = intToDouble i
     toD (VNum d) = d
     toD v = unsafePerformIO (vmPanic ("Numeric op: not a number: " ++ render v))
 
@@ -1337,9 +1347,9 @@ mkHal cons scriptArgs tx preempts rt =
       | Just a <- stringIndex sv, Just n <- stringLength sv =
           if i >= 0 && i < fromIntegral n
             then pure (VInt (fromIntegral (a ! fromInteger (i + 1))))
-            else vmPanic "charAt: index out of range"
-    charAtH _ = vmPanic "charAt: bad args"
-    codeAt sv k = charAtH [sv, VInt k] >>= \case VInt c -> pure c; _ -> vmPanic "charAt: bad args"
+            else vmPanic ("String.at: index out of range (" ++ shownInt i ++ ", length " ++ show n ++ ")")
+    charAtH _ = vmPanic "String.at: bad args"
+    codeAt sv k = charAtH [sv, VInt k] >>= \case VInt c -> pure c; _ -> vmPanic "String.at: bad args"
     findByteH [sv, VInt c, VInt i, VInt n] = go i
       where go k | k >= n = pure (VInt (-1))
                  | otherwise = codeAt sv k >>= \b -> if b == c then pure (VInt k) else go (k + 1)
@@ -1367,13 +1377,13 @@ mkHal cons scriptArgs tx preempts rt =
               o = max 0 o0
               count = max 0 (min (l0 + min 0 o0) (n - o))
           pure (VStr (decodeRoundTrip [a ! fromInteger (i + 1) | i <- [o .. o + count - 1]]))
-    substrH _ = vmPanic "substr: bad args"
+    substrH _ = vmPanic "String.sub: bad args"
     listItems :: Value -> [Value]
     listItems (VData t 1 [x, r]) | t == listT = x : listItems r
     listItems _ = []
-    splitCodes :: Char -> String -> [String]
+    splitCodes :: Integer -> String -> [String]
     splitCodes _ "" = []
-    splitCodes c s = case break (== c) s of
+    splitCodes c s = case break ((== c) . toInteger . fromEnum) s of
       (pre, []) -> [pre]
       (pre, _ : rest) -> pre : splitCodes c rest
     byteIndexOf :: BS.ByteString -> BS.ByteString -> Int
@@ -1402,8 +1412,8 @@ mkHal cons scriptArgs tx preempts rt =
 
     indexH [xs, VInt i] = idx xs i
       where
-        idx (VVec r) k = getVec r (fromIntegral k)
+        idx (VVec r) k = getVec r (nearInt k)
         idx (VData t 1 [x, _]) 0 | t == listT = pure x
         idx (VData t 1 [_, r]) k | t == listT = idx r (k - 1)
-        idx _ _ = vmPanic "!: index out of range"
+        idx _ _ = vmPanic ("!: index out of range (" ++ shownInt i ++ ")")
     indexH _ = vmPanic "!: bad args"

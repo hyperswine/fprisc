@@ -1,0 +1,89 @@
+profile base.
+# KvLog.tryPutAll: keys written together are one record. Each store below is cut
+# at every byte of its last append, as a crash could leave it, and must then hold
+# either every new value or none. It fails if a group is written as several
+# records, if a reader shows the group's own key, or if what a reopened store
+# answers differs from what is left in its file (a last line without its newline
+# used to be answered once and gone at the next start), or if a record is glued
+# to what a failed write left behind, which loses it though its put said Ok, or
+# if a crash in a log's first bytes leaves a file that no store can open. Last,
+# `close`: a program that opened a log for each customer or each test held every
+# file until it exited, and stopped at the system's limit of open files.
+KV = use "std/kvlog".
+J = use "std/json".
+F = use "std/file".
+L = use "std/list".
+M = use "std/sortedmap".
+O = use "std/option".
+S = use "std/string".
+
+open fmt p = case KV.openWith fmt p of Ok db -> db | Err e -> error e.
+bytesOf p = case F.readBytes p of Ok b -> b | Err e -> error e.
+ok r = case r of Ok _ -> "ok" | Err why -> why.
+int n = J.Integer n.
+
+# what a store file holds: "old", "new", or the keys as they are
+stands p = case KV.at 0 p of
+    Err why -> "unreadable: {why}"
+  | Ok m -> (case (M.get "from" m, M.get "to" m, M.get "note" m) of
+        (O.Some (J.Integer 100), O.Some (J.Integer 0), O.None) -> "old"
+      | (O.Some (J.Integer 60), O.Some (J.Integer 40), O.Some (J.Text "moved 40")) -> "new"
+      | _ -> "MIXED {M.entries m}").
+
+count x xs = L.length (L.filter (fn y -> y == x) xs).
+
+cuts name fmt =
+  p = "{name}.kvlog";
+  _ = F.remove p;
+  db = open fmt p;
+  _ = print "{name}: {ok (KV.tryPutAll [("from", int 100), ("to", int 0)] db)}";
+  before = String.len (bytesOf p);
+  _ = print "{name}: {ok (KV.tryPutAll [("from", int 60), ("to", int 40), ("note", J.Text "moved 40")] db)}";
+  all = bytesOf p;
+  torn = "{name}-torn.kvlog";
+  # as the file is read, and as a store opened on it answers
+  results = L.map (fn n ->
+      _ = F.writeText torn (String.sub all 0 n);
+      seen = stands torn;
+      _ = KV.size (open fmt torn);
+      after = stands torn;
+      (if seen == after then seen else "{seen}, then {after}")) (L.range before (String.len all));
+  others = L.filter (fn r -> r != "old" and r != "new") results;
+  _ = print "{name}: {count "old" results > 0} {count "new" results > 0} others {others}";
+  _ = print "{name}: whole {stands p}, keys {KV.keys (open fmt p)}, history of from {case KV.history p "from" of Ok h -> L.map (fn e -> case e of (_, v) -> v) h | Err _ -> Nil}";
+  # a compaction keeps the last value of each key, ungrouped
+  db2 = open fmt p;
+  _ = print "{name}: dropped {KV.compact Nil db2}, then {stands p}";
+  Unit.
+
+main =
+  _ = cuts "lines" KV.Lines;
+  _ = cuts "fast" KV.Fast;
+  _ = cuts "small" KV.Small;
+  _ = F.remove "own.kvlog";
+  db = open KV.Lines "own.kvlog";
+  _ = print (ok (KV.tryPut "$all" (int 1) db));
+  _ = print (ok (KV.tryPutAll [("a", int 1), ("$all", int 2)] db));
+  _ = print (ok (KV.tryPutAll [("a", int 1), ("a", int 2)] db));
+  _ = print "{KV.get "a" db} {ok (KV.tryPutAll Nil db)} {KV.size db}";
+  # half a record, as a full disk leaves one, and then a write that succeeds
+  _ = F.appendText "own.kvlog" "\{\"t\":1,\"k\":\"b\"";
+  _ = print "after half a record: {ok (KV.tryPut "c" (int 3) db)}, reopened {KV.keys (open KV.Lines "own.kvlog")}";
+  # a group that is not keys and values is a line that cannot be read
+  _ = F.appendText "own.kvlog" "\{\"t\":1,\"k\":\"$all\",\"v\":[[\"a\"]]\}\n";
+  _ = print "{case KV.records "own.kvlog" of Ok (recs, bad) -> (L.length recs, bad) | Err _ -> (0, 0 - 1)}";
+  _ = print (S.contains "$all" (case KV.dump "own.kvlog" of Ok text -> text | Err why -> why));
+  # the beginnings of a header and of a first record go; another text stays
+  _ = L.each (fn text -> (
+      _ = F.writeText "first.kvlog" text;
+      _ = KV.tryPut "k" (int 1) (open KV.Lines "first.kvlog");
+      print "first '{text}': {KV.keys (open KV.Lines "first.kvlog")} {S.left (String.len text) (bytesOf "first.kvlog") == text and not (S.startsWith "FPRW" text)}"))
+    ["FPR", "FPRW", "\{\"k", "\{\"k\":\"a", "a note"];
+  # a store closed after a post has written it, holds no file and answers no more
+  _ = F.remove "closed.kvlog";
+  held = fn u -> (case F.list "/dev/fd" of Ok xs -> L.length xs | Err why -> error why);
+  before = held Unit;
+  closing = L.map (fn n -> (one = open KV.Lines "closed.kvlog"; _ = KV.post "n" (int n) one; _ = ok (KV.close one); one)) (L.range 1 30);
+  _ = print "closed: {held Unit - before} files held, {case KV.history "closed.kvlog" "n" of Ok h -> L.length h | Err _ -> 0} posts written";
+  _ = print "closed: {L.unique (L.map (fn one -> ok (KV.tryPut "n" (int 0) one)) closing)}, {L.unique (L.map (fn one -> ok (KV.close one)) closing)}";
+  0.

@@ -31,11 +31,11 @@ import qualified Type.Substitution as Type
 import Ownership.Shape (LShape(..))
 import Ownership.TypeShape (linShapeT)
 import Frontend.Syntax
-import Frontend.Traverse (sourceGroups)
+import Frontend.Traverse (isCoveredArm, sourceGroups)
 import Infer.Result
 import qualified Infer.Evidence as E
 import Infer.Elaboration
-import Precond (checkedName)
+import Precond (checkedName, openDivision)
 import qualified Struct
 import Control.Monad (forM,unless)
 import Data.Binary (encode)
@@ -453,6 +453,7 @@ planExpr pEnv e = case E.expressionSource e of
     make (Interpolation ps)
   SMark _ _ -> planChildren pEnv e >>= \case [a] -> make (Note a); _ -> corrupt "source mark derivation"
   SApp (SVar "Path") (SStrI [SegStr s]) | sameType (eraseInfType (E.expressionType e)) (TC "String") -> make (LitString s)
+  SApp (SVar mark) (SBin _ _ _) | mark == openDivision -> planChildren pEnv e >>= \case [a] -> make (Note a); _ -> corrupt "marked division derivation"
   SApp (SVar "?hole") (SStrI [SegStr ""]) -> make (GeneratedTrap (anonymousTrap (eraseInfType (E.expressionType e))))
   -- the failing arm of an assumption (Precond.assumeAtoms) is a dead arm
   SApp (SVar "error") (SStrI [SegStr "", SegStr t]) -> make (Assumed t)
@@ -491,8 +492,8 @@ planExpr pEnv e = case E.expressionSource e of
   SBlock ss _ -> planChildren pEnv e >>= planBlock pEnv e 0 ss
   SCase _ arms -> planChildren pEnv e >>= \case
     scrut : bs | length bs == length arms -> do
-      ps <- mapM (\i -> prepSite pEnv (ArmOf (E.expressionIdentity e) i) >>= planPattern pEnv) [0 .. length arms - 1]
-      make (Case scrut (zip ps bs))
+      taken <- sequence [(,b) <$> (prepSite pEnv (ArmOf (E.expressionIdentity e) i) >>= planPattern pEnv) | (i, (_, arm), b) <- zip3 [0 ..] arms bs, not (isCoveredArm arm)]
+      make (Case scrut taken)
     _ -> corrupt "case derivation"
   SBin op _ _ -> do
     cs <- planChildren pEnv e

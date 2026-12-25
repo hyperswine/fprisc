@@ -8,17 +8,19 @@ module Frontend.Parser
     expr,
     immediateMarker,
     statementResult,
+    utf8Bytes,
   )
 where
 
-import Control.Monad ( unless, void, when )
+import Control.Monad ( guard, unless, void, when )
 import Control.Monad.State.Strict ( runState )
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
+import Core.Syntax ( isValueName )
 import Data.Void ( Void )
 import Data.Bits ( shiftR, xor )
-import Data.Char ( isAlphaNum, isLower )
+import Data.Char ( isAlphaNum )
 import Data.List ( (\\), foldl', intercalate, nub, sort, transpose )
 import Frontend.Lexer
     ( P,
@@ -30,10 +32,13 @@ import Frontend.Lexer
       lexeme,
       symbol,
       identChar,
+      nameSegment,
+      wildcard,
       dottedIdent,
       lowerName,
       pName,
       lowerNameRaw,
+      lowerSegment,
       upperName,
       integer,
       integerN,
@@ -58,7 +63,7 @@ import Frontend.Syntax
       SHandlerArm(..),
       SExpr(..) )
 import Frontend.LinearForms ( linearName )
-import Frontend.Traverse ( fallthrough, mentioned, patVars, renameFree )
+import Frontend.Traverse ( coveredArm, fallthrough, guardedCase, mentioned, patVars, renameFree, sFree )
 import Data.Maybe ( isJust )
 import GHC.Float ( castDoubleToWord64, castFloatToWord32, double2Float )
 import Text.Megaparsec
@@ -135,7 +140,7 @@ expr = lamE <|> opExpr
 lamParam :: P String
 lamParam = lowerName <|> do
   o <- getOffset
-  _ <- lexeme (char '_' <* notFollowedBy (satisfy identChar))
+  wildcard
   pure ("_$" ++ show o)
 
 lamParamPat :: P (String, [SStmt])
@@ -144,7 +149,7 @@ lamParamPat =
     [ (, []) <$> lowerName,
       do
         o <- getOffset
-        _ <- lexeme (char '_' <* notFollowedBy (satisfy identChar))
+        wildcard
         pure ("_$" ++ show o, []),
       do
         o <- getOffset
@@ -249,7 +254,7 @@ opExpr = dollarChain
       (\f a b -> SApp (SApp (SVar f) a) b)
         <$> try (lexeme (char '`' *> ident' <* char '`'))
       where
-        ident' = (:) <$> satisfy isLower <*> takeWhileP Nothing identChar
+        ident' = nameSegment >>= \n -> n <$ guard (isValueName n)
 
     appLayer = delayApp <|> forceApp <|> plainApp
       where
@@ -323,11 +328,10 @@ qualUpperName :: P String
 qualUpperName =
   try
     ( do
-        c <- satisfy (\ch -> ch >= 'a' && ch <= 'z')
-        rest <- many (satisfy identChar)
+        m <- lowerSegment
         _ <- char '.'
         u <- upperName
-        pure ((c : rest) ++ "." ++ u)
+        pure (m ++ "." ++ u)
     )
     <|> upperName
 
@@ -339,9 +343,8 @@ qualEffectOp = try $ do
     (revOp, '.' : revEff)
       | let op = reverse revOp,
         let eff = reverse revEff,
-        c : _ <- op,
         not (null eff),
-        isLower c ->
+        isValueName op ->
           pure (eff, op)
     _ -> fail "expected Effect.operation"
 
@@ -479,8 +482,8 @@ varOrProj :: P SExpr
 varOrProj = try $ do
   segs <- dottedIdent
   case segs of
-    [s@(c : _)] | isLower c -> pure (SVar s)
-    (s@(c : _) : rest) | isLower c -> pure (SProj (SVar s) rest)
+    [s] | isValueName s -> pure (SVar s)
+    s : rest | isValueName s -> pure (SProj (SVar s) rest)
     _ -> fail "not a lowercase name"
 
 -- `(e)`, a tuple or a parenthesised block; `(e).f.g` projects a field of
@@ -490,7 +493,7 @@ varOrProj = try $ do
 parensOrTuple :: P SExpr
 parensOrTuple = do
   e <- between (symbol "(") (char ')') parenBody
-  fs <- many (try (char '.' *> ((:) <$> satisfy isLower <*> takeWhileP Nothing identChar)))
+  fs <- many (try (char '.' *> nameSegment >>= \f -> f <$ guard (isValueName f)))
   sc
   pure (if null fs then e else SProj e fs)
 
@@ -701,7 +704,7 @@ patAsP = patConsP >>= go
   where
     go p =
       ( do
-          n <- try (asKw *> (lowerName <|> ("_" <$ symbol "_")))
+          n <- try (asKw *> (lowerName <|> ("_" <$ wildcard)))
           go (PAsP p n)
       )
         <|> pure p
@@ -721,7 +724,7 @@ patAppP =
 patAtomP :: Bool -> P PPat
 patAtomP stopAtAs =
   choice
-    [ PBase PWild <$ symbol "_",
+    [ PBase PWild <$ wildcard,
       PBase . PInt <$> integer,
       PBase <$> strPat,
       listPatP,
@@ -731,7 +734,7 @@ patAtomP stopAtAs =
       do
         when stopAtAs $ do
           notFollowedBy whenKw
-          notFollowedBy (try (asKw *> (void lowerName <|> void (symbol "_")) *> lookAhead patEnd))
+          notFollowedBy (try (asKw *> (void lowerName <|> wildcard) *> lookAhead patEnd))
         PBase . PVar <$> lowerName
     ]
   where
@@ -865,16 +868,25 @@ lowerPPatWithAs scVar = go id True
         Right (sp, bindHere ++ more)
       POrP _ _ -> Left "unexpected or-pattern after expansion"
 
+-- A `case` with guards or as-patterns gives its scrutinee a name. An arm whose
+-- guard fails goes on with the arms after it: the rest, a case of its own. A
+-- pattern with something to test reaches the rest from two places, so the rest
+-- is bound once, as the clauses of a guarded local function are, and in front
+-- of the case: inside the arm it would read the arm's names for its own.
+--
+-- What the unguarded arms before the rest match cannot arrive there. The rest
+-- opens with their patterns, as arms that are only there for the coverage check
+-- (`coveredArm`).
 desugarCase :: Int -> SExpr -> [(PPat, Maybe SExpr, SExpr)] -> Either String SExpr
 desugarCase caseOff scrut rawArms = do
-  let scVar = "$case_sc" ++ show caseOff
-  expanded <- concat <$> mapM (expandArm scVar) rawArms
-  let needsScrutVar = any (\(_, asBinds, mG, _) -> not (null asBinds) || maybe False (const True) mG) expanded
-  if not needsScrutVar
-    then Right (SCase scrut [(sp, b) | (sp, _, _, b) <- expanded])
-    else Right (SBlock [SBind scVar [] scrut] (buildCase scVar expanded))
+  expanded <- concat <$> mapM expandArm rawArms
+  pure $
+    if and [null asBinds && null mG | (_, asBinds, mG, _) <- expanded]
+      then SCase scrut [(sp, b) | (sp, _, _, b) <- expanded]
+      else SBlock [SBind scVar [] scrut] (from 0 [] expanded)
   where
-    expandArm scVar (p, mG, b) = do
+    scVar = (if or [True | (_, Just _, _) <- rawArms] then guardedCase else "$case_sc") ++ show caseOff
+    expandArm (p, mG, b) = do
       ps <- expandOrP p
       mapM
         ( \p1 -> do
@@ -884,32 +896,31 @@ desugarCase caseOff scrut rawArms = do
         ps
     prependStmts [] e = e
     prependStmts ss e = SBlock ss e
-    buildCase _ [] = SCase (SVar "Unit") []
-    buildCase scVar arms =
-      let (plain, rest) = span isPlain arms
-          plainArms = [(sp, prependStmts asBinds b) | (sp, asBinds, _, b) <- plain]
-       in case rest of
-            [] -> SCase (SVar scVar) plainArms
-            ((sp, asBinds, mG, b) : more) ->
-              let fallback = buildCase scVar more
-                  bodyWithGuard = case mG of
-                    Nothing -> prependStmts asBinds b
-                    Just cond ->
-                      let cond' = prependStmts asBinds cond
-                          b' = prependStmts asBinds b
-                       in if null more
-                            then SCase cond' [(PCon "True" [], b')]
-                            else SCase cond' [(PCon "True" [], b'), (PCon "False" [], fallback)]
-                  armEntry = (sp, bodyWithGuard)
-                  tailArms =
-                    if isAlwaysMatch sp || null more
-                      then [armEntry]
-                      else [armEntry, (PWild, fallback)]
-               in SCase (SVar scVar) (plainArms ++ tailArms)
-    isPlain (_, _, mG, _) = maybe True (const False) mG
-    isAlwaysMatch (PVar _) = True
-    isAlwaysMatch PWild = True
-    isAlwaysMatch _ = False
+    from :: Int -> [SPat] -> [(SPat, [SStmt], Maybe SExpr, SExpr)] -> SExpr
+    from i covered arms = case after of
+      (sp, asBinds, Just cond, b) : more ->
+        let rest = SMark caseOff (from (i + 1) (covered ++ map shape before) more)
+            always = isIrrefutableSPat sp
+            own = patVars sp ++ concat [case st of SBind n _ _ -> [n]; SBindPat q _ -> patVars q; SUnit _ -> [] | st <- asBinds]
+            inside = always && all (`notElem` sFree rest) own
+            restName = fallthrough scVar i
+            next = if inside then rest else SApp (SVar restName) (SVar "Unit")
+            guardedArm = (sp, SCase (prependStmts asBinds cond) [(PCon "True" [], prependStmts asBinds b), (PCon "False" [], next)])
+            here = SCase (SVar scVar) (map taken covered ++ map plain before ++ guardedArm : [(PWild, next) | not always])
+         in if inside then here else SBlock [SBind restName ["unit#"] rest] here
+      _ -> SCase (SVar scVar) (map taken covered ++ map plain before)
+      where
+        (before, after) = break (\(_, _, mG, _) -> not (null mG)) arms
+    plain (sp, asBinds, _, b) = (sp, prependStmts asBinds b)
+    shape (sp, _, _, _) = blank sp
+    taken sp = (sp, coveredArm)
+    -- what a pattern tests, with no names of its own
+    blank = \case
+      PCon c ps -> PCon c (map blank ps)
+      PTup ps -> PTup (map blank ps)
+      PInt n -> PInt n
+      PStr s -> PStr s
+      _ -> PWild
 
 pattern' :: P SPat
 pattern' = patConsP >>= either fail pure . lowerNoAsP
@@ -971,6 +982,8 @@ topDecl =
       structDecl,
       oldRefinedDecl,
       try refinedDecl,
+      oldLinearDecl,
+      badMultiplicity,
       try typeDecl,
       oldShapeDecl,
       oldShapeFormer,
@@ -1147,7 +1160,7 @@ layoutDecl = do
   either fail pure (expandLayout n fs)
   where
     field = do
-      f <- pName <|> (lexeme (char '_' <* notFollowedBy (satisfy identChar)) >> pure "_")
+      f <- pName <|> ("_" <$ wildcard)
       _ <- lexeme (char ':')
       t <- upperName
       off <- optional (symbol "@" *> integer)
@@ -1360,7 +1373,7 @@ tyAtom =
       -- their qualifier, and unsafe-sig suggestions print them
       try (do m <- lowerNameRaw; _ <- char '.'; u <- upperName; pure (TCon (m ++ "." ++ u) [])),
       flip TCon [] <$> upperName,
-      TOther <$ lexeme (char '_' <* notFollowedBy (satisfy identChar)),
+      TOther <$ wildcard,
       recordTy,
       try (do _ <- char '?'; _ <- char '?'; sc; pure (TCon "??" [])),
       try (do _ <- char '?'; n <- lowerNameRaw; pure (TCon ("?" ++ n) [])),
@@ -1412,18 +1425,23 @@ refinedDecl = do
   dotTerm
   pure (TRefine n v t p)
 
+-- `Box a = Type (Box a | Empty).`, and `Handle = Type 1 Int.` for a linear
+-- type: the `1` follows the former, so the left of `=` is a name and its
+-- parameters in every declaration (decision 4 of
+-- docs/2026-12-05-DECLARATION-FORMERS-AND-REFINEMENTS.md). An integer is not
+-- a type, so `Type 1 Int` and `Type 1 (A | B)` cannot be read another way.
 typeDecl :: P STop
 typeDecl = do
   n <- upperName
-  mult <- optional integer
   params <- many lowerName
   eqSign
   _ <- keyword "Type"
+  linear <- linearMark
   cons <-
     parens (conDecl `sepBy1` pipeSep)
       <|> newtypeCon n
   dotTerm
-  pure (TType n (mult == Just 1) params cons)
+  pure (TType n linear params cons)
   where
     conDecl = do
       c <- upperName
@@ -1433,17 +1451,73 @@ typeDecl = do
       args <- some tyAtom
       pure [(n, args)]
 
-coTypeDecl :: P [STop]
-coTypeDecl = do
+-- The linearity mark after a former: nothing, or `1`. Linear is the only
+-- multiplicity there is, so any other number is refused (until 25 Dec 2026
+-- `T 2 = Type ...` was accepted and meant an ordinary type). topDecl runs
+-- typeDecl under `try`, which would lose that refusal, so the words the
+-- reader sees come from badMultiplicity, which topDecl tries first.
+linearMark :: P Bool
+linearMark = do
+  mult <- optional integer
+  case mult of
+    Nothing -> pure False
+    Just 1 -> pure True
+    Just _ -> fail onlyMultiplicity
+
+onlyMultiplicity :: String
+onlyMultiplicity = "the only multiplicity is 1 (linear)"
+
+-- `T = Type 2 (...).`: a number other than 1 where the mark stands. Only
+-- the prefix backtracks; once it matches, the error stands.
+badMultiplicity :: P STop
+badMultiplicity = do
+  try $ do
+    _ <- upperName
+    _ <- many lowerName
+    eqSign
+    _ <- keyword "Type"
+    mult <- integer
+    when (mult == 1) empty
+  fail onlyMultiplicity
+
+-- `Handle 1 = Type Int.` was the spelling until 25 Dec 2026: the mark stood
+-- between the name and its parameters. It is refused with the rewrite, as
+-- the old record and refinement spellings are. Only the prefix backtracks;
+-- once it matches, the error stands.
+oldLinearDecl :: P STop
+oldLinearDecl = do
   (n, mult, params) <- try $ do
     n <- upperName
-    mult <- optional integer
+    mult <- integer
+    params <- many lowerName
+    eqSign
+    _ <- keyword "Type"
+    pure (n, mult, params)
+  let headOf = unwords (n : params)
+  if mult /= 1
+    then fail onlyMultiplicity
+    else
+      fail
+        ( "a linear type is marked after Type: write `" ++ headOf ++ " = Type 1 ...` (the `"
+            ++ unwords (n : "1" : params)
+            ++ " = Type ...` form was removed before 1.0)"
+        )
+
+coTypeDecl :: P [STop]
+coTypeDecl = do
+  (n, mult0, params) <- try $ do
+    n <- upperName
+    mult0 <- optional integer
     params <- many lowerName
     eqSign
     _ <- keyword "CoType"
-    pure (n, mult, params)
-  when (mult == Just 1) $
-    fail ("linear CoType `" ++ n ++ "` is not supported")
+    pure (n, mult0, params)
+  -- a mark in either place: no CoType is linear, whichever spelling asks
+  mult1 <- optional integer
+  case mult0 <|> mult1 of
+    Nothing -> pure ()
+    Just 1 -> fail ("linear CoType `" ++ n ++ "` is not supported")
+    Just _ -> fail onlyMultiplicity
   cons <-
     parens (conDecl `sepBy1` pipeSep)
       <|> newtypeCon n
@@ -1476,8 +1550,8 @@ shapeFormer = do
 
 -- The pre-1.0 spellings are refused with the rewrite (S2 of the declaration
 -- formers page): `Pos = Type (n : Int | ...)`, `Point = { ... }` and
--- `Point = Shape { ... }`. Only the
--- prefix backtracks; once it matches, the error stands.
+-- `Point = Shape { ... }` here, `Handle 1 = Type ...` in oldLinearDecl. Only
+-- the prefix backtracks; once it matches, the error stands.
 oldRefinedDecl :: P STop
 oldRefinedDecl = do
   n <- try (upperName <* eqSign <* keyword "Type" <* lookAhead (symbol "(" *> lowerName *> lexeme (char ':')))
@@ -1508,16 +1582,12 @@ otherAlias = do
     qualTarget =
       try
         ( do
-            m <- lowerNameNoWs
+            m <- lowerSegment
             _ <- char '.'
             t <- upperName
             pure (m ++ "." ++ t)
         )
         <|> upperName
-    lowerNameNoWs = do
-      c <- satisfy (\ch -> ch >= 'a' && ch <= 'z')
-      rest <- many (satisfy identChar)
-      pure (c : rest)
 
 bindingDecls :: P [STop]
 bindingDecls = do

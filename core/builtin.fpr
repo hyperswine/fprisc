@@ -21,7 +21,7 @@
 
 # ---- a linear handle (the `1` marks linear; the checker keys on it) ---------
 
-Handle 1 = Type Int.
+Handle = Type 1 Int.
 newHandle : Int -> Handle.
 newHandle v = Handle v.
 closeHandle : Handle -> Int.
@@ -57,58 +57,58 @@ Int = Struct Arith Eq Ord {
   max = fn a b -> case a > b of True -> a | False -> b,
   mod = fn a b -> q = a / b; case q < 0 of True -> (a - (q + 1) * b) + b | False -> a - q * b,
   neg = fn a -> 0 - a,
-  pow = fn a n -> intPow a n,
-  foldRange = fn f z lo hi -> intFoldRange f z lo hi,
-  fold = fn f z n -> intFoldRange f z 0 n,
-  times = fn n f z -> intTimes n f z,
-  forRange = fn lo hi f -> intForRange lo hi f
+  pow = fn a n -> _intPow a n,
+  foldRange = fn f z lo hi -> _intFoldRange f z lo hi,
+  fold = fn f z n -> _intFoldRange f z 0 n,
+  times = fn n f z -> _intTimes n f z,
+  forRange = fn lo hi f -> _intForRange lo hi f
 }.
 # Bounded half-open range iteration [lo, hi): i = lo, lo + 1, ..., hi - 1.
 # Verified total via `| measure`; linear accumulators thread cleanly through `z`.
-intFoldRange : (b -> Int -> b) -> b -> Int -> Int -> b .
-intFoldRange f z lo hi = case lo < hi of True -> intFoldRangeGo f z lo hi | False -> z.
-intFoldRangeGo : (b -> Int -> b) -> b -> (i : Int) -> (hi : Int | measure (hi - i)) -> b .
-intFoldRangeGo f z i hi = case i < hi of True -> intFoldRangeGo f (f z i) (i + 1) hi | False -> z.
+_intFoldRange : (b -> Int -> b) -> b -> Int -> Int -> b .
+_intFoldRange f z lo hi = case lo < hi of True -> _intFoldRangeGo f z lo hi | False -> z.
+_intFoldRangeGo : (b -> Int -> b) -> b -> (i : Int) -> (hi : Int | measure (hi - i)) -> b .
+_intFoldRangeGo f z i hi = case i < hi of True -> _intFoldRangeGo f (f z i) (i + 1) hi | False -> z.
 
-intTimes : Int -> (b -> b) -> b -> b .
-intTimes n f z = case n > 0 of True -> intTimesGo n f z | False -> z.
-intTimesGo : (n : Int | measure n) -> (b -> b) -> b -> b .
-intTimesGo n f z = case n > 0 of True -> intTimesGo (n - 1) f (f z) | False -> z.
+_intTimes : Int -> (b -> b) -> b -> b .
+_intTimes n f z = case n > 0 of True -> _intTimesGo n f z | False -> z.
+_intTimesGo : (n : Int | measure n) -> (b -> b) -> b -> b .
+_intTimesGo n f z = case n > 0 of True -> _intTimesGo (n - 1) f (f z) | False -> z.
 
-intForRange : Int -> Int -> (Int -> Unit) -> Unit .
-intForRange lo hi f = intFoldRange (fn u i -> f i) Unit lo hi.
+_intForRange : Int -> Int -> (Int -> Unit) -> Unit .
+_intForRange lo hi f = _intFoldRange (fn u i -> f i) Unit lo hi.
 
 # `^` resolves here: exact exponentiation by squaring.  A negative
 # exponent has no exact answer and is refused by name, as in Sol.
-intPow : unsafe Int -> Int -> Int .
-intPow a n = case n < 0 of
+_intPow : unsafe Int -> Int -> Int .
+_intPow a n = case n < 0 of
     True -> error "(^): negative exponent"
   | False -> case n == 0 of
       True -> 1
     | False -> case n - (n / 2) * 2 == 0 of
-        True -> intSq (intPow a (n / 2))
-      | False -> a * intPow a (n - 1).
-intSq x = x * x.
+        True -> _intSq (_intPow a (n / 2))
+      | False -> a * _intPow a (n - 1).
+_intSq x = x * x.
 
 # the CHECKED decimal parse a generated message codec uses (FPRISC.hs codecFor):
 # the whole string, an optional leading "-", digits -- or an Err
-wireInt : String -> Result Int String .
-wireInt s = case String.len s == 0 of
+_wireInt : String -> Result Int String .
+_wireInt s = case String.len s == 0 of
     True -> Err "not a number"
   | False -> (case String.at s 0 == 45 of
-      True -> (case String.len s == 1 of True -> Err "not a number" | False -> wireDigits s 1 (String.len s) 0 True (0 - (2 ^ 62)))
-    | False -> wireDigits s 0 (String.len s) 0 False (0 - (2 ^ 62))).
+      True -> (case String.len s == 1 of True -> Err "not a number" | False -> _wireDigits s 1 (String.len s) 0 True (0 - (2 ^ 62)))
+    | False -> _wireDigits s 0 (String.len s) 0 False (0 - (2 ^ 62))).
 # The digits accumulate NEGATIVELY so the most negative 63-bit wire Int is
 # readable; wire input is untrusted so values past 63 bits are rejected.
-wireDigits : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Bool -> Int -> Result Int String .
-wireDigits s i n acc neg lo = case i >= n of
+_wireDigits : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Bool -> Int -> Result Int String .
+_wireDigits s i n acc neg lo = case i >= n of
     True -> (case neg of
         True -> Ok acc
       | False -> (case acc == lo of True -> Err "out of range" | False -> Ok (0 - acc)))
   | False -> (case String.at s i >= 48 and String.at s i <= 57 of
       True -> (case acc < (lo + (String.at s i - 48) + 9) / 10 of
           True -> Err "out of range"
-        | False -> wireDigits s (i + 1) n (acc * 10 - (String.at s i - 48)) neg lo)
+        | False -> _wireDigits s (i + 1) n (acc * 10 - (String.at s i - 48)) neg lo)
     | False -> Err "not a number").
 
 # ---- Wire: the neutral tree a generated codec speaks (FPRISC.hs encE / decE) --------
@@ -130,7 +130,7 @@ wireAt : String -> Result a String -> Result a String .
 wireAt place r = case r of Ok x -> Ok x | Err e -> Err (String.cat place (String.cat ": " e)).
 
 wireToInt : Wire -> Result Int String .
-wireToInt w = case w of WInt n -> Ok n | WStr t -> wireInt t | _ -> Err "expected a number".
+wireToInt w = case w of WInt n -> Ok n | WStr t -> _wireInt t | _ -> Err "expected a number".
 
 wireToStr : Wire -> Result String String .
 wireToStr w = case w of WStr t -> Ok t | WInt n -> Ok (str n) | _ -> Err "expected a string".
@@ -144,11 +144,11 @@ wireToBool w = case w of
   | _ -> Err "expected True or False".
 
 wireToList : (Wire -> Result a String) -> Wire -> Result (List a) String .
-wireToList dec w = case w of WList xs -> wireListGo dec xs 0 Nil | _ -> Err "expected a list".
-wireListGo : (Wire -> Result a String) -> (xs : List Wire | measure xs) -> Int -> List a -> Result (List a) String .
-wireListGo dec xs i acc = case xs of
+wireToList dec w = case w of WList xs -> _wireListGo dec xs 0 Nil | _ -> Err "expected a list".
+_wireListGo : (Wire -> Result a String) -> (xs : List Wire | measure xs) -> Int -> List a -> Result (List a) String .
+_wireListGo dec xs i acc = case xs of
     Nil -> Ok (wireRev acc Nil)
-  | x :: r -> (case dec x of Ok v -> wireListGo dec r (i + 1) (v :: acc) | Err e -> Err (String.cat (str i) (String.cat ": " e))).
+  | x :: r -> (case dec x of Ok v -> _wireListGo dec r (i + 1) (v :: acc) | Err e -> Err (String.cat (str i) (String.cat ": " e))).
 wireRev : (xs : List a | measure xs) -> List a -> List a .
 wireRev xs acc = case xs of Nil -> acc | x :: r -> wireRev r (x :: acc).
 
@@ -168,20 +168,20 @@ wireCon w = case w of
 
 # ---- String: (+) concatenates; (-) is DEconcatenation --------------------------
 # (a + b) - b == a: removes b when it is a suffix of a, else a unchanged.
-strTake s n = strTakeGo s n 0 "".
-strTakeGo : String -> (n : Int) -> (i : Int | measure (n - i)) -> String -> String .
-strTakeGo s n i acc = case i >= n of True -> acc | False -> strTakeGo s n (i + 1) (String.cat acc (String.fromCode (String.at s i))).
-strSufEq : String -> String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> Bool .
-strSufEq s t off i n | i >= n = True.
-strSufEq s t off i n | String.at s (off + i) == String.at t i = strSufEq s t off (i + 1) n.
-strSufEq s t off i n = False.
-strSub a b =
+_strTake s n = _strTakeGo s n 0 "".
+_strTakeGo : String -> (n : Int) -> (i : Int | measure (n - i)) -> String -> String .
+_strTakeGo s n i acc = case i >= n of True -> acc | False -> _strTakeGo s n (i + 1) (String.cat acc (String.fromCode (String.at s i))).
+_strSufEq : String -> String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> Bool .
+_strSufEq s t off i n | i >= n = True.
+_strSufEq s t off i n | String.at s (off + i) == String.at t i = _strSufEq s t off (i + 1) n.
+_strSufEq s t off i n = False.
+_strSub a b =
   la = String.len a;
   lb = String.len b;
   case lb > la of
     True -> a
-  | False -> strSubGo a b la lb.
-strSubGo a b la lb = case strSufEq a b (la - lb) 0 lb of True -> strTake a (la - lb) | False -> a.
+  | False -> _strSubGo a b la lb.
+_strSubGo a b la lb = case _strSufEq a b (la - lb) 0 lb of True -> _strTake a (la - lb) | False -> a.
 
 # ---- string order, search and parse (were C in runtime.c) -------------------
 # Same names and contracts as Sol's natives: byte strings, 0-based, -1 = not
@@ -202,19 +202,19 @@ strCmpGo a b i la lb = 1.
 
 # the first match of p in s at or after `from` (a negative from is 0); -1 = none
 strIndexFrom : String -> String -> Int -> Int .
-strIndexFrom p s from = strIndexGo p s (case from < 0 of True -> 0 | False -> from) (String.len p) (String.len s).
-strIndexGo : String -> String -> (i : Int | measure (ls - i)) -> Int -> (ls : Int) -> Int .
-strIndexGo p s i lp ls | lp <= 0 = (case i <= ls of True -> i | False -> 0 - 1).
-strIndexGo p s i lp ls | i + lp > ls = 0 - 1.
-strIndexGo p s i lp ls | i >= ls = 0 - 1. # unreachable (lp >= 1 here); the measure's floor
-strIndexGo p s i lp ls | strMatchAt p s i 0 lp == lp = i.
-strIndexGo p s i lp ls = strIndexGo p s (i + 1) lp ls.
+strIndexFrom p s from = _strIndexGo p s (case from < 0 of True -> 0 | False -> from) (String.len p) (String.len s).
+_strIndexGo : String -> String -> (i : Int | measure (ls - i)) -> Int -> (ls : Int) -> Int .
+_strIndexGo p s i lp ls | lp <= 0 = (case i <= ls of True -> i | False -> 0 - 1).
+_strIndexGo p s i lp ls | i + lp > ls = 0 - 1.
+_strIndexGo p s i lp ls | i >= ls = 0 - 1. # unreachable (lp >= 1 here); the measure's floor
+_strIndexGo p s i lp ls | _strMatchAt p s i 0 lp == lp = i.
+_strIndexGo p s i lp ls = _strIndexGo p s (i + 1) lp ls.
 # how many of p's characters match s's from i on (lp: all of them); an Int,
 # so no Bool crosses the call
-strMatchAt : String -> String -> Int -> (k : Int | measure (lp - k)) -> (lp : Int) -> Int .
-strMatchAt p s i k lp | k >= lp = k.
-strMatchAt p s i k lp | String.at s (i + k) == String.at p k = strMatchAt p s i (k + 1) lp.
-strMatchAt p s i k lp = k.
+_strMatchAt : String -> String -> Int -> (k : Int | measure (lp - k)) -> (lp : Int) -> Int .
+_strMatchAt p s i k lp | k >= lp = k.
+_strMatchAt p s i k lp | String.at s (i + k) == String.at p k = _strMatchAt p s i (k + 1) lp.
+_strMatchAt p s i k lp = k.
 strIndexOf : String -> String -> Int .
 strIndexOf p s = strIndexFrom p s 0.
 
@@ -223,40 +223,40 @@ strIndexOf p s = strIndexFrom p s 0.
 # stops the program, as Sol's parseInt does
 # (docs/2026-12-02-INT-EXACT-SURFACE.md; it used to stop reading at the first
 # non-digit and at the digit that would pass 2^62 - 1, and answer what it
-# had).  wireInt above and String.toInt answer a Result instead.
+# had).  _wireInt above and String.toInt answer a Result instead.
 parseInt : String -> Int .
-parseInt s = parseSigned s (parseSpaces s 0 (String.len s)).
+parseInt s = _parseSigned s (_parseSpaces s 0 (String.len s)).
 # private: a helper of parseInt
-parseSpaces : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int .
-parseSpaces s i n | i < n and String.at s i == 32 = parseSpaces s (i + 1) n.
-parseSpaces s i n = i.
+_parseSpaces : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int .
+_parseSpaces s i n | i < n and String.at s i == 32 = _parseSpaces s (i + 1) n.
+_parseSpaces s i n = i.
 # private: a helper of parseInt
-parseSigned : String -> Int -> Int .
-parseSigned s i = case i < String.len s and String.at s i == 45 of
-    True -> 0 - parseFirst s (i + 1)
-  | False -> parseFirst s i.
+_parseSigned : String -> Int -> Int .
+_parseSigned s i = case i < String.len s and String.at s i == 45 of
+    True -> 0 - _parseFirst s (i + 1)
+  | False -> _parseFirst s i.
 # private: a helper of parseInt
-parseFirst : String -> Int -> Int .
-parseFirst s i = case i < String.len s and String.at s i >= 48 and String.at s i <= 57 of
-    True -> parseDigits s i (String.len s) 0
-  | False -> parseBad s.
+_parseFirst : String -> Int -> Int .
+_parseFirst s i = case i < String.len s and String.at s i >= 48 and String.at s i <= 57 of
+    True -> _parseDigits s i (String.len s) 0
+  | False -> _parseBad s.
 # private: a helper of parseInt
-parseDigits : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int .
-parseDigits s i n acc | i >= n = acc.
-parseDigits s i n acc | String.at s i >= 48 and String.at s i <= 57 = parseDigits s (i + 1) n (acc * 10 + (String.at s i - 48)).
-parseDigits s i n acc = parseRest s i n acc.
+_parseDigits : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int .
+_parseDigits s i n acc | i >= n = acc.
+_parseDigits s i n acc | String.at s i >= 48 and String.at s i <= 57 = _parseDigits s (i + 1) n (acc * 10 + (String.at s i - 48)).
+_parseDigits s i n acc = _parseRest s i n acc.
 # private: a helper of parseInt
-parseRest : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int .
-parseRest s i n acc | i >= n = acc.
-parseRest s i n acc | String.at s i == 32 or String.at s i == 9 or String.at s i == 10 or String.at s i == 13 = parseRest s (i + 1) n acc.
-parseRest s i n acc = parseBad s.
+_parseRest : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int .
+_parseRest s i n acc | i >= n = acc.
+_parseRest s i n acc | String.at s i == 32 or String.at s i == 9 or String.at s i == 10 or String.at s i == 13 = _parseRest s (i + 1) n acc.
+_parseRest s i n acc = _parseBad s.
 # private: a helper of parseInt
-parseBad : String -> Int .
-parseBad s = error (String.cat "parseInt: not an integer: " (String.cat (String.fromCode 34) (String.cat s (String.fromCode 34)))).
+_parseBad : String -> Int .
+_parseBad s = error (String.cat "parseInt: not an integer: " (String.cat (String.fromCode 34) (String.cat s (String.fromCode 34)))).
 
 String = Struct Add Eq {
   (+) = fn a b -> String.cat a b,
-  (-) = fn a b -> strSub a b,
+  (-) = fn a b -> _strSub a b,
   zero = "",
   (==) = fn a b -> a == b,
   # byte order, as std/order's Order.string: a prefix sorts first
@@ -272,20 +272,20 @@ listAppend : (a : List c29 | measure a) -> List c29 -> List c29 .
 listAppend a b = case a of Nil -> b | x :: r -> x :: listAppend r b.
 listLen : (l : List d29 | measure l) -> Int .
 listLen l = case l of Nil -> 0 | _ :: r -> 1 + listLen r.
-listTake : (l : List e | measure l) -> Int -> List e .
-listTake l n = case n <= 0 of True -> Nil | False -> (case l of Nil -> Nil | x :: r -> x :: listTake r (n - 1)).
+_listTake : (l : List e | measure l) -> Int -> List e .
+_listTake l n = case n <= 0 of True -> Nil | False -> (case l of Nil -> Nil | x :: r -> x :: _listTake r (n - 1)).
 listDrop : (l : List e | measure l) -> Int -> List e .
 listDrop l n = case n <= 0 of True -> l | False -> (case l of Nil -> Nil | _ :: r -> listDrop r (n - 1)).
-listSub a b =
+_listSub a b =
   la = listLen a;
   lb = listLen b;
   case lb > la of
     True -> a
-  | False -> listSubGo a b la lb.
+  | False -> _listSubGo a b la lb.
 # elementwise: whole-value == on cons cells is tag-shallow by design
-listPrefEq : List e -> (b : List e | measure b) -> Bool .
-listPrefEq a b = case b of Nil -> True | y :: br -> (case a of Nil -> False | x :: ar -> (case x == y of True -> listPrefEq ar br | False -> False)).
-listSubGo a b la lb = case listPrefEq (listDrop a (la - lb)) b of True -> listTake a (la - lb) | False -> a.
+_listPrefEq : List e -> (b : List e | measure b) -> Bool .
+_listPrefEq a b = case b of Nil -> True | y :: br -> (case a of Nil -> False | x :: ar -> (case x == y of True -> _listPrefEq ar br | False -> False)).
+_listSubGo a b la lb = case _listPrefEq (listDrop a (la - lb)) b of True -> _listTake a (la - lb) | False -> a.
 
 # the blessed list recursion scheme (recursive INSIDE, marked honestly;
 # callers stay safe -- the library boundary is the trust line)
@@ -294,8 +294,8 @@ listFold f z l = case l of Nil -> z | x :: r -> listFold f (f x z) r.
 # List.fold's worker: listFold with the result so far as the step's first argument.
 # It is a loop of its own: a wrapper around listFold costs a second call for each element
 # when the step is not known at compile time (1.7 times the instructions).
-listFoldFrom : (b -> a -> b) -> b -> (l : List a | measure l) -> b .
-listFoldFrom f z l = case l of Nil -> z | x :: r -> listFoldFrom f (f z x) r.
+_listFoldFrom : (b -> a -> b) -> b -> (l : List a | measure l) -> b .
+_listFoldFrom f z l = case l of Nil -> z | x :: r -> _listFoldFrom f (f z x) r.
 listMap : (a -> b) -> (l : List a | measure l) -> List b .
 listMap f l = case l of Nil -> Nil | x :: r -> f x :: listMap f r.
 
@@ -305,13 +305,13 @@ listMap f l = case l of Nil -> Nil | x :: r -> f x :: listMap f r.
 # functions above are older and have the list, or the element, first.
 
 List = Struct Add Functor {
-  fold = fn f z l -> listFoldFrom f z l,
+  fold = fn f z l -> _listFoldFrom f z l,
   map = fn f l -> listMap f l,
   (+) = fn a b -> listAppend a b,
-  (-) = fn a b -> listSub a b,
+  (-) = fn a b -> _listSub a b,
   zero = Nil,
   len = fn l -> listLen l,
-  take = fn n l -> listTake l n,
+  take = fn n l -> _listTake l n,
   drop = fn n l -> listDrop l n
 }.
 
@@ -319,8 +319,8 @@ List = Struct Add Functor {
 
 fromTo : (a : Int | measure (b - a)) -> (b : Int) -> List Int .
 fromTo a b = case a > b of True -> Nil | False -> a :: fromTo (a + 1) b.
-mapV : (l31 -> m31) -> (v : List l31 | measure v) -> List m31 .
-mapV f v = case v of Nil -> Nil | x :: rest -> f x :: mapV f rest.
+_mapV : (l31 -> m31) -> (v : List l31 | measure v) -> List m31 .
+_mapV f v = case v of Nil -> Nil | x :: rest -> f x :: _mapV f rest.
 sumV : (v : List Int | measure v) -> Int .
 sumV v = case v of Nil -> 0 | x :: rest -> x + sumV rest.
 
@@ -354,197 +354,200 @@ parMapList length splitAt mapChunk append xs = mapChunk xs.
 # makes one byte and slicing counts bytes (docs/2026-12-09-NATIVE-BYTES.md).
 Bytes = Type (BytesOf String).
 
-bytesStr : Bytes -> String .
-bytesStr b = case b of BytesOf s -> s.
+_bytesStr : Bytes -> String .
+_bytesStr b = case b of BytesOf s -> s.
 
-bytesFromList : List Int -> Result Bytes String .
-bytesFromList xs = case bytesAllOctets xs of
-    True -> Ok (BytesOf (strJoin "" (mapV String.fromCode xs)))
+_bytesFromList : List Int -> Result Bytes String .
+_bytesFromList xs = case _bytesAllOctets xs of
+    True -> Ok (BytesOf (strJoin "" (_mapV String.fromCode xs)))
   | False -> Err "byte values must be integers in 0..255".
-bytesAllOctets : (xs : List Int | measure xs) -> Bool .
-bytesAllOctets xs = case xs of
+_bytesAllOctets : (xs : List Int | measure xs) -> Bool .
+_bytesAllOctets xs = case xs of
     Nil -> True
-  | x :: r -> (case x >= 0 and x <= 255 of True -> bytesAllOctets r | False -> False).
+  | x :: r -> (case x >= 0 and x <= 255 of True -> _bytesAllOctets r | False -> False).
 
-bytesToList : Bytes -> List Int .
-bytesToList b = s = bytesStr b; bytesCodes s (String.len s - 1) Nil.
-bytesCodes : String -> (i : Int | measure i) -> List Int -> List Int .
-bytesCodes s i acc = case i < 0 of True -> acc | False -> bytesCodes s (i - 1) (String.at s i :: acc).
+_bytesToList : Bytes -> List Int .
+_bytesToList b = s = _bytesStr b; _bytesCodes s (String.len s - 1) Nil.
+_bytesCodes : String -> (i : Int | measure i) -> List Int -> List Int .
+_bytesCodes s i acc = case i < 0 of True -> acc | False -> _bytesCodes s (i - 1) (String.at s i :: acc).
 
 bytesAt : Int -> Bytes -> Result Int String .
-bytesAt i b = s = bytesStr b;
+bytesAt i b = s = _bytesStr b;
   case i >= 0 and i < String.len s of True -> Ok (String.at s i) | False -> Err "byte index out of range".
 
-bytesSlice : Int -> Int -> Bytes -> Result Bytes String .
-bytesSlice start count b = s = bytesStr b;
+_bytesSlice : Int -> Int -> Bytes -> Result Bytes String .
+_bytesSlice start count b = s = _bytesStr b;
   case start >= 0 and count >= 0 and start + count <= String.len s of
     True -> Ok (BytesOf (String.sub s start count))
   | False -> Err "byte slice out of range".
 
 # fixed-width unsigned reads: a read past the end is None (std/binary's rule)
-bytesUint : Int -> Bool -> Int -> Bytes -> Option Int .
-bytesUint w big at b = s = bytesStr b;
+_bytesUint : Int -> Bool -> Int -> Bytes -> Option Int .
+_bytesUint w big at b = s = _bytesStr b;
   case at >= 0 and at + w <= String.len s of
-    True -> Some (bytesUintGo s at w big 0 0)
+    True -> Some (_bytesUintGo s at w big 0 0)
   | False -> None.
-bytesUintGo : String -> Int -> (w : Int) -> Bool -> (k : Int | measure (w - k)) -> Int -> Int .
-bytesUintGo s at w big k acc = case k >= w of
+_bytesUintGo : String -> Int -> (w : Int) -> Bool -> (k : Int | measure (w - k)) -> Int -> Int .
+_bytesUintGo s at w big k acc = case k >= w of
     True -> acc
-  | False -> bytesUintGo s at w big (k + 1) (acc * 256 + String.at s (case big of True -> at + k | False -> at + w - 1 - k)).
+  | False -> _bytesUintGo s at w big (k + 1) (acc * 256 + String.at s (case big of True -> at + k | False -> at + w - 1 - k)).
 
 # fixed-width writes: the low bits, negatives as two's complement
-bytesPow256 : (w : Int | measure w) -> Int .
-bytesPow256 w = case w <= 0 of True -> 1 | False -> 256 * bytesPow256 (w - 1).
-bytesPut : Int -> Bool -> Int -> Bytes .
-bytesPut w big v = m = band v (bytesPow256 w - 1); BytesOf (strJoin "" (bytesPutGo m w big 0 Nil)).
-bytesPutGo : Int -> (w : Int) -> Bool -> (k : Int | measure (w - k)) -> List String -> List String .
-bytesPutGo m w big k acc = case k >= w of
+_bytesPow256 : (w : Int | measure w) -> Int .
+_bytesPow256 w = case w <= 0 of True -> 1 | False -> 256 * _bytesPow256 (w - 1).
+_bytesPut : Int -> Bool -> Int -> Bytes .
+_bytesPut w big v = m = band v (_bytesPow256 w - 1); BytesOf (strJoin "" (_bytesPutGo m w big 0 Nil)).
+_bytesPutGo : Int -> (w : Int) -> Bool -> (k : Int | k >= 0 and measure (w - k)) -> List String -> List String .
+_bytesPutGo m w big k acc = case k >= w of
     True -> acc
-  | False -> bytesPutGo m w big (k + 1) (String.fromCode (band (m / bytesPow256 (case big of True -> k | False -> w - 1 - k)) 255) :: acc).
+  | False -> _bytesPutGo m w big (k + 1) (_bytesDigit m (case big of True -> k | False -> w - 1 - k) :: acc).
+# the byte of m with i bytes below it
+_bytesDigit : Int -> (i : Int | i >= 0) -> String .
+_bytesDigit m i = String.fromCode (band (BITSHIFTR m (8 * i)) 255).
 
-bytesSet : Int -> Int -> Bytes -> Result Bytes String .
-bytesSet i v b = s = bytesStr b; n = String.len s;
+_bytesSet : Int -> Int -> Bytes -> Result Bytes String .
+_bytesSet i v b = s = _bytesStr b; n = String.len s;
   case i >= 0 and i < n of
     False -> Err "byte index out of range"
   | True -> (case v >= 0 and v <= 255 of
       False -> Err "not a byte: {v}"
     | True -> Ok (BytesOf (strJoin "" [String.sub s 0 i, String.fromCode v, String.sub s (i + 1) (n - i - 1)]))).
 
-bytesPatch : Int -> Bytes -> Bytes -> Result Bytes String .
-bytesPatch at new b = s = bytesStr b; p = bytesStr new; n = String.len s; k = String.len p;
+_bytesPatch : Int -> Bytes -> Bytes -> Result Bytes String .
+_bytesPatch at new b = s = _bytesStr b; p = _bytesStr new; n = String.len s; k = String.len p;
   case at >= 0 and at + k <= n of
     True -> Ok (BytesOf (strJoin "" [String.sub s 0 at, p, String.sub s (at + k) (n - at - k)]))
   | False -> Err "byte patch out of range".
 
 # CRC-32, IEEE 802.3 (zlib's): the check value of "123456789" is 0xCBF43926
-bytesCrc32 : Bytes -> Int .
-bytesCrc32 b = s = bytesStr b; bxor (bytesCrcGo s 0 (String.len s) 4294967295) 4294967295.
-bytesCrcGo : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int .
-bytesCrcGo s i n crc = case i >= n of
+_bytesCrc32 : Bytes -> Int .
+_bytesCrc32 b = s = _bytesStr b; bxor (_bytesCrcGo s 0 (String.len s) 4294967295) 4294967295.
+_bytesCrcGo : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int .
+_bytesCrcGo s i n crc = case i >= n of
     True -> crc
-  | False -> bytesCrcGo s (i + 1) n (bytesCrcBits (bxor crc (String.at s i)) 8).
-bytesCrcBits : Int -> (k : Int | measure k) -> Int .
-bytesCrcBits c k = case k <= 0 of
+  | False -> _bytesCrcGo s (i + 1) n (_bytesCrcBits (bxor crc (String.at s i)) 8).
+_bytesCrcBits : Int -> (k : Int | measure k) -> Int .
+_bytesCrcBits c k = case k <= 0 of
     True -> c
-  | False -> bytesCrcBits (case band c 1 == 1 of True -> bxor (BITSHIFTR c 1) 3988292384 | False -> BITSHIFTR c 1) (k - 1).
+  | False -> _bytesCrcBits (case band c 1 == 1 of True -> bxor (BITSHIFTR c 1) 3988292384 | False -> BITSHIFTR c 1) (k - 1).
 
 Bytes = Struct {
   empty = fn u -> BytesOf "",
-  fromList = fn xs -> bytesFromList xs,
-  toList = fn b -> bytesToList b,
-  len = fn b -> String.len (bytesStr b),
+  fromList = fn xs -> _bytesFromList xs,
+  toList = fn b -> _bytesToList b,
+  len = fn b -> String.len (_bytesStr b),
   at = fn i b -> bytesAt i b,
-  slice = fn start count b -> bytesSlice start count b,
-  concat = fn bs -> BytesOf (strJoin "" (mapV bytesStr bs)),
-  contains = fn needle haystack -> strIndexOf (bytesStr needle) (bytesStr haystack) >= 0,
-  u8 = fn at b -> bytesUint 1 True at b,
-  u16le = fn at b -> bytesUint 2 False at b,
-  u16be = fn at b -> bytesUint 2 True at b,
-  u32le = fn at b -> bytesUint 4 False at b,
-  u32be = fn at b -> bytesUint 4 True at b,
-  u64le = fn at b -> bytesUint 8 False at b,
-  u64be = fn at b -> bytesUint 8 True at b,
-  putU8 = fn v -> bytesPut 1 True v,
-  putU16le = fn v -> bytesPut 2 False v,
-  putU16be = fn v -> bytesPut 2 True v,
-  putU32le = fn v -> bytesPut 4 False v,
-  putU32be = fn v -> bytesPut 4 True v,
-  putU64le = fn v -> bytesPut 8 False v,
-  putU64be = fn v -> bytesPut 8 True v,
-  set = fn i v b -> bytesSet i v b,
-  patch = fn at new b -> bytesPatch at new b,
-  crc32 = fn b -> bytesCrc32 b
+  slice = fn start count b -> _bytesSlice start count b,
+  concat = fn bs -> BytesOf (strJoin "" (_mapV _bytesStr bs)),
+  contains = fn needle haystack -> strIndexOf (_bytesStr needle) (_bytesStr haystack) >= 0,
+  u8 = fn at b -> _bytesUint 1 True at b,
+  u16le = fn at b -> _bytesUint 2 False at b,
+  u16be = fn at b -> _bytesUint 2 True at b,
+  u32le = fn at b -> _bytesUint 4 False at b,
+  u32be = fn at b -> _bytesUint 4 True at b,
+  u64le = fn at b -> _bytesUint 8 False at b,
+  u64be = fn at b -> _bytesUint 8 True at b,
+  putU8 = fn v -> _bytesPut 1 True v,
+  putU16le = fn v -> _bytesPut 2 False v,
+  putU16be = fn v -> _bytesPut 2 True v,
+  putU32le = fn v -> _bytesPut 4 False v,
+  putU32be = fn v -> _bytesPut 4 True v,
+  putU64le = fn v -> _bytesPut 8 False v,
+  putU64be = fn v -> _bytesPut 8 True v,
+  set = fn i v b -> _bytesSet i v b,
+  patch = fn at new b -> _bytesPatch at new b,
+  crc32 = fn b -> _bytesCrc32 b
 }.
 
-# UTF-8 (Unicode table 3-7). utf8SeqAt answers the length of the well-formed
+# UTF-8 (Unicode table 3-7). _utf8SeqAt answers the length of the well-formed
 # sequence at byte i, or 0. Decoding refuses at the first byte that does not
 # start one; replacing decodes each such byte as U+FFFD, one per byte, as Sol.
-utf8In : String -> Int -> Int -> Int -> Int -> Bool .
-utf8In s j n lo hi = case j < n of True -> (case String.at s j >= lo of True -> String.at s j <= hi | False -> False) | False -> False.
-utf8Tail : String -> Int -> Int -> Int -> Int -> Int -> Int .
-utf8Tail s i n w lo hi = case utf8In s (i + 1) n lo hi of
+_utf8In : String -> Int -> Int -> Int -> Int -> Bool .
+_utf8In s j n lo hi = case j < n of True -> (case String.at s j >= lo of True -> String.at s j <= hi | False -> False) | False -> False.
+_utf8Tail : String -> Int -> Int -> Int -> Int -> Int -> Int .
+_utf8Tail s i n w lo hi = case _utf8In s (i + 1) n lo hi of
     False -> 0
   | True -> (case w == 2 of
       True -> 2
-    | False -> (case utf8In s (i + 2) n 128 191 of
+    | False -> (case _utf8In s (i + 2) n 128 191 of
         False -> 0
-      | True -> (case w == 3 of True -> 3 | False -> (case utf8In s (i + 3) n 128 191 of True -> 4 | False -> 0)))).
-utf8SeqAt : String -> Int -> Int -> Int .
-utf8SeqAt s i n = c = String.at s i;
+      | True -> (case w == 3 of True -> 3 | False -> (case _utf8In s (i + 3) n 128 191 of True -> 4 | False -> 0)))).
+_utf8SeqAt : String -> Int -> Int -> Int .
+_utf8SeqAt s i n = c = String.at s i;
   if c < 128 then 1
   else if c < 194 then 0
-  else if c <= 223 then utf8Tail s i n 2 128 191
-  else if c == 224 then utf8Tail s i n 3 160 191
-  else if c <= 236 then utf8Tail s i n 3 128 191
-  else if c == 237 then utf8Tail s i n 3 128 159
-  else if c <= 239 then utf8Tail s i n 3 128 191
-  else if c == 240 then utf8Tail s i n 4 144 191
-  else if c <= 243 then utf8Tail s i n 4 128 191
-  else if c == 244 then utf8Tail s i n 4 128 143
+  else if c <= 223 then _utf8Tail s i n 2 128 191
+  else if c == 224 then _utf8Tail s i n 3 160 191
+  else if c <= 236 then _utf8Tail s i n 3 128 191
+  else if c == 237 then _utf8Tail s i n 3 128 159
+  else if c <= 239 then _utf8Tail s i n 3 128 191
+  else if c == 240 then _utf8Tail s i n 4 144 191
+  else if c <= 243 then _utf8Tail s i n 4 128 191
+  else if c == 244 then _utf8Tail s i n 4 128 143
   else 0.
 
 # the first byte offset that does not start a well-formed sequence, or -1.
-# utf8SeqAt answers 0..4: one arm per width keeps every step a constant, so
+# _utf8SeqAt answers 0..4: one arm per width keeps every step a constant, so
 # the measure is proved (a step bound from a call is outside its fragment)
-utf8BadAt : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int .
-utf8BadAt s i n = case i >= n of
+_utf8BadAt : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int .
+_utf8BadAt s i n = case i >= n of
     True -> 0 - 1
-  | False -> (case utf8SeqAt s i n of
-      1 -> utf8BadAt s (i + 1) n
-    | 2 -> utf8BadAt s (i + 2) n
-    | 3 -> utf8BadAt s (i + 3) n
-    | 4 -> utf8BadAt s (i + 4) n
+  | False -> (case _utf8SeqAt s i n of
+      1 -> _utf8BadAt s (i + 1) n
+    | 2 -> _utf8BadAt s (i + 2) n
+    | 3 -> _utf8BadAt s (i + 3) n
+    | 4 -> _utf8BadAt s (i + 4) n
     | _ -> i).
 
-utf8Decode : Bytes -> Result String String .
-utf8Decode b = s = bytesStr b;
-  i = utf8BadAt s 0 (String.len s);
+_utf8Decode : Bytes -> Result String String .
+_utf8Decode b = s = _bytesStr b;
+  i = _utf8BadAt s 0 (String.len s);
   if i < 0 then Ok s else Err "invalid UTF-8 at byte {i}".
 
-utf8Replace : String -> String .
-utf8Replace s = n = String.len s; if utf8BadAt s 0 n < 0 then s else strJoin "" (utf8ReplaceGo s 0 0 n Nil).
+_utf8Replace : String -> String .
+_utf8Replace s = n = String.len s; if _utf8BadAt s 0 n < 0 then s else strJoin "" (_utf8ReplaceGo s 0 0 n Nil).
 # run: where the current well-formed run began; pieces are kept reversed
-utf8ReplaceGo : String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> List String .
-utf8ReplaceGo s run i n acc = case i >= n of
-    True -> utf8Rev (String.sub s run (i - run) :: acc) Nil
-  | False -> (case utf8SeqAt s i n of
-      1 -> utf8ReplaceGo s run (i + 1) n acc
-    | 2 -> utf8ReplaceGo s run (i + 2) n acc
-    | 3 -> utf8ReplaceGo s run (i + 3) n acc
-    | 4 -> utf8ReplaceGo s run (i + 4) n acc
-    | _ -> utf8ReplaceGo s (i + 1) (i + 1) n ("\xEF\xBF\xBD" :: String.sub s run (i - run) :: acc)).
-utf8Rev : (xs : List String | measure xs) -> List String -> List String .
-utf8Rev xs acc = case xs of Nil -> acc | x :: r -> utf8Rev r (x :: acc).
+_utf8ReplaceGo : String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> List String .
+_utf8ReplaceGo s run i n acc = case i >= n of
+    True -> _utf8Rev (String.sub s run (i - run) :: acc) Nil
+  | False -> (case _utf8SeqAt s i n of
+      1 -> _utf8ReplaceGo s run (i + 1) n acc
+    | 2 -> _utf8ReplaceGo s run (i + 2) n acc
+    | 3 -> _utf8ReplaceGo s run (i + 3) n acc
+    | 4 -> _utf8ReplaceGo s run (i + 4) n acc
+    | _ -> _utf8ReplaceGo s (i + 1) (i + 1) n ("\xEF\xBF\xBD" :: String.sub s run (i - run) :: acc)).
+_utf8Rev : (xs : List String | measure xs) -> List String -> List String .
+_utf8Rev xs acc = case xs of Nil -> acc | x :: r -> _utf8Rev r (x :: acc).
 
 # streaming: at most three bytes of an unfinished sequence carry to the next
 # chunk; a prefix that can no longer become valid is decoded now (Sol's rule)
-utf8Incomplete : String -> Int -> Int -> Bool .
-utf8Incomplete s i n = c = String.at s i; have = n - i;
+_utf8Incomplete : String -> Int -> Int -> Bool .
+_utf8Incomplete s i n = c = String.at s i; have = n - i;
   w = if c >= 194 and c <= 223 then 2 else if c >= 224 and c <= 239 then 3 else if c >= 240 and c <= 244 then 4 else 0;
-  w > have and utf8AllCont s (i + 1) n and utf8SecondOk s i n c.
-utf8AllCont : String -> (j : Int | measure (n - j)) -> (n : Int) -> Bool .
-utf8AllCont s j n = case j >= n of True -> True | False -> (case utf8In s j n 128 191 of True -> utf8AllCont s (j + 1) n | False -> False).
-utf8SecondOk : String -> Int -> Int -> Int -> Bool .
-utf8SecondOk s i n c = case i + 1 >= n of
+  w > have and _utf8AllCont s (i + 1) n and _utf8SecondOk s i n c.
+_utf8AllCont : String -> (j : Int | measure (n - j)) -> (n : Int) -> Bool .
+_utf8AllCont s j n = case j >= n of True -> True | False -> (case _utf8In s j n 128 191 of True -> _utf8AllCont s (j + 1) n | False -> False).
+_utf8SecondOk : String -> Int -> Int -> Int -> Bool .
+_utf8SecondOk s i n c = case i + 1 >= n of
     True -> True
   | False -> x = String.at s (i + 1);
       (c != 224 or x >= 160) and (c != 237 or x < 160) and (c != 240 or x >= 144) and (c != 244 or x < 144).
-utf8SplitAt : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int .
-utf8SplitAt s i n = case i >= n of True -> n | False -> (case utf8Incomplete s i n of True -> i | False -> utf8SplitAt s (i + 1) n).
-utf8Chunk : Bool -> Bytes -> Bytes -> Bool -> Result (String, Bytes) String .
-utf8Chunk replace carry chunk final = c = bytesStr carry;
+_utf8SplitAt : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int .
+_utf8SplitAt s i n = case i >= n of True -> n | False -> (case _utf8Incomplete s i n of True -> i | False -> _utf8SplitAt s (i + 1) n).
+_utf8Chunk : Bool -> Bytes -> Bytes -> Bool -> Result (String, Bytes) String .
+_utf8Chunk replace carry chunk final = c = _bytesStr carry;
   case String.len c > 3 of
     True -> Err "UTF-8 carry must contain at most three bytes"
-  | False -> s = String.cat c (bytesStr chunk); n = String.len s;
-      cut = if final then n else utf8SplitAt s (if n > 3 then n - 3 else 0) n;
+  | False -> s = String.cat c (_bytesStr chunk); n = String.len s;
+      cut = if final then n else _utf8SplitAt s (if n > 3 then n - 3 else 0) n;
       prefix = String.sub s 0 cut; rest = BytesOf (String.sub s cut (n - cut));
-      if replace then Ok (utf8Replace prefix, rest)
-      else (case utf8Decode (BytesOf prefix) of Ok t -> Ok (t, rest) | Err why -> Err why).
+      if replace then Ok (_utf8Replace prefix, rest)
+      else (case _utf8Decode (BytesOf prefix) of Ok t -> Ok (t, rest) | Err why -> Err why).
 
 Utf8 = Struct {
   encode = fn s -> Ok (BytesOf s),
-  decode = fn b -> utf8Decode b,
-  decodeReplace = fn b -> utf8Replace (bytesStr b),
-  decodeChunk = fn carry chunk final -> utf8Chunk False carry chunk final,
-  decodeChunkReplace = fn carry chunk final -> utf8Chunk True carry chunk final
+  decode = fn b -> _utf8Decode b,
+  decodeReplace = fn b -> _utf8Replace (_bytesStr b),
+  decodeChunk = fn carry chunk final -> _utf8Chunk False carry chunk final,
+  decodeChunkReplace = fn carry chunk final -> _utf8Chunk True carry chunk final
 }.

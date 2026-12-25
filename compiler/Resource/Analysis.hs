@@ -2,12 +2,15 @@
 -- equations; size annotations enter only through independently verified facts.
 module Resource.Analysis (Analysis(..), analyze, surfaceNames) where
 import qualified Cost
+import Resource.Operands (labelOperands)
 import qualified Resource.ResultSize as ResultSize
+import qualified Resource.SmallInt as SmallInt
 import qualified Compiler.Native.Core as NativeCore
 import qualified Core.Typed.Syntax as TCore
 import Core.Syntax (Name, Prog)
 import Frontend.Syntax
 import Safety (Measure)
+import Type.Syntax (Scheme(..), Type(..))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -17,7 +20,12 @@ data Analysis = Analysis
   , declarationErrors :: [String]
   , sizes :: M.Map Name Cost.Cost
   , equations :: M.Map Name (Cost.CostEq, Cost.CostEq)
-  } deriving Show
+  -- what the equations of these functions assume of the Ints they compute on
+  , assumptions :: S.Set Name -> M.Map Name SmallInt.Reliance
+  -- a cost of a function in its source's words: its parameters, and the
+  -- fields of those that are records
+  , sourced :: Name -> Cost.Cost -> Cost.Cost
+  }
 
 surfaceNames :: [STop] -> M.Map Name [Name]
 surfaceNames tops = M.fromList
@@ -26,13 +34,22 @@ surfaceNames tops = M.fromList
   | TBind n ps _ _ <- M.elems (M.fromListWith (\_ old -> old)
       [(n,t) | t@(TBind n _ _ _) <- tops])]
 
-analyze :: S.Set Name -> M.Map Name Measure -> M.Map Name Integer
+-- `costProg` is what the equations price: the emitted program without its
+-- assumptions. `native` is the checked program it came from, which still has
+-- them, `wordBytes` the target's word, and `raw` the ABI of a Builtin image.
+analyze :: Int -> Bool -> S.Set Name -> M.Map Name Measure -> M.Map Name Integer
         -> [STop] -> NativeCore.NativeCore -> Prog -> (Analysis,S.Set Name -> Analysis)
-analyze requested measTable coefs finalTops native costProg =
+analyze wordBytes raw requested measTable coefs finalTops native costProg =
   (summary eqs,summary . more . S.union contractRoots)
   where
-    summary = Analysis surface declared declErrs verifiedSizes
+    summary equated = Analysis surface declared declErrs verifiedSizes equated
+      (SmallInt.reliances wordBytes measTable (NativeCore.nativeProgramWith labelOperands native))
+      (\n -> Cost.nameFields (fieldTypes n) . Cost.inSourceNames surface costProg n)
     surface = surfaceNames finalTops
+    fieldTypes n = M.fromList
+      [ (p, ty) | Just fn <- [M.lookup n sizeDefinitions]
+      , (p, b) <- zip (M.findWithDefault [] n surface) (TCore.functionParameters fn)
+      , Forall _ _ ty <- [TCore.binderScheme b] ]
     (declared0, declErrs) = Cost.declaredBounds (M.keysSet coefs) surface costProg finalTops
     -- the manifest binds the coefficients; without one a bound that
     -- uses them stays symbolic and cannot be judged
@@ -51,6 +68,13 @@ analyze requested measTable coefs finalTops native costProg =
       Cost.rebindSizeBound ps qs bound) declared
     sizeProofs = ResultSize.proveSizes measTable sizeCandidates native
     verifiedSizes = ResultSize.verifiedBounds sizeProofs
-    (eqs,more) = Cost.costQueries verifiedSizes
+    -- by position: the emitted program may have renamed the checked one's
+    ints = M.mapMaybeWithKey (\n (ps,_) -> do
+      fn <- M.lookup n sizeDefinitions
+      let checked = TCore.functionParameters fn
+      if length checked == length ps
+        then Just (S.fromList [p | (p,b) <- zip ps checked, Forall _ _ (TC "Int") <- [TCore.binderScheme b]])
+        else Nothing) costProg
+    (eqs,more) = Cost.costQueries (Cost.ForReport (Cost.numbersOn wordBytes raw) ints) verifiedSizes
       (S.union requested contractRoots)
       measTable declared costProg

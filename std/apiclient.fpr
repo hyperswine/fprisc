@@ -1,0 +1,138 @@
+# std/apiclient.fpr -- typed, signed calls to a std/api (Base; Sol loads it too).
+#
+#   A = use "std/apihttp".                       # a transport; in Sol, its own
+#   Notes = use "notes".                         # made by the API: /api/v1/client.fpr
+#   case A.client "https://notes.example" "key.json" of
+#       Err why -> ...                           # no key file, or not one
+#     | Ok me -> Notes.postNotes (C.once "monday" me) "buy milk"
+#
+# Intent: the functions a generated client is made of (std/apischeme `client`),
+# with nothing in them that only one host has: the transport and the clock are
+# fields of the `Client`, so a test can pass its own.
+#
+# THE REQUEST a write sends is signed with the caller's Ed25519 key: the text is
+# `signedText`, which std/api checks with this same function, so the two ends
+# cannot disagree about it.  It names the API it is for (its audience), so one
+# API cannot use it at another, and carries a time and a nonce, so it works once.
+#
+# A FAILURE says whether the change can have happened:
+#   Refused status why   the API answered, and made no change (503 excepted: the
+#                        change may be made but not saved)
+#   NoAnswer why         nothing came back: it may have happened
+#   Unreadable why       it answered, but not with the type this client was made for
+#   Unsigned             a write needs a key, and this client has none
+# After NoAnswer or 503, the same call with the same `once` key is safe: the API
+# answers it again and does not repeat the change.
+J = use "json".
+E = use "encoding".
+Ed = use "ed25519".
+Sha = use "sha".
+S = use "string".
+L = use "list".
+O = use "option".
+
+# what a generated client knows of its API
+Scheme = Record { base : String, audience : String, hash : String }.
+
+#   url    the API's origin: "https://notes.example", with no path
+#   seed   the caller's 32-byte private key; "" to read only
+#   once   sent with a write as its idempotency key; "" for none
+#   now    microseconds since 1970
+#   send   one request there and back; Err when no answer came
+Client = Record { url : String, seed : String, once : String, now : Unit -> Int,
+  send : { method : String, url : String, headers : List (String, String), body : String } -> Result { status : Int, headers : List (String, String), body : String } String }.
+
+Failure = Type (Refused Int String | NoAnswer String | Unreadable String | Unsigned).
+
+# this client with an idempotency key for the writes made through it: 1 to 128
+# visible characters, a new one for each change that is meant
+once : String -> Client -> Client .
+once key client = {client | once = key}.
+
+explain : Failure -> String .
+explain f = case f of
+    Refused status why -> "{why} ({status})"
+  | NoAnswer why -> "no answer: {why}"
+  | Unreadable why -> "an answer this client cannot read: {why}"
+  | Unsigned -> "a write needs a key".
+
+# ---- what a generated function calls ---------------------------------------------
+
+# one argument, by the codec of its type
+given : String -> { enc : a -> Wire | r } -> a -> (String, Wire) .
+given name codec x = (name, codec.enc x).
+
+# `segments` is the path below the base, with \{name\} where `path` has a value
+ask : Client -> Scheme -> String -> List String -> List (String, Wire) -> List (String, Wire) -> List (String, Wire) -> { dec : Wire -> Result a String | r } -> Result a Failure .
+ask client scheme method segments path query body answer =
+  target = strJoin "" [scheme.base, "/", strJoin "/" (L.map (_segment path) segments),
+    (if L.isEmpty query then "" else "?"), strJoin "&" (L.map (fn q -> case q of (k, v) -> "{E.url k}={E.url (J.wireText v)}") query)];
+  sent = if method == "GET" then "" else J.render (J.fromWire (WRec body));
+  if method != "GET" and client.seed == "" then Err Unsigned
+  else
+    headers = if method == "GET" then Nil
+      else ("content-type", "application/json") :: signed scheme.audience client.seed (client.now Unit) client.once method target sent;
+    (case client.send { method = method, url = client.url + target, headers = headers, body = sent } of
+        Err why -> Err (NoAnswer why)
+      | Ok got -> _read scheme answer got).
+_segment : List (String, Wire) -> String -> String .
+_segment path s = case L.find (fn p -> case p of (name, _) -> "\{" + name + "\}" == s) path of
+    O.Some (_, v) -> E.url (J.wireText v)
+  | O.None -> s.
+
+_read : Scheme -> { dec : Wire -> Result a String | r } -> { status : Int, headers : List (String, String), body : String } -> Result a Failure .
+_read scheme answer got =
+  if got.status == 200 then (case J.decode answer got.body of
+      Ok x -> Ok x
+    | Err why -> Err (Unreadable (why + _remade scheme got.headers)))
+  else Err (Refused got.status (case J.parse got.body of
+      Ok v -> (case J.field "error" v of O.Some (J.Text why) -> why | _ -> S.left 200 got.body)
+    | Err _ -> S.left 200 got.body)).
+# has the API changed since this client was made?
+_remade : Scheme -> List (String, String) -> String .
+_remade scheme headers = case L.find (fn h -> case h of (k, _) -> S.toLower k == "fpr-api") headers of
+    O.Some (_, v) -> (if S.contains scheme.hash v then "" else ". The API has changed since this client was made: make it again")
+  | O.None -> ". Nothing says a std/api answered".
+
+# ---- signing ---------------------------------------------------------------------
+
+# What a write's signature covers.  Every line but the target is of a kind that
+# has no line end in it, and a target cannot have one, so no two requests
+# have one text.
+signedText : String -> String -> String -> String -> Int -> String -> String -> String .
+signedText audience method target body at nonce key =
+  strJoin "\n" ["fpr-api/v1", audience, "{method} {target}", Sha.sha256 body, str at, nonce, key, ""].
+
+# put before everything a page's key signs (std/signkey `prefix`), so the same
+# key works in a browser and here
+prefix = "fpr-signkey/v1\n".
+
+# The headers of a signed request.  The nonce only has to be new, not secret, so
+# it is a hash of what is sent and the microsecond it is sent at.
+signed : String -> String -> Int -> String -> String -> String -> String -> List (String, String) .
+signed audience seed now key method target body =
+  at = now / 1000000;
+  nonce = S.left 32 (Sha.sha256 "{now} {method} {target}\n{body}");
+  L.append
+    [("fpr-key", E.hex (Ed.publicKey seed)), ("fpr-time", str at), ("fpr-nonce", nonce),
+     ("fpr-signature", E.hex (Ed.sign seed (prefix + signedText audience method target body at nonce key)))]
+    (if key == "" then Nil else [("idempotency-key", key)]).
+
+# ---- keys ------------------------------------------------------------------------
+
+# The seed in a key file std/signkey saved: JSON with the private key as PKCS#8,
+# which for Ed25519 is 16 fixed bytes and the seed.
+seedOf : String -> Result String String .
+seedOf file = case J.parse file of
+    Err why -> Err "not a key file: {why}"
+  | Ok v -> (case (J.field "algorithm" v, J.field "private" v) of
+      (O.Some (J.Text "Ed25519"), O.Some (J.Text text)) -> (case E.fromBase64 text of
+          Err _ -> Err "not a key file: its private key is not base64"
+        | Ok der -> (if String.len der != 48 or E.hex (S.left 16 der) != "302e020100300506032b657004220420"
+            then Err "not a key file: its private key is not an Ed25519 key"
+            else
+              seed = S.dropLeft 16 der;
+              (case J.field "public" v of
+                  O.Some (J.Text said) -> (if said == E.hex (Ed.publicKey seed) then Ok seed else Err "a damaged key file: its two keys are not a pair")
+                | _ -> Ok seed)))
+    | _ -> Err "not an Ed25519 key file").

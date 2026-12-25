@@ -2,7 +2,7 @@
 # Transpose permutes strides, reshape copies only a non-contiguous view.
 # Public operations consume their arguments, including toList and zipWith.
 ML = use "ml".
-Tensor 1 a = Type (Dense (List Int) (List Int) (Vector 1 a)).
+Tensor a = Type 1 (Dense (List Int) (List Int) (Vector 1 a)).
 
 extent n d = if d < 0 then error "tensor: negative dimension" else n * d.
 size ds = List.fold extent 1 ds.
