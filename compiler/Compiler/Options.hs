@@ -44,7 +44,7 @@ data CodegenOptions = CodegenOptions
     cgAssume :: Bool, cgAssumeCheck :: Bool } deriving (Eq,Show)
 data DiagnosticOptions = DiagnosticOptions
   { diagTypedIr :: Maybe String, diagReceiveNotes :: Bool, diagApply :: Bool,
-    diagPreconditions :: Bool, diagUnsafeSuggest :: Bool,
+    diagPreconditions :: Bool, diagOpenIndexes :: Bool, diagUnsafeSuggest :: Bool,
     diagCore :: Maybe String, diagNativeInsns :: Bool, diagTimings :: Bool } deriving (Eq,Show)
 data DriverOptions = DriverOptions
   { driverCC :: Maybe String, driverCostProbe :: Bool, driverNoRunCache :: Bool,
@@ -88,7 +88,7 @@ parseCompilerOptions env = do
           cgAssume=enabled "ASSUME", cgAssumeCheck=yes "FPR_ASSUME_CHECK" }
       diagnostic=DiagnosticOptions
         { diagTypedIr=env "FPR_TYPED_IR", diagReceiveNotes=yes "FPR_RECEIVE_NOTES",
-          diagApply=yes "FPRC_APPLY", diagPreconditions=yes "FPR_PRECOND_NOTES",
+          diagApply=yes "FPRC_APPLY", diagPreconditions=yes "FPR_PRECOND_NOTES", diagOpenIndexes=yes "FPR_OPEN_INDEXES",
           diagUnsafeSuggest=yes "FPR_UNSAFE_SUGGEST", diagCore=env "FPR_DUMP_CORE",
           diagNativeInsns=yes "FPRC_NATIVE_INSNS", diagTimings=yes "FPR_TIMINGS" }
       driver=DriverOptions

@@ -1347,7 +1347,7 @@ mkHal cons scriptArgs tx preempts rt =
       | Just a <- stringIndex sv, Just n <- stringLength sv =
           if i >= 0 && i < fromIntegral n
             then pure (VInt (fromIntegral (a ! fromInteger (i + 1))))
-            else vmPanic ("String.at: index out of range (" ++ shownInt i ++ ", length " ++ show n ++ ")")
+            else vmPanic ("precondition violated: String.at requires (i >= 0 and i < " ++ show n ++ "), got i=" ++ shownInt i)
     charAtH _ = vmPanic "String.at: bad args"
     codeAt sv k = charAtH [sv, VInt k] >>= \case VInt c -> pure c; _ -> vmPanic "String.at: bad args"
     findByteH [sv, VInt c, VInt i, VInt n] = go i
@@ -1415,5 +1415,6 @@ mkHal cons scriptArgs tx preempts rt =
         idx (VVec r) k = getVec r (nearInt k)
         idx (VData t 1 [x, _]) 0 | t == listT = pure x
         idx (VData t 1 [_, r]) k | t == listT = idx r (k - 1)
-        idx _ _ = vmPanic ("!: index out of range (" ++ shownInt i ++ ")")
+        -- the native run-time's words (runtime/logs.inc)
+        idx _ _ = vmPanic ("precondition violated: (!) requires (i >= 0 and i < len xs), got i=" ++ shownInt i)
     indexH _ = vmPanic "!: bad args"

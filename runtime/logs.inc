@@ -298,8 +298,10 @@ V fpr_prim_fn__x21(V xs, V iv) {
   V c = xs;
   for (;;) {
     if (i < 0 || !ISPTR(c) || TID(c) != T_LIST || ((hdr_t *)c)->var != 1) {
-      char buf[96]; char *p = put_str(buf, "!: index out of range (");
-      p = put_str(put_int(p, iv), ")");
+      /* the words of every failed precondition (v1.0 semantics §7); the function
+         that asked is not known here, and the length only by walking */
+      char buf[112]; char *p = put_str(buf, "precondition violated: (!) requires (i >= 0 and i < len xs), got i=");
+      p = put_int(p, iv);
       fpr_trap_n(buf, (uw)(p - buf));
     }
     V *f = (V *)((char *)c + 8);
@@ -349,7 +351,7 @@ void fpr_render_to_uart(V v) {
 static V g_charAt(V s, V i) {
   str_t *t = (str_t *)s;
   if (ISINT(s) || t->tid != T_STR) fpr_trap("String.at: not a string");
-  if (!ISINT(i) || UNTAG(i) < 0 || (uw)UNTAG(i) >= t->len) fpr_trap_index("String.at: index out of range", i, t->len);
+  if (!ISINT(i) || UNTAG(i) < 0 || (uw)UNTAG(i) >= t->len) fpr_trap_at("String.at", i, t->len);
   return TAG(t->bytes[UNTAG(i)]);
 }
 static V g_strlen(V s) {

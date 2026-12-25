@@ -1,0 +1,7 @@
+LINE: 2
+CAUSE: The definition of main is missing the period that ends it.
+FIXED:
+```
+greeting = "hi".
+main = print greeting.
+```

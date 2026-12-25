@@ -160,6 +160,14 @@ _countGo fuel p s from n =
   at = strIndexFrom p s from;
   if at < 0 then n else _countGo (fuel - 1) p s (at + String.len p) (n + 1).
 
+# ---- one byte ---------------------------------------------------------------------
+# The byte at position i, counted from 0, or None outside the string. The
+# built-in read (`at`) stops the actor there instead (v1.0 semantics §7): use
+# this one where a position outside the string is an input to handle, not a
+# mistake in the program.
+get : Int -> String -> O.Option Int .
+get i s = if i >= 0 and i < String.len s then O.Some (String.at s i) else O.None.
+
 # ---- slicing (positions from 0, clamped) ---------------------------------------------
 # the bytes [from, to): `from` included, `to` not; String.slice 0 (String.length s) s = s
 slice : Int -> Int -> String -> String .

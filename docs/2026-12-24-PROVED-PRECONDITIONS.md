@@ -35,9 +35,9 @@ built-in operations need: a divisor that is not zero (`/` and `%` on `Int`, `div
 on `I32` and `I64`), a bit index inside its word and a shift count that is in range.
 
 - **A division is judged once its type is known.** `a / b` on floats needs nothing.
-- **An index into a list, a String or a vector keeps its run-time guard in Builtin too.** What
-  a failed index should be is still open ([proposal](2026-12-25-INDEXING-PROPOSAL.md)). One
-  that must miss is refused.
+- **An index into a list, a String or a vector keeps its run-time guard in Builtin too,** for
+  now: the prelude and the std modules that Builtin compiles hold 139 unproved ones, and their count may only
+  fall ([decision](2026-12-25-INDEXING-DECISION.md)). One that must miss is refused.
 - **A function with a time budget** is one that a `budget` line of a manifest names. That is
   the "bounded unit" of rule 3, as the
   [WCET intent](2026-12-12-WCET-TARGET-MANIFEST-INTENT.md) D3 recommends. Every check it can

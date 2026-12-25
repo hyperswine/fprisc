@@ -624,7 +624,7 @@ main = do
   check "projection reads the typed field" (ocResult (evalProgram aggIR "field" [made]) == Right (RInt 17))
   check "length counts bytes including NUL" (ocResult (evalProgram aggIR "len" [bytes]) == Right (RInt 4))
   check "String.at is an unsigned byte" (ocResult (evalProgram aggIR "at" [bytes, RInt 1]) == Right (RInt 255))
-  check "String.at reports the exact runtime range trap" (ocResult (evalProgram aggIR "at" [bytes, RInt (-1)]) == Left (Trap "String.at: index out of range (-1, length 4)"))
+  check "String.at reports the exact runtime range trap" (ocResult (evalProgram aggIR "at" [bytes, RInt (-1)]) == Left (Trap "precondition violated: String.at requires (i >= 0 and i < 4), got i=-1"))
   check "String.len reports the exact runtime type trap" (ocResult (evalProgram aggIR "len" [RInt 3]) == Left (Trap "String.len: not a string"))
   _ <- differential "aggregate and string effects" aggIR
     [("make", [RInt 17]), ("field", [made]), ("len", [bytes]),

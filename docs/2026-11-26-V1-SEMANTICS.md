@@ -437,8 +437,8 @@ Precedence, loosest first:
 - **[is] A broken runtime invariant ends the whole program** from any actor
   (for example receiving on another actor's handle).
 - **[is] What traps:** a zero divisor; `error "msg"`; a failed precondition;
-  an index out of range (`!`, `String.at`, `Vector.get`; **decided 15 Dec 2026: this
-  changes**, see the clause on indexing); `String.fromCode` outside a byte; a
+  an index out of range (`!`, `String.at`, `Vector.get`, `Vector.set`), which is
+  a failed precondition (see the clause on indexing); `String.fromCode` outside a byte; a
   float that does not fit an `Int`; a typed hole; a refutable block pattern
   that does not match; the stack reaching its ceiling (1 GiB); the heap
   exhausted; a render over 4096 bytes. A non-exhaustive match is not among
@@ -481,9 +481,18 @@ Precedence, loosest first:
   error rather than trapping**. **The first half is built** (25 Dec): the
   facts on the way to an index settle it as they settle any precondition, so
   one they put outside is refused and one they put in range is not checked.
-  **Open:** what "runtime error" means for a program (today the index traps,
-  as the clause above says), and what counts as provable. Both have a
-  [proposal](2026-12-25-INDEXING-PROPOSAL.md) that waits for Jack.
+  **[is] The other half, decided 25 Dec 2026 (the owner):** an index that
+  nothing proves is a failed precondition like any other. The operation
+  tests it and `fpr check` lists it; a miss ends the actor that asked with
+  `precondition violated: String.at requires (i >= 0 and i < 3), got i=5`,
+  in the same words on both hosts (the reason does not name the function:
+  that cost a second test); `std/string`, `std/vector` and `std/list`
+  have a `get` that answers `Option` instead
+  ([decision](2026-12-25-INDEXING-DECISION.md); case `precond-index-open`).
+  **[differs] Builtin does not refuse an unproved index yet** (rule 3): the
+  prelude and the std modules it compiles hold 139, listed in `std/open-indexes.tsv`, whose
+  count may only fall. **Open:** whether the facts that may refuse a program
+  are frozen at 1.0 ([proposal](2026-12-25-INDEXING-PROPOSAL.md)).
 - **[is] Diagnostics go to standard error,** all of them, and the tool exits 1
   (decided 15 Dec 2026, Jack; built 24 Dec). The checker's notes (`use:`,
   `precond:`, `linear types:`) are diagnostics too, so a refusal leaves

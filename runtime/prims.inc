@@ -186,13 +186,13 @@ static V g_strFindByte(V sv, V cv, V iv, V nv) {
   sw i = fpr_int_near(iv), n = fpr_int_near(nv), c = fpr_int_near(cv);
   if (i >= n) return TAG(-1);
   str_t *s = scan_str(sv);
-  if (i < 0) fpr_trap_index("String.at: index out of range", iv, s->len);
+  if (i < 0) fpr_trap_at("String.at", iv, s->len);
   uw end = (uw)n < s->len ? (uw)n : s->len;
   if (c >= 0 && c <= 255) {
     uw k = scan_byte(s->bytes, (uw)i, end, (uint8_t)c);
     if (k < end) return TAG((sw)k);
   }
-  if ((uw)n > s->len) fpr_trap_range("String.at: index out of range", (sw)s->len, s->len);
+  if ((uw)n > s->len) fpr_trap_at_n("String.at", (sw)s->len, s->len);
   return TAG(-1);
 }
 /* strFindSpace s pos n (std/string _wordEnd): the first byte at or after pos
@@ -201,11 +201,11 @@ static V g_strFindSpace(V sv, V posv, V nv) {
   sw pos = fpr_int_near(posv), n = fpr_int_near(nv);
   if (pos >= n) return nv;
   str_t *s = scan_str(sv);
-  if (pos < 0) fpr_trap_index("String.at: index out of range", posv, s->len);
+  if (pos < 0) fpr_trap_at("String.at", posv, s->len);
   uw end = (uw)n < s->len ? (uw)n : s->len;
   uw k = scan_space(s->bytes, (uw)pos, end);
   if (k < end) return TAG((sw)k);
-  if ((uw)n > s->len) fpr_trap_range("String.at: index out of range", (sw)s->len, s->len);
+  if ((uw)n > s->len) fpr_trap_at_n("String.at", (sw)s->len, s->len);
   return nv;
 }
 /* strDigits s i n (std/string _digitsGo s i n 0): the decimal digits of
@@ -216,7 +216,7 @@ static V g_strDigits(V sv, V iv, V nv) {
   sw i = fpr_int_near(iv), n = fpr_int_near(nv), acc = 0;
   if (i >= n) return TAG(0);
   str_t *s = scan_str(sv);
-  if (i < 0) fpr_trap_index("String.at: index out of range", iv, s->len);
+  if (i < 0) fpr_trap_at("String.at", iv, s->len);
   const sw lo = INT_MIN_TAGGED, lo10 = lo / 10; /* intMin Unit */
   /* acc is never above 0 (it starts there and only goes down), so of the
    * range tests only acc < (intMin + d) / 10 can fail, and only once acc is
@@ -228,7 +228,7 @@ static V g_strDigits(V sv, V iv, V nv) {
     if (acc <= lo10 && acc < (lo + d) / 10) return TAG(2);
     acc = acc * 10 - d;
   }
-  if ((uw)n > s->len) fpr_trap_range("String.at: index out of range", (sw)s->len, s->len);
+  if ((uw)n > s->len) fpr_trap_at_n("String.at", (sw)s->len, s->len);
   return TAG(acc);
 }
 /* $fnIs f g: f is the function value g -- the same code, nothing captured
@@ -865,6 +865,20 @@ void fpr_trap_index(const char *what, V k, uw len) {
   p = put_str(p, ", length "); p = put_dec(p, (sw)len); p = put_str(p, ")");
   fpr_trap_n(buf, (uw)(p - buf));
 }
+/* An index outside what it reads is a failed precondition, in the words of
+ * every other one (v1.0 semantics §7, decided 2026-12-25). Compiled code tests
+ * an open index itself and names the function that asked; these are for the
+ * reads it cannot test there: a linear vector, an operation passed as a value. */
+static void trap_at(const char *op, V k, int small, sw kn, uw len) __attribute__((noreturn));
+static void trap_at(const char *op, V k, int small, sw kn, uw len) {
+  char buf[256]; char *p = buf;
+  p = put_str(p, "precondition violated: "); p = put_str(p, op);
+  p = put_str(p, " requires (i >= 0 and i < "); p = put_dec(p, (sw)len);
+  p = put_str(p, "), got i="); p = small ? put_dec(p, kn) : put_int(p, k);
+  fpr_trap_n(buf, (uw)(p - buf));
+}
+void fpr_trap_at(const char *op, V k, uw len) { trap_at(op, k, 0, 0, len); }
+void fpr_trap_at_n(const char *op, sw k, uw len) { trap_at(op, 0, 1, k, len); }
 static int fits_int(sw n) { return ((sw)((uw)n << 1) >> 1) == n; }
 static void int_overflow(const char *op, sw a, sw b) __attribute__((noreturn));
 static void int_overflow(const char *op, sw a, sw b) {

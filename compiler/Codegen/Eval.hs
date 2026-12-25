@@ -173,7 +173,7 @@ callFn width program name args = do
           bs <- string env "String.at" str
           n <- int env index
           when (n < 0 || n >= toInteger (length bs))
-            (trap ("String.at: index out of range (" ++ show n ++ ", length " ++ show (length bs) ++ ")"))
+            (trap ("precondition violated: String.at requires (i >= 0 and i < " ++ show (length bs) ++ "), got i=" ++ show n))
           pure (Just (VInt (toInteger (bs !! fromInteger n))))
         OTag v -> int env v >>= \n -> pure (Just (VVal (RInt n)))
         OUntag v -> val env v >>= \case
@@ -335,7 +335,7 @@ callFn width program name args = do
         (Foreign "fpr_g_charAt_call2", [VVal s, VVal (RInt n)]) -> Just $ case s of
           RString bs -> do
             when (n < 0 || n >= toInteger (length bs))
-              (trap ("String.at: index out of range (" ++ show n ++ ", length " ++ show (length bs) ++ ")"))
+              (trap ("precondition violated: String.at requires (i >= 0 and i < " ++ show (length bs) ++ "), got i=" ++ show n))
             pure (Just (VVal (RInt (toInteger (bs !! fromInteger n)))))
           _ -> trap "String.at: not a string"
         (Foreign "fpr_g_BITSHIFTL_call2", [VVal (RInt x), VVal (RInt n)]) -> Just (Just . VVal . RInt <$> exactShiftInt Shl x n)

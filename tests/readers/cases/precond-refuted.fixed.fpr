@@ -1,0 +1,3 @@
+small : (n : Int | n < 10) -> Int .
+small n = n * 2.
+main = print (small 9).
