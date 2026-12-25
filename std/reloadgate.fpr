@@ -22,11 +22,6 @@ _gated _ _ (_, why) = _refused why.
 _refused why =
   _ = BaseHost.detachLast Unit;
   Err "reload: incompatible, refused: {why}".
-# Scope lookup to the adopted module. Stored old function values remain valid.
-bindAt table name =
-  (ok, f) = Mod.findAt table name;
-  if ok == 1 then f else error "reload: no export {name} in table {table}".
-
 # Version-aware adoption: event hashes must name the actual compiled roots.
 # Source hashes identify trusted compiler output; they are not signatures.
 attachVersionAt : Int -> String -> String -> (String -> Result a String) -> String -> Result Int String .

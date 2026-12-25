@@ -3,7 +3,11 @@
 Gate = use "reloadgate".
 Catalog = use "reloadcatalog".
 attachAt = Gate.attachAt.
-bindAt = Gate.bindAt.
+# Scope lookup to the adopted module. Stored old function values remain valid.
+bindAt table name =
+  (ok, f) = Mod.findAt table name;
+  if ok == 1 then f else error "reload: no export {name} in table {table}".
+
 attachVersionAt = Gate.attachVersionAt.
 preflightVersionAt = Gate.preflightVersionAt.
 nativeAttach = Gate.nativeAttach.
