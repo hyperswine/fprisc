@@ -82,7 +82,20 @@ transpose (Dense ds x) =
 rowSums (Dense ds x) =
   (m,n) = matrix ds;
   Dense [m] (Packed.rows 0 m n x).
-columnSums x = rowSums (transpose x).
+columnSums (Dense ds x) =
+  (m,n) = matrix ds;
+  Dense [n] (Packed.rows 4 m n x).
+# Products with one operand transposed, without building the transpose.
+transposeMatmul (Dense da a) (Dense db b) =
+  (k,m) = matrix da;
+  (l,n) = matrix db;
+  _ = check (k == l) "matmul inner dimensions differ";
+  Dense [m,n] (Packed.mmt 1 m k n a b).
+matmulTranspose (Dense da a) (Dense db b) =
+  (m,k) = matrix da;
+  (n,l) = matrix db;
+  _ = check (k == l) "matmul inner dimensions differ";
+  Dense [m,n] (Packed.mmt 2 m k n a b).
 normalize op (Dense ds x) =
   (m,n) = matrix ds;
   _ = check (n > 0) "empty class axis";
@@ -107,36 +120,36 @@ Adam = Type (Moments Tensor Tensor F32 F32).
 adamInit weights =
   zero = fill (shape weights) 0f;
   Moments zero zero 1f 1f.
-adam rate weights grad (Moments oldM oldV p q) =
-  m = add (scale 0.9f oldM) (scale 0.1f grad);
-  v = add (scale 0.999f oldV) (scale 0.001f (mul grad grad));
+# One packed pass returns the new weights and both moments, joined.
+adam rate (Dense ds w) (Dense gs g) (Moments (Dense ms m) (Dense vs v) p q) =
+  _ = check (ds == gs and ds == ms and ds == vs) "shapes differ";
   p2 = p * 0.9f;
   q2 = q * 0.999f;
-  corrected = scale (1f / (1f - p2)) m;
-  denom = shift 0.00000001f (sqrtCells (scale (1f / (1f - q2)) v));
-  (sgd rate weights (divide corrected denom), Moments m v p2 q2).
+  cells = 4 * size ds;
+  out = Packed.adam rate (1f / (1f - p2)) (1f / (1f - q2)) w g m v;
+  part = fn i -> Dense ds (unwrap (Bytes.slice (i * cells) cells out));
+  (part 0, Moments (part 1) (part 2) p2 q2).
 
 # Full-batch MSE with fresh Adam state. The reference path reuses the
 # ordinary packed operations. Differentiate the hidden layer before either
 # layer's update. A ReLU output is positive exactly when its input was.
 adamLayer w b = (w,b,adamInit w,adamInit b).
 adamStep rate (w,b,wm,bm) x d =
-  (w2,wm2) = adam rate w (matmul (transpose x) d) wm;
+  (w2,wm2) = adam rate w (transposeMatmul x d) wm;
   (b2,bm2) = adam rate b (columnSums d) bm;
   (w2,b2,wm2,bm2).
 trainReference op steps rate x y w b v c =
   count = F32.ofInt (size (shape y));
-  xt = transpose x;
   step = fn state i ->
     (first,last) = state;
     (fw,fb,fm,bm) = first;
     (lw,lb,lm,cm) = last;
     a = denseAct op fw fb x;
     d = scale (2f / count) (sub (dense lw lb a) y);
-    back = matmul d (transpose lw);
+    back = matmulTranspose d lw;
     dz = if op == 1 then reluBackward a back
          else mul back (shift 1f (scale (-1f) (mul a a)));
-    (fw2,fm2) = adam rate fw (matmul xt dz) fm;
+    (fw2,fm2) = adam rate fw (transposeMatmul x dz) fm;
     (fb2,bm2) = adam rate fb (columnSums dz) bm;
     ((fw2,fb2,fm2,bm2),adamStep rate last a d);
   init = (adamLayer w b,adamLayer v c);

@@ -45,6 +45,8 @@ probe x = (x + 1f) - x.
   _ = assert (same (M.toList (M.mlp 2 b bias1 v bias2 a)) (M.toList (M.dense v bias2 hid))) "resident tanh";
   _ = assert (same (M.toList (M.denseAct 1 (M.fill [0,2] 0f) (M.vector [-1f,3f]) (M.fill [1,0] 0f))) [0f,3f]) "empty inner";
   _ = assert (near (M.sum w) 0.9f) "adam";
+  _ = assert (same (M.toList (M.transposeMatmul b b)) [14f,32f,32f,77f] and same (M.toList (M.matmulTranspose a a)) [14f,32f,32f,77f]) "transposed products";
+  _ = assert (same (M.toList (M.columnSums (M.fill [0,3] 1f))) [0f,0f,0f]) "empty column sums";
   t = L.transpose 0 1 (L.fromList [2,3] [1f,2f,3f,4f,5f,6f]);
   _ = assert (same (L.toList (L.unpackF32 (L.packF32 t))) (M.toList b)) "strides";
   print "ml PASS".

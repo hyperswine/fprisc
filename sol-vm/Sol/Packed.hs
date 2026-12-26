@@ -24,6 +24,9 @@ foreign import ccall safe "sol_ml_dense" dense ::
   CInt -> CInt -> CInt -> CInt -> CInt -> Ptr Float -> Ptr Float -> Ptr Float ->
   Ptr Float -> Ptr Float -> Ptr Float -> IO CInt
 foreign import ccall safe "sol_ml_mm" mm :: CInt -> CInt -> CInt -> Ptr Float -> Ptr Float -> Ptr Float -> IO CInt
+foreign import ccall safe "sol_ml_mmt" mmt :: CInt -> CInt -> CInt -> CInt -> Ptr Float -> Ptr Float -> Ptr Float -> IO CInt
+foreign import ccall safe "sol_ml_adam" adam ::
+  CSize -> Float -> Float -> Float -> Ptr Float -> Ptr Float -> Ptr Float -> Ptr Float -> Ptr Float -> IO ()
 foreign import ccall safe "sol_ml_fill" fill :: CSize -> Float -> Ptr Float -> IO ()
 foreign import ccall safe "sol_ml_bias" bias :: CSize -> CSize -> Ptr Float -> Ptr Float -> Ptr Float -> IO ()
 foreign import ccall safe "sol_ml_sum" total :: Ptr Float -> CSize -> IO Float
@@ -49,6 +52,8 @@ api =
   , ("Packed.trainAdam",13,"Int -> Int -> Int -> Int -> Int -> Int -> F32 -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes")
   , ("Packed.dense",10,"Int -> Int -> Int -> Int -> Int -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes")
   , ("Packed.mm",5,"Int -> Int -> Int -> Bytes -> Bytes -> Bytes")
+  , ("Packed.mmt",6,"Int -> Int -> Int -> Int -> Bytes -> Bytes -> Bytes")
+  , ("Packed.adam",7,"F32 -> F32 -> F32 -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes")
   , ("Packed.unary",3,"Int -> F32 -> Bytes -> Bytes")
   , ("Packed.binary",3,"Int -> Bytes -> Bytes -> Bytes")
   , ("Packed.rows",4,"Int -> Int -> Int -> Bytes -> Bytes")
@@ -153,6 +158,19 @@ run "Packed.mm" [VInt m,VInt k,VInt n,VBytes x,VBytes y] = do
       let mode = case backend of { 1 -> "metal"; 2 -> "gles"; _ -> "cpu" }
       hPutStrLn stderr ("[sol-ml] " ++ show m ++ "x" ++ show k ++ "x" ++ show n ++
                         " " ++ mode ++ " ns=" ++ show (end-start))
+-- Form 1 stores the left operand as k by m, form 2 the right as n by k.
+run "Packed.mmt" [VInt form,VInt m,VInt k,VInt n,VBytes x,VBytes y] = do
+  check ((form == 1 || form == 2) && all dimension [m,k,n])
+  check (4*m*k == toInteger (B.length x) && 4*k*n == toInteger (B.length y))
+  borrow x $ \p -> borrow y $ \q -> output (4*m*n) $ \r -> do
+    backend <- mmt (fromInteger form) (fromInteger m) (fromInteger k) (fromInteger n) p q r
+    when (backend < 0) $ ioError (userError "Sol ML: transposed matrix product failed or unavailable")
+-- Weights, gradient and both moments in; new weights and moments out, joined.
+run "Packed.adam" [VNum rate,VNum cm,VNum cv,VBytes w,VBytes g,VBytes m,VBytes v] = do
+  check (all ((== B.length w) . B.length) [g,m,v])
+  n <- elements 4 w
+  borrow w $ \pw -> borrow g $ \pg -> borrow m $ \pm -> borrow v $ \pv ->
+    output (12*toInteger n) (adam n (double2Float rate) (double2Float cm) (double2Float cv) pw pg pm pv)
 run "Packed.unary" [VInt op,VNum alpha,VBytes x] = do
   check (op >= 0 && op <= 5)
   n <- elements 4 x
@@ -162,8 +180,8 @@ run "Packed.binary" [VInt op,VBytes x,VBytes y] = do
   n <- elements 4 x
   borrow x $ \p -> borrow y $ \q -> output (4*toInteger n) (binary (fromInteger op) n p q)
 run "Packed.rows" [VInt op,VInt m,VInt n,VBytes x] = do
-  check (op >= 0 && op <= 3 && all dimension [m,n] && 4*m*n == toInteger (B.length x) && (op < 2 || n > 0))
-  let size = if op == 0 then m else m*n
+  check (op >= 0 && op <= 4 && all dimension [m,n] && 4*m*n == toInteger (B.length x) && (op < 2 || op == 4 || n > 0))
+  let size = if op == 0 then m else if op == 4 then n else m*n
   if n == 0 && op == 0 then pure (VBytes (B.replicate (fromInteger (4*m)) 0))
   else borrow x $ \p -> output (4*size) (rows (fromInteger op) (fromInteger m) (fromInteger n) p)
 run _ _ = ioError (userError "invalid Packed arguments")
