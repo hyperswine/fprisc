@@ -339,13 +339,14 @@ cheapBranches=tree
       Var _->True
       IntValue _->True
       BoolValue _->True
+      StringValue _->True
       EntryTick->True
       BoolTest _ y->cheap y
       RecordField y _->cheap y
       Let _ a b->cheap a && cheap b
       If c a b->cheap c && cheap a && cheap b
       Apply f b | Apply g a<-exprNode (unNote f),Var (Global op _)<-exprNode (unNote g),
-                  op `elem` ["+","-","*","/","==","!=","<",">","<=",">="]->cheap a && cheap b
+                  op `elem` ["band","bor","bxor","+","-","*","/","==","!=","<",">","<=",">="]->cheap a && cheap b
       _->False
 
 local :: Expr -> Maybe BinderId

@@ -71,6 +71,7 @@ viewcss	300	tests/sol-checks/viewcss.sol	push
 eq-cheap	300	tests/sol-checks/eq-cheap.sol	push
 publish-release-index	120	tests/sol-checks/publish-release-index.sol	push
 wcet	300	tests/sol-checks/wcet.sol	push
+rv32-field-workers	240	tests/sol-checks/rv32-field-workers.sol	push
 rv32-buddy	120	tests/sol-checks/rv32-buddy.sol	push
 fpr-pkg	600	tests/sol-checks/fpr-pkg.sol	push
 project-describe	600	tests/sol-checks/project-describe.sol	push
@@ -95,3 +96,5 @@ refusal-streams	300	tests/sol-checks/refusal-streams.sol	push
 reserved-names	300	tests/sol-checks/reserved-names.sol	push
 artifact-cache	240	tests/sol-checks/artifact-cache.sol	push
 neomath	300	tools/neomath/conformance.sol	push
+optimizer-probes	600	tests/sol-checks/optimizer-probes.sol	push
+qos-native-opt	480	tests/sol-checks/qos-native-opt.sol	push

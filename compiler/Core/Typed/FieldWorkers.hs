@@ -316,11 +316,46 @@ data Inside=Inside
     inSelf :: Expr -> Maybe [Expr],inKey :: CodeId,inCaptures :: [BinderId],inAt :: Int,
     inParameters :: [Type],inResult :: Type }
 
+newtype Rewrite s a = Rewrite { runRewrite :: s -> (Maybe a, s) }
+
+instance Functor (Rewrite s) where
+  fmap f (Rewrite g) = Rewrite (\s -> case g s of
+    (Just a, s') -> (Just (f a), s')
+    (Nothing, s') -> (Nothing, s'))
+
+instance Applicative (Rewrite s) where
+  pure a = Rewrite (\s -> (Just a, s))
+  Rewrite ff <*> Rewrite fa = Rewrite (\s -> case ff s of
+    (Nothing, s') -> (Nothing, s')
+    (Just f, s') -> case fa s' of
+      (Nothing, s'') -> (Nothing, s'')
+      (Just a, s'') -> (Just (f a), s''))
+
+instance Monad (Rewrite s) where
+  Rewrite fa >>= k = Rewrite (\s -> case fa s of
+    (Nothing, s') -> (Nothing, s')
+    (Just a, s') -> runRewrite (k a) s')
+
+failR :: Rewrite s a
+failR = Rewrite (\s -> (Nothing, s))
+
+liftMaybe :: Maybe a -> Rewrite s a
+liftMaybe (Just a) = pure a
+liftMaybe Nothing = failR
+
+liftState :: State s a -> Rewrite s a
+liftState st = Rewrite (\s -> let (a, s') = runState st s in (Just a, s'))
+
+tryRewrite :: Rewrite s a -> Rewrite s (Maybe a)
+tryRewrite (Rewrite g) = Rewrite (\s -> case g s of
+  (Just a, s') -> (Just (Just a), s')
+  (Nothing, _) -> (Just Nothing, s))
+
 -- Rewrite a body so that calls reach workers with fields. With `Inside`, the
 -- body is a worker's: its parameter is the known product. Nothing: a use of
 -- the parameter this pass does not take apart (never without `Inside`).
-rewriteBody :: [String] -> M.Map String Scheme -> M.Map Callee Forward -> Maybe Inside -> Expr -> Maybe Expr
-rewriteBody linears constructors forwards inside=walk tailLeaf id
+rewriteBody :: (String -> Type -> State s Binder) -> [String] -> M.Map String Scheme -> M.Map Callee Forward -> Maybe Inside -> Expr -> Rewrite s Expr
+rewriteBody fresh linears constructors forwards inside=walk tailLeaf id
   where
     gen ty node=Expr ty (linShapeT linears ty) Generated Nothing node
     ref b=gen (binderType b) (Var (Local (binderId b)))
@@ -346,11 +381,11 @@ rewriteBody linears constructors forwards inside=walk tailLeaf id
     own e=case inside of Just k->sameType (exprType e) (inType k);Nothing->False
     inner=walk innerLeaf id
     innerLeaf e
-      | isP e=Nothing
+      | isP e=failR
       | otherwise=callOr e
     -- The result of the function is the one place the whole value is built.
     tailLeaf e
-      | isP e,Just k<-inside=if not (own e) then Nothing else Just (let x=unNote e in x {exprNode=case productShape (inProduct k) of
+      | isP e,Just k<-inside=if not (own e) then failR else pure (let x=unNote e in x {exprNode=case productShape (inProduct k) of
           TupleShape->TupleValue fieldRefs
           ConstructorShape n->Construct n fieldRefs
           RecordShape names->RecordValue (zip names fieldRefs)})
@@ -359,47 +394,69 @@ rewriteBody linears constructors forwards inside=walk tailLeaf id
       -- a field of the parameter is the field
       RecordField x (name:rest) | isP x->case inside of
         Just k | own x,RecordShape names<-productShape (inProduct k),Just f<-lookup name (zip names fields)->
-          Just (if null rest then e {exprNode=Var (Local (binderId f))} else e {exprNode=RecordField (ref f) rest})
-        _->Nothing
+          pure (if null rest then e {exprNode=Var (Local (binderId f))} else e {exprNode=RecordField (ref f) rest})
+        _->failR
       PlannedUpdate base _ | isP base->case (inside,updated linears e) of
         (Just k,Just (pr,_,fs)) | own base,pr==inProduct k->do
-          values<-mapM (\((n,_,v),f)->(,) n <$> maybe (Just (ref f)) inner v) (zip fs fields)
-          Just e {exprNode=RecordValue values}
-        _->Nothing
+          values<-mapM (\((n,_,v),f)->(,) n <$> maybe (pure (ref f)) inner v) (zip fs fields)
+          pure e {exprNode=RecordValue values}
+        _->failR
       _->case target e of
-        Just (key,caps,j,pr,contract,args) | Just done<-call e key caps j pr contract args->Just done
-        _ | any isP (kids e)->Nothing
-          | otherwise->mapChildrenM inner e
+        Just (key,caps,j,pr,contract,args)->do
+          res<-tryRewrite (call e key caps j pr contract args)
+          case res of
+            Just done->pure done
+            Nothing | any isP (kids e)->failR
+                    | otherwise->mapChildrenM inner e
+        Nothing | any isP (kids e)->failR
+                | otherwise->mapChildrenM inner e
     target e
       | Just k<-inside,Just args<-inSelf k e=Just (inKey k,inCaptures k,inAt k,inProduct k,(inParameters k,inResult k),args)
       | Just (callee,args)<-calleeOf e,Just fw<-M.lookup callee forwards,length args==forwardArity fw=
           Just (forwardKey fw,[],forwardAt fw,forwardProduct fw,(forwardParameters fw,forwardResult fw),args)
       | otherwise=Nothing
-    -- Nothing: this call stays the call it is.
+    -- Single-path expression (no branching): non-atom arguments after the
+    -- product position run once, right after it.
+    straight x=case exprNode x of
+      Note y->straight y
+      Let _ _ rest->straight rest
+      LetPattern _ _ rest->straight rest
+      Sequence _ rest->straight rest
+      If {}->False
+      Match {}->False
+      MatchTail {}->False
+      _->True
+    -- failR: this call stays the call it is.
     call e key caps j pr (parameters,result) args=
       let arg=args!!j
           mine=case inside of Just k->pr==inProduct k;Nothing->False
-          others=take j args++drop (j+1) args
           splits x=(isP x && mine && own x) || maybe False ((==pr) . fst) (builtIn x)
           retag x=x {exprType=exprType e,exprShape=exprShape e}
           attempt=do
             before<-mapM inner (take j args)
             after<-mapM inner (drop (j+1) args)
-            let to xs=let sent=before++xs++after in
+            let to bs xs=let sent=bs++xs++after in
                   if fits (not (null caps)) parameters result (map exprType sent) (exprType e)
-                    then again e {exprNode=CodeCall key caps sent} else Nothing
-                direct x
-                  | isP x=to fieldRefs
-                  | Just (_,xs)<-builtIn x=mapM inner xs >>= to
-                  | otherwise=Nothing
-                leaf x
-                  | failing x=Just (retag (unNote x))
-                  | otherwise=direct x
-            if splits arg then direct arg else walk leaf retag arg
-          -- Pushing the call into the argument keeps the order of evaluation
-          -- when the other arguments are atoms.
-          pushes=all atom others && any splits (leaves arg) && all (\x->splits x || failing x) (leaves arg)
-      in if splits arg || pushes then attempt else Nothing
+                    then liftMaybe (again e {exprNode=CodeCall key caps sent}) else failR
+                direct bs x
+                  | isP x=to bs fieldRefs
+                  | Just (_,xs)<-builtIn x=mapM inner xs >>= to bs
+                  | otherwise=failR
+                leaf bs x
+                  | failing x=pure (retag (unNote x))
+                  | otherwise=direct bs x
+            if splits arg then direct before arg
+            else if not (all atom after || straight arg) then failR
+            else do
+              -- Hoist non-atom arguments before the product position so
+              -- left-to-right evaluation order is preserved with zero duplication.
+              (bindings,beforeAtoms)<-foldM (\(bs,as) b->if atom b then pure (bs,as++[b]) else do
+                t<-liftState (fresh "arg" (exprType b))
+                pure (bs++[(t,b)],as++[ref t])) ([],[]) before
+              pushed<-walk (leaf beforeAtoms) retag arg
+              pure (foldr (\(t,b) rest->gen (exprType e) (Let t b rest)) pushed bindings)
+          pushes=any splits (leaves arg) && all (\x->splits x || failing x) (leaves arg)
+      in if splits arg || pushes then attempt else failR
     -- a worker reached with a product for its own worker
     again e=case exprNode e of
       CodeCall k [] args | Just fw<-M.lookup (CodeCallee k) forwards,length args==forwardArity fw,
@@ -414,14 +471,14 @@ rewriteBody linears constructors forwards inside=walk tailLeaf id
     walk leaf retag e=case exprNode e of
       Let b rhs rest
         | isP rhs,Just k<-inside->if sameType (binderType b) (inType k) && own rhs
-            then walk leaf retag (renameUses (M.singleton (binderId b) (inP k)) rest) else Nothing
+            then walk leaf retag (renameUses (M.singleton (binderId b) (inP k)) rest) else failR
         | otherwise->do
             rhs'<-inner rhs
             rest'<-walk leaf retag rest
             pure (retag e {exprNode=Let b rhs' rest'})
       LetPattern pat rhs rest
         | isP rhs->do
-            (renames,nested)<-if own rhs then bound pat else Nothing
+            (renames,nested)<-if own rhs then liftMaybe (bound pat) else failR
             rest'<-walk leaf retag (renameUses renames rest)
             pure (foldr (\(q,f) r->over r (LetPattern q (ref f) r)) rest' nested)
         | otherwise->do
@@ -445,12 +502,12 @@ rewriteBody linears constructors forwards inside=walk tailLeaf id
       _->leaf e
       where
         match build style fallback args alts
-          | any isP args=if not (all own (filter isP args)) then Nothing else do
+          | any isP args=if not (all own (filter isP args)) then failR else do
               let wide=not (all simpleAlternative alts)
               alts'<-concat <$> mapM (alternative wide) alts
               let args'=concat [if isP a then (if wide then fieldRefs else take 1 fieldRefs) else [a] | a<-args]
               case alts' of
-                []->fallback
+                []->liftMaybe fallback
                 Alternative pats [] arm:_ | all blank pats->pure arm
                 -- a case has one scrutinee: over several fields it is a clause match
                 _->pure (retag e {exprNode=build (if length args'==1 then style else FunctionMatch (maybe "" (codeName . inKey) inside)) args' alts'})
@@ -461,7 +518,7 @@ rewriteBody linears constructors forwards inside=walk tailLeaf id
           where
             simpleAlternative (Alternative pats _ _)=and [simple q | (a,q)<-zip args pats,isP a]
             alternative wide (Alternative pats guards arm)=do
-              steps<-zipWithM (\a q->if isP a then position wide q else pure (Just ([q],M.empty))) args pats
+              steps<-liftMaybe (zipWithM (\a q->if isP a then position wide q else pure (Just ([q],M.empty))) args pats)
               case sequence steps of
                 Nothing->pure []
                 Just done->do
@@ -686,14 +743,16 @@ fieldWorkersClosed (Namespace ns) types@(TypeContext linears constructors) sole 
                   params=take i ps'++fields++drop (i+1) ps'
                   inside=Inside (binderId p') (binderType p) pr fields (selfCall self (map binderId captures') (length ps)) key (map binderId captures') i
                     (map binderType params) (exprType body)
-              in case rewriteBody linears constructors forwards (Just inside) body0 of
-                Just worked | binderId p' `notElem` localUses worked->do
-                  wrapper<-wrap
-                  case here of
-                    Just callee->modify (\(Build n cs fs)->Build n cs ((callee,Forward key i (length ps) pr (map binderType params) (exprType body)):fs))
-                    Nothing->pure ()
-                  pure (Just (wrapper,CodeFunction key EntryCode captures' params worked))
-                _->put before >> pure Nothing
+              in do
+                rewritten<-state (runRewrite (rewriteBody fresh linears constructors forwards (Just inside) body0))
+                case rewritten of
+                  Just worked | binderId p' `notElem` localUses worked->do
+                    wrapper<-wrap
+                    case here of
+                      Just callee->modify (\(Build n cs fs)->Build n cs ((callee,Forward key i (length ps) pr (map binderType params) (exprType body)):fs))
+                      Nothing->pure ()
+                    pure (Just (wrapper,CodeFunction key EntryCode captures' params worked))
+                  _->put before >> pure Nothing
             _->put before >> pure Nothing
           where
             wrap=do
@@ -710,7 +769,8 @@ fieldWorkersClosed (Namespace ns) types@(TypeContext linears constructors) sole 
                   -- of its parameter: no binder stands for it.
                   outside=Inside (BinderId (Namespace (space++"/none")) 0) (binderType p) pr [] (selfCall self mine (length ps)) key mine i
                     (map binderType (take i ps)++fieldTypes++map binderType (drop (i+1) ps)) (exprType body)
-                  original=maybe body id (rewriteBody linears constructors forwards (Just outside) body)
+              rewrittenOrig<-state (runRewrite (rewriteBody fresh linears constructors forwards (Just outside) body))
+              let original=maybe body id rewrittenOrig
               -- A shape the type always has: the wrapper is the call. Another
               -- constructor of the type runs the original body.
               pure fn {functionBody=gen (exprType body) (if always sole pr then LetPattern pattern (ref p) call
@@ -722,10 +782,27 @@ redirectClosed :: TypeContext -> M.Map Callee Forward -> CodeLibrary -> ClosedFu
 redirectClosed types@(TypeContext linears constructors) forwards library input
   | not (any reaches (bodies input))=pure (input,False)
   | otherwise=do
-      output<-rewriteClosed types (\root codes->Right (root {functionBody=go (functionBody root)},M.map (\c->c {codeBody=go (codeBody c)}) codes))
+      let owner=functionName (closedRoot input)
+          space="$fields_redirect/"++owner
+          everyBinder=concat [functionParameters f++allBinders (functionBody f) | f<-closedRoot input:map codeAsFunction (M.elems (closedCode input))]
+          start=1+maximum (0:[n | b<-everyBinder,BinderId (Namespace s) n<-[binderId b],s==space])
+          fresh :: String -> Type -> State Int Binder
+          fresh stem ty=do
+            n<-get
+            put (n+1)
+            pure (Binder (BinderId (Namespace space) n) ("$fields_r_"++show n++"."++stem)
+              (Forall [] [] ty) (linShapeT linears ty))
+          go :: Expr -> State Int Expr
+          go e=state (\s->case runRewrite (rewriteBody fresh linears constructors forwards Nothing e) s of
+            (Just e',s')->(e',s')
+            (Nothing,s')->(e,s'))
+          (rootBody',codes')=evalState (do
+            rb<-go (functionBody (closedRoot input))
+            cs<-traverse (\c->(\b->c {codeBody=b}) <$> go (codeBody c)) (closedCode input)
+            pure (rb,cs)) start
+      output<-rewriteClosed types (\root _->Right (root {functionBody=rootBody'},codes'))
         (mergeClosedLibrary library input)
       pure (output,True)
   where
-    go e=maybe e id (rewriteBody linears constructors forwards Nothing e)
     reaches body=or [True | e<-nodes body,Just (callee,args)<-[calleeOf e],Just fw<-[M.lookup callee forwards],
       length args==forwardArity fw,any (\x->shaped linears constructors x==Just (forwardProduct fw)) (leaves (args!!forwardAt fw))]

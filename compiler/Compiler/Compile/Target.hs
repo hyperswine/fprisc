@@ -103,6 +103,7 @@ buildTargetConfig opts codegen diagnostic heapBudget halAr compilerStamp =
     a64mac = oA64Mac opts
     x64 = oX64 opts
     x64mac = oX64Mac opts
+    nativeOpt = (nativeQosTarget opts && Options.cgQosNativeOpt codegen)
     qapp = oQosApp opts
     qsingle = oQosSingle opts
     rvv = oRvv opts && not a64 && not x64
@@ -121,14 +122,15 @@ buildTargetConfig opts codegen diagnostic heapBudget halAr compilerStamp =
                         else if Options.nativeShallowDefault native && x64 && not qapp && tgtName (oTarget opts) /= "rv32" then StackCheckShallow
                         else StackCheckEveryEntry,
         polFloatInline = Options.cgFloatInline codegen,
-        polLoopMotion = Options.cgLoopMotion codegen,
+        polLoopMotion = Options.cgLoopMotion codegen || (nativeOpt && Options.cgQosMotion codegen),
         polStringScan = Options.cgStringScan codegen,
         polEarlyLoops = Options.cgEarlyLoops codegen,
         polVectorFast = Options.cgVectorFast codegen,
         polStringFast = Options.cgStringFast codegen,
         polInterval = Options.cgInterval codegen,
         polTypedCase = Options.cgTypedCase codegen,
-        polBumpAlloc = Options.cgBumpAlloc codegen,
+        -- HartTp is also used by bare-metal images without a runtime window.
+        polBumpAlloc = Options.cgBumpAlloc codegen && (a64 || x64 || oBase opts || (nativeOpt && tgtName (oTarget opts) == "rv32")),
         polCompactCells = Options.cgCompactCells codegen && not (oBuiltin opts) && tgtName (oTarget opts) /= "rv32",
         polRegisters = registerBudget (if x64 then "x64" else if a64 then "a64" else tgtName (oTarget opts)),
         polAssumeCheck = Options.cgAssumeCheck codegen
@@ -197,6 +199,7 @@ buildTargetConfig opts codegen diagnostic heapBudget halAr compilerStamp =
     backendTag =
       "-tirbe" ++ (if x64 then "x64-" ++ show x64SelectionRev else if a64 then show a64SelectionRev else tgtName (oTarget opts) ++ "-" ++ show RV.rvSelectionRev)
         ++ (if a64 || x64 then "-native1" else "")
+        ++ (if nativeOpt then "-qnative1" else "")
         ++ Options.codegenOptionFlags (a64 && not qapp) codegen
 
     tag contractHash =

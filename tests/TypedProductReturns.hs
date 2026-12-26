@@ -385,6 +385,10 @@ main=do
   check "the field read is the field the twin answers" (recReadMoved && verifyClosed types1 recReadAfter==Right ()
     && verifyClosed types1 rec1Twinned==Right () && result "$worker.ret1.rec1" rec1Twinned==Just int
     && not (names "RecordField" (functionBody (closedRoot recReadAfter))))
+  let directRead=close1 (Function "directRead" [x17] (e int (RecordField (invoke rec1T "rec1" [ref x17]) ["a"])))
+      (directReadAfter,movedRead)=right (redirectReturnsClosed types1 known8 as8 (right (codeLibrary [rec1Twinned])) directRead)
+  check "a direct projection uses the single-field twin"
+    (movedRead && verifyClosed types1 directReadAfter==Right () && names "$worker.ret1.rec1" (functionBody (closedRoot directReadAfter)))
   -- a list literal answered is its first cell
   --   three a = [a, a, a]
   --   useThree x = let t = three x in case t of Nil -> 0 | Cons h r -> h

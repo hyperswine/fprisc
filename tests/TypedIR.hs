@@ -163,6 +163,24 @@ main = do
   check "SIMD capture rejects an out-of-range index" (either (const True) (const False) (opSignature capTypes (OSimdPair True (SInt Add SLane (SCapture 1)) [VId 1] (VId 0))))
   check "SIMD capture rejects a negative index" (either (const True) (const False) (opSignature capTypes (OSimdPair True (SInt Add SLane (SCapture (-1))) [VId 1] (VId 0))))
   check "RVV lanes signature" (opSignature (\v -> Right (if v == VId 0 then TAddr else TInt)) (ORvvLanes (VId 0) (VId 1)) == Right (Just TPred))
+  -- A live computation before the second test must survive dispatch sharing.
+  let dispatch prefix = Fn "dispatch" ["x"] TVal (BId 0)
+        [Block (BId 0) [(VId 0,TVal)]
+          [Instr Nothing OStackCheck, Instr (Just (VId 1,TPred)) (OVariantTest 901 1 (VId 0))]
+          (TCondBr (VId 1) (BId 2) [] (BId 1) []),
+         Block (BId 1) [] (prefix ++ [Instr (Just (VId 2,TInt)) (OConstInt 17),
+           Instr (Just (VId 3,TVal)) (OTag (VId 2)),Instr (Just (VId 4,TPred)) (OVariantTest 901 2 (VId 0))])
+          (TCondBr (VId 4) (BId 3) [] (BId 4) []),
+         Block (BId 2) [] [] (TRet (VId 0)), Block (BId 3) [] [] (TRet (VId 3)),
+         Block (BId 4) [] [] (TRet (VId 0))]
+      ops f = [o | b <- fnBlocks f, Instr _ o <- bInstrs b]
+      sharedDispatch f = OVariantOf 901 (VId 0) `elem` ops f
+  case simplifyFn M.empty (dispatch []) of
+    Right (f,_) -> check "dispatch retains the pure prefix" (sharedDispatch f && OConstInt 17 `elem` ops f && verifyFn M.empty f==Right ())
+    Left err -> error err
+  case simplifyFn M.empty (dispatch [Instr Nothing OSafepoint]) of
+    Right (f,_) -> check "dispatch respects fuel" (not (sharedDispatch f) && OSafepoint `elem` ops f)
+    Left err -> error err
   -- float trees: a chain of single-use F64 operations fuses; a result used
   -- twice keeps its definition; the scratch-register budget is respected
   let fval = \v -> Right TVal
@@ -181,6 +199,18 @@ main = do
       check "float chain fuses into one tree" (treesOf f == [FNode FSub (FNode FAdd (FNode FMul (FLeaf (VId 0)) (FLeaf (VId 1))) (FLeaf (VId 2))) (FLeaf (VId 0))] && binsOf f == 0)
       check "the fused function verifies" (verifyFn M.empty f == Right ())
     Left e -> error ("FAIL: float chain: " ++ e)
+  let interleave extra = chain {fnBlocks = [b {bInstrs = take 2 (bInstrs b) ++ extra ++ drop 2 (bInstrs b)} | b <- fnBlocks chain]}
+      load = [Instr (Just (VId 6,TAddr)) (OAddress (VId 0)),Instr (Just (VId 7,TVal)) (OLoad TVal (VId 6) 0)]
+      loaded = interleave load
+      used = loaded {fnBlocks = [b {bInstrs = [case i of
+                Instr d (OFloatBin FAdd a _) -> Instr d (OFloatBin FAdd a (VId 7))
+                _ -> i | i <- bInstrs b]} | b <- fnBlocks loaded]}
+  case simplifyFn M.empty used of
+    Right (f,_) -> check "a read preserves the float tree" (binsOf f == 0 && length (treesOf f)==1 && verifyFn M.empty f==Right ())
+    Left err -> error err
+  case simplifyFn M.empty (interleave [Instr Nothing OSafepoint]) of
+    Right (f,_) -> check "fuel separates float trees" (binsOf f == 1 && any (elem (Instr Nothing OSafepoint) . bInstrs) (fnBlocks f))
+    Left err -> error err
   case simplifyFn M.empty shared of
     Right (f, _) -> check "a twice-used float result keeps its definition" (binsOf f >= 1 && all (\t -> ftreeLeaves t /= [VId 0, VId 1]) (treesOf f) || binsOf f == 3)
     Left e -> error ("FAIL: shared float: " ++ e)

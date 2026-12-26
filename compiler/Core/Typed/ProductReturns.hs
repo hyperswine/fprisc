@@ -192,6 +192,7 @@ site :: M.Map Callee Product -> M.Map Callee Answer -> Expr -> Maybe (Callee,Pro
 site known answers e=case exprNode e of
   LetPattern q rhs _ | Just found@(_,pr,_,_,_)<-called rhs,fitsPattern q pr->Just found
   Let t rhs body | Just found@(_,pr,_,_,_)<-called rhs,readable pr (binderId t) body->Just found
+  RecordField rhs (f:_) | Just found@(_,pr,_,_,_)<-called rhs,RecordShape [name]<-productShape pr,name==f->Just found
   Match CaseMatch [rhs] alts@(_:_) | Just found@(_,pr,_,_,_)<-called rhs,all (shaped pr) alts,live pr alts->Just found
   _->Nothing
   where
@@ -434,6 +435,9 @@ unwrapSite types pr key cs args e=case exprNode e of
   Let b rhs rest->do
     (t,s)<-field types pr (exprType rhs)
     pure (e {exprNode=Let (retype t s b) (call t s) (unwrapReads pr t s (binderId b) rest)})
+  RecordField rhs (_:path)->do
+    (t,s)<-field types pr (exprType rhs)
+    pure (if null path then call t s else e {exprNode=RecordField (call t s) path})
   Match style [rhs] alts->do
     (t,s)<-field types pr (exprType rhs)
     pure (e {exprNode=Match style [call t s] (mapMaybe (unwrapArm pr t) alts)})

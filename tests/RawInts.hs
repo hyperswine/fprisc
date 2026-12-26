@@ -5,6 +5,7 @@ module Main where
 -- iteration, and the copies' fit tests must go where the bounds prove them.
 import Core.Syntax
 import Codegen.IR
+import Codegen.RawInts (sinkScalars)
 import Codegen.Policy
 import Codegen.Expression (lowerProgram, Prim (..))
 import Codegen.Simplify (Options(..),simplifyProgramWith)
@@ -112,6 +113,16 @@ main :: IO ()
 main=do
   let fast=simplified on
       slow=simplified off
+  let mixed prefix = Fn "mixed" ["x","y"] TVal (BId 0)
+        [Block (BId 0) [(VId 0,TVal),(VId 1,TVal)]
+          [Instr Nothing OStackCheck,Instr (Just (VId 2,TInt)) (OUntag (VId 0)),
+           Instr (Just (VId 3,TVal)) (OFloatBin FMul (VId 1) (VId 1)),
+           Instr (Just (VId 4,TPred)) (OArithFits Add (VId 2) (VId 2))]
+          (TCondBr (VId 4) (BId 1) [] (BId 2) []),
+         Block (BId 1) [] prefix (TRet (VId 3)),Block (BId 2) [] [] (TRet (VId 1))]
+      locations f=[bId z | z<-fnBlocks (sinkScalars f), Instr _ OFloatBin{}<-bInstrs z]
+  check "float work follows the fit check" (locations (mixed [])==[BId 1])
+  check "float work stays before fuel" (locations (mixed [Instr Nothing OSafepoint])==[BId 0])
   dump<-lookupEnv "RAWINTS_DUMP"
   forM_ dump $ \n->maybe (pure ()) (putStrLn . dumpFn) (M.lookup n fast)
   check "both pipelines verify" (verifyProgramWidth W64 fast==Right () && verifyProgramWidth W64 slow==Right ())

@@ -1,0 +1,10 @@
+profile base.
+pair n = if n > 0 then (n,n+1) else (0,1).
+sumPair n = (a,b) = pair n; a+b.
+wrap n = if n > 0 then Some (n+1) else None.
+consume n = case wrap n of Some y -> y | None -> 0.
+carry : unsafe Int -> a -> a .
+carry n x = if n <= 0 then x else carry (n - 1) x.
+transport : unsafe Int -> Int .
+transport n = (a,b) = carry n (n, n+2); a+b.
+main = print "{sumPair 5} {consume 6} {transport 3}".

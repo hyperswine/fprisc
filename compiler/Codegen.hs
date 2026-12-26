@@ -508,7 +508,7 @@ emitNativeUnit adapters source products imports tgt rvv spec exports ext symbols
             Just (DirectA64 fmt _) -> A64.allocSaveWrapper fmt
             Just (DirectX64 fmt) -> X64.allocSaveWrapper (if fmt == MachO then X64.HartTlvMachO else X64.HartTls)
             Just DirectQX64 -> error "typed-ir: an inline bump in a loaded QOS app"
-            Just (DirectRV _ _) -> RV.allocSaveWrapper
+            Just (DirectRV width _) -> RV.allocSaveWrapper width
             Nothing -> error "typed-ir: an inline bump without a native backend"
       -- C9 stage 1: hosted x86-64 entry checks keep the arguments through
       -- a unit-local stack-grow wrapper

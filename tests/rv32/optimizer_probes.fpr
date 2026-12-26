@@ -1,0 +1,30 @@
+profile base.
+enabledFlag = True.
+greeting = "ok".
+factor = 2.5.
+constants x = if enabledFlag then "{greeting} {factor} {x}" else "no".
+sibling x = r = {a = {b = x}, other = print "once"}; r.a.b.
+ops = {inc = fn x -> x + 1, dec = fn x -> x - 1}.
+dict x = ops.inc x.
+mixed x = cfg = {step = fn y -> y + 1, limit = 100}; cfg.step x.
+branch c x y = p = if c then (band x 15, y) else (0, y); (a,b) = p; a + b.
+nested x = r = {a = {b = x}}; r.a.b.
+maybeFloat x = if x > 0 then Some 1.5 else None.
+useFloat x = case maybeFloat x of Some z -> z | None -> 0.0.
+shift c x = x + c.
+weighted e a x = a + e*x.
+pipeline c e seed v =
+  Vector.Lin.fold (weighted e) seed (Vector.Lin.map (shift c) v).
+divide c x = x / c.
+guarded c e seed v = Vector.Lin.fold (weighted e) seed (Vector.Lin.map (divide c) v).
+main =
+  _ = print (constants (sibling 9));
+  _ = print "{dict 3} {mixed 3} {branch True 19 4} {nested 7} {useFloat 1}";
+  (total,v) = pipeline 3 2 5 (Vector.Lin.Experimental.iota 4);
+  (a,w) = Vector.Lin.get 0 v;
+  (b,y) = Vector.Lin.get 3 w;
+  _ = Vector.Lin.free y;
+  _ = print "{total} {a} {b}";
+  (empty,z) = pipeline 3 2 5 (Vector.Lin.Experimental.iota 0);
+  _ = Vector.Lin.free z;
+  print empty.

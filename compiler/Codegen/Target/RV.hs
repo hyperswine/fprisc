@@ -340,15 +340,17 @@ fuelSaveWrapper width =
 
 -- The inline bump's refill: a unit-local wrapper saving ra, t0..t2, t6 and
 -- a0..a7 around fpr_alloc (t3..t5 are the bump's declared scratch); the raw
--- size arrives in t3 and the cell returns in t3.  RV64 only.
-allocSaveWrapper :: [String]
-allocSaveWrapper =
+-- size arrives in t3 and the cell returns in t3.
+allocSaveWrapper :: Width -> [String]
+allocSaveWrapper width =
   ["    .text", "    .balign 4", Call.runtimeName Call.AllocSaveEntry ++ ":", "    addi sp, sp, -112"]
-  ++ ["    sd " ++ r ++ ", " ++ show (8 * k) ++ "(sp)" | (k, r) <- zip [0 :: Int ..] saved]
+  ++ ["    " ++ save ++ " " ++ r ++ ", " ++ show (bytes * k) ++ "(sp)" | (k, r) <- zip [0 :: Int ..] saved]
   ++ ["    mv a0, t3", "    call " ++ Call.runtimeName Call.AllocEntry, "    mv t3, a0"]
-  ++ ["    ld " ++ r ++ ", " ++ show (8 * k) ++ "(sp)" | (k, r) <- zip [0 :: Int ..] saved]
+  ++ ["    " ++ load ++ " " ++ r ++ ", " ++ show (bytes * k) ++ "(sp)" | (k, r) <- zip [0 :: Int ..] saved]
   ++ ["    addi sp, sp, 112", "    ret", ""]
-  where saved = ["ra", "t0", "t1", "t2", "t6"] ++ map (("a" ++) . show) [0 .. 7 :: Int]
+  where
+    (bytes,save,load) = if width == W32 then (4,"sw","lw") else (8,"sd","ld")
+    saved = ["ra", "t0", "t1", "t2", "t6"] ++ map (("a" ++) . show) [0 .. 7 :: Int]
 
 allocConfig :: RVConfig -> Fn -> S.Set VReg -> AllocConfig
 allocConfig cfg fn managed = AllocConfig
@@ -491,28 +493,30 @@ render cfg fn ly large restores pools (I i) = map (\s -> if last s == ':' then s
           wd k = show (w * k)
           refill = l BumpRefill
           done = l BumpDone
+          -- RV32 cells may have up to three trailing padding words.
+          -- The slab backlink stays eight bytes before the payload on both ABIs.
        in hart
-          ++ [ "ld t4, " ++ cell bumpSlabCell ++ "(t3)",
+          ++ [ ld ++ " t4, " ++ cell bumpSlabCell ++ "(t3)",
                "beqz t4, " ++ refill,
-               "ld t5, " ++ cell bumpBucketsCell ++ "(t3)",
-               "ld t5, " ++ show (8 * bcIndex c) ++ "(t5)",
+               ld ++ " t5, " ++ cell bumpBucketsCell ++ "(t3)",
+               ld ++ " t5, " ++ show (w * bcIndex c) ++ "(t5)",
                "bnez t5, " ++ refill,
-               "ld " ++ d ++ ", " ++ wd bumpSlabHp ++ "(t4)",
+               ld ++ " " ++ d ++ ", " ++ wd bumpSlabHp ++ "(t4)",
                "addi " ++ d ++ ", " ++ d ++ ", " ++ show t,
-               "ld t5, " ++ wd bumpSlabEnd ++ "(t4)",
+               ld ++ " t5, " ++ wd bumpSlabEnd ++ "(t4)",
                "bltu t5, " ++ d ++ ", " ++ refill,
-               "sd " ++ d ++ ", " ++ wd bumpSlabHp ++ "(t4)",
-               "ld t5, " ++ cell bumpRegionCell ++ "(t3)",
+               stWord ++ " " ++ d ++ ", " ++ wd bumpSlabHp ++ "(t4)",
+               ld ++ " t5, " ++ cell bumpRegionCell ++ "(t3)",
                "addi t5, t5, " ++ show t,
-               "sd t5, " ++ cell bumpRegionCell ++ "(t3)",
-               "ld t3, " ++ wd bumpSlabOwner ++ "(t4)",
-               "ld t5, " ++ wd bumpPoolAllocated ++ "(t3)",
+               stWord ++ " t5, " ++ cell bumpRegionCell ++ "(t3)",
+               ld ++ " t3, " ++ wd bumpSlabOwner ++ "(t4)",
+               ld ++ " t5, " ++ wd bumpPoolAllocated ++ "(t3)",
                "addi t5, t5, " ++ show t,
-               "sd t5, " ++ wd bumpPoolAllocated ++ "(t3)",
+               stWord ++ " t5, " ++ wd bumpPoolAllocated ++ "(t3)",
                "addi " ++ d ++ ", " ++ d ++ ", " ++ show (bcPrefix c - t) ]
-          ++ (if bcPrefix c == 16 then ["li t5, " ++ show t, "sd t5, -16(" ++ d ++ ")"] else [])
-          ++ ["sd t4, -8(" ++ d ++ ")"]
-          ++ ["sd zero, " ++ show p ++ "(" ++ d ++ ")" | Just p <- [bcPad c]]
+          ++ (if bcPrefix c == 16 then ["li t5, " ++ show t, stWord ++ " t5, -16(" ++ d ++ ")"] else [])
+          ++ [stWord ++ " t4, -8(" ++ d ++ ")"]
+          ++ [stWord ++ " zero, " ++ show p ++ "(" ++ d ++ ")" | p <- [bcRaw c, bcRaw c + w .. t - bcPrefix c - w]]
           ++ [ "j " ++ done,
                refill ++ ":" ]
           ++ (case bumpRefill pools i of
@@ -723,7 +727,8 @@ rvMakeCell ctx dest tid variant fields = do
       w = rvWordBytes ctx
       raw = 8 + w * fromIntegral (length fields)
   case bumpCellFor (cfgPolicy cfg) raw of
-    Just _ | bumpAllocates (cfgPolicy cfg), cfgWidth cfg == W64, cfgHart cfg `elem` [HartTls, HartTlsIe] -> do
+    Just _ | (bumpAllocates (cfgPolicy cfg) && cfgWidth cfg == W64 && cfgHart cfg `elem` [HartTls, HartTlsIe])
+          || (polBumpAlloc (cfgPolicy cfg) && cfgWidth cfg == W32 && polProfile (cfgPolicy cfg) == Rv32 && cfgHart cfg == HartTp) -> do
       l <- freshLabel
       emit (Protocol.selectProtocol Calling.RiscV ((plain (O.Common O.BumpAlloc) [anyV dest] [OI raw]) {siAnnotation = EntryLabels l}))
     _ -> do
