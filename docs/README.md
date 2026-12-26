@@ -791,3 +791,4 @@ they began.
 ## 26 December
 
 - [Refine, preconditions, measures and WCET: issues found (26 December)](2026-12-26-TYPELEVEL-ISSUES.md): review, no code changed. What works in Refine, preconditions, measures and WCET on `89015ed5`, the intended limits, and the gaps found: a direct `""` or `[]` argument not decided statically, a postcondition fact lost at an unbound nested call, the documented builtin index guard, opaque cost operations and WCET bounds not checked by Sol.
+- [FP-RISC optimizations relied on: check of the zero-cost gaps (26 December)](2026-12-26-OPTIMIZATION-CHECK.md): review, no code changed. Whether the 23 November zero-overhead audit gaps G1-G10 and list fusion still fire on `faf57c9b`: G2 still fails (a fresh record or newtype passed as loop state is still allocated every iteration, 2.55x to 3.33x the hand-lowered form), G1 and G3-G10 and list fusion still fire, and `OptRegression` passes but its G2 checks only evaluate the program.
