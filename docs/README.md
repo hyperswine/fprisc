@@ -787,3 +787,7 @@ they began.
 ## 25 December
 
 - [Shared contracts for compiler primitives](2026-12-25-PRIMITIVE-CONTRACTS-INTENT.md) proposes a shared description of linear vector primitives.
+
+## 26 December
+
+- [Refine, preconditions, measures and WCET: issues found (26 December)](2026-12-26-TYPELEVEL-ISSUES.md): review, no code changed. What works in Refine, preconditions, measures and WCET on `89015ed5`, the intended limits, and the gaps found: a direct `""` or `[]` argument not decided statically, a postcondition fact lost at an unbound nested call, the documented builtin index guard, opaque cost operations and WCET bounds not checked by Sol.
