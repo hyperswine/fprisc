@@ -1,0 +1,6 @@
+# A constructor inside an uninlined filter callback has no scalar helper body.
+profile base, effects.
+O = use "std/option".
+rows : List (List Int) -> List (List Int).
+rows xs = xs.
+main = print (Vector.Lin.toList (Vector.Lin.filter (fn k -> O.isSome ((v, _) = (Some 0, (0, "")); v)) (Vector.Lin.fromList (rows [[1],[2]])))).
