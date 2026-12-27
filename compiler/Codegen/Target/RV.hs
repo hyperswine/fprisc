@@ -34,7 +34,7 @@ import Data.Maybe (isJust)
 import qualified Data.Set as S
 
 rvSelectionRev :: Int
-rvSelectionRev = 36 -- OSmallWord (35: OBitVal exact-Int band/bor/bxor; 34: OVariantOf multi-arm dispatch)
+rvSelectionRev = 37 -- shared checked small-Int arithmetic for raw adapters
 
 -- Native startup, shared by every RVV unit. The runtime calls the surviving
 -- COMDAT definition on each hart; ordinary builds retain its weak no-op.
@@ -176,18 +176,25 @@ cmpSym = \case Lt -> "<"; Gt -> ">"; Le -> "<="; Ge -> ">="; Eq -> "=="; Ne -> "
 bitRV :: BitOp -> R.Opcode
 bitRV = \case BAnd -> R.And; BOr -> R.Or; BXor -> R.Xor
 
-arithVal :: Integer -> ArithOp -> VReg -> VReg -> VReg -> S ()
-arithVal w op d a b = do
-  slow <- freshLabel; done <- freshLabel
+-- The ordinary and raw ABIs use different slow calls, but share the
+-- small-Int contract. Check both tags before interpreting either word.
+checkedTaggedArith :: Integer -> ArithOp -> VReg -> VReg -> VReg -> Label -> S ()
+checkedTaggedArith w op result a b slow = do
   both <- fresh; bit <- fresh; badTag <- fresh
   rr R.And both a b
   ri R.AndImmediate bit both 1
   ri R.XorImmediate badTag bit 1
   branch badTag slow
-  x <- fresh; y <- fresh; result <- fresh
+  x <- fresh; y <- fresh
   ri R.ShiftRightArithmeticImmediate x a 1
   ri R.ShiftRightArithmeticImmediate y b 1
   exactSmall w op result x y slow slow
+
+arithVal :: Integer -> ArithOp -> VReg -> VReg -> VReg -> S ()
+arithVal w op d a b = do
+  slow <- freshLabel; done <- freshLabel
+  result <- fresh
+  checkedTaggedArith w op result a b slow
   sh <- fresh
   ri R.ShiftLeftImmediate sh result 1
   ri R.OrImmediate d sh 1
@@ -1085,16 +1092,8 @@ rvRawAdapter cfg c vs d
         bit <- fresh; ri R.AndImmediate bit a 7; z <- fresh; li z 0; isPtr <- fresh; rr (R.Compare Eq) isPtr bit z; branch isPtr slow) $
           if n == "$arc.retain" then emit (plain (O.RV R.Move) [anyV d] [anyV a]) else li d 2)
       (n, [a, b]) | Just op <- M.lookup n intBinary -> yes (do
-        x <- fresh; y <- fresh; result <- fresh
-        ri R.ShiftRightArithmeticImmediate x a 1; ri R.ShiftRightArithmeticImmediate y b 1
-        guarded (\slow -> do
-          when (op == R.Divide) $ do z <- fresh; li z 0; zero <- fresh; rr (R.Compare Eq) zero y z; branch zero slow
-          rr op result x y
-          when (op == R.Multiply) $ do
-            hi <- fresh; sign <- fresh; rr R.MultiplyHigh hi x y; ri R.ShiftRightArithmeticImmediate sign result 63
-            bad <- fresh; rr (R.Compare Ne) bad hi sign; branch bad slow
-          fit <- fresh; ri R.ShiftLeftImmediate fit result 1; ri R.ShiftRightArithmeticImmediate fit fit 1
-          bad <- fresh; rr (R.Compare Ne) bad fit result; branch bad slow) (rvTagged result d))
+        result <- fresh
+        guarded (checkedTaggedArith (toInteger (wordBytes cfg)) op result a b) (rvTagged result d))
       (n, [a, b]) | n `elem` ["$arc.eq", "$arc.ne"] -> yes (guarded (\slow -> do
         both <- fresh; ri R.AndImmediate both a 1; bit <- fresh; ri R.AndImmediate bit b 1
         rr R.And both both bit; bad <- fresh; ri R.XorImmediate bad both 1; branch bad slow) $ do
@@ -1129,7 +1128,7 @@ rvRawAdapter cfg c vs d
     memoryGuard _ 0 body = body
     memoryGuard a mask body = guarded (aligned a mask) body
     aligned a mask slow = when (mask /= 0) $ do t <- fresh; ri R.AndImmediate t a mask; branch t slow
-    intBinary = M.fromList [("$arc." ++ n, op) | (n, op) <- [("add", R.Add), ("sub", R.Subtract), ("mul", R.Multiply), ("div", R.Divide)]]
+    intBinary = M.fromList [("$arc." ++ n, op) | (n, op) <- [("add", Add), ("sub", Sub), ("mul", Mul), ("div", Div)]]
     reads = M.fromList [("$arc.memread" ++ n, (op, mask, small)) | (n, op, mask, small) <- [("8", R.LoadByte, 0, True), ("16", R.LoadHalf, 1, True), ("32", R.Load32, 3, True), ("64", R.Load64, 7, False)]]
     writes = M.fromList [("$arc.memwrite" ++ n, (op, mask, small)) | (n, op, mask, small) <- [("8", R.StoreByte, 0, True), ("16", R.StoreHalf, 1, True), ("32", R.Store32, 3, True), ("64", R.Store64, 7, False)]]
 

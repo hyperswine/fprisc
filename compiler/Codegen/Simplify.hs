@@ -1154,12 +1154,10 @@ fuseFloatTrees summary = fn {fnBlocks = map blk (fnBlocks fn)}
     graft cands (FLeaf v) = M.findWithDefault (FLeaf v) v cands
     graft cands (FNode o x y) = FNode o (graft cands x) (graft cands y)
 
--- Division by a literal. q = x / d with d a literal other than 0 and -1
--- cannot trap (no zero divisor) and cannot overflow (|q| <= |x|); then
--- p = q * d cannot overflow (|p| <= |x|), and x - p, the remainder, cannot
--- either (|x - p| < |d|). `%` reaches here as exactly that Div/Mul/Sub, so
--- `x % 2` loses its zero test, its fit tests and its second division.
--- First traps are unchanged: none of the three could trap.
+-- A small dividend divided by a literal other than 0 or -1 stays small.
+-- Floor division can round q*d below minInt or above maxInt. For positive
+-- powers of two, minInt is an exact multiple and minInt <= q*d <= x.
+-- Only then remove both checks in the remainder expansion.
 foldDivisors :: Summary -> Fn
 foldDivisors summary=fn {fnBlocks=map block (fnBlocks fn)}
   where
@@ -1167,9 +1165,10 @@ foldDivisors summary=fn {fnBlocks=map block (fnBlocks fn)}
     defs=instructionDefs summary
     literal v=case M.lookup v defs of Just (OConstInt d) -> Just d; _ -> Nothing
     safe d=d/=0 && d/=(-1)
+    safeProduct d=d>0 && (d .&. (d-1))==0
     quotient v=case M.lookup v defs of
-      Just (OArith Div x b) | Just d<-literal b, safe d -> Just (x,d)
-      Just (OArithU Div x b) | Just d<-literal b, safe d -> Just (x,d)
+      Just (OArith Div x b) | Just d<-literal b, safeProduct d -> Just (x,d)
+      Just (OArithU Div x b) | Just d<-literal b, safeProduct d -> Just (x,d)
       _ -> Nothing
     -- q * d (either order), q a quotient of x by d
     product' v=case M.lookup v defs of
