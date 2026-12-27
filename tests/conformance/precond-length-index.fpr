@@ -8,8 +8,12 @@ safeAt : unsafe List Int -> Int -> Int.
 safeAt xs i | i >= 0, i < listLen xs = at xs i.
 safeAt _ _ = 0 - 1.
 
+# An unrefined result keeps the caller check dynamic.
+runtimeIndex : Unit -> Int.
+runtimeIndex _ = 5.
+
 main : Unit.
 main =
   _ = print (safeAt [5, 6, 7] 2);
   _ = print (safeAt [5, 6, 7] 3);
-  print (at [1, 2] 5).
+  print (at [1, 2] (runtimeIndex Unit)).
