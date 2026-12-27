@@ -10,6 +10,7 @@
 profile base, effects.
 S = use "std/string".
 L = use "std/list".
+T = use "std/typedactor".
 Shape = Type (Round Int | Square Int | Oblong Int Int | Empty).
 Pos = Refine (n : Int | n > 0).
 Tally = Record { total : Int, seen : Int }.
@@ -74,13 +75,19 @@ third w = (r, w2) = Vector.Lin.get 3 w; _ = Vector.Lin.free w2; r.
 
 told : String -> Int -> Int -> Int -> Int -> Int -> Unit.
 told name n t0 t1 h0 h1 = print "{name} {n} {t1 - t0} {h1 - h0}".
-timed : String -> Int -> (Int -> Int) -> Int.
-timed name n run =
+measureKernel : String -> Int -> (Int -> Int) -> Int.
+measureKernel name n run =
   h0 = heapUsed Unit; t0 = Sys.timeUs Unit;
   r = run n;
   t1 = Sys.timeUs Unit; h1 = heapUsed Unit;
   _ = told name n t0 t1 h0 h1;
   r.
+# heapUsed counts new allocations from the current actor’s slabs. Running each
+# kernel in a fresh actor keeps previous loops from priming its free lists.
+timed name n run = T.withMailbox (fn inbox ->
+  parent = T.address inbox;
+  _ = spawn (fn _ -> send parent (measureKernel name n run));
+  receive inbox).
 main =
   # the sums stay small numbers on a 32-bit word
   n = 10000;
