@@ -4,7 +4,7 @@
 #  - the image has every symbol it needs (memshim.c's strlen, rawunit.c's
 #    adapters) and runs through `make bare-metal-run`;
 #  - a raw unit's I32 operations agree with C for every pair of a table that
-#    includes bit 31 (tests/baremetal/raw_i32_probe.c);
+#    includes bit 31, plus signed Int division and promoted operands;
 #  - the conversions stay inline, and the allocating ones stay refused;
 #  - a hash map's sixteen-way nodes keep their shape on a 32-bit word: the same
 #    program sends one to another actor and back on RV32 (`XLEN=32`) and RV64
@@ -23,10 +23,10 @@ refuses root work env name body why =
   _ = H.writeFile src (unwrap (Utf8.encode ("profile builtin.\n" + body)));
   ProcessResult code out err = H.call ["{root}/fpr","compile","--system=bare-metal","--profile=builtin","--raw","--lib","--export=f",src,"{work}/{name}.s"] env 120000;
   if code != 0 and String.contains why (out + err) then Unit else error "raw {name}: want a refusal naming {why}, got exit {code}\n{out}{err}".
-exports = ["signed","unsigned","register","store","truncated","add","sub","mul","andBits","orBits","xorBits","notBits","negate",
+exports = ["floorDiv","promoteAdd","promoteSub","promoteMul","promoteDiv","signed","unsigned","register","store","truncated","add","sub","mul","andBits","orBits","xorBits","notBits","negate",
   "eq","ne","lt","gt","le","ge","ltU","gtU","leU","geU","shl","shr","sar","testBit"].
 # what the unit may still call: everything else is selected in place
-outOfLine = ["I32truncN","I32mul","I32shl","I32shrU","I32shr","I32testBit","memread32","memwrite32"].
+outOfLine = ["add","sub","mul","div","I32truncN","I32mul","I32shl","I32shrU","I32shr","I32testBit","memread32","memwrite32"].
 called line = case String.split 32 (String.trim (String.replace "\t" " " line)) of
   "call" :: rest -> (case List.rev rest of sym :: _ -> [sym] | [] -> [])
 | "tail" :: rest -> (case List.rev rest of sym :: _ -> [sym] | [] -> [])
@@ -70,8 +70,8 @@ check u = root = H.root Unit; work = tempDir "fpr-bare-metal";
   _ = (if String.contains "True True True True True True True LATE CLOCK" late then Unit else error "rv32 after 12.4 days:\n{late}");
   probed = ok "raw I32 image" (make "bare-metal-run" "tests/baremetal/hello.fpr" "probe"
     ["EXTRA_RT={raw} tests/baremetal/raw_i32_probe.c","EXTRA_LDFLAGS=-Wl,--wrap=fpr_fn_main"]);
-  if String.contains "RAW I32 HOLDS" probed and String.contains "BARE METAL BOOTS" probed
-    then print "bare metal: image links and boots, raw I32 agrees with C, conversions inline, maps whole on both widths, clocks past 12.4 days PASS"
+  if String.contains "RAW INT HOLDS" probed and String.contains "RAW I32 HOLDS" probed and String.contains "BARE METAL BOOTS" probed
+    then print "bare metal: image links and boots, raw Int and I32 probes passed, conversions inline, maps whole on both widths, clocks past 12.4 days PASS"
   else error "raw I32 image:\n{probed}".
 main : unsafe Unit -> Unit.
 main u = missing = List.filter (fn t -> not (have t)) ["riscv64-unknown-elf-gcc","qemu-system-riscv64","qemu-system-riscv32"];

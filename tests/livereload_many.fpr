@@ -1,0 +1,34 @@
+profile extbase.
+# Intent: a failed group must leave its caller's attachments intact and allow
+# retry in the same process, including when the last module's binder refuses.
+LR = use "std/livereload".
+
+bind : Int -> Result Int String .
+bind table = Ok table.
+refuse : Int -> Result Int String .
+refuse table = Err "binder refused".
+
+checkFailure count specs expected = case LR.openMany specs of
+    Ok sessions -> error "unexpected group success"
+  | Err why ->
+      if BaseHost.plugs 0 != count then error "attachment count changed after {why}"
+      else if strIndexOf expected why < 0 then error "wrong refusal: {why}"
+      else Unit.
+
+main =
+  first = {name = "first", bind = bind};
+  second = {name = "second", bind = bind};
+  prior = case LR.open {name = "prior", bind = bind} of
+      Err why -> error why
+    | Ok session -> session;
+  count = BaseHost.plugs 0;
+  _ = checkFailure count [first, second, {name = "absent", bind = bind}] "absent";
+  _ = checkFailure count [first, {name = "second", bind = refuse}] "binder refused";
+  case LR.openMany [first, second] of
+      Err why -> error "retry failed: {why}"
+    | Ok sessions ->
+        if BaseHost.hashAt prior.table != prior.hash then error "lost original module"
+        else if BaseHost.plugs 0 != count + 2 then error "wrong number of modules"
+        else if LR.valueOf "first" sessions != Ok count or LR.valueOf "second" sessions != Ok (count+1)
+          then error "wrong table after retry"
+        else print "group retry passed".

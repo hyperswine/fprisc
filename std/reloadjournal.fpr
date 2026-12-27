@@ -1,0 +1,40 @@
+# Host publication snapshots, written only after an immutable image is ready.
+# Poll on a tick; keep the returned cursor even for unrelated publications.
+# A cursor is a row count in this append-only snapshot, never a file mtime.
+# Start from current journal length to ignore historical notifications.
+# Candidates carry the checked image path separately from Reload identities.
+S = use "std/string".
+L = use "std/list".
+O = use "std/os".
+C = use "reloadrows".
+Candidate = C.Candidate.
+rows path = case O.readFile path of Err why -> Err why | Ok text -> Ok (S.lines text).
+start path = case poll path "" 0 of Err why -> Err why | Ok pair -> (cursor, candidates) = pair; Ok cursor.
+poll path name cursor = case O.readFile path of
+    Err why -> Err why
+  | Ok text -> C.parse text name cursor.
+image candidate = C.image candidate.
+identity candidate = C.identity candidate.
+
+# Resolve the image only after the runner receives the notification. Keep
+# module name + identity scoped, and refuse a missing/malformed publication.
+imageFor path name hash = case poll path name 0 of
+    Err why -> Err why
+  | Ok pair -> _findImage hash pair.
+_findImage hash pair = (cursor, candidates) = pair; _findCandidate hash candidates.
+_findCandidate : String -> (candidates : List Candidate | measure candidates) -> Result String String .
+_findCandidate hash candidates = case candidates of
+    Nil -> Err "watch: image not published"
+  | C.Candidate info path :: rest -> (if info.to == hash
+      then Ok path
+      else _findCandidate hash rest).
+
+# Host supervisor supplies the journal without hard-coding its host/ABI path.
+session u = Sys.env "FPR_RELOAD_JOURNAL".
+# Bootstrap from one snapshot: its cursor preserves commits arriving afterward.
+latest path name = case poll path name 0 of
+    Err why -> Err why
+  | Ok pair -> _latestPair pair.
+_latestPair pair = (cursor, candidates) = pair; case L.reverse candidates of
+    Nil -> Err "watch: module not published"
+  | candidate :: rest -> Ok (cursor, candidate).

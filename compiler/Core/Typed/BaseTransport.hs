@@ -120,7 +120,9 @@ specializeTransport reporting pinned retained input
         Match CaseMatch [x] [Alternative [pat] [] b]->Just (x,pat,b)
         LetPattern pat x b->Just (x,pat,b)
         _->Nothing
-      let (callee,args)=annotatedApplicationSpine rhs
+      -- The source location on a pattern RHS wraps the entire call.
+      -- Peel that note only. Keep annotations on the typed callee itself.
+      let (callee,args)=annotatedApplicationSpine (unNote rhs)
       Var (Global n _) <-pure (exprNode callee)
       guard (case patNode p of TuplePattern _->True;ConstructorPattern _ _->True;_->False)
       fn<-M.lookup n source

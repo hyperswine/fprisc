@@ -5,18 +5,50 @@
 ## Unreleased (0.25.0-dev)
 
 The compiler, Sol CLI and REPL report `0.25.0-dev` on `main`. The Cabal
-package stays at `0.24.0` until release. This cycle adds list fusion, blocked map
-leaves and owned map operations. Custom hashes now use a consistent
-64-bit route so distinct high words cannot hide entries after a split.
-Ownership checks cover discarded entry and Sol stage results, and
-actor results retain the transfer boundary. Sol also handles linear
-vector duplication and matches native formatting in more cases.
+package stays at `0.24.0` until release.
 
-The [semantic property tests](docs/2026-12-24-SEMANTIC-PROPERTIES.md)
-compare default and unfused native FP-RISC and Sol with an independent evaluator. CI runs
-16 fixed programs on main pushes and pull requests, and 256 rotating
-programs nightly. Each valid program has an invalid counterpart.
-Reproducible failures shrink into standalone conformance tests.
+- **List fusion, blocked map leaves, and owned-map twins.** Chained list
+  pipelines and per-element map allocations were a bottleneck in data-heavy
+  programs and slowed down iteration during development. List fusion now
+  eliminates intermediate lists across `map`/`filter`/`fold`, map leaves pack
+  into blocked raw-Int payloads, and owned-map twins avoid rebuilding tables in
+  loops.
+  ```fpr
+  # Before: each stage allocated an intermediate list on the heap.
+  # Now: fused into one tight loop with no intermediate list cells.
+  total = xs |> L.map (fn x -> x * 2) |> L.filter (fn x -> x > 10) |> L.fold add 0.
+  ```
+- **Wide custom hashes in `std/map`.** Custom hash functions whose outputs
+  differed only above bit 63 previously split on the low word and silently
+  dropped older keys once a leaf crossed four entries. Hashes now take a
+  consistent 64-bit route so colliding low words stay in the collision bucket.
+  ```fpr
+  # Bug fixed: crossing 4 entries with hashes differing only above bit 63
+  # silently dropped earlier keys on leaf split.
+  wide k = k * 18446744073709551616 + 3.
+  m = M.fromList wide O.int [(0,10),(1,11),(2,12),(3,13),(4,14),(5,15)].
+  # Now: M.size m == 6 and all 6 entries survive insert/remove.
+  ```
+- **Ownership checks on discarded results and actor boundaries.** In 0.24.0,
+  linear values could leak silently when discarded at the end of `main`, in
+  unnamed Sol statements, or across actor return boundaries. The checker now
+  rejects discarded entry/stage results and preserves transfer boundaries.
+- **Sol `Vector.Lin.dup` and formatting parity.** Shared code using
+  `Vector.Lin.dup` used to pass `fpr check` natively but fail under Sol. Sol
+  now duplicates linear vectors into independent storage and matches native
+  formatting in more cases:
+  ```fpr
+  # Previously rejected by Sol; now works identically on native and Sol.
+  (a, b) = Vector.Lin.dup (Vector.Lin.Experimental.iota 3);
+  (x, rest) = Vector.Lin.at 1 (Vector.Lin.set 1 42 a);
+  (y, other) = Vector.Lin.at 1 b;   # x == 42, y == 1 (independent storage)
+  ```
+- **Semantic property tests.** Subtle divergences between fused native code,
+  unfused native code, and Sol were hard to catch with hand-written tests
+  alone. The [semantic property tests](docs/2026-12-24-SEMANTIC-PROPERTIES.md)
+  compare all three against an independent evaluator (16 fixed programs on PRs,
+  256 rotating nightly, with automatic shrinking into standalone conformance
+  tests).
 
 [Compare 0.24.0 with main](https://github.com/hyperswine/fprisc/compare/v0.24.0...main)
 
@@ -44,9 +76,12 @@ modules need one `fpr repin` for the [new module hashes](docs/2026-12-12-POSITIO
 
 ### Breaking changes
 
-The native built-in `List` now uses the same argument order as Sol and
-`std/list`. Leave existing `std/list` calls and the bare native functions
-`listFold`, `listTake` and `listDrop` alone.
+The native built-in `List` had a different argument order from Sol and
+`std/list`, which caused silent wrong answers when moving code between Sol and
+native and also prevented the compiler's owned-map fold rewrite from firing on
+built-in folds. Native built-in `List` now matches Sol and `std/list`. Leave
+existing `std/list` calls and the bare native functions `listFold`, `listTake`
+and `listDrop` alone.
 
 | Native built-in in 0.23 | Native built-in in 0.24 |
 | --- | --- |
@@ -54,9 +89,13 @@ The native built-in `List` now uses the same argument order as Sol and
 | `List.take xs n` | `List.take n xs` |
 | `List.drop xs n` | `List.drop n xs` |
 
-For example, `List.fold (fn acc x -> acc * 10 + x) 0 [1, 2, 3]` now
-returns `123` on both backends. Native 0.23 returned `60`. When both
-parameters have the same type, [test with an order-sensitive example](docs/2026-12-23-LIST-ARGUMENT-ORDER.md).
+```fpr
+# Before (0.23 native): returned 60 silently, while Sol returned 123.
+# Now (0.24 native & Sol): returns 123 on both backends.
+List.fold (fn acc x -> acc * 10 + x) 0 [1, 2, 3]
+```
+
+When both parameters have the same type, [test with an order-sensitive example](docs/2026-12-23-LIST-ARGUMENT-ORDER.md).
 
 | Area | What to change |
 | --- | --- |
@@ -69,15 +108,38 @@ parameters have the same type, [test with an order-sensitive example](docs/2026-
 
 ### Other highlights
 
-- [Sol ML](docs/2026-12-17-SOL-ML.md) adds packed FP32 and BF16 data and
-  automatic Metal dispatch. [Full-batch Adam training](docs/2026-12-18-SOL-GPU-ADAM.md)
-  also runs on the Radeon GPU backend.
-- [Sol rewriting models](docs/2026-12-20-SOL-REWRITING-SYSTEM-PROPOSAL.md)
-  support simulation and trace replay with `fpr srs`. The
+- **Linear ownership through fields and collections.** Previously, wrapping a
+  linear `Vector 1` inside a plain ADT or indexing into a vector of linear
+  values slipped past the checker and crashed natively at runtime with
+  `"not a Vector"` (while Sol masked it via GC). The checker now propagates
+  linearity through fields and rejects duplicating or dropping linear elements
+  ([details](docs/2026-12-23-LINEAR-FIELDS-AND-ELEMENTS.md)):
+  ```fpr
+  Buf = Type (Buf (Vector 1 Int)).
+  # Previously accepted and crashed natively with "not a Vector".
+  # Now rejected at compile time: Buf is linear because a field holds Vector 1.
+  bad b = size b + size b.
+  ```
+- **Large integers in maps and linear vectors.** Native linear vectors and
+  Int-keyed maps assumed 63-bit raw machine words; inserting a big `Int`
+  crashed with `"intHash: not an Int"` or silently corrupted `Vector.Lin.map`
+  results. Columns now promote to wide storage (`VK_WIDE`) on the first big
+  `Int` without rewriting existing small entries
+  ([maps](docs/2026-12-23-LARGE-INT-MAP-KEYS.md),
+  [vectors](docs/2026-12-23-LARGE-INTS-IN-LINEAR-VECTORS.md)):
+  ```fpr
+  # Previously crashed ("intHash: not an Int") or gave wrong numbers in map.
+  Map.insert (2 ^ 70) "big" Map.ints
+  Vector.Lin.map (fn x -> x * 4611686018427387903) (Vector.Lin.fromList [1, 2, 3])
+  ```
+- **Sol ML and GPU Adam.** Training loops in pure Sol were too slow on CPU for
+  iterating on experiments. [Sol ML](docs/2026-12-17-SOL-ML.md) adds packed
+  FP32 and BF16 tensors with automatic Metal dispatch, and
+  [full-batch Adam training](docs/2026-12-18-SOL-GPU-ADAM.md) runs on the
+  Radeon GPU backend.
+- **Sol rewriting models.** [Sol rewriting models](docs/2026-12-20-SOL-REWRITING-SYSTEM-PROPOSAL.md)
+  support simulation and trace replay with `fpr srs`, and the
   [optional Spot helper](tools/srs/README.md) checks LTL properties.
-- The checker tracks [linear ownership through fields and collection elements](docs/2026-12-23-LINEAR-FIELDS-AND-ELEMENTS.md).
-  Runtime fixes cover [large integer map keys](docs/2026-12-23-LARGE-INT-MAP-KEYS.md)
-  and [large integers in linear vectors](docs/2026-12-23-LARGE-INTS-IN-LINEAR-VECTORS.md).
 
 ### Known limitations in 0.24.0
 

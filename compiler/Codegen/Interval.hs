@@ -602,7 +602,8 @@ fitsAdd env extraLB extraUB fs x k
 -- decimal parsers guarded by `acc < (intMin + d) / 10` or `acc <= (intMax - d) / 10`.
 divMulLB :: IntervalEnv -> M.Map VId Integer -> M.Map VId Integer -> [Fact] -> VId -> Integer -> Maybe Integer
 divMulLB env extraLB extraUB fs x k = minimum'
-  [ lab - (k - 1) + c * k
+  -- q - x <= c implies x >= q - c. Floor loses at most k-1.
+  [ lab - (k - 1) - c * k
   | (q, x', c) <- fs
   , x' == x
   , Just (ab, d) <- [divOf env q]
@@ -626,21 +627,16 @@ divMulUB env extraLB extraUB fs x k = maximum'
   , Just uab <- [ubWith env extraUB fs (ieResolve env ab)]
   ]
 
--- Exact `x * d - r >= m` whenever `x >= (m + r) `quot` d` with `m <= 0`
--- and `0 <= r < d`:
--- Let `m = q0 * d - rem0` where `0 <= rem0 < d`.
---   * If `r <= rem0`: `m + r <= q0 * d < 0`, so `(m + r) `quot` d = q0`,
---     and `x >= q0` implies `x * d - r >= q0 * d - r >= q0 * d - rem0 = m`.
---   * If `r > rem0`: `m + r = (q0 + 1) * d - (d - (r - rem0))` with
---     `0 < d - (r - rem0) < d`, so `(m + r) `quot` d = q0 + 1`, and
---     `x >= q0 + 1` implies `x * d - r >= q0 * d + (d - r) > q0 * d - rem0 = m`.
+-- q = floor((m+r)/k), q-x <= c. Then x*k-r >= m-(k-1)-c*k.
+-- Equality with q alone is unsafe near the lower limit. A strict
+-- comparison (c <= -1) pays for the entire rounding loss.
 quotSubSafe :: IntervalEnv -> M.Map VId Integer -> M.Map VId Integer -> [Fact] -> VId -> VId -> Bool
 quotSubSafe env extraLB extraUB fs prod r = case M.lookup prod (ieRawDefs env) of
   Just op | Just (a, b) <- mulPair op ->
     let ra = ieResolve env a; rb = ieResolve env b
         check x k = k > 0 && or
-          [ lm >= ieLo env
-          | (q, x', 0) <- fs
+          [ lm - (k - 1) - c * k >= ieLo env
+          | (q, x', c) <- fs
           , x' == x
           , Just (ab, d) <- [divOf env q]
           , M.lookup (ieResolve env d) (ieConsts env) == Just k

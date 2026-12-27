@@ -351,7 +351,7 @@ compilePass opts0 accepted report = do
           specializeSelection catalog
             | usesRawAbi opts = NativeCore.compileSelectionArc (not (oRaw opts)) (if Options.cgTypeSpec codegen then Just pinnedTypeSpec else Nothing)
             | not (Options.cgTypeSpec codegen) = NativeCore.compileSelection
-            | oBase opts && not (oSol opts) = NativeCore.compileSelectionBase catalog (remarkMode/=Remark.Off) pinnedTypeSpec
+            | (oBase opts || (nativeQosTarget opts && Options.cgQosNativeOpt codegen)) && not (oSol opts) = NativeCore.compileSelectionBase catalog (remarkMode/=Remark.Off) pinnedTypeSpec
             | otherwise = NativeCore.compileSelection
           prepareRegions result=either error id (Regions.prepare result)
           definitionArities=specializedArities specialized

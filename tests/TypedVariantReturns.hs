@@ -54,6 +54,8 @@ caseOf s alts=e (case alts of Alternative _ _ arm:_->exprType arm;_->int) (Match
 
 main=do
   check "an Opt of an Int travels as two words" (variantsOf types layouts 8 (opt int)==Just (Variants 900 (M.fromList [(0,0),(1,1)])))
+  check "boxed numeric variant payloads fit the two-word convention"
+    (all (\n->fmap variantWidth (variantsOf types layouts 2 (opt (TC n)))==Just 2) ["F32","F64","I32","I64"])
   check "an Opt of a type variable travels as two words" (variantsOf types layouts 8 (opt (TV 3))/=Nothing)
   check "a sum's widest constructor sets the width" (fmap variantWidth (variantsOf types layouts 8 three)==Just 3
     && variantsOf types layouts 2 three==Nothing)

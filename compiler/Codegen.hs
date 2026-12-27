@@ -61,7 +61,7 @@ import Core.Opt.ProductParameters
 -- bump on ANY change to emitted code: it keys the build/units cache
 -- (a unit's content hash names its SOURCE, not its compilation)
 codegenRev :: Int
-codegenRev = 324 -- constructor fields of a bounded refined Int hold the integer itself (Int.toField, Int.ofField)
+codegenRev = 325 -- floor-aware overflow proofs and checked RV raw arithmetic
 -- 323: generalized fusedSend (Sys.sendCon1..4), owned Map.delete/split/unionWith, raw-Int container loops
 -- 321: share exact expressions across branches and merge identical arms
 -- 317: carry post-simplification region cost hints to the native runtime
@@ -508,7 +508,7 @@ emitNativeUnit adapters source products imports tgt rvv spec exports ext symbols
             Just (DirectA64 fmt _) -> A64.allocSaveWrapper fmt
             Just (DirectX64 fmt) -> X64.allocSaveWrapper (if fmt == MachO then X64.HartTlvMachO else X64.HartTls)
             Just DirectQX64 -> error "typed-ir: an inline bump in a loaded QOS app"
-            Just (DirectRV _ _) -> RV.allocSaveWrapper
+            Just (DirectRV width _) -> RV.allocSaveWrapper width
             Nothing -> error "typed-ir: an inline bump without a native backend"
       -- C9 stage 1: hosted x86-64 entry checks keep the arguments through
       -- a unit-local stack-grow wrapper
