@@ -63,14 +63,16 @@ final training MSE of 0.02664, 0.00635 and 0.00564, against Sol's 0.02697,
 
 RunPod containers receive NVIDIA's compute libraries (CUDA, OpenCL, NVML) but
 no EGL or GLES vendor library, even with `NVIDIA_DRIVER_CAPABILITIES=all`.
-Sol's `es_init` therefore finds no device. The
-[setup script](../bench/runpod-nvidia-gles.sh) downloads NVIDIA's installer
-for the host's exact driver version, extracts it without installing, copies
-eight graphics libraries to a private directory and points GLVND at them
-with `__EGL_VENDOR_LIBRARY_DIRS`. The 423 MB download and extraction took
-about two minutes. The kernel driver and `/dev/nvidia*` devices are already
+Sol's `es_init` therefore finds no device. The setup used for the recorded
+run downloaded NVIDIA's installer for the host's exact driver version,
+extracted it without installing, copied eight graphics libraries to a
+private directory and pointed GLVND at them with
+`__EGL_VENDOR_LIBRARY_DIRS`. The 423 MB download and extraction took about
+two minutes. The kernel driver and `/dev/nvidia*` devices are already
 present, and `eglGetDisplay(EGL_DEFAULT_DISPLAY)` works without a display
-server.
+server. That setup was a shell script. This tree is Sol-only
+(`tools/sol-only-check.sol`), so the script is not kept here; the copy used
+for the run is in `0bd86a89`.
 
 The pod image was `runpod/base:3.1.1-cuda1320-ubuntu2404` for the first run
 and `runpod/pytorch:3.1.1-cu1320-torch2150-ubuntu2404` for the comparison,
@@ -143,22 +145,21 @@ differ from the current CPU path in the last bits, as backends already do.
 
 ## Reproduce
 
-On a pod with an NVIDIA GPU and a Sol build that contains the GLES path:
+On a pod with an NVIDIA GPU and a Sol build that contains the GLES path,
+after the EGL and GLES libraries above are on the process environment:
 
 ```sh
-eval "$(sh bench/runpod-nvidia-gles.sh)"
 export FPR_HOME="$PWD"
 SOL_ML_TRACE=1 SOL_ML_BACKEND=gles ./fpr sol tests/sol-checks/fixtures/ml-adam.sol
 for mode in cpu gles auto gles cpu; do
   SOL_ML_BACKEND=$mode ./fpr sol bench/sol-train-adam.sol
 done
-python3 bench/torch-train-adam.py cuda
-python3 bench/torch-train-adam.py cpu
 ```
 
-The [PyTorch script](../bench/torch-train-adam.py) times host tensors in,
-24 Adam updates and parameters back on the host, the same span as Sol's fit.
-Pass `dml` for DirectML.
+The PyTorch comparison timed host tensors in, 24 Adam updates and parameters
+back on the host, the same span as Sol's fit, on `cuda`, `cpu` and DirectML
+(`dml`). That comparison was a Python script. This tree is Sol-only, so the
+script is not kept here; the copy used for the run is in `0bd86a89`.
 
 [Sol samples](../bench/2026-12-25-sol-adam-nvidia.csv) hold every fit from the
 WSL machine (`pc-rx7600`) and both pods. Divide ticks by 10,000 for
