@@ -172,7 +172,7 @@ rewrite lists (TypeContext _ constructors) input=go (4::Int) False (functionBody
         rhs'<-walk env rhs
         let (rhsWrap,rhsCore)=stripEntryTicks rhs'
             env1=case known env (unNote rhsCore) of
-              Just k | all trivial (fields k)->M.insert (binderId b) k env
+              Just k | all trivial (fields k) || projectionValue rhsCore->M.insert (binderId b) k env
               _->env
         body'<-walk env1 body
         let e'=e {exprNode=Let b rhs' body'}
@@ -213,16 +213,16 @@ rewrite lists (TypeContext _ constructors) input=go (4::Int) False (functionBody
             Just r<-evalStateT (select e' alts' x k) S.empty ->
               tell (Any True) >> pure r
           _->pure e'
-      RecordField base [field] -> do
+      RecordField base (field:rest) -> do
         base'<-walk env base
         case known env (unNote base') of
           -- Inline record literals can reach this fold (not only env
           -- entries, which already require every field trivial). Dropping
           -- a non-trivial sibling would skip its traps/effects.
-          Just (Rec fm) | Just val<-M.lookup field fm, sameType (exprType e) (exprType val),
+          Just (Rec fm) | Just val<-M.lookup field fm, not (null rest) || sameType (exprType e) (exprType val),
             all trivial [v | (f,v) <- M.toList fm, f /= field] ->
-            tell (Any True) >> pure val
-          _->pure e {exprNode=RecordField base' [field]}
+            tell (Any True) >> (if null rest then pure val else walk env e {exprNode=RecordField val rest})
+          _->pure e {exprNode=RecordField base' (field:rest)}
       _->mapChildrenM (walk env) e
 
     callbackField x=case exprType x of TFn {}->True; _->False
@@ -293,6 +293,13 @@ rewrite lists (TypeContext _ constructors) input=go (4::Int) False (functionBody
       Apply {} | (h,args)<-applicationSpine e, Var (Global n _)<-exprNode h,
         n `elem` ["f64frombits","f32frombits"], all isIntLit args -> True
       _->False
+    -- Only propagate nested record trees as projection sources. A sibling
+    -- with effects still prevents discarding the original construction.
+    projectionValue x=case exprNode (unNote x) of
+      RecordValue fs->all (projectionValue . snd) fs
+      Var (Global _ _)->False
+      ClosureValue _ captures->null captures
+      _->trivial x
     known env e=case exprNode e of
       Var (Local sid)->M.lookup sid env
       Construct n xs->Just (Con n xs)

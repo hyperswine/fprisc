@@ -52,7 +52,7 @@ variantWidth (Variants _ vs)=1+maximum (M.elems vs)
 
 -- The sum a type is, when its values may travel as words: not linear, more
 -- than one constructor, one with fields, at most `most` words, and every
--- field an Int, Bool, Unit or String, or a type variable (a value that is
+-- field a supported tagged scalar (including boxed numerics), or a type variable (a value that is
 -- one tagged word). Core.Opt.ProductParameters' rule for private returns.
 variantsOf :: TypeContext -> M.Map String (Int,Int,Int) -> Int -> Type -> Maybe Variants
 variantsOf (TypeContext linears constructors) layouts most ty=do
@@ -90,7 +90,7 @@ variantsOf (TypeContext linears constructors) layouts most ty=do
       TTupT ts->TTupT (map (substitute m) ts)
       _->t
     scalar t=case t of
-      TC n->n `elem` ["Int","Bool","Unit","String"]
+      TC n->n `elem` ["Int","Bool","Unit","String","F64","F32","I64","I32"]
       TV _->True
       _->False
 
@@ -240,12 +240,14 @@ site layouts known answers e=case exprNode e of
 -- it (`let t = (tick; f x) in ...`), and a rewrite of that call in place.
 ticked :: Expr -> Expr
 ticked e=case exprNode e of
+  Let _ _ x->ticked x
   Note x->ticked x
   Sequence a x | EntryTick<-exprNode (unNote a)->ticked x
   _->e
 
 underTicks :: (Expr -> Expr) -> Expr -> Expr
 underTicks f e=case exprNode e of
+  Let b a x->e {exprNode=Let b a (underTicks f x)}
   Note x->e {exprNode=Note (underTicks f x)}
   Sequence a x | EntryTick<-exprNode (unNote a)->e {exprNode=Sequence a (underTicks f x)}
   _->f e

@@ -1,6 +1,6 @@
 -- Command-line syntax and host/target resolution. Environment modes have a
 -- separate typed owner in Compiler.Options; Compile consumes both products.
-module Compiler.CommandLine (CompileArguments(..), usesRawAbi, parseCompileArguments, retiredOptions) where
+module Compiler.CommandLine (CompileArguments(..), usesRawAbi, nativeQosTarget, parseCompileArguments, retiredOptions) where
 import Codegen (Target,rv32,rv64,tgtName)
 import Core.Syntax (Name)
 import Data.List (isPrefixOf)
@@ -175,6 +175,13 @@ resolveHost o
       (_, "x86_64") -> o {oTarget = rv64, oBase = True, oX64 = True}
       ("linux", "riscv64") -> o {oTarget = rv64, oBase = True, oHardFloat = True}
       (os', arch') -> error ("--system=posix: no hosted lowering for " ++ os' ++ "/" ++ arch' ++ " (x86_64, aarch64 and Linux riscv64 are supported)")
+
+-- Intent: only kernels and native processes explicitly targeting QOS may
+-- assume its hart layout. Keep portable, raw and separately loaded code out.
+nativeQosTarget :: CompileArguments -> Bool
+nativeQosTarget o = oSystem o == Just "qos-native" &&
+  not (oQosApp o || usesRawAbi o || oBuiltin o || oLib o ||
+       oPlugin o || oSol o || oA64 o || oX64 o || oBase o)
 
 -- The raw ABI: `--raw` units, and `--heap-budget` units, which keep the
 -- ownership pass internally (option C, 8 Dec 2026). Nothing else reaches it.
