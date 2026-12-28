@@ -274,7 +274,14 @@ uw fpr_layout_raw_mask(uw tid, uw variant, uw *f32, uw *i64) {
  * (a launched plugin whose process ended).  The slot stays: indices are
  * what the prelude's readers hold between calls, so they never shift; an
  * empty slot reads as a table of no rows.  A slot is 16 bytes, kept for
- * the life of the program, per image that was ever attached. */
+ * the life of the program, per image that was ever attached.
+ *
+ * One table can hold several slots.  fpr_mod_attach never adds a second
+ * one, but the host's live reload does (fpr_mod_attach_newest): a program
+ * that goes back to earlier text is handed the image it already has, and
+ * NEWEST ATTACHMENT WINS (Mod.find), so that table must become the newest
+ * again, which costs one more slot each time.  fpr_mod_detach empties every
+ * slot a table holds. */
 static const uw **xtabs; /* doubles: a program attaches as many libraries as it has memory for */
 static uw *xrows;        /* row count of each attached table, counted once at attach */
 static int nxtabs, capxtabs;
@@ -297,13 +304,9 @@ static uw count_rows(const uw *tab) {
 }
 static int ntabs(void) { return __atomic_load_n(&nxtabs, __ATOMIC_ACQUIRE); }
 
-int fpr_mod_registered(const uw *tab) {
-  int n = ntabs();
-  const uw **t = __atomic_load_n(&xtabs, __ATOMIC_ACQUIRE);
-  for (int i = 0; i < n; i++) if (t[i] == tab) return 1;
-  return 0;
-}
-int fpr_mod_attach(const uw *tab) {
+/* again: give the table a slot even when it holds one (see the note on
+ * several slots above) */
+static int mod_attach(const uw *tab, int again) {
   /* Reject legacy tables before publishing or walking their old row layout. */
   if (!tab || tab[0] != MOD_MAGIC || tab[1] != MOD_SCHEMA || tab[4] != FPR_MANAGED_PREFIX) return -1;
   if (!tab[2] || ISINT(tab[2]) || TID(tab[2]) != T_STR) return -1;
@@ -311,8 +314,9 @@ int fpr_mod_attach(const uw *tab) {
   if (layout_status) return layout_status;
   uw nrows = count_rows(tab);
   fpr_lock(&xlock);
-  for (int i = 0; i < nxtabs; i++)
-    if (xtabs[i] == tab) { fpr_unlock(&xlock); return 0; } /* re-attach: idempotent */
+  if (!again)
+    for (int i = 0; i < nxtabs; i++)
+      if (xtabs[i] == tab) { fpr_unlock(&xlock); return 0; } /* re-attach: idempotent */
   if (nxtabs == capxtabs) {
     int cap = capxtabs ? capxtabs * 2 : 8;
     const uw **t = (const uw **)buddy_alloc((uw)cap * sizeof *t);
@@ -334,6 +338,10 @@ int fpr_mod_attach(const uw *tab) {
   fpr_unlock(&xlock);
   return 0;
 }
+int fpr_mod_attach(const uw *tab) { return mod_attach(tab, 0); }
+/* Always one more slot, the newest: 0, or what fpr_mod_attach answers when it
+ * refuses. */
+int fpr_mod_attach_newest(const uw *tab) { return mod_attach(tab, 1); }
 
 /* Empty the slot of an attached table (its image is going away).  The
  * caller frees the image only after this returns: a walk that holds the

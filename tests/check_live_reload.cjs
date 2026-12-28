@@ -1,4 +1,14 @@
 #!/usr/bin/env node
+// Intent: the live reload path end to end, as a browser meets it: `fpr watch`
+// with `Live.withReload` over real loopback HTTP and WebSocket connections.
+// tests/sol-checks/live-reload.sol runs this where Node has a WebSocket client.
+// CI's container has no Node: tests/sol-checks/publish-reload.sol covers there
+// what needs no browser. Groups:
+//   1. project mode: v1 -> v2 -> refused syntax -> refused signature -> v3
+//   2. explicit --module name=path
+//   3. a failed module group rolls back and can be retried
+//   4. what an editor does to a running watch: an undo, a second save while the
+//      first is being published, and a stop in the middle of a publication
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -174,6 +184,28 @@ function writeAtomic(filePath, content) {
   const tmp = `${filePath}.tmp`;
   fs.writeFileSync(tmp, content, 'utf8');
   fs.renameSync(tmp, filePath);
+}
+
+// A project whose fpr.toml names `view` as its one reloadable module.
+function reloadProject(proj, appSource, firstView) {
+  fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+  fs.writeFileSync(
+    path.join(proj, 'fpr.toml'),
+    ['manifest = 1', '', '[project]', 'name = "reloaddemo"', 'version = "0.1.0"', 'kind = "service"',
+      'entry = "src/main.fpr"', '', '[toolchain]', 'fpr = "0.25.0-dev"', '', '[reload]', 'modules = ["view"]', ''].join('\n'),
+    'utf8'
+  );
+  fs.writeFileSync(path.join(proj, 'src/main.fpr'), appSource, 'utf8');
+  fs.writeFileSync(path.join(proj, 'src/view.fpr'), firstView, 'utf8');
+}
+
+async function until(pred, timeoutMs, what) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (pred()) return;
+    await sleep(10);
+  }
+  throw new Error(`Timed out waiting for ${what}`);
 }
 
 async function runTests() {
@@ -358,6 +390,72 @@ async function runTests() {
         cwd, encoding: 'utf8', env: { ...env, FPR_RELOAD_JOURNAL: path.join(store, journals[0]) },
       });
       assert.match(output, /group retry passed/);
+    });
+
+    // =========================================================================
+    // 4. What an editor does to a running watch. Each step used to end the
+    //    session: the undo was refused for as long as the text stayed one the
+    //    app had loaded, the second save left a stored source no later commit
+    //    accepted, and the stop left a lock that kept the next watch from starting.
+    // =========================================================================
+    await test('4. An undo, a second save during a publication, and a stop in the middle of one', async () => {
+      const proj = path.join(tmpDir, 'proj4');
+      const file = path.join(proj, 'src/view.fpr');
+      const store = path.join(proj, '.fpr/store');
+      const view = (tag) => `profile base.\nrenderLabel : Int -> String .\nrenderLabel n = "${tag}:count={n}".\n`;
+      const shows = (tag) => (f) => f.isRender && f.html.includes(`${tag}:count=0`);
+      // A bare timeout does not say which of the steps it was.
+      const reach = async (ws, tag, step, timeoutMs) => {
+        try {
+          await ws.waitFor(shows(tag), timeoutMs);
+        } catch (e) {
+          throw new Error(`${step}: the page never showed ${tag} (${e.message})`);
+        }
+      };
+      const unfinished = () => fs.readdirSync(store).filter((name) => name.endsWith('.module-build'));
+      const env = { LIVE_RELOAD_STORE: path.join(proj, 'state.kvlog') };
+      reloadProject(proj, appSource, view('v1'));
+
+      const first = await startWatch(proj, ['--', '--port=0'], env);
+      try {
+        const ws = await openWs(first.port);
+        try {
+          await reach(ws, 'v1', 'the first page', 15000);
+          // An undo: the text goes back to one the app has loaded, so the host
+          // hands the app an image it already holds.
+          writeAtomic(file, view('v2'));
+          await reach(ws, 'v2', 'a save', 20000);
+          writeAtomic(file, view('v1'));
+          await reach(ws, 'v1', 'an undo', 20000);
+          // A second save while the first is being published.
+          writeAtomic(file, view('v3'));
+          await sleep(250);
+          writeAtomic(file, view('v4'));
+          await reach(ws, 'v4', 'a second save during a publication', 30000);
+          assert(!ws.isClosed, 'WebSocket must stay open across the saves');
+        } finally {
+          ws.close();
+        }
+        // Stopped while the image of v5 is being built.
+        writeAtomic(file, view('v5'));
+        await until(() => unfinished().length > 0, 20000, 'the image build of v5 to begin');
+      } finally {
+        await first.stop();
+      }
+      assert.deepEqual(unfinished(), [], 'a stopped watch must not leave an unfinished image');
+
+      // No lock is left: the watch starts again and serves the last save.
+      const second = await startWatch(proj, ['--', '--port=0'], env);
+      try {
+        const ws = await openWs(second.port);
+        try {
+          await reach(ws, 'v5', 'the watch started again', 20000);
+        } finally {
+          ws.close();
+        }
+      } finally {
+        await second.stop();
+      }
     });
 
     console.log(`\ncheck_live_reload: all ${passed} test groups passed`);

@@ -24,7 +24,8 @@ sol-bytes	300	tests/sol-checks/sol-bytes.sol	push
 std-shared	600	tests/sol-checks/std-shared.sol	push
 sol-live	300	tests/sol-checks/sol-live.sol	push
 live-client-init	300	tests/sol-checks/live-client-init.sol	push
-live-reload	300	tests/sol-checks/live-reload.sol	push
+live-reload	480	tests/sol-checks/live-reload.sol	push
+publish-reload	300	tests/sol-checks/publish-reload.sol	push
 api	600	tests/sol-checks/api.sol	push
 type-literals	300	tests/sol-checks/type-literals.sol	push
 txn-durable	300	tests/sol-checks/txn-durable.sol	push

@@ -1,0 +1,45 @@
+profile extbase.
+# Intent: a running program goes back to a version it has already loaded, as an
+# undo in the editor asks it to. The host then hands the process an image it
+# already holds, and that attachment must still count as one new table, the
+# newest: the reload gate asks for exactly one, and Mod.find answers from the
+# newest. It used to be refused as "module already attached", and the program
+# stayed on the later text until the text became one it had never loaded.
+# tests/sol-checks/publish-reload.sol publishes `view` twice and runs this,
+# which opens the second version, goes back to the first, forward to the second
+# and back to the first once more.
+LR = use "std/livereload".
+W = use "std/reloadjournal".
+
+bind : Int -> Result (Int -> String) String .
+bind table = LR.function table "label".
+
+# adopt the publication `info`; the program must then show `tag`
+adopt spec info tag session = case LR.reload spec 0 info session of
+    Err why -> error "to {tag}: {why}"
+  | Ok next ->
+      shown = next.value 7;
+      (found, newest) = Mod.find "label";
+      if shown != "{tag}:7" then error "to {tag}: the session shows {shown}"
+      else if BaseHost.hashAt next.table != info.to then error "to {tag}: the session is on another table"
+      else if next.table != BaseHost.plugs 0 - 1 then error "to {tag}: the adopted table is not the newest"
+      else if found != 1 or newest 7 != shown then error "to {tag}: a lookup by name finds another version"
+      else next.
+
+main =
+  spec = {name = "view", bind = bind};
+  journal = case W.session Unit of Err why -> error why | Ok path -> path;
+  (cursor, published) = case W.poll journal "view" 0 of Err why -> error why | Ok pair -> pair;
+  (one, two) = case published of
+      a :: b :: Nil -> (W.identity a, W.identity b)
+    | _ -> error "expected two publications of view";
+  before = BaseHost.plugs 0;
+  opened = case LR.open spec of Err why -> error why | Ok session -> session;
+  _ = (if opened.value 7 != "v2:7" then error "opened on {opened.value 7}" else Unit);
+  back = adopt spec one "v1" opened;
+  forward = adopt spec two "v2" back;
+  again = adopt spec one "v1" forward;
+  # one table for the open and one for each adoption: an image attached twice
+  # holds two
+  if BaseHost.plugs 0 != before + 4 then error "tables: {BaseHost.plugs 0 - before}, not 4"
+  else print "back and forth passed: {again.value 7}".

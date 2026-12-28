@@ -32,9 +32,19 @@
 -- .fpr/versions.db is structurally pkgstore's model (content blobs +
 -- append-only name/version->hash bindings): `fpr push` to a pkgstore
 -- is blob upload + binding registration, nothing more.
-module Commit (commitMain, pinMain, versionsMain, pushMain, pullMain) where
+--
+-- ONE TEXT PER COMMIT.  The scratch file can be saved again at any moment
+-- (`fpr watch` commits on every save), so a commit never goes back to the
+-- disk for what it files.  The loader's read gives the hash and the text;
+-- that text is what the store receives, for the module and for every
+-- dependency.  The checker reads the file itself and says which hash it
+-- judged: a different one means a save came in between, and the commit ends
+-- with `SourceMoved` and nothing written.  Copying the file at the end
+-- instead filed the later save's text under the earlier save's hash, a blob
+-- no loader accepts and a version no later commit can follow.
+module Commit (commitMain, commitWith, commitAt, CommitPoint (..), SourceMoved (..), pinMain, versionsMain, pushMain, pullMain) where
 
-import Control.Exception (throwIO, try)
+import Control.Exception (Exception, catch, onException, throwIO, try)
 import Control.Monad (foldM, forM, forM_, unless, when)
 import qualified Compile
 import Cost (costModel)
@@ -50,15 +60,50 @@ import Frontend.Traverse (identityTops, patVars, sFree)
 import Home (underHome)
 import Blake3 (PinForm (..), pinForm, showModuleHash, storeBlobName)
 import Modules (ModUnit (..), legacyPinMessage, loadModule)
-import System.Directory (canonicalizePath, copyFile, createDirectoryIfMissing, doesFileExist, getCurrentDirectory, makeRelativeToCurrentDirectory)
+import System.Directory (canonicalizePath, copyFile, createDirectoryIfMissing, doesFileExist, getCurrentDirectory, makeRelativeToCurrentDirectory, removeFile, renameFile)
 import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath (makeRelative, splitDirectories, takeBaseName, takeDirectory, (</>))
+import System.Posix.Process (getProcessID)
 import System.Process (readProcess)
 import System.Environment (lookupEnv)
 import System.IO (hPutStrLn, stderr)
 
+-- | How `commitAt` ends when the scratch file was saved again while it ran:
+-- the file, the hash that was taken and the hash that was checked.  Nothing
+-- was written, and the same commit, run again, takes what the file holds now.
+-- It is raised and not exited with, because who runs it again differs: the
+-- person, for `fpr commit` (commitWith refuses, with exit 1 as every refusal),
+-- and the publisher itself, in its own process (Publish.settledCommit).
+data SourceMoved = SourceMoved FilePath String String
+
+instance Show SourceMoved where
+  show (SourceMoved file hashed checked) =
+    file ++ " changed while it was being committed (hashed as #" ++ showModuleHash hashed ++ ", checked as #" ++ showModuleHash checked ++ ")"
+
+instance Exception SourceMoved
+
+-- | Where a commit stands: `Hashed` once the loader has read the file and its
+-- hash is known, `Checked` once every refusal is behind it and the store is
+-- about to be written.
+data CommitPoint = Hashed | Checked deriving (Eq, Show)
+
 commitMain :: [String] -> IO ()
-commitMain args = do
+commitMain = commitWith (const (pure ()))
+
+-- | `fpr commit` as the command: `commitAt`, with a save during the commit as
+-- one more refusal.
+commitWith :: (CommitPoint -> IO ()) -> [String] -> IO ()
+commitWith at args = commitAt at args `catch` \moved@(SourceMoved file _ _) -> do
+  hPutStrLn stderr ("commit refused: " ++ show moved ++ "; nothing was written")
+  hPutStrLn stderr ("  fix: run it again: fpr commit " ++ file)
+  exitFailure
+
+-- | One commit, running `at` at each `CommitPoint`.  The command passes an
+-- action that does nothing.  tests/SaveDuringPublish.hs saves the scratch file
+-- again there, which is the race with an editor without any timing in it.
+-- Every refusal is an exit, as it was, except `SourceMoved`.
+commitAt :: (CommitPoint -> IO ()) -> [String] -> IO ()
+commitAt at args = do
   let major = "--major" `elem` args
       files = [a | a <- args, not ("--" `isPrefixOf` a)]
   file <- case files of
@@ -69,6 +114,7 @@ commitMain args = do
   mu <- case r of
     Left e -> hPutStrLn stderr e >> exitFailure >> undefined
     Right mu -> pure mu
+  at Hashed
   -- THE CLOSURE RULE: a committed module must be closed under its pin
   -- hash.  (1) Every `use` in the transitive closure must be PINNED —
   -- an unpinned spec would resolve relative to wherever the blob sits,
@@ -112,10 +158,13 @@ commitMain args = do
   unless (null debugOnly) $ do
     hPutStrLn stderr ("commit refused: debug-only builtins " ++ intercalate ", " debugOnly ++ " report runtime internals no committed module may depend on (ARC amendment A4); keep them in tests")
     exitFailure
-  inferred <- checkedOrRefuse ("commit refused: " ++ file ++ " does not pass the checker (diagnostics above); nothing was written") (Compile.checkedInterface file)
+  (checked, inferred) <- checkedOrRefuse ("commit refused: " ++ file ++ " does not pass the checker (diagnostics above); nothing was written") (Compile.checkedInterface file)
   let name = takeBaseName file
       h = muHash mu
       newSig = sigOf (muTops mu) ++ inferredSig inferred
+  -- The checker read the file for itself.  Its verdict and its interface are
+  -- this version's only if it read what was hashed above.
+  when (checked /= h) $ throwIO (SourceMoved file h checked)
   db <- readDb
   let mine = [(v, hh) | (n, v, hh) <- db, n == name]
   -- A bound is proved against a cost model.  This file's bounds may compose on
@@ -140,10 +189,10 @@ commitMain args = do
       case reverse [v | l <- lines retired, (n : v : _) <- [words l], n == name] of
         (rv : _) -> do
           let v = bump True rv
-          writeVersion (declaresBounds mu) outside closure name v h file
+          writeVersion (declaresBounds mu) outside closure name v mu
           putStrLn ("committed " ++ name ++ "." ++ v ++ "#" ++ showModuleHash h ++ "  (first version since " ++ rv ++ " was retired by `fpr repin`)")
         [] -> do
-          writeVersion (declaresBounds mu) outside closure name "v1.0" h file
+          writeVersion (declaresBounds mu) outside closure name "v1.0" mu
           putStrLn ("committed " ++ name ++ ".v1.0#" ++ showModuleHash h ++ "  (first version)")
     ((pv, ph) : _)
       | ph == h -> do
@@ -171,7 +220,7 @@ commitMain args = do
           if compatible
             then do
               let v = bump False pv
-              writeVersion (declaresBounds mu) outside closure name v h file
+              writeVersion (declaresBounds mu) outside closure name v mu
               putStrLn ("committed " ++ name ++ "." ++ v ++ "#" ++ showModuleHash h ++ "  (patch: signature-compatible with " ++ pv ++ ")")
             else do
               let missing = nub [s | s <- oldSig, s `notElem` newSig]
@@ -188,28 +237,37 @@ commitMain args = do
                   ++ (if null real && not (null renamed) then " (only nominal type identities changed; pinned users keep " ++ pv ++ " from the store until re-pinned with `fpr pin --update`)" else ""))
                 exitFailure
               let v = bump True pv
-              writeVersion (declaresBounds mu) outside closure name v h file
+              writeVersion (declaresBounds mu) outside closure name v mu
               putStrLn ("committed " ++ name ++ "." ++ v ++ "#" ++ showModuleHash h ++ "  (MAJOR: breaks " ++ pv ++ "'s signature)")
   where
     inferredSig = map (\(n, t) -> "inferred " ++ n ++ " : " ++ t)
     declaresBounds m = not (null [() | TSig _ _ pres <- muTops m, Just (k, _) <- pres, k `elem` ["$work", "$alloc", "$live"]])
     attest h = appendFile' attestedPath (showModuleHash h ++ " cost-model " ++ show costModel ++ "\n")
     modelName = maybe "before cost models were recorded" (\n -> "under cost model " ++ show n)
-    writeVersion bounded outside closure name v h file = do
+    -- Every blob is the text its hash was taken from (muSrc), never a second
+    -- read of the file it came from: see ONE TEXT PER COMMIT above.
+    writeVersion bounded outside closure name v root = do
+      at Checked
+      let h = muHash root
       createDirectoryIfMissing True storeDir
-      mapM_ (\(p, m) -> when (p /= file) $ do
+      mapM_ (\(p, m) -> when (muHash m /= h) $ do
         let dest = storeDir ++ "/" ++ storeBlobName (muHash m)
         present <- doesFileExist dest
-        unless present (if outside p then storedCopy p m dest else copyFile p dest)) closure
-      copyFile file (storeDir ++ "/" ++ storeBlobName h)
+        unless present (writeBlob dest (if outside p then pinnedText m else snd (muSrc m)))) closure
+      writeBlob (storeDir ++ "/" ++ storeBlobName h) (snd (muSrc root))
       appendFile' dbPath (name ++ " " ++ v ++ " " ++ showModuleHash h ++ "\n")
       when bounded $ attest h
     -- a toolchain module, with every unpinned use pinned to what it resolved to
-    storedCopy p m dest = do
-      src <- readFile p
-      writeFile dest (foldl (\t (old, new) -> rewriteUse old new t) src
-        [ (spec, spec ++ "#" ++ showModuleHash h)
-          | TUse a spec <- muTops m, '#' `notElem` spec, Just h <- [lookup a (muAliases m)] ])
+    pinnedText m = foldl (\t (old, new) -> rewriteUse old new t) (snd (muSrc m))
+      [ (spec, spec ++ "#" ++ showModuleHash dh)
+        | TUse a spec <- muTops m, '#' `notElem` spec, Just dh <- [lookup a (muAliases m)] ]
+    -- A blob appears whole or not at all.  A commit can be stopped part-way
+    -- (`fpr watch` ends its publisher with SIGTERM), and half a file under a
+    -- hash would stay: the `present` test above never writes that name again.
+    writeBlob dest text = do
+      pid <- getProcessID
+      let tmp = dest ++ ".tmp-" ++ show pid
+      (writeFile tmp text >> renameFile tmp dest) `onException` (doesFileExist tmp >>= \left -> when left (removeFile tmp))
     appendFile' p s = do
       createDirectoryIfMissing True ".fpr"
       appendFile p s

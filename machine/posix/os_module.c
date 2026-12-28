@@ -1,10 +1,17 @@
 /* Trusted host modules share the executable's runtime. Never dlclose an
- * adopted image: function values may outlive its registry entry. */
+ * adopted image: function values may outlive its registry entry.
+ *
+ * Every attach that succeeds adds exactly one table to the registry, the
+ * newest: std/reloadgate.fpr names a candidate by that index. That holds for
+ * an image the program already has, too. dlopen then answers with the handle
+ * it holds, and the table is one the registry knows: a module whose text went
+ * back to a version adopted earlier (an undo), or two names for one text.
+ * Refusing those as "already attached" left the program on the newer version
+ * until the text became one it had never loaded. */
 #include "fpr.h"
 #include <dlfcn.h>
 #include <string.h>
-extern int fpr_mod_attach(const uw *);
-extern int fpr_mod_registered(const uw *);
+extern int fpr_mod_attach_newest(const uw *);
 #ifndef FPR_POSIX_CODEGEN_REV
 #error host build must provide its compiler codegen revision
 #endif
@@ -25,9 +32,8 @@ static V attach(V pathv) {
   const uw *table = dlsym(handle, "fpr_modtab");
   const char *why = !abi || !rev || !table ? "not an FP-RISC host module" :
                     *abi != FPR_NATIVE_ABI || *rev != FPR_POSIX_CODEGEN_REV ? "host module ABI mismatch (rebuild module)" : 0;
-  if (!why && fpr_mod_registered(table)) why = "module already attached";
   if (!why) {
-    int r = fpr_mod_attach(table);
+    int r = fpr_mod_attach_newest(table);
     why = r == -2 ? "no memory for the module registry" : r ? "unsupported module interface schema" : 0;
   }
   if (why) { dlclose(handle); return fpr_mkresult(1, why); }
