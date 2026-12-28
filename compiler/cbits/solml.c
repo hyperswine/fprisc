@@ -1,5 +1,8 @@
 // Packed tensors use native-endian float32 and bfloat16. The caller checks
 // lengths and dimension products, and provides distinct, aligned output.
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +11,16 @@
 #define ACCELERATE_NEW_LAPACK
 #include <Accelerate/Accelerate.h>
 extern int sol_ml_mps(int,int,int,const float*,const float*,float*);
+#else
+#include <pthread.h>
+#include <unistd.h>
+#ifdef __linux__
+#include <sched.h>
+#endif
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#define SOL_ML_AVX2 1
+#endif
 #endif
 
 static int setting(const char *name, const char *value) {
@@ -382,6 +395,150 @@ static int try_es(int m,int k,int h,int n,int op,const float *x,const float *w,
 #endif
 }
 
+#ifndef __APPLE__
+// Portable matrix product. Every kernel and thread count must return the
+// bits of the plain loop: out[i,j] starts at zero and gains a[i,p]*b[p,j]
+// for p ascending, each a separately rounded multiply and add. So no kernel
+// may fuse them (AVX2 is enabled without FMA) or reorder p. Threads own
+// disjoint output rows, and each must have MM_THREAD_SHARE multiply-adds to
+// repay its start: about a third of a millisecond. B is walked in tiles of
+// rows small enough to stay in the L2 cache while every output row of the
+// thread visits them.
+enum { MM_TILE_BYTES=128*1024, MM_THREAD_SHARE=1<<23, MM_MAX_THREADS=64 };
+
+static void mm_rows_plain(int i0,int i1,int k,int n,int tile,const float *a,
+                          size_t ai,size_t ap,const float *b,float *out) {
+    for(int p0=0;p0<k;p0+=tile) {
+        int p1=k-p0<tile ? k : p0+tile;
+        for(int i=i0;i<i1;i++) {
+            float *o=out+(size_t)i*n;
+            for(int p=p0;p<p1;p++) {
+                float x=a[i*ai+p*ap];
+                const float *r=b+(size_t)p*n;
+                for(int j=0;j<n;j++) o[j]+=x*r[j];
+            }
+        }
+    }
+}
+
+#ifdef SOL_ML_AVX2
+// Four rows of B per pass over an output row. The adds stay in p order.
+__attribute__((target("avx2")))
+static void mm_rows_avx2(int i0,int i1,int k,int n,int tile,const float *a,
+                         size_t ai,size_t ap,const float *b,float *out) {
+    for(int p0=0;p0<k;p0+=tile) {
+        int p1=k-p0<tile ? k : p0+tile;
+        for(int i=i0;i<i1;i++) {
+            float *o=out+(size_t)i*n;
+            const float *x=a+i*ai;
+            int p=p0;
+            for(;p+4<=p1;p+=4) {
+                const float *r0=b+(size_t)p*n,*r1=r0+n,*r2=r1+n,*r3=r2+n;
+                float x0=x[p*ap],x1=x[(p+1)*ap],x2=x[(p+2)*ap],x3=x[(p+3)*ap];
+                __m256 v0=_mm256_set1_ps(x0),v1=_mm256_set1_ps(x1);
+                __m256 v2=_mm256_set1_ps(x2),v3=_mm256_set1_ps(x3);
+                int j=0;
+                for(;j+8<=n;j+=8) {
+                    __m256 s=_mm256_loadu_ps(o+j);
+                    s=_mm256_add_ps(s,_mm256_mul_ps(v0,_mm256_loadu_ps(r0+j)));
+                    s=_mm256_add_ps(s,_mm256_mul_ps(v1,_mm256_loadu_ps(r1+j)));
+                    s=_mm256_add_ps(s,_mm256_mul_ps(v2,_mm256_loadu_ps(r2+j)));
+                    s=_mm256_add_ps(s,_mm256_mul_ps(v3,_mm256_loadu_ps(r3+j)));
+                    _mm256_storeu_ps(o+j,s);
+                }
+                for(;j<n;j++) {
+                    float s=o[j];
+                    s+=x0*r0[j]; s+=x1*r1[j]; s+=x2*r2[j]; s+=x3*r3[j];
+                    o[j]=s;
+                }
+            }
+            for(;p<p1;p++) {
+                const float *r=b+(size_t)p*n;
+                float x0=x[p*ap];
+                __m256 v0=_mm256_set1_ps(x0);
+                int j=0;
+                for(;j+8<=n;j+=8)
+                    _mm256_storeu_ps(o+j,_mm256_add_ps(_mm256_loadu_ps(o+j),
+                        _mm256_mul_ps(v0,_mm256_loadu_ps(r+j))));
+                for(;j<n;j++) o[j]+=x0*r[j];
+            }
+        }
+    }
+}
+#endif
+
+typedef struct {
+    int i0,i1,k,n,tile,avx2;
+    size_t ai,ap;
+    const float *a,*b;
+    float *out;
+} mm_job;
+
+static void *mm_run(void *arg) {
+    mm_job *w=arg;
+    memset(w->out+(size_t)w->i0*w->n,0,(size_t)(w->i1-w->i0)*w->n*sizeof(float));
+#ifdef SOL_ML_AVX2
+    if (w->avx2) { mm_rows_avx2(w->i0,w->i1,w->k,w->n,w->tile,w->a,w->ai,w->ap,w->b,w->out); return NULL; }
+#endif
+    mm_rows_plain(w->i0,w->i1,w->k,w->n,w->tile,w->a,w->ai,w->ap,w->b,w->out);
+    return NULL;
+}
+
+// SOL_ML_THREADS sets the count. The default is the CPUs this process may
+// use, at most 8: more gained nothing on the machines measured.
+static int mm_threads(void) {
+    const char *s=getenv("SOL_ML_THREADS");
+    long t=s && *s ? strtol(s,NULL,10) : 0;
+    if (t<1) {
+#ifdef __linux__
+        cpu_set_t set;
+        t=sched_getaffinity(0,sizeof set,&set) ? 1 : CPU_COUNT(&set);
+#else
+        t=sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+        if (t>8) t=8;
+    }
+    return t<1 ? 1 : t>MM_MAX_THREADS ? MM_MAX_THREADS : (int)t;
+}
+
+// Cell (i,p) of A is a[i*ai+p*ap], so a stored transpose needs no copy.
+static void portable_mm(int m,int k,int n,const float *a,size_t ai,size_t ap,
+                        const float *b,float *out) {
+    int tile=MM_TILE_BYTES/4/n & ~3;
+    if (tile<4) tile=4;
+    int avx2=0;
+#ifdef SOL_ML_AVX2
+    avx2=!setting("SOL_ML_KERNEL","plain") && __builtin_cpu_supports("avx2");
+#endif
+    double shares=(double)m*k*n/MM_THREAD_SHARE;
+    int threads=shares<2 ? 1 : mm_threads();
+    if (threads>1 && threads>shares) threads=(int)shares;
+    if (threads>m) threads=m;
+    mm_job jobs[MM_MAX_THREADS];
+    pthread_t ids[MM_MAX_THREADS];
+    int started[MM_MAX_THREADS];
+    for(int t=0;t<threads;t++) {
+        int i0=(int)((long long)m*t/threads), i1=(int)((long long)m*(t+1)/threads);
+        jobs[t]=(mm_job){i0,i1,k,n,tile,avx2,ai,ap,a,b,out};
+        // The caller runs the last share, and any share whose thread fails to start.
+        started[t]=t+1<threads && !pthread_create(&ids[t],NULL,mm_run,&jobs[t]);
+        if (!started[t]) mm_run(&jobs[t]);
+    }
+    for(int t=0;t<threads;t++) if (started[t]) pthread_join(ids[t],NULL);
+}
+#endif
+
+// Rows of a power-of-two width land in the same cache set, and an L1 set
+// holds 8 lines. Blocks of 8 by 8 keep both sides inside that: unblocked,
+// a 1024 by 256 transpose took 1.8 ms on a Ryzen 5 3600, and this takes 0.1.
+static void transpose(size_t rows,size_t cols,const float *x,float *out) {
+    enum { block=8 };
+    for(size_t i0=0;i0<rows;i0+=block) for(size_t j0=0;j0<cols;j0+=block) {
+        size_t i1=rows-i0<block ? rows : i0+block, j1=cols-j0<block ? cols : j0+block;
+        for(size_t j=j0;j<j1;j++) for(size_t i=i0;i<i1;i++) out[j*rows+i]=x[i*cols+j];
+    }
+}
+
 static int host_mm(int m,int k,int n,const float *a,const float *b,float *out) {
     const size_t count=(size_t)m*n;
     if (!count) return 0;
@@ -397,11 +554,7 @@ static int host_mm(int m,int k,int n,const float *a,const float *b,float *out) {
     if (!gpu)
         cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasNoTrans,m,n,k,1,a,k,b,n,0,out,n);
 #else
-    memset(out,0,count*sizeof(float));
-    for(int i=0;i<m;i++) for(int p=0;p<k;p++){
-        float x=a[(size_t)i*k+p];
-        for(int j=0;j<n;j++) out[(size_t)i*n+j]+=x*b[(size_t)p*n+j];
-    }
+    portable_mm(m,k,n,a,k,1,b,out);
 #endif
     return gpu;
 }
@@ -414,11 +567,48 @@ int sol_ml_mm(int m,int k,int n,const float *a,const float *b,float *out) {
     return host_mm(m,k,n,a,b,out);
 }
 
+// The m by n product with one operand stored transposed: form 1 takes A as
+// k by m, form 2 takes B as n by k. Results equal sol_ml_mm on the copied
+// transpose. A device product still needs that copy. On the portable CPU
+// path form 1 reads A in place and form 2 copies B, whose rows the kernel
+// needs contiguous.
+int sol_ml_mmt(int form,int m,int k,int n,const float *a,const float *b,float *out) {
+    const size_t count=(size_t)m*n;
+    if (!count) return 0;
+    if (!k) { memset(out,0,count*sizeof(float)); return 0; }
+    int device=!setting("SOL_GPU","0") && !setting("SOL_ML_BACKEND","cpu");
+#ifdef __APPLE__
+    if (!device || setting("SOL_METAL","0")) {
+        cblas_sgemm(CblasRowMajor,form==1 ? CblasTrans : CblasNoTrans,
+                    form==2 ? CblasTrans : CblasNoTrans,m,n,k,1,
+                    a,form==1 ? m : k,b,form==2 ? k : n,0,out,n);
+        return 0;
+    }
+#elif !defined(SOL_ML_ES31)
+    device=0;
+#endif
+    if (!device && form==1) {
+#ifndef __APPLE__
+        portable_mm(m,k,n,a,1,m,b,out);
+#endif
+        return 0;
+    }
+    size_t rows=form==1 ? k : n, cols=form==1 ? m : k;
+    float *t=malloc(rows*cols*sizeof(float));
+    if (!t) return -1;
+    transpose(rows,cols,form==1 ? a : b,t);
+    int rc=device ? sol_ml_mm(m,k,n,form==1 ? t : a,form==1 ? b : t,out)
+                  : host_mm(m,k,n,a,t,out);
+    free(t);
+    return rc;
+}
+
 static void activate(float *x,int m,int n,const float *b,int op) {
-    for(int i=0;i<m;i++) for(int j=0;j<n;j++) {
-        size_t ix=(size_t)i*n+j;
-        float v=x[ix]+b[j];
-        x[ix]=op==2 ? tanhf(v) : op==1 && v<0 ? 0 : v;
+    for(int i=0;i<m;i++) {
+        float *r=x+(size_t)i*n;
+        for(int j=0;j<n;j++) r[j]+=b[j];
+        if (op==1) for(int j=0;j<n;j++) r[j]=r[j]<0 ? 0 : r[j];
+        if (op==2) for(int j=0;j<n;j++) r[j]=tanhf(r[j]);
     }
 }
 
@@ -489,40 +679,91 @@ void sol_ml_pack(size_t n,const float *a,uint16_t *out) {
 void sol_ml_unpack(size_t n,const uint16_t *a,float *out) {
     for(size_t i=0;i<n;i++) out[i]=sol_ml_widen(a[i]);
 }
+// One loop per operation, so the simple ones vectorize.
 void sol_ml_unary(int op,size_t n,const float *x,float alpha,float *out) {
-    for(size_t i=0;i<n;i++) {
-        float v=x[i];
-        switch(op) {
-        case 0: out[i]=v*alpha; break;
-        case 1: out[i]=v<0?0:v; break;
-        case 2: out[i]=sqrtf(v); break;
-        case 3: out[i]=v+alpha; break;
-        case 4: out[i]=1.0f/(1.0f+expf(-v)); break;
-        case 5: out[i]=tanhf(v); break;
-        }
+    switch(op) {
+    case 0: for(size_t i=0;i<n;i++) out[i]=x[i]*alpha; break;
+    case 1: for(size_t i=0;i<n;i++) out[i]=x[i]<0?0:x[i]; break;
+    case 2: for(size_t i=0;i<n;i++) out[i]=sqrtf(x[i]); break;
+    case 3: for(size_t i=0;i<n;i++) out[i]=x[i]+alpha; break;
+    case 4: for(size_t i=0;i<n;i++) out[i]=1.0f/(1.0f+expf(-x[i])); break;
+    case 5: for(size_t i=0;i<n;i++) out[i]=tanhf(x[i]); break;
     }
 }
 void sol_ml_binary(int op,size_t n,const float *x,const float *y,float *out) {
+    switch(op) {
+    case 0: for(size_t i=0;i<n;i++) out[i]=x[i]+y[i]; break;
+    case 1: for(size_t i=0;i<n;i++) out[i]=x[i]-y[i]; break;
+    case 2: for(size_t i=0;i<n;i++) out[i]=x[i]*y[i]; break;
+    case 3: for(size_t i=0;i<n;i++) out[i]=x[i]/y[i]; break;
+    case 4: for(size_t i=0;i<n;i++) { float keep=y[i]; out[i]=x[i]>0?keep:0; } break;
+    }
+}
+
+// One Adam step in one pass. out receives the new weights, first moments
+// and second moments, n cells each. cm and cv are the bias corrections
+// 1/(1-0.9^t) and 1/(1-0.999^t). Each cell must equal the chain of packed
+// operations this replaces, so every multiply and add is rounded on its own:
+// the compiler may not contract them, and each product gets its own statement.
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("fp-contract=off","no-math-errno")))
+#endif
+void sol_ml_adam(size_t n,float rate,float cm,float cv,const float *w,const float *g,
+                 const float *m,const float *v,float *out) {
+#ifdef __clang__
+#pragma STDC FP_CONTRACT OFF
+#endif
+    float *w2=out,*m2=out+n,*v2=out+2*n;
     for(size_t i=0;i<n;i++) {
-        switch(op) {
-        case 0: out[i]=x[i]+y[i]; break;
-        case 1: out[i]=x[i]-y[i]; break;
-        case 2: out[i]=x[i]*y[i]; break;
-        case 3: out[i]=x[i]/y[i]; break;
-        case 4: out[i]=x[i]>0?y[i]:0; break;
-        }
+        float old=0.9f*m[i], fresh=0.1f*g[i];
+        float mi=old+fresh;
+        float square=g[i]*g[i];
+        float kept=0.999f*v[i], added=0.001f*square;
+        float vi=kept+added;
+        float top=mi*cm, scaled=vi*cv;
+        float bottom=sqrtf(scaled)+0.00000001f;
+        float move=top/bottom;
+        float step=move*rate;
+        w2[i]=w[i]-step;
+        m2[i]=mi;
+        v2[i]=vi;
     }
 }
 // Rows are examples. Log-softmax stays in the shifted domain even when
 // adding the normalizer back to the maximum would lose small differences.
+// Operation 4 sums each column, with the bits of summing the transpose's rows.
 void sol_ml_rows(int op,size_t rows,size_t cols,const float *x,float *out) {
+    if(op==1) {transpose(rows,cols,x,out); return;}
+    if(op==4) {
+        enum { chunk=256 };
+#ifdef __APPLE__
+        for(size_t j=0;j<cols;j++) {
+            double s=0;
+            for(size_t i=0;i<rows;i+=chunk) {
+                float part=0,cells[chunk];
+                size_t len=rows-i<chunk?rows-i:chunk;
+                for(size_t r=0;r<len;r++) cells[r]=x[(i+r)*cols+j];
+                vDSP_sve(cells,1,&part,len);
+                s+=part;
+            }
+            out[j]=(float)s;
+        }
+#else
+        for(size_t j0=0;j0<cols;j0+=chunk) {
+            double s[chunk]={0};
+            size_t len=cols-j0<chunk?cols-j0:chunk;
+            for(size_t i=0;i<rows;i++) {
+                const float *a=x+i*cols+j0;
+                for(size_t j=0;j<len;j++) s[j]+=a[j];
+            }
+            for(size_t j=0;j<len;j++) out[j0+j]=(float)s[j];
+        }
+#endif
+        return;
+    }
     for(size_t i=0;i<rows;i++) {
         const float *a=x+i*cols;
         if(op==0) {out[i]=sol_ml_sum(a,cols); continue;}
-        if(op==1) {
-            for(size_t j=0;j<cols;j++) out[j*rows+i]=a[j];
-            continue;
-        }
         float *b=out+i*cols;
         float peak=a[0];
         for(size_t j=1;j<cols;j++) if(a[j]>peak) peak=a[j];
