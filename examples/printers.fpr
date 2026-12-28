@@ -20,24 +20,28 @@ UI = use "examples/printer-dashboard/presentation".
 Care = use "examples/printer-dashboard/care".
 CareUI = use "examples/printer-dashboard/careview".
 CareProgram = use "examples/printer-dashboard/careprogram".
+Power = use "examples/printer-dashboard/powerusage".
 El = UI.element.
 Txt = G.Txt.
 Dyn = G.Dyn.
 Att = G.Att.
 Msg = Type (Tick | Expand String | Camera String | CarePanel String | CareEdit String String | CareChange String String String Int String
   | CancelAsk String | CancelConfirm String | CancelDismiss | Detect String | Bell String | Report String String
-  | ReleaseAsk String | ReleaseConfirm String | ReleaseDismiss).
+  | ReleaseAsk String | ReleaseConfirm String | ReleaseDismiss | Settings | TogglePower).
 codec = @Msg.
 # `cancelling` is the printer this tab has asked to cancel and not yet confirmed.
 # `releasing` is the queued job this tab has asked to send and not yet confirmed;
 # `releaseNote` is what the host answered to the last confirmation.
+# `settings` is whether this tab has the settings popup open.
 Sess = Record {sid : Int, expanded : List String, cameras : List String, carePrinter : String, careEditing : String, careNotice : String, cancelling : String, bell : String,
-  releasing : String, releaseNote : String}.
+  releasing : String, releaseNote : String, settings : Bool}.
 # Public allowlist only. The gateway verifies signatures and gates HTTP/WS/camera;
 # private keys, challenges and bearer sessions never enter the live model.
 Model = Record {printers : List Json.Value, auth : List Json.Value, generated : Int, now : Int,
-         tickUs : Int, lastTick : Int, ticks : Int, sessions : List Sess, demo : Bool, issue : String, care : Care.CareState, careProblem : String, book : Json.Value}.
-noSess = { sid = 0, expanded = Nil, cameras = Nil, carePrinter = "", careEditing = "", careNotice = "", cancelling = "", bell = "", releasing = "", releaseNote = "" }.
+         tickUs : Int, lastTick : Int, ticks : Int, sessions : List Sess, demo : Bool, issue : String, care : Care.CareState, careProblem : String, book : Json.Value, showPower : Bool}.
+# `showPower` is the one setting: the estimated electricity beside each printer. It is shared by
+# every viewer, and the native host keeps it across restarts.
+noSess = { sid = 0, expanded = Nil, cameras = Nil, carePrinter = "", careEditing = "", careNotice = "", cancelling = "", bell = "", releasing = "", releaseNote = "", settings = False }.
 # A job can be cancelled while the printer is connected and reports it running, paused or preparing.
 jobActive p = List.member (text "state" p) ["RUNNING", "PAUSE", "PREPARE"] and text "connection" p == "ONLINE".
 cancellable id m = not m.demo and List.any (fn p -> text "id" p == id and jobActive p) m.printers.
@@ -88,7 +92,7 @@ load path m = case File.readText path of
           else { m | printers = values "printers" v, auth = values "auth" v, generated = integer "generated_at" v, demo = boolean "demo" v, issue = "" })).
 initial : String -> Model.
 seed u = { printers = Nil, auth = Nil, generated = 0, now = Clock.now Unit, tickUs = 0, lastTick = Clock.monotonic Unit,
-                          ticks = 0, sessions = Nil, demo = False, issue = "", care = Care.empty, careProblem = "Maintenance logging is available through the native printer host.", book = Json.object Nil }.
+                          ticks = 0, sessions = Nil, demo = False, issue = "", care = Care.empty, careProblem = "Maintenance logging is available through the native printer host.", book = Json.object Nil, showPower = False }.
 initial path = load path (seed Unit).
 update path ev m = updateWith (load path) ev m.
 updateWith refresh ev m = case ev of
@@ -132,6 +136,10 @@ updateWith refresh ev m = case ev of
   | Live.Msg sid ReleaseDismiss ->
       s = getSess sid m;
       (putSess m { s | releasing = "" }, Nil)
+  | Live.Msg sid Settings ->
+      s = getSess sid m;
+      (putSess m { s | settings = not s.settings }, Nil)
+  | Live.Msg sid TogglePower -> ({ m | showPower = not m.showPower }, Nil)
   | Live.Msg sid (Detect id) -> (m, Nil)
   | Live.Msg sid (Report id result) -> (m, Nil)
   | Live.Msg sid (Bell id) ->
@@ -141,7 +149,7 @@ updateWith refresh ev m = case ev of
   | _ -> (m, Nil).
 subs ms m = [Live.Every ms Tick].
 project sid m = { printers = m.printers, now = m.now, generated = m.generated, tickUs = m.tickUs, ticks = m.ticks,
-                   demo = m.demo, issue = m.issue, care = m.care, careProblem = m.careProblem, book = m.book, session = getSess sid m }.
+                   demo = m.demo, issue = m.issue, care = m.care, careProblem = m.careProblem, book = m.book, showPower = m.showPower, session = getSess sid m }.
 age now at = if at <= 0 then "No report yet" else "{(if now > at then now - at else 0)}s ago".
 stale v = v.generated == 0 or v.now - v.generated > 5 or String.len v.issue > 0.
 link p v = if stale v then "STALE" else text "connection" p.
@@ -267,6 +275,20 @@ cameraPane v p camera =
         , El "button" (List.append (UI.btn (if camera then "" else "primary") False)
             [G.send codec (Camera id), Att "type" "button", Att "role" "switch", Att "aria-checked" (if camera then "true" else "false"), Att "aria-label" (if camera then "Stop watching {text "name" p}" else "Watch {text "name" p}")])
             [Txt (if camera then "UNWATCH" else "WATCH")]]].
+# The estimate of electricity used (powerusage.fpr), as one line; the tooltip says how it is reckoned.
+powerLine p = "Power est. {Power.energyText (integer "power_ws" p)} · {Power.costText (integer "power_ws" p)} · {Power.timeText (integer "power_print_s" p)} printing".
+powerTip p = "Estimated, not measured: {integer "power_watts" p} W average while printing, counted since {S.left 10 (text "power_since" p)}, at {Power.priceText} (Sydney 2026).".
+# The settings popup of one tab. Its one setting is shared by every viewer.
+settingsPopup v =
+  ws = List.fold (fn acc p -> acc + integer "power_ws" p) 0 v.printers;
+  popup v.session.settings "Settings" "Settings" Settings
+    [ El "div" [UI.flex, UI.between, UI.u [G.Gap (G.Px 12), G.FlexWrap G.Wrap]]
+        [ El "div" Nil [El "strong" Nil [Txt "Show power usage"], El "p" UI.footnote [Txt "An estimate of the electricity each printer has used and what it cost, beside each printer."]]
+        , El "button" (List.append (UI.btn (if v.showPower then "primary" else "") False)
+            [G.send codec TogglePower, Att "type" "button", Att "role" "switch", Att "aria-checked" (if v.showPower then "true" else "false"), Att "aria-label" "Show power usage"])
+            [Txt (if v.showPower then "ON" else "OFF")]]
+    , El "p" (UI.hidden (not v.showPower) :: UI.notice) [Dyn "All printers: {Power.energyText ws} · {Power.costText ws}"]
+    , El "p" UI.footnote [Txt "Not measured. Each second a printer reports a job heating or running counts at the maker's average power for that model when printing PLA (X2D 250 W, X1C and P1S 105 W, A1 95 W). Idle time, heating peaks and hotter materials are not counted. Cost uses ", Txt Power.priceText, Txt ", the regulator's 2026-27 flat rate for homes on Sydney's Ausgrid network. This setting is the same for everyone who signs in."]].
 # Every card reserves the same lines whatever its printer is doing, so cards in a row are
 # one height: the job name and the alert and status lines are each one line cut with an
 # ellipsis, every button is always there, and anything longer opens in a popup.
@@ -303,6 +325,7 @@ card v p =
         , press "" False "Care & print log" (CarePanel id) Nil
         , press "danger" (not can) "Cancel print…" (CancelAsk id) [Att "aria-disabled" (if can then "false" else "true")] ]
     , El "p" (Att "role" "status" :: Att "title" status :: UI.statusLine) [Dyn status]
+    , El "p" (Att "title" (powerTip p) :: Att "data-power" id :: UI.hidden (not v.showPower) :: UI.statusLine) [Dyn (powerLine p)]
     , cameraPane v p camera
     , detailsPopup v p expanded
     , bellPopup v p
@@ -397,6 +420,7 @@ view ms sid v = G.renderStyled (El "div" frame [El "main" UI.page
   [ El "header" UI.header
       [El "div" Nil [El "p" UI.eyebrow [Txt "LOCAL WORKSHOP / PRINTERS"], El "h1" UI.title [Txt "Print room"], El "p" UI.subtitle [Txt "A quiet view of what’s happening on the beds."]]
       , El "div" UI.pills [pill UI.badge "MONITOR · CANCEL · RELEASE QUEUED", pill (UI.hidden (not v.demo) :: UI.demo :: UI.badge) "DEMO DATA",
+          El "button" (List.append UI.button (List.append UI.quiet [G.send codec Settings, Att "type" "button", Att "aria-haspopup" "dialog"])) [Txt "Settings"],
           El "button" (List.append UI.button (List.append UI.quiet [Att "type" "button", Att "data-sign-out" "true"])) [Txt "Sign out"]]]
   , El "section" (Att "aria-label" "Dashboard health" :: UI.overview)
       [El "div" Nil [El "strong" [UI.u [G.Foreground UI.ink]] [Dyn (str (List.length v.printers))], Txt " printers"]
@@ -410,6 +434,7 @@ view ms sid v = G.renderStyled (El "div" frame [El "main" UI.page
   , spoolSection v
   , historySection v
   , CareUI.panel codec CarePanel CareEdit CareChange v
+  , settingsPopup v
   , El "p" (UI.hidden (List.length v.printers != 0) :: UI.empty) [Txt "No printers yet. Start the bridge in demo mode or configure your local printers."]
   , El "footer" UI.footer [Txt "FP-RISC · The only printer control is cancelling a job, after a confirmation. A queued job starts only through cofab's own checks, after someone here says its bed is clear. Workshop notes are shared and saved locally. No motion or temperature commands."]]]).
 actionsCare = [UI.flex, UI.between, UI.u [G.Gap (G.Px 10), G.MarginTop (G.Px 12), G.FlexWrap G.Wrap]].
