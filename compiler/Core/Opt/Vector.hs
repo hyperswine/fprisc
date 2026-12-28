@@ -68,11 +68,13 @@ definitionOf callbacks name = M.lookup name (definitions callbacks) >>= id
 pipelinePlan :: CheckedKinds -> Callbacks -> (String -> Bool) -> TE -> Maybe (SpecPlan,[TE])
 pipelinePlan checked callbacks@(Callbacks prog _ _ _ _) local expr = do
   (stages,args,kinds,acc,vector) <- collect True 0 expr
-  -- Start with genuinely mixed, filtering pipelines. Keep map-only chains
-  -- (including map/fold) on their existing SIMD/worker paths.
+  -- A captured map/fold cannot use the zero-capture writeback worker.
+  -- Use the checked pipeline, which stores mapped elements before returning
+  -- the vector. Leave simple pairs and map-only SIMD chains alone.
   let ops=[op | (op,_,_,_)<-stages]
+      capturedFold = ops == [Map,Fold] && any (\(_,_,slots,_) -> not (null slots)) stages
   if length stages < 2 || length stages > 16 || length args + 1 > scalarKernelArgumentLimit ||
-     Filter `notElem` ops || not (any (`elem` [Map,Fold]) ops)
+     (Filter `notElem` ops && not capturedFold) || not (any (`elem` [Map,Fold]) ops)
     then Nothing else Just ()
   let elems=[last ks | (_,_,_,ks)<-stages]
   element <- case elems of k:rest | k/=KB && all (==k) rest -> Just k; _ -> Nothing

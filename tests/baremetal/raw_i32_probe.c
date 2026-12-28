@@ -4,6 +4,7 @@
 #include "fpr.h"
 
 #define OP2(n) extern int64_t ri_##n(int64_t, int64_t);
+OP2(floorDiv) OP2(promoteAdd) OP2(promoteSub) OP2(promoteMul) OP2(promoteDiv)
 OP2(add) OP2(sub) OP2(mul) OP2(andBits) OP2(orBits) OP2(xorBits)
 #define CMP2(n) extern int ri_##n(int64_t, int64_t);
 CMP2(eq) CMP2(ne) CMP2(lt) CMP2(gt) CMP2(le) CMP2(ge) CMP2(ltU) CMP2(gtU) CMP2(leU) CMP2(geU)
@@ -29,6 +30,15 @@ static const uint64_t words[] = {
 #define N (sizeof words / sizeof *words)
 
 V __wrap_fpr_fn_main(void) {
+  const int64_t top = (INT64_C(1) << 62) - 1;
+  need(ri_floorDiv(-7, 3) == -3 && ri_floorDiv(7, -3) == -3 &&
+       ri_floorDiv(-1, 2) == -1 && ri_floorDiv(-6, 3) == -2 &&
+       ri_floorDiv(-7, -3) == 2, "floor division");
+  need(ri_promoteAdd(top, 1) == top, "promoted add");
+  need(ri_promoteSub(top, 1) == top, "promoted sub");
+  need(ri_promoteMul(top, 1) == -top - 1, "promoted mul");
+  need(ri_promoteDiv(top, 1) == (INT64_C(1) << 61), "promoted div");
+  say("RAW INT HOLDS\n");
   for (uw i = 0; i < N; i++) {
     int64_t x = (int64_t)words[i];
     uint32_t a = (uint32_t)x;

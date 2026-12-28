@@ -324,17 +324,64 @@ g1CaseKnown = do
   expectInt "G1 post-normalize eval pair" cased "pair" [10] 21
 
 -- G2 (7b07b357): record field read fold off a known record, unboxed
--- record/newtype loop state.
+-- record/newtype loop state (including inlined helpers with non-atom sibling
+-- arguments such as `loop (i - 1) (addM m ...)`).
 g2Records :: IO ()
 g2Records = do
-  let src = unlines
+  let optG2 core0 =
+        let inlined = right (Native.inlineNativePrograms 2 24 64 (M.singleton () (S.empty, S.empty, core0))) M.! ()
+            normed = right (Native.normalizeNative S.empty inlined)
+            cased = maybe normed id (right (Native.caseKnownNative S.empty normed))
+            local = maybe cased id (right (Native.localProductsNative (const True) S.empty cased))
+            (fieldedMap, _) = right (Native.fieldWorkersNativePrograms (M.singleton () (S.empty, local)))
+        in maybe local id (fieldedMap M.! ())
+      isMake op = case op of OMake {} -> True; _ -> False
+      callsLoop fn = any (\b -> any (\c -> calleeName c == "loop") (blockCallees b)) (fnBlocks fn)
+      nonRetMakes fn = sum [countOp isMake [op | Instr _ op <- bInstrs b] | b <- fnBlocks fn, case bTerm b of TRet _ -> False; _ -> True]
+  -- 1. Single-field record (a14r shape)
+  let recSrc = unlines
         [ "addM a b = {m = a.m + b.m}."
-        , "loop i m = if i == 0 then m else loop (i - 1) (addM m {m = 1})."
+        , "loop i m = if i == 0 then m else loop (i - 1) (addM m {m = i})."
         , "run n = r = loop n {m = 0}; r.m."
         ]
-      core = compile "g2" src (S.fromList ["addM", "loop", "run"])
-  expectInt "G2 record field fold / loop state" core "run" [10] 10
-  expectInt "G2 zero trips" core "run" [0] 0
+      recCore = optG2 (compile "g2rec" recSrc (S.fromList ["addM", "loop", "run"]))
+      recIr = simplified recCore
+  expectInt "G2 single-field record loop state" recCore "run" [10] 55
+  expectInt "G2 single-field record zero trips" recCore "run" [0] 0
+  check "G2: single-field record loop gets $worker.fields.loop" (M.member "$worker.fields.loop" recIr)
+  check "G2: single-field record worker recurses directly (no call to wrapper loop)"
+    (not (callsLoop (recIr M.! "$worker.fields.loop")))
+  check "G2: single-field record worker has zero OMake allocations in the loop body"
+    (nonRetMakes (recIr M.! "$worker.fields.loop") == 0)
+  -- 2. Single-field newtype (a14 shape)
+  let ntSrc = unlines
+        [ "Meters = Type (Meters Int)."
+        , "addM a b = case a of Meters x -> (case b of Meters y -> Meters (x + y))."
+        , "loop i m = if i == 0 then m else loop (i - 1) (addM m (Meters i))."
+        , "run n = case loop n (Meters 0) of Meters v -> v."
+        ]
+      ntCore = optG2 (compile "g2nt" ntSrc (S.fromList ["addM", "loop", "run"]))
+      ntIr = simplified ntCore
+  expectInt "G2 newtype loop state" ntCore "run" [10] 55
+  expectInt "G2 newtype zero trips" ntCore "run" [0] 0
+  check "G2: newtype loop gets $worker.fields.loop" (M.member "$worker.fields.loop" ntIr)
+  check "G2: newtype worker recurses directly (no call to wrapper loop)"
+    (not (callsLoop (ntIr M.! "$worker.fields.loop")))
+  check "G2: newtype worker has zero OMake allocations in the loop body"
+    (nonRetMakes (ntIr M.! "$worker.fields.loop") == 0)
+  -- 3. Multi-field record returning Int (a19i shape)
+  let v3Src = unlines
+        [ "add3 a b = {x = a.x + b.x, y = a.y + b.y, z = a.z * 1 + b.z}."
+        , "loop i v = if i == 0 then v.x + v.y + v.z else loop (i - 1) (add3 v {x = 1, y = 2, z = 3})."
+        , "run n = loop n {x = 0, y = 0, z = 0}."
+        ]
+      v3Core = optG2 (compile "g2v3" v3Src (S.fromList ["add3", "loop", "run"]))
+      v3Ir = simplified v3Core
+  expectInt "G2 multi-field record loop state" v3Core "run" [10] 60
+  expectInt "G2 multi-field record zero trips" v3Core "run" [0] 0
+  check "G2: multi-field record loop gets $worker.fields.loop" (M.member "$worker.fields.loop" v3Ir)
+  check "G2: multi-field record worker has zero OMake allocations"
+    (countOp isMake (opsOf v3Ir "$worker.fields.loop") == 0)
 
 -- G3 (8325512d): VectorRead planning for `case Vector.Lin.get ... of (x, v2)`,
 -- as a case and as a binding. (The second form was `Vector.Lin.at`, the
@@ -356,10 +403,21 @@ g3VectorRead = do
   check "G3: (x, next) = Vector.Lin.get i v is planned as VectorReadPair" (counts "bound" == 1)
 
 -- G4 (f127db24, 32686306): Callback arg-let lifting, record-of-functions
--- specialisation, Link multi-round inline gating (behaviour: both the
--- no-growth and the specialising programs compile and evaluate).
+-- specialisation, Link multi-round inline gating.
 g4Callbacks :: IO ()
 g4Callbacks = do
+  let optG4 core0 =
+        let spec1 = right (Native.specializeNativeWith SpecializeCallbacks [] core0)
+            inl1 = right (Native.inlineNativePrograms 2 24 64 (M.singleton () (S.empty, S.empty, spec1))) M.! ()
+            cased1 = maybe inl1 id (right (Native.caseKnownNative S.empty inl1))
+            res1 = maybe cased1 id (right (Native.resolveKnownNative M.empty S.empty cased1))
+            spec2 = right (Native.specializeNativeWith SpecializeCallbacks [] res1)
+            inl2 = right (Native.inlineNativePrograms 1 24 64 (M.singleton () (S.empty, S.empty, spec2))) M.! ()
+            cased2 = maybe inl2 id (right (Native.caseKnownNative S.empty inl2))
+            norm = right (Native.normalizeNative S.empty cased2)
+            cased3 = maybe norm id (right (Native.caseKnownNative S.empty norm))
+        in maybe cased3 id (right (Native.resolveKnownNative M.empty S.empty cased3))
+      isApply op = case op of OApply {} -> True; _ -> False
   let recfns = unlines
         [ "ops = {inc = fn x -> x + 1, dec = fn x -> x - 1}."
         , "loop i acc = if i == 0 then acc else loop (i - 1) (ops.inc acc)."
@@ -373,14 +431,31 @@ g4Callbacks = do
       plainCore = compile "g4plain" plain (S.fromList ["loop", "run"])
   expectInt "G4 record-of-functions specialisation" recCore "run" [6] 6
   expectInt "G4 no-callback program (Link gate skip path)" plainCore "run" [6] 6
+  -- Record-of-functions passed as callback parameter (a27 shape): must
+  -- specialise into `$typed.mono.*` with zero indirect `OApply` calls.
+  let a27 = unlines
+        [ "ops k = {step = (fn x -> x + k), done = (fn n -> n == 0)}."
+        , "loop o n x = if o.done n then x else loop o (n - 1) (o.step x)."
+        , "run n = loop (ops 7) n 0."
+        ]
+      a27Core = optG4 (compile "g4a27" a27 (S.fromList ["ops", "loop", "run"]))
+      a27Ir = simplified a27Core
+      monos = [fn | (name, fn) <- M.toList a27Ir, "$typed.mono." `isInfixOf` name]
+  expectInt "G4 a27 record-of-functions eval" a27Core "run" [6] 42
+  check "G4: a27 record-of-functions creates specialised $typed.mono.* loop" (not (null monos))
+  check "G4: a27 specialised loop and run have zero indirect OApply calls"
+    (countOp isApply (opsOf a27Ir "run") == 0 && all (\fn -> countOp isApply (operations fn) == 0) monos)
   -- A small callback: the argument let should be lifted so the call still
-  -- evaluates in order and answers.
+  -- evaluates in order and answers with no indirect call left in `run`.
   let cb = unlines
         [ "apply f x = f x."
         , "run n = apply (fn y -> y + 1) (n + 2)."
         ]
-      cbCore = compile "g4cb" cb (S.fromList ["apply", "run"])
+      cbCore = optG4 (compile "g4cb" cb (S.fromList ["apply", "run"]))
+      cbIr = simplified cbCore
   expectInt "G4 callback arg-let lifting" cbCore "run" [3] 6
+  check "G4: specialised callback eliminates indirect OApply in run"
+    (countOp isApply (opsOf cbIr "run") == 0)
 
 -- G5 (9446a484): literal String + constant folding and a + chain to a
 -- single $strcatT.

@@ -265,8 +265,49 @@ stringIndexFn assumedTests upper named=Fn "byteAt" ["i","s","t"] TVal (BId 0) (
   where bad=TUnreachable (if assumedTests then assumptionText "stated by the test" else "case: no matching pattern")
         strlenEntry=Callee "String.len" (Foreign "fpr_g_strlen_call1") [TVal] TVal
 
+-- Floor division can round a product outside the tagged range. Keep the
+-- numerator dynamic so constant folding cannot hide a bad interval proof.
+floorChecks width = do
+  let v = VId
+      b = BId
+      int n = Instr (Just (v n,TInt))
+      lit n k = int n (OConstInt k)
+      predAt n op x y = Instr (Just (v n,TPred)) (OCmp op (v x) (v y))
+      branch n yes = TCondBr (v n) (b yes) [] (b 3) []
+      fallback = Block (b 3) [] [] (TRet (v 0))
+      run f = fst (either error id (simplifyFnWith (Options False Nothing True (Just width) False False) M.empty f))
+      checked op f = any (\o -> case o of OArith a _ _ -> a == op; _ -> False) (operations (run f))
+      offset = Fn "offset" ["m"] TInt (b 0)
+        [Block (b 0) [(v 1,TInt)] [lit 0 0,lit 2 10,lit 3 5,predAt 10 Le 1 0] (branch 10 4),
+         Block (b 4) [] [int 4 (OArithU Div (v 1) (v 2)),int 5 (OArith Sub (v 4) (v 3)),predAt 6 Le 5 0] (branch 6 1),
+         Block (b 1) [] [int 7 (OArith Mul (v 5) (v 2))] (TRet (v 7)),fallback]
+      threshold cmp = Fn "threshold" ["x"] TInt (b 0)
+        [Block (b 0) [(v 9,TInt)] [lit 0 0,lit 1 (fst (intBounds width)),lit 2 10,lit 3 9,
+          int 4 (OArithU Add (v 1) (v 3)),int 5 (OArithU Div (v 4) (v 2)),predAt 6 cmp 5 9] (branch 6 2),
+         Block (b 2) [] [int 7 (OArith Mul (v 9) (v 2)),int 8 (OArith Sub (v 7) (v 3))] (TRet (v 8)),fallback]
+      -- RawInts emits a fit branch, with unchecked arithmetic only on
+      -- the success edge. A bad proof here silently disables promotion.
+      asFit fn = fn {fnBlocks = concatMap fitBlock (fnBlocks fn)}
+      fitBlock block = case reverse (bInstrs block) of
+        Instr dest (OArith op x y) : rest | TRet _ <- bTerm block ->
+          [block {bInstrs = reverse rest ++ [Instr (Just (v 11,TPred)) (OArithFits op x y)],
+                  bTerm = branch 11 5},
+           Block (b 5) [] [Instr dest (OArithU op x y)] (bTerm block)]
+        _ -> [block]
+      keepsFit f = any (\o -> case o of OArithFits {} -> True; _ -> False) (operations (run (asFit f)))
+      productOf k = Fn "productOf" ["x"] TInt (b 0)
+        [Block (b 0) [(v 1,TInt)] [lit 2 k,int 3 (OArith Div (v 1) (v 2)),
+          int 4 (OArith Mul (v 3) (v 2))] (TRet (v 4))]
+  check "C1: x >= q-5 does not make x*10 safe" (checked Mul offset)
+  check "C2: floor threshold equality may underflow" (checked Sub (threshold Le))
+  check "C2: strict comparison covers rounding loss" (not (checked Sub (threshold Lt)))
+  check "C1/C2: retain promotion branches" (all keepsFit [offset,threshold Le])
+  check "C3: floor product may overflow at either end" (all (checked Mul . productOf) [3,-5])
+  check "C3: aligned floor product remains safe" (not (checked Mul (productOf 8)))
+
 main=do
   forM_ [W32,W64] $ \width->do
+    floorChecks width
     let original=M.singleton "sameDestination" sameDestination
         candidate=fst (either error id (simplifyProgramWith (Options False Nothing True (Just width) False False) original))
         (lo,hi)=intBounds width

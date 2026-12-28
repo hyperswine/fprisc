@@ -29,11 +29,11 @@ import qualified Data.Set as S
 -- recursive caller) may take a larger one than a call site elsewhere, since
 -- that is where the call is paid per iteration
 -- (docs/2026-10-27-FOLLOWUPS.md). Two budgets, weighed once.
--- The last field holds the nullary entries whose whole body is an integer
+-- The last field holds the nullary entries whose whole body is a closed
 -- literal (`keyR = 19.`). Naming one evaluates nothing, so a reference is
 -- replaced by the literal wherever a template of the same catalog may be
 -- inlined (docs/2026-11-26-MVU-ALIGNMENT-INTENT.md, step 2).
-data Inlining=Inlining Catalog Int Int (M.Map Target (Either D.InlineReason (Template,S.Set String,Int))) (M.Map String Integer)
+data Inlining=Inlining Catalog Int Int (M.Map Target (Either D.InlineReason (Template,S.Set String,Int))) (M.Map String Expr)
 
 -- Expose small helper bodies before callback specialization hides their List
 -- calls. Names here are only a profitability hint: ordinary checked inlining
@@ -86,9 +86,19 @@ planInliningSelected select limit loopLimit snapshot=do
   where
     -- A nullary definition is one clause with no patterns and no guards.
     literal e=case exprNode (unNote e) of
-      IntValue v->Just v
+      IntValue _->Just e
+      BoolValue _->Just e
+      -- Source True/False can still be constructor references here.
+      Var (Global n _) | exprType e==TC "Bool",n `elem` ["True","False"]->Just e
+      Construct n [] | exprType e==TC "Bool",n `elem` ["True","False"]->Just e
+      StringValue _->Just e
+      Apply {} | (h,args)<-applicationSpine e, Var (Global n _)<-exprNode h,
+                 (n,length args) `elem` [("f64frombits",2),("f32frombits",1)],all intLit args->Just e
+      RecordValue fs | not (null fs),length fs<=8,all (closedFn . snd) fs->Just e
       MatchTail (FunctionMatch _) [] [Alternative [] [] body] _->literal body
       _->Nothing
+    intLit e=case exprNode (unNote e) of IntValue _->True;_->False
+    closedFn e=case exprNode (unNote e) of ClosureValue _ []->True;_->False
     cap=max limit loopLimit
     admit target template@(Template caps ps body _ _)
       | target `S.member` recursiveCallbacks (catalogAnalysis snapshot)=Left D.RecursiveCallee
@@ -140,6 +150,9 @@ inlineClosedWithDecisions reporting forbidden (Namespace ns) types@(TypeContext 
         | weight>budget->Just (Left (D.OverWeight weight budget))
         | otherwise->Just (Right template)
         where blocked=names `S.intersection` forbidden
+    allowed n x=RootTarget n `S.notMember` recursiveCallbacks (catalogAnalysis snapshot)
+      && S.null (referencedGlobals x `S.intersection` forbidden)
+    notRecord x=case exprNode (unNote x) of RecordValue _->False;_->True
     function self fn=do
       let scope=M.fromList [(binderId b,b) | b<-functionParameters fn++allBinders (functionBody fn)]
           walk e=case call e of
@@ -174,10 +187,19 @@ inlineClosedWithDecisions reporting forbidden (Namespace ns) types@(TypeContext 
                     modify (\(_,_,notes)->(afterSerial,instanceNext instance',notes))
                     record target D.Inlined
                     pure answer {exprOrigin=exprOrigin e,exprOffset=exprOffset e}
-            _ | Var (Global name _)<-exprNode e,Just value<-M.lookup name constants,exprType e==TC "Int"->do
+            -- Project only a closed dictionary slot. Never duplicate a
+            -- record constructor or omit an evaluated configuration field.
+            _ | RecordField base [field]<-exprNode e,Var (Global name _)<-exprNode (unNote base),
+                Just dict<-M.lookup name constants,allowed name dict,RecordValue fs<-exprNode (unNote dict),
+                Just value<-lookup field fs,exprType value==exprType e->do
                 modify (\(serial,next,notes)->(serial+1,next,notes))
                 record (RootTarget name) D.Inlined
-                pure e {exprNode=IntValue value}
+                pure e {exprNode=exprNode (unNote value)}
+            _ | Var (Global name _)<-exprNode e,Just value<-M.lookup name constants,
+                exprType e==exprType value,notRecord value,allowed name value->do
+                modify (\(serial,next,notes)->(serial+1,next,notes))
+                record (RootTarget name) D.Inlined
+                pure e {exprNode=exprNode (unNote value)}
             _->mapChildrenM walk e
       before<-gets (\(serial,_,_)->serial)
       body<-walk (functionBody fn)

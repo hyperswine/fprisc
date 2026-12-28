@@ -711,10 +711,15 @@ sinkScalarsWith summary = fn {fnBlocks = [final M.! bId b | b <- fnBlocks fn]}
       OCmp {} -> True; ONot _ -> True; OFloatOfInt _ -> True; OBits _ -> True
       OI64Arith {} -> True; OI64Bit {} -> True; OI64Cmp {} -> True
       _ -> False
+    -- In mixed loops Float words are TVal. Delay work needed only by
+    -- one side of a fit test, without crossing a call or safepoint.
+    floatScalar OFloatBin{} = True
+    floatScalar OFloat32Bin{} = True
+    floatScalar _ = False
     step (blocks, uses) b0
       | null targets' = (blocks, uses)
       | otherwise =
-          let (kept, moved) = walk (reverse (bInstrs blk)) [] M.empty (M.fromList [(u, S.singleton Nothing) | u <- termUses (bTerm blk)])
+          let (kept, moved) = walk True (reverse (bInstrs blk)) [] M.empty (M.fromList [(u, S.singleton Nothing) | u <- termUses (bTerm blk)])
               blocks' = M.insert b0 blk {bInstrs = kept} (foldl' place blocks (M.toList moved))
               uses' = foldl' (\m (sc, is) -> foldl' (\m' u -> bump 1 sc u (bump (-1) b0 u m')) m (concat [opUses op | Instr _ op <- is])) uses (M.toList moved)
            in (blocks', uses')
@@ -728,15 +733,19 @@ sinkScalarsWith summary = fn {fnBlocks = [final M.! bId b | b <- fnBlocks fn]}
           let outside = [u | (u, n) <- M.toList (M.findWithDefault M.empty v uses), u /= b0, n > 0]
               place' u = case [sc | sc <- targets', under sc u] of [sc] -> Just sc; _ -> Nothing
            in S.union (M.findWithDefault S.empty v local) (S.fromList (map place' outside))
-        walk [] kept moved _ = (kept, M.map reverse moved)
-        walk (i@(Instr d op) : rest) kept moved local =
+        walk _ [] kept moved _ = (kept, M.map reverse moved)
+        walk quiet (i@(Instr d op) : rest) kept moved local =
           let dest = case d of
-                Just (v, _) | scalar op, [Just sc] <- S.toList (need local v) -> Just sc
+                Just (v, _) | [Just sc] <- S.toList (need local v),
+                  scalar op || (quiet && floatScalar op && clearPrefix sc v) -> Just sc
                 _ -> Nothing
+              clearPrefix sc v = all (\(Instr _ o) -> opEffect o == Pure)
+                (takeWhile (\(Instr _ o) -> v `notElem` opUses o) (bInstrs (blocks M.! sc)))
+              next = walk (quiet && opEffect op == Pure) rest
               local' = foldl' (\m u -> M.insertWith S.union u (S.singleton dest) m) local (opUses op)
            in case dest of
-                Just sc -> walk rest kept (M.insertWith (flip (++)) sc [i] moved) local'
-                Nothing -> walk rest (i : kept) moved local'
+                Just sc -> next kept (M.insertWith (flip (++)) sc [i] moved) local'
+                Nothing -> next (i : kept) moved local'
     -- before the first instruction of the successor that uses one of them
     place blocks (sc, is) =
       let tb = blocks M.! sc
