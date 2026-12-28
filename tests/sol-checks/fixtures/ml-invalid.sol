@@ -8,5 +8,7 @@ M = use "../../../sol/lib/ml".
   | ["adamRate"] -> b = M.vector [0f,0f]; (w,_,_,_) = M.trainAdam 1 1 0f x x x b x b; print (M.bytes w)
   | ["dense"] -> e = Bytes.empty Unit; print (Bytes.len (Packed.dense 2 3 2 1 1 e e e e e))
   | ["activation"] -> print (M.bytes (M.denseAct 3 x (M.vector [1f,1f]) x))
+  | ["product"] -> print (Bytes.len (Packed.mmt 3 2 2 2 (Packed.fill 4 1f) (Packed.fill 4 1f)))
+  | ["adamCells"] -> print (Bytes.len (Packed.adam 0.1f 1f 1f (Packed.fill 4 1f) (Packed.fill 4 1f) (Packed.fill 4 1f) (Packed.fill 3 1f)))
   | ["buffer"] -> print (Bytes.len (Packed.mm 2 2 2 (Bytes.empty Unit) (Bytes.empty Unit)))
   | _ -> print (F32.str (M.widen (M.BFloat 65536))).

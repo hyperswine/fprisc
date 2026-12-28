@@ -1,0 +1,6 @@
+LINE: 1
+CAUSE: The assignment `f = fn x => x + 1` is not a valid expression in the sequence, so `f` is never bound before being used.
+FIXED:
+```
+main = f = fn x => x + 1 in print (f 2).
+```

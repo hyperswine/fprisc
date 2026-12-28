@@ -1,0 +1,6 @@
+LINE: 1
+CAUSE: Division by zero is statically refused because the divisor must be nonzero.
+FIXED:
+```
+main = print (10 / 1).
+```

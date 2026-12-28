@@ -1,0 +1,90 @@
+# Indexes that nothing proves, in what a Builtin program is made of: the
+# prelude (core/builtin.fpr) and the std modules it may import (the `core` and
+# `builtin` rows of std/layers.tsv). Each is tested at run time today, in every
+# profile. Builtin is to refuse an unproved index (v1.0 semantics §7 rule 3),
+# which it cannot do while these stand, so their number may only fall:
+# docs/2026-12-25-INDEXING-DECISION.md, and tests/sol-checks/open-indexes.sol
+# holds this file to the source.
+#
+# FUNCTION<TAB>OPEN INDEXES
+#
+# A function is named without its module, as the compiler's list names it
+# (FPR_OPEN_INDEXES=1); two modules' functions of one name share a row.
+# To take a row away: state where the index may be (`i >= 0`, `n <= len s`) in
+# the function's signature, or test it on the way. Stating it has a price in
+# compile time that the decision page gives; measure before doing many.
+_adlerGo	1
+_at	1
+_bareEnd	1
+_basicStringGo	1
+_blankGo	2
+_bytesCodes	1
+_bytesCrcGo	1
+_bytesUintGo	1
+_charAtOr	1
+_digitsGo	2
+_doc	1
+_emptyTable	1
+_existing	1
+_geometry	2
+_hexGo	3
+_identified	1
+_integer	2
+_leGo	1
+_lineAt	1
+_lineCol	1
+_lineColGo	1
+_lineEnd	2
+_lineGo	1
+_litGo	2
+_markCopies	1
+_nameChars	1
+_numberGo	1
+_parseDigits	3
+_parseFirst	2
+_parseRest	4
+_parseSigned	1
+_parseSpaces	1
+_partition	1
+_partitionBounds	1
+_peek	1
+_plainEnd	1
+_publish	1
+_quoteGo	2
+_radix	2
+_radixGo	2
+_sameAt	1
+_scan	2
+_scanWhile	1
+_scanWords	1
+_skipGo	1
+_strAt	1
+_strMatchAt	2
+_strSufEq	2
+_strTakeGo	1
+_stringGo	2
+_toEolGo	1
+_tokenEnd	1
+_u32At	4
+_utf8In	2
+_utf8Incomplete	1
+_utf8SecondOk	1
+_utf8SeqAt	1
+_value	1
+_valueAt	1
+_varAtGo	1
+_wireDigits	4
+_word	4
+_wsGo	1
+anyChar	1
+capacity	10
+frames	3
+getInt	1
+int	2
+mount	1
+newline	3
+peek	1
+satisfy	1
+strCmpGo	4
+u16	2
+wireAt	1

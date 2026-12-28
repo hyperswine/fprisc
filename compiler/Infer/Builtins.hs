@@ -230,8 +230,9 @@ builtinEnv =
       -- the call site, and a visibility marker is not wanted (audit N4: all
       -- names are public, convention only). No alias keeps the old spelling,
       -- because a kept alias would put the kernels back in the frozen surface.
-      -- zipDiv (zero divisor gives 0) and gather (out of range gives 0)
-      -- deviate from N6 and from semantics 7 and are settled on promotion.
+      -- zipDiv (a zero divisor) and gather (an index outside the source) stop
+      -- the actor, as `/` and every index do (semantics 7; they answered 0
+      -- until 25 Dec 2026, docs/2026-12-25-INDEXING-DECISION.md).
       ("Vector.Lin.Experimental.iota", mono (TFn tInt (tVector tInt))),
       ("Vector.Lin.Experimental.axpb", mono (TFn tInt (TFn tInt (TFn (tVector tInt) (tVector tInt))))),
       ("Vector.Lin.Experimental.shr", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),

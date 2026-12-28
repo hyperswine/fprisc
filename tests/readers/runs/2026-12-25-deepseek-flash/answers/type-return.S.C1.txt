@@ -1,0 +1,8 @@
+LINE: 2
+CAUSE: The definition returns an Int (`n + 1`) but its signature promises a String.
+FIXED:
+```
+label : Int -> String .
+label n = "text {n + 1}".
+main = print (label 2).
+```

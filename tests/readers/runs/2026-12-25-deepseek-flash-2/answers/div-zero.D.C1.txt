@@ -1,0 +1,6 @@
+LINE: 1
+CAUSE: The divisor is the literal 0, which violates the division precondition that the divisor must not be zero.
+FIXED:
+```
+main = print (10 / 1).
+```

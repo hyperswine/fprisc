@@ -1,0 +1,121 @@
+# Estimated electricity used by each printer, and what it cost.
+#
+# Intent: nothing here is measured. The host has no power meter, so it counts
+# the seconds each printer reports a job running or preparing and multiplies
+# them by one average wattage for that model (`watts`, the maker's published
+# "average power when printing PLA"). Heating peaks, hotter materials, idle
+# time and an AMS drying are not seen, so read the figure as a rough floor for
+# PLA and too low for ABS or PC. Entry points: `start` (the counting actor),
+# `step` (one look, pure), `energyText` and `costText` (what the page shows),
+# `loadShown`/`saveShown` (the page's "show power usage" setting).
+#
+# The host writes two small files beside its store and reads nothing else:
+#
+#   STORE.power.json     {"schema": 1, "since": TIME, "printers": [
+#                          {"id": "a1", "print_s": 5400, "energy_ws": 513000}]}
+#   STORE.settings.json  {"schema": 1, "show_power": true}
+#
+# Energy is kept in watt-seconds as whole numbers, so nothing drifts and a
+# changed wattage only affects the seconds counted after it. A missing,
+# oversized or malformed file starts the count again from zero at that moment.
+unsafe base.
+J = use "std/json".
+L = use "std/list".
+S = use "std/string".
+O = use "std/option".
+F = use "std/file".
+A = use "std/actor".
+C = use "std/clock".
+PT = use "printertelemetry".
+Registry = use "registry".
+limit = 65536.
+# Sydney, 2026: the regulator's flat-rate price for homes on the Ausgrid network
+# from 1 July 2026 (AER Default Market Offer 2026-27), 33.14 c/kWh including GST,
+# in hundredths of a cent. It is the standing-offer cap, so a market plan is
+# usually a little cheaper; the daily supply charge is not part of a printer's cost.
+priceHundredthsPerKwh = 3314.
+priceText = "33.14 c/kWh".
+# Seconds between looks, and the most one look may add. A host that slept or
+# was stopped must not count the gap as printing.
+lookS = 5.
+maxGapS = 15.
+# Average watts while printing PLA, by the model text of the printer's
+# configuration (Bambu Lab wiki, "Printer and AMS power parameters", read
+# 2026-12-26). Order matters: "a1 mini" before "a1", "x1e" before "x1".
+# A model that is not listed is taken as 100 W.
+watts model =
+  m = S.toLower model;
+  has = fn part -> S.contains part m;
+  if has "x2d" then 250 else if has "x1e" then 185 else if has "x1" then 105
+  else if has "p1p" then 110 else if has "p1s" then 105 else if has "p2s" then 200
+  else if has "a1 mini" then 80 else if has "a1" then 95 else if has "a2l" then 145
+  else if has "h3" then 240 else if has "h2" then 200 else 100.
+get key value = O.withDefault J.Null (J.field key value).
+items value = O.withDefault Nil (J.asList value).
+text key value = O.withDefault "" (O.andThen J.asString (J.field key value)).
+whole key value = case get key value of J.Integer n -> (if n >= 0 then n else 0) | _ -> 0.
+# A printer draws its printing power while it heats for a job and while it runs it.
+printing p = text "connection" p == "ONLINE" and L.member (text "state" p) ["RUNNING", "PREPARE"].
+fresh id = {id = id, printS = 0, energyWs = 0}.
+recall id rows = O.withDefault (fresh id) (L.find (fn r -> r.id == id) rows).
+# One look, `gapS` seconds after the last: every known printer's new totals.
+# A printer that is not in `printers`, or is not printing, keeps its totals.
+step gapS rows printers =
+  dt = if gapS < 0 then 0 else if gapS > maxGapS then maxGapS else gapS;
+  L.map (fn r -> case L.find (fn p -> text "id" p == r.id) printers of
+      O.Some p -> (if printing p then {r | printS = r.printS + dt, energyWs = r.energyWs + dt * watts (text "model" p)} else r)
+    | O.None -> r) rows.
+pad2 n = if n < 10 then "0{n}" else str n.
+# "1.25 kWh" from watt-seconds, cut (not rounded) to hundredths.
+energyText ws = n = ws / 36000; "{n / 100}.{pad2 (n % 100)} kWh".
+# Whole cents at `priceHundredthsPerKwh`, cut to the cent: 3 600 000 Ws to the kWh.
+costCents ws = ws * priceHundredthsPerKwh / 360000000.
+costText ws = c = costCents ws; "A${c / 100}.{pad2 (c % 100)}".
+# "12 h 05 min" of counted printing.
+timeText seconds = "{seconds / 3600} h {pad2 (seconds % 3600 / 60)} min".
+# What the register is given for one printer (merged into its public row).
+public since model r = J.object [("power_ws", J.Integer r.energyWs), ("power_print_s", J.Integer r.printS),
+  ("power_watts", J.Integer (watts model)), ("power_since", J.Text since)].
+# ---- Files ----
+paths store = {totals = store + ".power.json", settings = store + ".settings.json"}.
+document path = case F.info path of
+    Err _ -> J.object Nil
+  | Ok about -> if about.size > limit then J.object Nil else
+      (case F.readText path of
+          Err _ -> J.object Nil
+        | Ok bytes -> if not (PT.bounded bytes) then J.object Nil else
+            (case J.parse bytes of Ok value -> (if get "schema" value == J.Integer 1 then value else J.object Nil) | Err _ -> J.object Nil)).
+# The totals a file holds for the configured printers, and when its count began ("" for no usable file).
+restore ids doc =
+  saved = items (get "printers" doc);
+  rows = L.map (fn id -> case L.find (fn e -> text "id" e == id) saved of
+      O.Some e -> {id = id, printS = whole "print_s" e, energyWs = whole "energy_ws" e}
+    | O.None -> fresh id) ids;
+  (rows, S.left 32 (text "since" doc)).
+render since rows = J.render (J.object [("schema", J.Integer 1), ("since", J.Text since),
+  ("printers", J.Sequence (L.map (fn r -> J.object [("id", J.Text r.id), ("print_s", J.Integer r.printS), ("energy_ws", J.Integer r.energyWs)]) rows))]) + "\n".
+note what = _ = Sys.stderr "{C.iso (C.now Unit)} power usage: {what}\n"; Unit.
+save path since rows = case F.writeDurable path (render since rows) of Ok _ -> Unit | Err why -> note "cannot write {path}: {why}".
+modelOf printers id = case L.find (fn p -> text "id" p == id) printers of O.Some p -> text "model" p | O.None -> "".
+watch registry at ids me =
+  (begun, kept) = restore ids (document at.totals);
+  since = if kept == "" then C.iso (C.now Unit) else kept;
+  _ = note "counting since {since} for {L.length ids} printers";
+  # With no usable file the first look writes one, so the day the count began survives a restart.
+  _ = Sys.loop (begun, C.now Unit, (if kept == "" then Nil else begun), 0) (fn state ->
+    (rows, last, written, turn) = state;
+    now = C.now Unit;
+    printers = items (get "printers" (Registry.get registry));
+    next = step (now - last) rows printers;
+    _ = L.map (fn r -> Registry.put registry (Registry.Power r.id (public since (modelOf printers r.id) r))) next;
+    # The file is written once a minute, and only when a total moved.
+    due = turn % 12 == 0 and next != written;
+    _ = if due then save at.totals since next else Unit;
+    _ = C.sleepMs (lookS * 1000);
+    (True, (next, now, (if due then next else written), turn + 1))); Unit.
+start registry store ids = A.spawnWith (A.Static 16) (watch registry (paths store) ids).
+# The page's setting: whether the estimate is shown beside each printer. Off until someone turns it on.
+loadShown store = get "show_power" (document (paths store).settings) == J.Boolean True.
+saveShown store yes = case F.writeDurable (paths store).settings (J.render (J.object [("schema", J.Integer 1), ("show_power", J.Boolean yes)]) + "\n") of
+    Ok _ -> Unit
+  | Err why -> note "cannot write the settings: {why}".

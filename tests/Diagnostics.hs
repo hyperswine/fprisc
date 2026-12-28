@@ -123,6 +123,11 @@ parserChecks = do
   _ <- refused D.MissingClosingBracket "main = [1,2" "."
   _ <- refused D.MissingClosingBracket "main = ([1,2" ")."
   _ <- refused D.MissingPeriod "answer = 42" "\nmain = print answer."
+  -- a step with no `;`: the parser stops a line later, the message points at the step
+  semi <- refused D.MissingSemicolon "main =\n  x = 1" "\n  print x."
+  check "a missing semicolon is not a list of tokens" (not ("expecting " `isInfixOf` semi))
+  _ <- refused D.MissingSemicolon "f x =\n  y = x + 1" "  \n  z = y * 2;\n  z.\nmain = print (f 2)."
+  _ <- refused D.MissingSemicolon "one = 1.\nmain =\n  x = one;\n\n  y = 2" "\n  print (x + y)."
   _ <- refused D.MissingPeriod quoted " # note\r\n\nnext : Int.\nnext = 1."
   _ <- refused D.ParseError "answer = 42\nmain " "= ."
   _ <- refused D.ParseError "main = 1 + " "."

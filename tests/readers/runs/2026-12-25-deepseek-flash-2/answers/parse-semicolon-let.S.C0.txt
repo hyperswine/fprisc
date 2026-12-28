@@ -1,0 +1,8 @@
+LINE: 2
+CAUSE: The assignment `x = 1` is missing a trailing period, which is required to terminate statements in FP-RISC.
+FIXED:
+```
+main =
+  x = 1.
+  print x.
+```

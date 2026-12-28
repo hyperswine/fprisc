@@ -437,8 +437,8 @@ Precedence, loosest first:
 - **[is] A broken runtime invariant ends the whole program** from any actor
   (for example receiving on another actor's handle).
 - **[is] What traps:** a zero divisor; `error "msg"`; a failed precondition;
-  an index out of range (`!`, `String.at`, `Vector.get`; **decided 15 Dec 2026: this
-  changes**, see the clause on indexing); `String.fromCode` outside a byte; a
+  an index out of range (`!`, `String.at`, `Vector.get`, `Vector.set`), which is
+  a failed precondition (see the clause on indexing); `String.fromCode` outside a byte; a
   float that does not fit an `Int`; a typed hole; a refutable block pattern
   that does not match; the stack reaching its ceiling (1 GiB); the heap
   exhausted; a render over 4096 bytes. A non-exhaustive match is not among
@@ -481,9 +481,27 @@ Precedence, loosest first:
   error rather than trapping**. **The first half is built** (25 Dec): the
   facts on the way to an index settle it as they settle any precondition, so
   one they put outside is refused and one they put in range is not checked.
-  **Open:** what "runtime error" means for a program (today the index traps,
-  as the clause above says), and what counts as provable. Both have a
-  [proposal](2026-12-25-INDEXING-PROPOSAL.md) that waits for Jack.
+  **[is] The other half, decided 25 Dec 2026 (the owner):** an index that
+  nothing proves is a failed precondition like any other. The operation
+  tests it and `fpr check` lists it; a miss ends the actor that asked with
+  `precondition violated: String.at requires (i >= 0 and i < 3), got i=5`,
+  in the same words on both hosts (the reason does not name the function:
+  that cost a second test); `std/string`, `std/vector` and `std/list`
+  have a `get` that answers `Option` instead
+  ([decision](2026-12-25-INDEXING-DECISION.md); case `precond-index-open`).
+  **[differs] Builtin does not refuse an unproved index yet** (rule 3): the
+  prelude and the std modules it compiles hold 139, listed in `std/open-indexes.tsv`, whose
+  count may only fall. **Decided 25 Dec 2026 (Jasen): 1.0 ships so.**
+- **[decided 25 Dec 2026] The facts that may refuse a program are frozen at
+  1.0** (Jasen), for every precondition and not only an index. They are: a
+  literal or a constant known when compiling; the tests on the way to the use
+  (`if`, guards, the arms of a `case`, the left side of `and` and `or`); the
+  function's own stated preconditions; and a length that is known or kept
+  under a name. A later 1.x compiler may use more facts to drop a run-time
+  test, and never to refuse: a program that 1.0 accepts, every 1.x accepts.
+  The list is what the prover reads today
+  ([what the prover knows](2026-12-24-PROVED-PRECONDITIONS.md)). No test
+  holds a later prover to it yet.
 - **[is] Diagnostics go to standard error,** all of them, and the tool exits 1
   (decided 15 Dec 2026, Jack; built 24 Dec). The checker's notes (`use:`,
   `precond:`, `linear types:`) are diagnostics too, so a refusal leaves
@@ -525,16 +543,17 @@ Precedence, loosest first:
   stale markers removed, a **published shrink target**, and a named owner
   of entry and exit
   ([goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md) §1.6). The target and
-  the owner are not yet published. **[is] 25 Dec 2026:** the list has **104**
-  paths (90 `std/`, 14 `sol/lib/`), and five of them vouch for anything: 108
-  `unsafe` functions and four `| trusted pure` contracts. The prelude is
+  the owner were published on 25 December. **[is] 25 Dec 2026:** the list has
+  **3** paths (`std/list.fpr`, `std/live.fpr`, `std/vector.fpr`), which vouch
+  for 8 `unsafe` functions and four `| trusted pure` contracts; until that day
+  it had 104, every std module among them. The prelude is
   trusted without being listed (58 `unsafe` functions), and a platform may add
   its own list (`core/trusted-modules.txt`). `std/trust.tsv` says what comes
   through the list and the prelude, and `trust.sol` holds it, so a new
-  `unsafe` function in a trusted file fails a check. A target and rules for
-  the owner are proposed in
-  [2026-12-25-TRUST-LIST-TARGET.md](2026-12-25-TRUST-LIST-TARGET.md); the
-  number and the name are still not published.
+  `unsafe` function in a trusted file fails a check. The owner (Jasen) and the
+  target (3 entries at 1.0-rel) are published in
+  [2026-12-25-TRUST-LIST-TARGET.md](2026-12-25-TRUST-LIST-TARGET.md), decided
+  25 December, and the list has those 3 entries since the same day.
 
 ## 9. Modules
 
@@ -783,9 +802,10 @@ used once per path; `unsafe` and `measure`; pins.
    not a type-level bit.
 3. **Decide the remaining [decide] clauses.** The meaning of "safe" and
    the trust list (§6, §8) and the module-identity hash (§9) were decided
-   in outline on 8 December; what remains is to publish the shrink target
-   and the list owner (proposed on 25 December:
-   [2026-12-25-TRUST-LIST-TARGET.md](2026-12-25-TRUST-LIST-TARGET.md)), and
+   in outline on 8 December; the shrink target and the list owner
+   were published on 25 December
+   ([2026-12-25-TRUST-LIST-TARGET.md](2026-12-25-TRUST-LIST-TARGET.md));
+   the list was shrunk to it the same day. What remains is
    to specify the BLAKE3 migration. Then: the
    mailbox and ordering contract (§10); the store location; the smaller
    surface items.

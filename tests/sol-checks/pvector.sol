@@ -10,11 +10,11 @@ main u = root = H.root Unit; work = tempDir "fpr-pvector";
   _ = must "solpvector.sol output" (c == 0 and o == want) "--- want\n{want}--- got\n{o}{e}";
   _ = H.writeFile "{work}/oob.sol" (unwrap (Utf8.encode "get i = Vector.get i (Vector.fromList [1, 2, 3]).\n> print (get 3).\n"));
   ProcessResult sc so se = inDir root work ["sol","{work}/oob.sol"];
-  _ = must "Sol: Vector.get past the end stops" (sc != 0 and String.contains "Vector.get: index out of range" "{so}{se}") "{so}{se}";
+  _ = must "Sol: Vector.get past the end stops" (sc != 0 and String.contains "precondition violated: Vector.get requires (i >= 0 and i < " "{so}{se}") "{so}{se}";
   _ = H.writeFile "{work}/oob.fpr" (unwrap (Utf8.encode "change i =\n  v = Vector.fromList [1, 2, 3];\n  w = Vector.set i 9 v;\n  print (str w).\nmain = change 3.\n"));
   ProcessResult bc bo be = inDir root work ["build","{work}/oob.fpr","-o","{work}/oob"];
   _ = must "oob.fpr builds" (bc == 0) "{bo}{be}";
   ProcessResult rc ro re = H.call ["{work}/oob"] [] 20000;
-  _ = must "native: Vector.set past the end stops" (rc != 0 and String.contains "Vector.set: index out of range" "{ro}{re}") "{ro}{re}";
+  _ = must "native: Vector.set past the end stops" (rc != 0 and String.contains "precondition violated: Vector.set requires (i >= 0 and i < " "{ro}{re}") "{ro}{re}";
   print "pvector: Sol matches native, out-of-range get/set stop PASS".
 >! main Unit.

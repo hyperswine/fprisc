@@ -1,0 +1,6 @@
+LINE: 1
+CAUSE: `+` cannot join a string and a number; the number must be interpolated inside the string with braces.
+FIXED:
+```
+main = print "count: {3}".
+```

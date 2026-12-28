@@ -1,0 +1,10 @@
+LINE: 3
+CAUSE: The linear variable `v` is used twice (once in each `free` call), but linear variables must be used exactly once.
+FIXED:
+```
+main =
+  v = Vector.Lin.fromList [1, 2, 3];
+  a = Vector.Lin.free v;
+  b = Vector.Lin.free a;
+  print "done".
+```

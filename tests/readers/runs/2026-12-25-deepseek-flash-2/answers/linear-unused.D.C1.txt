@@ -1,0 +1,9 @@
+LINE: 2
+CAUSE: The linear vector `v` is never used, but a linear value must be used exactly once.
+FIXED:
+```
+main =
+  v = Vector.Lin.fromList [1, 2, 3];
+  Vector.Lin.free v;
+  print "done".
+```

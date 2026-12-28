@@ -1,0 +1,2 @@
+greeting = "hi".
+main = print greeting.

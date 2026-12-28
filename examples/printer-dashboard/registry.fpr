@@ -23,19 +23,21 @@ Clock = use "std/clock".
 # Book carries the print room's book (jobbook.fpr): the history of jobs, the
 # jobs waiting for a bed, what they need and the alerts sends go past. It is
 # shown as given.
+# Power carries the estimated electricity one printer has used (powerusage.fpr):
+# public fields merged into its row, as Camera's are.
 Command = Type (Telemetry String J.Value | Camera String J.Value | Snapshot | Stop String | TakeStop String | Outcome String String | Filament String String
-  | Check String | TakeCheck String | Checked String String | JobCheck String String String String | Reported String String | Book J.Value).
+  | Check String | TakeCheck String | Checked String String | JobCheck String String String String | Reported String String | Book J.Value | Power String J.Value).
 stopWindowMs = 10000.
 Answer = Type (Saved | Value J.Value).
 # a request: the command and where its answer goes
 Request = Type (Asked Command (Reply Answer)).
 merge a b = case (a, b) of (J.Object x, J.Object y) -> J.Object (M.fold (fn acc key value -> M.insert key value acc) x y) | _ -> a.
-initial rows demo auth = {rows = L.map (fn row -> {id = row.id, metadata = row.metadata, telemetry = J.object Nil, camera = J.object Nil, seen = 0, stopAt = 0, control = "", controlAt = 0, filament = "Not tracked", checkAt = 0, check = "", checkedAt = 0, sentRef = "", sentJob = "", sentChecks = "", reported = ""}) rows, demo = demo, auth = auth, book = J.object Nil}.
+initial rows demo auth = {rows = L.map (fn row -> {id = row.id, metadata = row.metadata, telemetry = J.object Nil, camera = J.object Nil, power = J.object Nil, seen = 0, stopAt = 0, control = "", controlAt = 0, filament = "Not tracked", checkAt = 0, check = "", checkedAt = 0, sentRef = "", sentJob = "", sentChecks = "", reported = ""}) rows, demo = demo, auth = auth, book = J.object Nil}.
 snapshot state = J.object [("schema", J.Integer 1), ("generated_at", J.Integer (Clock.now Unit)), ("demo", J.Boolean state.demo), ("auth", state.auth), ("book", state.book),
   ("printers", J.Sequence (L.map (fn row ->
     now = Sys.timeUs Unit / 1000;
     telemetry = if now - row.seen > 2000 and not state.demo then merge row.telemetry (J.object [("connection", J.Text "OFFLINE"), ("note", J.Text "Native telemetry unavailable. Last values retained.")]) else row.telemetry;
-    merge (merge (merge row.metadata telemetry) row.camera) (J.object [("control_note", J.Text row.control), ("control_at", J.Integer row.controlAt), ("filament_left", J.Text row.filament),
+    merge (merge (merge (merge row.metadata telemetry) row.camera) row.power) (J.object [("control_note", J.Text row.control), ("control_at", J.Integer row.controlAt), ("filament_left", J.Text row.filament),
       ("check_note", J.Text row.check), ("check_at", J.Integer row.checkedAt), ("check_busy", J.Boolean (row.checkAt > 0)),
       ("sent_ref", J.Text row.sentRef), ("sent_job", J.Text row.sentJob), ("sent_checks", J.Text row.sentChecks), ("outcome_note", J.Text row.reported)])) state.rows))].
 step me state =
@@ -53,6 +55,7 @@ step me state =
     | JobCheck who ref job text -> {state | rows = L.map (fn row -> if row.id == who then {row | sentRef = S.left 200 ref, sentJob = S.left 120 job, sentChecks = S.left 900 text, reported = (if row.sentRef == ref then row.reported else "")} else row) state.rows}
     | Reported who text -> {state | rows = L.map (fn row -> if row.id == who then {row | reported = S.left 160 text} else row) state.rows}
     | Book value -> {state | book = value}
+    | Power who value -> {state | rows = L.map (fn row -> if row.id == who then {row | power = value} else row) state.rows}
     | _ -> state;
   wanted = case command of
       TakeStop who -> L.any (fn row -> row.id == who and row.stopAt > 0 and Sys.timeUs Unit / 1000 - row.stopAt <= stopWindowMs) state.rows

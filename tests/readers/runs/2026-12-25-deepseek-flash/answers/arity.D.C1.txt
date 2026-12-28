@@ -1,0 +1,8 @@
+LINE: 3
+CAUSE: `add` takes two arguments, but it is applied to three (`add 1 2 3`), so the extra `3` is applied to the `Int` result.
+FIXED:
+```
+add : Int -> Int -> Int .
+add a b = a + b.
+main = print (add 1 2).
+```

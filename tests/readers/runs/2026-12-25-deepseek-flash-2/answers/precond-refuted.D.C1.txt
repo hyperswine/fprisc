@@ -1,0 +1,8 @@
+LINE: 3
+CAUSE: The call `small 12` violates the precondition `n < 10`, so the argument must be changed to a value less than 10.
+FIXED:
+```
+small : (n : Int | n < 10) -> Int .
+small n = n * 2.
+main = print (small 8).
+```

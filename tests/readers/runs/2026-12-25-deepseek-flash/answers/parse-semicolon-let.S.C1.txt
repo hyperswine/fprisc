@@ -1,0 +1,8 @@
+LINE: 3
+CAUSE: The last expression `print x.` is missing the required semicolon after the binding `x = 1`.
+FIXED:
+```
+main =
+  x = 1;
+  print x.
+```

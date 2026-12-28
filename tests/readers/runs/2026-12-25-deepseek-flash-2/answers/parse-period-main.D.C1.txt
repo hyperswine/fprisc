@@ -1,0 +1,7 @@
+LINE: 2
+CAUSE: The top-level definition `main` is missing the period that must end every definition.
+FIXED:
+```
+greeting = "hi".
+main = print greeting.
+```

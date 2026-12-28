@@ -1,0 +1,6 @@
+LINE: 1
+CAUSE: The `+` operator requires two strings, but `3` is a number, so it must be converted to a string first.
+FIXED:
+```
+main = print ("count: " + str(3)).
+```

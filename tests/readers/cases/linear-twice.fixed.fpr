@@ -1,0 +1,4 @@
+main =
+  v = Vector.Lin.fromList [1, 2, 3];
+  a = Vector.Lin.free v;
+  print "done".

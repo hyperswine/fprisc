@@ -9,6 +9,7 @@ main =
   _ = print "slice {String.slice 1 4 "abcdef"} left {String.left 2 "abcdef"} right {String.right 2 "abcdef"} dropL {String.dropLeft 2 "abcdef"} dropR {String.dropRight 2 "abcdef"}";
   _ = print "upper {String.toUpper "héllo wörld"} pad [{String.padLeft 5 "0" "42"}] [{String.padRight 5 "." "ab"}] rev {String.reverse "abc"} rep {String.repeat 3 "ab"}";
   _ = print "toInt {String.toInt "-123"} {String.toInt "12x"} {String.toInt ""} {String.toInt "-"} cmp {String.compare "a" "b"}";
+  _ = print "get {String.get 1 "abc"} {String.get 3 "abc"} {String.get (0 - 1) "abc"} {String.get 0 ""}";
   csv = "name,qty\nfig,3\npear,12\n";
   rows = String.lines csv |> List.drop 1 |> List.map (String.split ",");
   _ = print "rows {rows}";

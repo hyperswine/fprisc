@@ -1,0 +1,41 @@
+# clause: S7 an index nothing proves is a failed precondition like any other (decided 2026-12-25): it ends the actor that asked, and the reason names the operation, the length and the index
+# Catches: the old words (`String.at: index out of range (5, length 3)`); a
+# reason that differs between the hosts; an index that the
+# code around it puts in range and that is tested again or reported; a lookup
+# of std that stops instead of answering None.
+T = use "std/typedactor".
+S = use "std/string".
+V = use "std/vector".
+initial : String -> Int -> Int .
+initial s i = String.at s i.
+upTo : String -> Int -> Int .
+upTo s i = if i < String.len s then String.at s i else 0 - 1.
+pick : Vector Int -> Int -> Int .
+pick v i = Vector.get i v.
+put : Vector Int -> Int -> Int .
+put v i = Vector.len (Vector.set i 9 v).
+nth : List Int -> Int -> Int .
+nth xs i = xs ! i.
+cell : Int -> Int .
+cell i = v = Vector.Lin.fromList [7, 8]; (x, w) = Vector.Lin.get i v; _ = Vector.Lin.free w; x.
+why : Result Int String -> String .
+why r = case r of Ok n -> "{n}" | Err text -> text.
+try : (Unit -> Int) -> Unit .
+try f = print (why (T.aside (T.current Unit) (fn _ -> f Unit))).
+main =
+  v = Vector.fromList [4, 5, 6];
+  _ = try (fn u -> initial "abc" 2);
+  _ = try (fn u -> initial "abc" 5);
+  _ = try (fn u -> initial "abc" (0 - 1));
+  _ = try (fn u -> upTo "abc" 9);
+  _ = try (fn u -> upTo "abc" (0 - 4));
+  _ = try (fn u -> pick v 3);
+  _ = try (fn u -> put v 1);
+  _ = try (fn u -> put v 3);
+  _ = try (fn u -> nth [1, 2, 3] 1);
+  _ = try (fn u -> nth [1, 2, 3] 3);
+  _ = try (fn u -> cell 1);
+  _ = try (fn u -> cell 2);
+  _ = print "{S.get 1 "abc"} {S.get 3 "abc"} {S.get (0 - 1) "abc"}";
+  _ = print "{V.get 2 v} {V.get 3 v} {V.get (0 - 1) v}";
+  print "the program goes on".

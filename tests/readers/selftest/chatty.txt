@@ -1,0 +1,10 @@
+Here is my answer.
+
+LINE: 2  
+CAUSE: main needs a full stop.
+FIXED:
+```fpr
+greeting = "hi".
+main = print greeting.
+```
+Hope that helps.

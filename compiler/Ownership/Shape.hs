@@ -64,6 +64,7 @@ module Ownership.Shape
     matchL,
     bindingsL,
     demandOwnership,
+    demandUse,
     joinLShape,
     projectOwnership,
     updateOwnership,
@@ -374,6 +375,21 @@ demandOwnership s msg
   | hardLin s = [Violation Nothing (msg ++ if hasAnswer s then answerHint else heldNote s)]
   | isLin s = [RequireUnrestricted v | v <- lvars s]
   | otherwise = []
+
+-- A linear name used K times where once is required: `demandOwnership`, and
+-- then what to do about it. The count alone does not say that a linear value
+-- has to be ended, nor that the first use takes it (reader study, 25 December
+-- 2026: with only the count, a reader printed an unused vector, and freed the
+-- result of a free). The advice comes after the note on why the value is
+-- linear, and a request keeps its own hint, which already says what to do.
+demandUse :: LShape -> String -> Int -> [Finding]
+demandUse s msg k
+  | hardLin s = [Violation Nothing (msg ++ if hasAnswer s then answerHint else heldNote s ++ useAdvice k)]
+  | otherwise = demandOwnership s msg
+
+useAdvice :: Int -> String
+useAdvice 0 = ". A linear value cannot be left: pass it to a function that takes it, or end it with the function that frees it (Vector.Lin.free for a linear vector)"
+useAdvice _ = ". The first use takes the value, and after it the name holds nothing: remove the other use(s), or go on with a value the first use returns"
 
 answerHint :: String
 answerHint = ". A request is answered exactly once: reply to it, pass it on, or give it up with std/typedactor's `unanswered`"

@@ -1,0 +1,7 @@
+LINE: 2
+CAUSE: The `print` expression is missing its terminating period.
+FIXED:
+```
+greeting = "hi".
+main = print greeting.
+```

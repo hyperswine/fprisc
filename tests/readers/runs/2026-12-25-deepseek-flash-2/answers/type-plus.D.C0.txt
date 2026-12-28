@@ -1,0 +1,6 @@
+LINE: 1
+CAUSE: The `+` operator adds numbers, but the string `"count: "` is being added to the number `3`; the number must be interpolated into the string with braces instead.
+FIXED:
+```
+main = print ("count: {3}").
+```

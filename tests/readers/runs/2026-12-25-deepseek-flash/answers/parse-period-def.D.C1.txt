@@ -1,0 +1,7 @@
+LINE: 1
+CAUSE: The definition of `area` is missing the period that must end every definition.
+FIXED:
+```
+area w h = w * h.
+main = print (area 2 3).
+```

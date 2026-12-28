@@ -1,0 +1,2 @@
+area w h = w * h
+main = print (area 2 3).

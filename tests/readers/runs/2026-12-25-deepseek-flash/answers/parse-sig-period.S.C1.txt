@@ -1,0 +1,8 @@
+LINE: 1
+CAUSE: The type signature is missing its terminating period.
+FIXED:
+```
+add : Int -> Int -> Int .
+add a b = a + b.
+main = print (add 1 2).
+```

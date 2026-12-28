@@ -5,11 +5,11 @@
 #
 # DOOR<TAB>PATH<TAB>MARKED<TAB>CONTRACTS<TAB>WHAT IT IS, AND WHY IT IS NOT PROVED
 #
-# list     an entry of approvedLibraries (compiler/Safety.hs) that vouches for
-#          something. An entry with no row vouches for nothing.
+# list     an entry of approvedLibraries (compiler/Safety.hs). Every entry has
+#          a row, and a file is listed only for what its row says.
 # caller   a listed file whose marked functions take the caller's word (they
 #          reach an asserted inverse), so the caller must be marked too: the
-#          list does not vouch for them.
+#          list does not vouch for them. None today.
 # prelude  always trusted, and on no list.
 #
 # MARKED is the number of functions with an `unsafe` signature, CONTRACTS the
@@ -17,9 +17,6 @@
 list	std/live.fpr	8	0	The live server's loops: the driver and its start, a connection's requests, a session and its reader. Each runs until its peer leaves, by design, and is written as plain recursion. `driver` and `reading` are public.
 list	std/list.fpr	0	2	parMap and parMapReduce run the callback on worker actors. The result is the same as map's, so they are called pure; the checker sees the actors and cannot agree.
 list	std/vector.fpr	0	2	parMap and parMapReduce on a linear Vector: as std/list's.
-list	sol/lib/logic.sol	51	0	A Prolog engine: unification, the trail and the solver recurse over terms and goals. No measure is declared for any of them. Used by sol/examples/prolog.sol.
-list	sol/lib/plparse.sol	49	0	The Prolog reader for sol/lib/logic: a recursive descent parser with no measures. Used by sol/examples/prolog.sol.
-caller	std/typedactor.fpr	1	0	unsafeFromInt makes a typed handle from a bare number on the caller's word (Handle.toActor). Its caller must be marked whether or not this file is listed.
 prelude	core/prelude.fpr	53	0	Handle primitives, the interrupt router, the log service's client, `serve` and `ask`, and the workers behind parMap. Actor loops and unchecked handles.
 prelude	core/builtin.fpr	1	0	_intPow: exponentiation by squaring, behind `^`, with no measure.
 prelude	sol-vm/Sol/Preamble.hs	4	0	Sol's own prelude: _solIntPowGo, serve and its turn, ask.

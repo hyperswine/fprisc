@@ -1,0 +1,1 @@
+main = f = fn x -> x + 1; print (f 2).

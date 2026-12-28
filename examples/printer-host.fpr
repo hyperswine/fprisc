@@ -15,6 +15,7 @@ Care = use "printer-dashboard/care".
 Filament = use "printer-dashboard/filamentledger".
 JobChecks = use "printer-dashboard/jobchecks".
 JobBook = use "printer-dashboard/jobbook".
+Power = use "printer-dashboard/powerusage".
 PrintCheck = use "printer-dashboard/printcheck".
 CareProgram = use "printer-dashboard/careprogram".
 Login = use "printer-dashboard/loginview".
@@ -132,11 +133,11 @@ cameraStats registry id manager me = _ = Sys.loop Unit (fn u ->
   _ = Registry.put registry (Registry.Camera id status);
   _ = Clock.sleepMs 500;
   (True, Unit)); Unit.
-model registry care =
+model registry care store =
   value = Registry.get registry;
   m = View.seed Unit;
   notes = Care.get care;
-  {m | printers = View.values "printers" value, auth = View.values "auth" value, generated = View.integer "generated_at" value, demo = View.boolean "demo" value, issue = "", care = notes.state, careProblem = notes.problem, book = View.bookOf value}.
+  {m | printers = View.values "printers" value, auth = View.values "auth" value, generated = View.integer "generated_at" value, demo = View.boolean "demo" value, issue = "", care = notes.state, careProblem = notes.problem, book = View.bookOf value, showPower = Power.loadShown store}.
 # A signed-in viewer says how the job last sent to a printer came out: one line
 # is appended to the outcomes file, which CoScad's print driver reads back.
 reportOutcome registry outcomes sid printer result m =
@@ -165,6 +166,8 @@ update registry care outcomes store event m =
       Live.Msg sid (View.CancelConfirm printer) -> confirmStop registry sid printer m
     | Live.Msg sid (View.Detect printer) -> if sid > 0 and not m.demo then Registry.put registry (Registry.Check printer) else Unit
     | Live.Msg sid (View.Report printer result) -> if sid > 0 and not m.demo then reportOutcome registry outcomes sid printer result m else Unit
+    # The power setting is one for every viewer and is kept across restarts (powerusage.fpr).
+    | Live.Msg sid View.TogglePower -> if sid > 0 then Power.saveShown store next.showPower else Unit
     | _ -> Unit;
   notes = case event of
     Live.Msg sid (View.CareChange action printer target revision raw) -> if sid > 0 then Care.change care action printer target revision raw else Care.get care
@@ -211,6 +214,8 @@ run v =
   outcomes = field (text "store" v + ".outcomes.jsonl") "job-outcomes" v;
   # The history of jobs, the queue, spool needs and ignored alerts (see jobbook.fpr). A demo host shows a made-up book.
   _ = if demo then Registry.put registry (Registry.Book (JobBook.demo (text "store" v))) else _ = JobBook.start registry (text "store" v) (L.map (fn row -> row.id) printers); Unit;
+  # Estimated electricity per printer, counted from the seconds each reports printing (see powerusage.fpr).
+  _ = Power.start registry (text "store" v) (L.map (fn row -> row.id) printers);
   cameras = L.filterMap (fn row ->
     code = O.withDefault (P.envOr "" row.codeEnv) ((L.find (fn pair -> case pair of (name, _) -> name == row.codeEnv) codes |> O.map (fn pair -> case pair of (_, code) -> code)));
     _ = if not demo and (String.len code < 1 or String.len code > 32) then P.fail 2 "printer host: runtime credential unavailable" else Unit;
@@ -230,7 +235,7 @@ run v =
     cfg = {Live.defaults | port = 0, title = "Print room", store = text "store" v, journal = False,
       script = LJ.src Unit + View.cameraScript + Player.script + CareProgram.src Unit + SessionProgram.src Unit};
     liveConfig = cfg;
-    liveSpec = {init = model registry care, update = update registry care outcomes (text "store" v), subs = View.subs 1000, fields = Nil, codec = View.codec, project = View.project,
+    liveSpec = {init = model registry care (text "store" v), update = update registry care outcomes (text "store" v), subs = View.subs 1000, fields = Nil, codec = View.codec, project = View.project,
        same = (fn a b -> a == b), cache = Unit, view = (fn sid m cache -> (View.view 1000 sid m, Unit)), css = View.css};
     _ = Mvu.run (Live.driver (Live.projected liveConfig UI.document (fn port -> _ = send parent port; Unit) liveSpec)) (Live.application liveSpec);
     Unit);

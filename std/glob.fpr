@@ -25,7 +25,7 @@ match pat name =
   fuel = (pn + 1) * (sn + 1) + pn + 1;
   _matchGo pat pn name sn 0 0 (0 - 1) 0 fuel.
 
-_matchGo : String -> Int -> String -> Int -> Int -> Int -> Int -> Int -> (fuel : Int | measure fuel) -> Bool .
+_matchGo : (pat : String) -> (pn : Int | pn <= len pat) -> (name : String) -> (sn : Int | sn <= len name) -> (pi : Int | pi >= 0) -> (si : Int | si >= 0) -> Int -> (starSi : Int | starSi >= 0) -> (fuel : Int | measure fuel) -> Bool .
 _matchGo pat pn name sn pi si starPi starSi fuel =
   if fuel <= 0 then False
   # `*` first: a `*` in the name is an ordinary character, never a wildcard
@@ -40,7 +40,7 @@ _matchGo pat pn name sn pi si starPi starSi fuel =
   else
     False.
 
-_allStars : String -> Int -> Int -> (rem : Int | measure rem) -> Bool .
+_allStars : (pat : String) -> (pn : Int | pn <= len pat) -> (pi : Int | pi >= 0) -> (rem : Int | measure rem) -> Bool .
 _allStars pat pn pi rem =
   if rem <= 0 then True
   else if pi >= pn then True

@@ -1,0 +1,6 @@
+LINE: 1
+CAUSE: The function value is written with `=>` instead of the required `->`.
+FIXED:
+```
+main = f = fn x -> x + 1; print (f 2).
+```
