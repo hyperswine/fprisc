@@ -117,6 +117,8 @@ L = use "list".
 Core = use "mvu".
 G = use "view".
 W = use "livewire".
+Watch = use "reloadjournal".
+LR = use "reloadsession".
 DF = use "livefields".
 JN = use "journal".
 CL = use "clock".
@@ -254,15 +256,19 @@ retryInit : G.Attr .
 retryInit = G.Att "data-lv-retry" "".
 withClientInit initCfg opts = { opts | presentation = { opts.presentation | clientInit = O.Some initCfg } }.
 
+# ---- in-process module hot reload (opt-in via Live.withReload) --------------------------
+ReloadInfo = Record { name : String, from : String, to : String, version : String }.
+withReload reloadCfg opts = { opts | presentation = { opts.presentation | reload = O.Some reloadCfg } }.
+
 SessionInit msg = Type (InitWait Int Bool (List (Ev msg)) | InitDone | InitFail Int String).
 WelcomeKind view = Type (WelcomeView Int view | WelcomeInit Int (List String) (List String)).
 
 Reg msg view gate ans = Type (Finished String Int msg | Event (Ev msg) | InitSnapshot Int Int (Result msg String) | InitError Int Int String | InitTimeout Int Int |
   Join (Actor (Ans view)) String (Reply Int) | Leave Int | Snapshot (Reply view) |
-  Preview String (Reply (Int, view)) | Pull Int (Actor (Ans view)) | TickDue Int String (Reply Bool) | Reload | SaveDue String |
+  Preview String (Reply (Int, view)) | Pull Int (Actor (Ans view)) | TickDue Int String (Reply Bool) | Reload | ModuleReload ReloadInfo | SaveDue String |
   Decide (Int -> view -> gate -> (List msg, view -> (gate, List J.Value, ans))) (Reply (Result ans String))).
 # from the register
-Ans view = Type (Welcome Int view | WelcomeRaw Int (List String) (List String) | Model Int view | Raw (List String) (List String) | Changed Int | Pong String | Push String | Stop).
+Ans view = Type (Welcome Int view | WelcomeRaw Int (List String) (List String) | Model Int view | ForceModel Int view | Raw (List String) (List String) | Changed Int | Pong String | Push String | Stop).
 # to a session's writer.  The register broadcasts only a VERSION: a writer pulls
 # the model when it is ready for it, so a busy session skips straight to the
 # newest and at most one copy of the model is in flight per session.  (Pushing
@@ -315,7 +321,7 @@ withStatus cfg spec = options NoReads cfg spec (O.Some spec.route) (O.Some spec.
 options routes server spec route title status =
   {routes = routes, server = server, flags = Unit, presentation =
     {fields = spec.fields, codec = spec.codec, css = spec.css, cache = spec.cache,
-     view = spec.view, same = spec.same, route = route, title = title, status = status, clientInit = O.None}}.
+     view = spec.view, same = spec.same, route = route, title = title, status = status, clientInit = O.None, reload = O.None}}.
 
 # The core view projects the model for a session. Only that projection
 # travels to the writer, whose private cache and renderer stay in the driver.
@@ -357,7 +363,7 @@ _runDriver options application =
     cache = presentation.cache, view = presentation.view, project = (fn sid m -> project m sid),
     same = presentation.same, route = presentation.route, title = presentation.title,
     status = presentation.status, clientInit = presentation.clientInit, tickets = M.empty S.compare, serial = 0,
-    gate = O.None, owed = Nil};
+    reload = presentation.reload, modSess = O.None, gate = O.None, owed = Nil};
   _startServer options.routes options.server app (L.map _liveCommand initial).
 
 _startServer : unsafe Reads v m g a (String, ST.Reader -> ST.Stream -> String -> O.Option ST.Reader) -> { store : String | b } ->
@@ -381,9 +387,10 @@ _startServer routes cfg app0 initial =
   last = T.address main;
   reg = T.startWith (A.Dynamic 256) (fn self ->
     state = Rs cfg app model (M.empty Ord.int) 1 db saved Nil 1 (M.empty Ord.int) (M.empty Ord.int);
-    opened = case initial of Nil -> O.Some (_startTickers self state)
+    opened0 = case initial of Nil -> O.Some (_startTickers self state)
       | _ -> _finishTurn self state (_processTurn (fn ev -> if cfg.journal then _journal app.codec db ev else Unit)
           app.update (model,L.map (fn c -> (0,c)) initial));
+    opened = (case opened0 of O.None -> O.None | O.Some st1 -> _bootReload self st1);
     T.tell last (case opened of O.Some st -> _register self listener st A.tidy0 | O.None -> "quit"));
   _ = Sys.stderr "live: http://{(if String.len cfg.address == 0 then "127.0.0.1" else cfg.address)}:{TCP.port listener}/  (store {cfg.store})\n";
   _ = print "ready {TCP.port listener}";
@@ -519,7 +526,80 @@ _handle me q st = case st of Rs cfg app model sessions nextSid db saved tickers 
         _ = _settle app db model saved;
         _ = Sys.stderr "live: restarting into the rebuilt program\n";
         _ = (case OS.exec cfg.restart of Err why -> Sys.stderr "live: restart failed: {why}\n" | Ok _ -> Unit);
-        O.Some st).
+        O.Some st
+    | ModuleReload info -> (case app.reload of
+        O.None -> O.Some st
+      | O.Some reloadCfg ->
+          spec = { name = reloadCfg.name, bind = reloadCfg.bind };
+          res = (case app.modSess of
+              O.Some sess -> LR.reload spec me info sess
+            | O.None -> LR.open spec);
+          (case res of
+              Err why ->
+                _ = Sys.stderr "live: reload refused ({info.name}): {why}\n";
+                _advance me (Msg 0 (reloadCfg.onRefused info.name why)) st
+            | Ok sess2 ->
+                prevHash = (case app.modSess of O.Some prev -> prev.hash | O.None -> info.from);
+                _ = Sys.stderr "live: reload adopted {sess2.name} ({prevHash} -> {sess2.hash})\n";
+                st2 = Rs cfg {app | modSess = O.Some sess2} model sessions nextSid db saved tickers version told inits;
+                (case _advance me (Msg 0 (reloadCfg.onAdopted { name = sess2.name, from = prevHash, to = sess2.hash, value = sess2.value })) st2 of
+                    O.None -> O.None
+                  | O.Some st3 -> O.Some (_forceRenderAll me st3))))).
+
+_bootReload me st = case st of Rs cfg app model sessions nextSid db saved tickers version told inits ->
+  (case app.reload of
+      O.None -> O.Some st
+    | O.Some reloadCfg -> (case Watch.session Unit of
+        Err _ -> O.Some st
+      | Ok journal ->
+          spec = { name = reloadCfg.name, bind = reloadCfg.bind };
+          (case LR.open spec of
+              Err why ->
+                _ = Sys.stderr "live: reload initial load refused ({reloadCfg.name}): {why}\n";
+                _ = T.start (_reloadWatcher (T.address me) journal reloadCfg.name 0);
+                _advance me (Msg 0 (reloadCfg.onRefused reloadCfg.name why)) st
+            | Ok sess ->
+                _ = Sys.stderr "live: reload loaded {sess.name} ({sess.hash})\n";
+                _ = T.start (_reloadWatcher (T.address me) sess.journal sess.name sess.cursor);
+                st2 = Rs cfg {app | modSess = O.Some sess} model sessions nextSid db saved tickers version told inits;
+                _advance me (Msg 0 (reloadCfg.onAdopted { name = sess.name, from = "", to = sess.hash, value = sess.value })) st2))).
+
+_copyReloadInfo info = { name = keep info.name, from = keep info.from, to = keep info.to, version = keep info.version }.
+
+_reloadWatcher : Actor (Reg msg view gate ans) -> String -> String -> Int -> Self Unit -> Unit .
+_reloadWatcher reg journal name cursor0 self =
+  _ = Sys.loop cursor0 (fn cur ->
+    _ = Sys.sleepUs 100000;
+    result = Watch.poll journal name cur;
+    next = (case result of
+        Err _ -> cur
+      | Ok (nextCur, candidates) ->
+          _ = _sendReloads (T.me self) reg candidates;
+          nextCur);
+    _ = drop result;
+    (True, next));
+  Unit.
+
+_sendReloads : Me -> Actor (Reg msg view gate ans) -> (candidates : List _ | measure candidates) -> Unit .
+_sendReloads me reg candidates = case candidates of
+    Nil -> Unit
+  | c :: rest ->
+      _ = T.tellSure me reg (ModuleReload (_copyReloadInfo (Watch.identity c)));
+      _sendReloads me reg rest.
+
+_forceRenderAll me st = case st of Rs cfg app model sessions nextSid db saved tickers version told inits ->
+  _ = _forceRenderGo me app model sessions inits (M.keys sessions) version;
+  Rs cfg app model sessions nextSid db saved tickers version (M.empty Ord.int) inits.
+_forceRenderGo : Self (Reg msg view gate ans) -> { project : Int -> model -> view | r } -> model -> M.SortedMap Int (Actor (Ans view)) -> M.SortedMap Int (SessionInit msg) -> (sids : List Int | measure sids) -> Int -> Unit .
+_forceRenderGo me app model sessions inits sids version = case sids of
+    Nil -> Unit
+  | sid :: r ->
+      _ = (if _isReadySession inits sid then
+             (case M.get sid sessions of
+                 O.Some w -> _ = T.tellSure (T.me me) w (ForceModel version (app.project sid model)); Unit
+               | O.None -> Unit)
+           else Unit);
+      _forceRenderGo me app model sessions inits r version.
 
 _isReadySession : M.SortedMap Int (SessionInit msg) -> Int -> Bool .
 _isReadySession inits sid = case M.get sid inits of
@@ -1052,32 +1132,35 @@ _writing patches reg app conn sid self wInit tInit =
   _ = Sys.loop (wInit, tInit) (fn pair -> case pair of (w0, t0) ->
     case T.tidy self (w0, t0) of (Wr s d seen asked latest cache view title, t) ->
       m = T.take self;
+      renderModel = fn force v view2 ->
+        more = latest > v;
+        _ = (if more then T.tellSure (T.me self) reg (Pull sid (T.address self)) else Ok Unit);
+        # Reload can change the renderer even when the projected data compares equal.
+        sameView = not force and (case view of O.Some prev -> app.same view2 prev | O.None -> False);
+        (if sameView then
+           # nothing this session shows has changed: no render, nothing on the wire
+           _ = drop m;
+           (True, (Wr s d v more latest cache view title, t))
+         else (case app.view sid view2 cache of ((s2, d2), cache2) ->
+           sent = (case W.change patches s d s2 d2 of "" -> Ok Unit | frame -> WS.sendText frame conn);
+           title2 = _titleOf app view2;
+           retitled = (if title2 == title then Ok Unit else WS.sendText (W.titleFrame title2) conn);
+           s3 = keep s2;
+           d3 = keep d2;
+           cache3 = keep cache2;
+           view3 = keep view2;
+           title3 = keep title2;
+           _ = drop m;
+           (case (sent, retitled) of
+               (Ok _, Ok _) -> (True, (Wr s3 d3 v more latest cache3 (O.Some view3) title3, t))
+             | _ -> (False, (Wr s3 d3 v more latest cache3 (O.Some view3) title3, t)))));
       (case m of
           Changed v ->
             _ = drop m;
             (if v <= seen or asked then (True, (Wr s d seen asked (if v > latest then v else latest) cache view title, t))
              else _ = T.tellSure (T.me self) reg (Pull sid (T.address self)); (True, (Wr s d seen True v cache view title, t)))
-        | Model v view2 ->
-            more = latest > v;
-            _ = (if more then T.tellSure (T.me self) reg (Pull sid (T.address self)) else Ok Unit);
-            sameView = (case view of O.Some prev -> app.same view2 prev | O.None -> False);
-            (if sameView then
-               # nothing this session shows has changed: no render, nothing on the wire
-               _ = drop m;
-               (True, (Wr s d v more latest cache view title, t))
-             else (case app.view sid view2 cache of ((s2, d2), cache2) ->
-               sent = (case W.change patches s d s2 d2 of "" -> Ok Unit | frame -> WS.sendText frame conn);
-               title2 = _titleOf app view2;
-               retitled = (if title2 == title then Ok Unit else WS.sendText (W.titleFrame title2) conn);
-               s3 = keep s2;
-               d3 = keep d2;
-               cache3 = keep cache2;
-               view3 = keep view2;
-               title3 = keep title2;
-               _ = drop m;
-               (case (sent, retitled) of
-                   (Ok _, Ok _) -> (True, (Wr s3 d3 v more latest cache3 (O.Some view3) title3, t))
-                 | _ -> (False, (Wr s3 d3 v more latest cache3 (O.Some view3) title3, t)))))
+        | Model v view2 -> renderModel False v view2
+        | ForceModel v view2 -> renderModel True v view2
         | Raw s2 d2 ->
             sent = (case W.change patches s d s2 d2 of "" -> Ok Unit | frame -> WS.sendText frame conn);
             s3 = keep s2;

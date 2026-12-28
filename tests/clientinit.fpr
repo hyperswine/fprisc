@@ -104,6 +104,16 @@ main =
               status = (fn p -> if p.route == "/missing" then 404 else 200) };
      _ = Mvu.run (Live.driver (Live.withStatus cfg spec)) (Live.application spec);
      0
+   else if mode == "routed-init" then
+     cfg = { Live.routedDefaults | port = 0, title = "Routed Init Test", store = storePath, journal = False, script = script };
+     spec = { init = initModel, update = update mode, subs = subs, fields = Nil, codec = codec,
+              project = project, same = (fn a b -> a == b), cache = Unit, view = view, css = (fn p -> ""),
+              route = Route, title = (fn p -> "Route {p.route}"),
+              status = (fn p -> if p.route == "/missing" then 404 else 200) };
+     initCfg = { msg = ClientState client, sources = ["test-device"], timeoutMs = 5000,
+                 failOnRefusal = False, initView = initView, failView = failView, ready = Live.initOnSnapshot };
+     _ = Mvu.run (Live.driver (Live.withClientInit initCfg (Live.withStatus cfg spec))) (Live.application spec);
+     0
    else
      cfg = { Live.defaults | port = 0, title = "Client Init Test", store = storePath, journal = False, script = script };
      spec = { init = initModel, update = update mode, subs = subs, fields = Nil, codec = codec,

@@ -34,10 +34,9 @@ RAW2(I64setBit, "raw unit: bit index out of range")
 RAW2(I64clearBit, "raw unit: bit index out of range")
 RAW2(I64testBit, "raw unit: bit index out of range")
 
-/* Int + - * / TRAP on overflow (docs/2026-10-12-INT-OVERFLOW.md): the
- * inline guards of a raw unit branch to these adapters when the result
- * would not fit (or the divisor is 0 or -1); the core primitives do the
- * exact check and panic naming the operands.  They allocate nothing. */
+/* Keep tagged operands intact on fallback. The core runtime implements
+ * floor division, traps on division by zero and can allocate a big integer
+ * on overflow. Later adapters must accept that promoted result. */
 extern V fpr_prim_fn__x2b(V a, V b);
 extern V fpr_prim_fn__x2d(V a, V b);
 extern V fpr_prim_fn__x2a(V a, V b);

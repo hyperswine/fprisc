@@ -32,7 +32,7 @@ data CodegenOptions = CodegenOptions
   { nativeOptions :: NativeOptions, cgIndexedMemory :: Bool, cgFloatInline :: Bool,
     cgSimd :: Bool, cgFusion :: Bool, cgListFuse :: Bool, cgCaseKnown :: Bool, cgTypeSpec :: Bool, cgTypedCase :: Bool, cgVecPeek :: Bool, cgVectorFast :: Bool, cgStringFast :: Bool, cgInterval :: Bool, cgLoopMotion :: Bool, cgEarlyLoops :: Bool, cgFramelessEntry :: Bool, cgStringScan :: Bool,
     cgTrmc :: Bool, cgTickBatch :: Bool, cgTickWeight :: Bool, cgPairReturns :: Bool, cgFieldWorkers :: Bool, cgLocalProducts :: Bool, cgMapLookups :: Bool, cgPipelineInline :: Bool,
-    cgReuse :: Bool, cgSpecialize :: Bool, cgKnownCalls :: Bool, cgReceiveTurns :: Bool, cgBumpAlloc :: Bool, cgCompactCells :: Bool,
+    cgReuse :: Bool, cgSpecialize :: Bool, cgKnownCalls :: Bool, cgReceiveTurns :: Bool, cgQosNativeOpt :: Bool, cgQosMotion :: Bool, cgBumpAlloc :: Bool, cgCompactCells :: Bool,
     cgPersistentLoop :: Maybe String, cgLoopRegions :: Bool, cgCallRegions :: Bool, cgInline :: Bool, cgOwnedMapFold :: Bool,
     -- keyed-list folds, shared-suffix maps, snoc folds (Frontend/KeyedListFold.hs,
     -- Frontend/ListRewrites.hs); on unless FPR_NO_KEYED_LIST_FOLD / FPR_NO_SNOC_FOLD=1;
@@ -82,7 +82,7 @@ parseCompilerOptions env = do
           cgFramelessEntry=yes "FPR_TYPED_IR_FRAMELESS_ENTRY",
           cgTrmc=enabled "TRMC", cgTickBatch=enabled "TICK_BATCH", cgTickWeight=enabled "TICK_WEIGHT", cgPairReturns=enabled "PAIR_RETURNS", cgFieldWorkers=enabled "FIELD_WORKERS", cgLocalProducts=enabled "LOCAL_PRODUCTS", cgMapLookups=enabled "MAP_LOOKUPS",
           cgPipelineInline=enabled "PIPELINE_INLINE", cgReuse=enabled "REUSE", cgSpecialize=enabled "SPEC", cgKnownCalls=enabled "KNOWN_CALLS",
-          cgReceiveTurns=enabled "RECEIVE_TURNS", cgBumpAlloc=enabled "BUMP_ALLOC", cgCompactCells=env "FPR_COMPACT_CELLS" /= Just "0", cgLoopRegions=enabled "LOOP_REGIONS",
+          cgReceiveTurns=enabled "RECEIVE_TURNS", cgQosNativeOpt=yes "FPR_QOS_NATIVE_OPT", cgQosMotion=enabled "QOS_LOOP_MOTION", cgBumpAlloc=enabled "BUMP_ALLOC", cgCompactCells=env "FPR_COMPACT_CELLS" /= Just "0", cgLoopRegions=enabled "LOOP_REGIONS",
           cgPersistentLoop=if enabled "PERSISTENT_COPY_OUT" then Just (maybe "*" id (env "FPR_PERSISTENT_LOOP")) else Nothing, cgCallRegions=enabled "CALL_REGIONS", cgInline=enabled "INLINE", cgOwnedMapFold=enabled "OWNED_MAP_FOLD",
           cgKeyedListFold=enabled "KEYED_LIST_FOLD", cgSharedMap=yes "FPR_SHARED_MAP", cgSnocFold=enabled "SNOC_FOLD",
           cgAssume=enabled "ASSUME", cgAssumeCheck=yes "FPR_ASSUME_CHECK" }
@@ -138,7 +138,7 @@ nativeOptionFlags fpAvailable n =
   ++ flag (not (nativeShallowDefault n)) "-noshallow"
 
 optimizationFlags :: CodegenOptions -> String
-optimizationFlags c = (case cgPersistentLoop c of { Just "*" -> ""; Just n -> "-persist" ++ showHex (fnv n) ""; Nothing -> "-nopersist" }) ++ flag (not (cgCompactCells c)) "-c16" ++ flag (cgLoopMotion c) "-licm" ++ flag (not (cgEarlyLoops c)) "-noearlyloops" ++ flag (not (cgStringScan c)) "-nostrscan" ++ flag (cgFramelessEntry c) "-frameless" ++ concat
+optimizationFlags c = flag (cgQosNativeOpt c) "-qosnative1" ++ flag (not (cgQosMotion c)) "-noqosmotion" ++ (case cgPersistentLoop c of { Just "*" -> ""; Just n -> "-persist" ++ showHex (fnv n) ""; Nothing -> "-nopersist" }) ++ flag (not (cgCompactCells c)) "-c16" ++ flag (cgLoopMotion c) "-licm" ++ flag (not (cgEarlyLoops c)) "-noearlyloops" ++ flag (not (cgStringScan c)) "-nostrscan" ++ flag (cgFramelessEntry c) "-frameless" ++ concat
   [flag (not enabled) suffix | (enabled,suffix)<-
     [(cgPipelineInline c,"-nopinline"),(cgReuse c,"-noreuse"),
      (cgTrmc c,"-notrmc"),(cgTickBatch c,"-notickbatch"),(cgTickWeight c,"-notickweight"),(cgPairReturns c,"-nopairret"),(cgFieldWorkers c,"-nofields"),(cgLocalProducts c,"-nolocalproducts"),(cgMapLookups c,"-nomaplookups"),

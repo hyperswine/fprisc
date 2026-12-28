@@ -172,13 +172,22 @@ parseManifest text = do
   forM_ (concatMap snd grants) (Sol.Cap.parseGrant "/")
   let known =
         [("", "manifest"), ("project", "name"), ("project", "version"), ("project", "kind"), ("project", "entry"), ("project", "profile"),
-         ("toolchain", "fpr"), ("target", "name"), ("paths", "roots"), ("paths", "generated")]
+         ("toolchain", "fpr"), ("target", "name"), ("paths", "roots"), ("paths", "generated"),
+         ("reload", "modules"), ("reload", "restart")]
       openSections = ["dependencies", "features", "feature_roots", "aliases", "providers", "metadata"]
       line k = maybe "" (\(n, _) -> manifestFile ++ ":" ++ show n ++ ": ") (lookup k kvs)
   forM_ kvs $ \((sec, k), (n, _)) ->
     unless ((sec, k) `elem` known || sec `elem` openSections) $
       Left (manifestFile ++ ":" ++ show n ++ ": unknown " ++ (if null sec then "key `" ++ k ++ "`" else "key `" ++ k ++ "` in [" ++ sec ++ "]")
             ++ " (this fpr reads manifest format " ++ show manifestFormat ++ "; a newer toolchain may know it)")
+  case lookup ("reload", "modules") kvs of
+    Nothing -> Right ()
+    Just (_, VList _) -> Right ()
+    Just _ -> Left (line ("reload", "modules") ++ "`modules` in [reload] is a list of module names or paths")
+  case lookup ("reload", "restart") kvs of
+    Nothing -> Right ()
+    Just (_, VBool _) -> Right ()
+    Just _ -> Left (line ("reload", "restart") ++ "`restart` in [reload] is true or false")
   _ <- parseExtrasFromKvs kvs
   format <- case lookup ("", "manifest") kvs of
     Just (_, VInt v) -> Right v

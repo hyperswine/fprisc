@@ -1,5 +1,6 @@
 # docs/: a chronological record
 
+- [Faster SRS simulations on the Sol VM](2026-12-26-SRS-SIMULATION-OPTIMIZATIONS-PROPOSAL.md) proposes shared rule dispatch and numerical loops that Sol can JIT compile.
 - [Sol ML threaded AVX2 matrix product](2026-12-25-SOL-ML-CPU-MATMUL.md) makes the portable CPU product up to 23.9 times faster and CPU Adam fits 6.1 to 15.5 times faster with bit-identical results, and lists what limits CPU training next.
 - [Sol GPU training on NVIDIA and PyTorch comparison](2026-12-25-SOL-ML-NVIDIA-RUNPOD.md) runs the GLES Adam shaders on a RunPod RTX PRO 4000, compares PyTorch CUDA, CPU and DirectML, and lists the 0.24.0 Linux release gaps.
 - [FP-RISC release stages](2026-12-25-RELEASE-STAGES-INTENT.md) proposes what dev, alpha, beta, pre-release and release mean for the compiler and Sol.
@@ -788,4 +789,10 @@ they began.
 
 ## 25 December
 
+- [Which compiler a package or script is written for](2026-12-25-COMPILER-VERSION-INTENT.md) (25 December, intent): `[toolchain] fpr` covers every `.fpr` file in a package with no exceptions, `.sol` files only with `include_sol`, and a file outside a package can say `profile sol 0.24`. What changes for the launcher, hashes, commit and packages, two provisional choices and two open decisions.
 - [Shared contracts for compiler primitives](2026-12-25-PRIMITIVE-CONTRACTS-INTENT.md) proposes a shared description of linear vector primitives.
+
+## 26 December
+
+- [Refine, preconditions, measures and WCET: issues found (26 December)](2026-12-26-TYPELEVEL-ISSUES.md): review, no code changed. What works in Refine, preconditions, measures and WCET on `89015ed5`, the intended limits, and the gaps found: a direct `""` or `[]` argument not decided statically, a postcondition fact lost at an unbound nested call, the documented builtin index guard, opaque cost operations and WCET bounds not checked by Sol.
+- [FP-RISC optimizations relied on: check of the zero-cost gaps (26 December)](2026-12-26-OPTIMIZATION-CHECK.md): review, no code changed. Whether the 23 November zero-overhead audit gaps G1-G10 and list fusion still fire on `faf57c9b`: G2 still fails (a fresh record or newtype passed as loop state is still allocated every iteration, 2.55x to 3.33x the hand-lowered form), G1 and G3-G10 and list fusion still fire, and `OptRegression` passes but its G2 checks only evaluate the program.

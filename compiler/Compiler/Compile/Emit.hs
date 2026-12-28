@@ -32,7 +32,7 @@ import Codegen.Selected (CodeSymbol (..))
 import qualified Codegen.Stack as Stack
 import Codegen.Target.Common (dataSyntax, functionSymbol)
 import Codegen.Target.RV.Export (LoweredAdapter, loweredHeap, loweredStack, lowerAdapter, adapterAssembly)
-import Compiler.CommandLine (CompileArguments (..), usesRawAbi)
+import Compiler.CommandLine (CompileArguments (..), nativeQosTarget, usesRawAbi)
 import Compiler.Compile.Link (linkAndOptimize)
 import Codegen.Policy (Policy (..), Profile (..))
 import Compiler.Compile.Support (arities, bindNames, fst3, nativeSummary, phaseTime, writeWhole)
@@ -290,7 +290,7 @@ emitNative ei = do
               hPutStrLn stderr ("remark[type-spec] " ++ fn ++ ": " ++ why)
           p <- dumpCoreIfRequested diagnostic lowered
           pure (p, entries)
-      resultProducts placed = (if Options.cgTypeSpec codegen && oBase opts then id else withoutVariantResults) (Regions.resultProductParameters placed)
+      resultProducts placed = (if Options.cgTypeSpec codegen && (oBase opts || (nativeQosTarget opts && Options.cgQosNativeOpt codegen)) then id else withoutVariantResults) (Regions.resultProductParameters placed)
       mono products ns ext p = if not (Options.cgSpecialize codegen) || usesRawAbi opts then (p, products) else localNames products importedPrivateNames ns ext p
       rootNames = S.fromList [fst3 b | b@(TBind {}) <- root']
       rootLoweredNames = bindNames root''
@@ -336,11 +336,13 @@ emitNative ei = do
                | (h, uts, unit) <- checkedUnits,
                  unitsEmitted
              ]
-      -- products returned in registers: hosted Base on the 64-bit direct backends
-      typedProductWidth =
-        if Options.cgPairReturns codegen && not (usesRawAbi opts) && Backend.tgtW (oTarget opts) == 8 && polProfile irPolicy == HostedBase
-          then productBackendWidth backend
-          else 0
+      -- Only checked private twins may use a0/a1 on native RV32.
+      -- Public symbols and raw units keep the tagged single-result ABI.
+      typedProductWidth
+        | not (Options.cgPairReturns codegen) || usesRawAbi opts = 0
+        | nativeQosTarget opts && Options.cgQosNativeOpt codegen, polProfile irPolicy == Rv32 = 2
+        | Backend.tgtW (oTarget opts) == 8 && polProfile irPolicy == HostedBase = productBackendWidth backend
+        | otherwise = 0
       -- Region placement, in the link pipeline: the plan is made on the
       -- program as it stands after the field workers, its call regions go
       -- into the checked code, and the plan is settled on the linked
