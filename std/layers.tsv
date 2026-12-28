@@ -94,6 +94,10 @@ mediajs	extbase	std/media's playback engine, as structured JavaScript
 gameframe	extbase
 reload	extbase
 reloadcatalog	extbase
+reloadgate	extbase
+reloadjournal	extbase
+reloadrows	extbase
+reloadsession	extbase
 ui	extbase
 view	extbase
 watch	extbase

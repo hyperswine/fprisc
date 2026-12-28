@@ -1,29 +1,14 @@
-# Pure publication catalog shared by host and QOS transports.
-S = use "std/string".
-L = use "std/list".
-MV = use "std/gameframe".
+# Keep the public candidate type for QOS and game clients. The shared row
+# parser has no dependency on the game loop or the host filesystem.
+Rows = use "reloadrows".
+MV = use "gameframe".
+L = use "list".
 Candidate = Type (Candidate info path).
-parse text name cursor =
-  ls = S.lines text;
-  _checked name cursor ls (L.length ls).
-_checked name cursor ls count | cursor < 0 or cursor > count =
-  Err "watch: publication journal cursor invalid (journal truncated)".
-_checked name cursor ls count =
-  _parseRows name (L.drop cursor ls) Nil count.
-_parseRows : String -> (ls : List String | measure ls) -> List Candidate -> Int -> Result (Int, List Candidate) String .
-_parseRows name ls acc count = case ls of
-    Nil -> Ok (count, L.reverse acc)
-  | line :: rest ->
-      (case S.split "\t" line of
-          n :: version :: from :: to :: path :: Nil ->
-            if not (String.len n > 0 and String.len version > 0 and String.len to > 0 and String.len path > 0) then
-              Err "watch: malformed publication row"
-            else if n == name then
-              _parseRows name rest (Candidate {name = n, from = from, to = to, version = version} path :: acc) count
-            else
-              _parseRows name rest acc count
-        | _ -> Err "watch: malformed publication row").
-# Post these to MV.eventsPort; the runner delivers them at event boundaries.
+fromRow row = Candidate (Rows.identity row) (Rows.image row).
+fromRows result = case result of
+    Err why -> Err why
+  | Ok pair -> (cursor, rows) = pair; Ok (cursor, L.map fromRow rows).
+parse text name cursor = fromRows (Rows.parse text name cursor).
 event (Candidate info _) = MV.EReload info.
 image (Candidate _ path) = path.
 identity (Candidate info _) = info.

@@ -34,7 +34,7 @@ import Data.Maybe (isJust)
 import qualified Data.Set as S
 
 rvSelectionRev :: Int
-rvSelectionRev = 36 -- OSmallWord (35: OBitVal exact-Int band/bor/bxor; 34: OVariantOf multi-arm dispatch)
+rvSelectionRev = 37 -- shared checked small-Int arithmetic for raw adapters
 
 -- Native startup, shared by every RVV unit. The runtime calls the surviving
 -- COMDAT definition on each hart; ordinary builds retain its weak no-op.
@@ -176,18 +176,25 @@ cmpSym = \case Lt -> "<"; Gt -> ">"; Le -> "<="; Ge -> ">="; Eq -> "=="; Ne -> "
 bitRV :: BitOp -> R.Opcode
 bitRV = \case BAnd -> R.And; BOr -> R.Or; BXor -> R.Xor
 
-arithVal :: Integer -> ArithOp -> VReg -> VReg -> VReg -> S ()
-arithVal w op d a b = do
-  slow <- freshLabel; done <- freshLabel
+-- The ordinary and raw ABIs use different slow calls, but share the
+-- small-Int contract. Check both tags before interpreting either word.
+checkedTaggedArith :: Integer -> ArithOp -> VReg -> VReg -> VReg -> Label -> S ()
+checkedTaggedArith w op result a b slow = do
   both <- fresh; bit <- fresh; badTag <- fresh
   rr R.And both a b
   ri R.AndImmediate bit both 1
   ri R.XorImmediate badTag bit 1
   branch badTag slow
-  x <- fresh; y <- fresh; result <- fresh
+  x <- fresh; y <- fresh
   ri R.ShiftRightArithmeticImmediate x a 1
   ri R.ShiftRightArithmeticImmediate y b 1
   exactSmall w op result x y slow slow
+
+arithVal :: Integer -> ArithOp -> VReg -> VReg -> VReg -> S ()
+arithVal w op d a b = do
+  slow <- freshLabel; done <- freshLabel
+  result <- fresh
+  checkedTaggedArith w op result a b slow
   sh <- fresh
   ri R.ShiftLeftImmediate sh result 1
   ri R.OrImmediate d sh 1
@@ -340,15 +347,17 @@ fuelSaveWrapper width =
 
 -- The inline bump's refill: a unit-local wrapper saving ra, t0..t2, t6 and
 -- a0..a7 around fpr_alloc (t3..t5 are the bump's declared scratch); the raw
--- size arrives in t3 and the cell returns in t3.  RV64 only.
-allocSaveWrapper :: [String]
-allocSaveWrapper =
+-- size arrives in t3 and the cell returns in t3.
+allocSaveWrapper :: Width -> [String]
+allocSaveWrapper width =
   ["    .text", "    .balign 4", Call.runtimeName Call.AllocSaveEntry ++ ":", "    addi sp, sp, -112"]
-  ++ ["    sd " ++ r ++ ", " ++ show (8 * k) ++ "(sp)" | (k, r) <- zip [0 :: Int ..] saved]
+  ++ ["    " ++ save ++ " " ++ r ++ ", " ++ show (bytes * k) ++ "(sp)" | (k, r) <- zip [0 :: Int ..] saved]
   ++ ["    mv a0, t3", "    call " ++ Call.runtimeName Call.AllocEntry, "    mv t3, a0"]
-  ++ ["    ld " ++ r ++ ", " ++ show (8 * k) ++ "(sp)" | (k, r) <- zip [0 :: Int ..] saved]
+  ++ ["    " ++ load ++ " " ++ r ++ ", " ++ show (bytes * k) ++ "(sp)" | (k, r) <- zip [0 :: Int ..] saved]
   ++ ["    addi sp, sp, 112", "    ret", ""]
-  where saved = ["ra", "t0", "t1", "t2", "t6"] ++ map (("a" ++) . show) [0 .. 7 :: Int]
+  where
+    (bytes,save,load) = if width == W32 then (4,"sw","lw") else (8,"sd","ld")
+    saved = ["ra", "t0", "t1", "t2", "t6"] ++ map (("a" ++) . show) [0 .. 7 :: Int]
 
 allocConfig :: RVConfig -> Fn -> S.Set VReg -> AllocConfig
 allocConfig cfg fn managed = AllocConfig
@@ -491,28 +500,30 @@ render cfg fn ly large restores pools (I i) = map (\s -> if last s == ':' then s
           wd k = show (w * k)
           refill = l BumpRefill
           done = l BumpDone
+          -- RV32 cells may have up to three trailing padding words.
+          -- The slab backlink stays eight bytes before the payload on both ABIs.
        in hart
-          ++ [ "ld t4, " ++ cell bumpSlabCell ++ "(t3)",
+          ++ [ ld ++ " t4, " ++ cell bumpSlabCell ++ "(t3)",
                "beqz t4, " ++ refill,
-               "ld t5, " ++ cell bumpBucketsCell ++ "(t3)",
-               "ld t5, " ++ show (8 * bcIndex c) ++ "(t5)",
+               ld ++ " t5, " ++ cell bumpBucketsCell ++ "(t3)",
+               ld ++ " t5, " ++ show (w * bcIndex c) ++ "(t5)",
                "bnez t5, " ++ refill,
-               "ld " ++ d ++ ", " ++ wd bumpSlabHp ++ "(t4)",
+               ld ++ " " ++ d ++ ", " ++ wd bumpSlabHp ++ "(t4)",
                "addi " ++ d ++ ", " ++ d ++ ", " ++ show t,
-               "ld t5, " ++ wd bumpSlabEnd ++ "(t4)",
+               ld ++ " t5, " ++ wd bumpSlabEnd ++ "(t4)",
                "bltu t5, " ++ d ++ ", " ++ refill,
-               "sd " ++ d ++ ", " ++ wd bumpSlabHp ++ "(t4)",
-               "ld t5, " ++ cell bumpRegionCell ++ "(t3)",
+               stWord ++ " " ++ d ++ ", " ++ wd bumpSlabHp ++ "(t4)",
+               ld ++ " t5, " ++ cell bumpRegionCell ++ "(t3)",
                "addi t5, t5, " ++ show t,
-               "sd t5, " ++ cell bumpRegionCell ++ "(t3)",
-               "ld t3, " ++ wd bumpSlabOwner ++ "(t4)",
-               "ld t5, " ++ wd bumpPoolAllocated ++ "(t3)",
+               stWord ++ " t5, " ++ cell bumpRegionCell ++ "(t3)",
+               ld ++ " t3, " ++ wd bumpSlabOwner ++ "(t4)",
+               ld ++ " t5, " ++ wd bumpPoolAllocated ++ "(t3)",
                "addi t5, t5, " ++ show t,
-               "sd t5, " ++ wd bumpPoolAllocated ++ "(t3)",
+               stWord ++ " t5, " ++ wd bumpPoolAllocated ++ "(t3)",
                "addi " ++ d ++ ", " ++ d ++ ", " ++ show (bcPrefix c - t) ]
-          ++ (if bcPrefix c == 16 then ["li t5, " ++ show t, "sd t5, -16(" ++ d ++ ")"] else [])
-          ++ ["sd t4, -8(" ++ d ++ ")"]
-          ++ ["sd zero, " ++ show p ++ "(" ++ d ++ ")" | Just p <- [bcPad c]]
+          ++ (if bcPrefix c == 16 then ["li t5, " ++ show t, stWord ++ " t5, -16(" ++ d ++ ")"] else [])
+          ++ [stWord ++ " t4, -8(" ++ d ++ ")"]
+          ++ [stWord ++ " zero, " ++ show p ++ "(" ++ d ++ ")" | p <- [bcRaw c, bcRaw c + w .. t - bcPrefix c - w]]
           ++ [ "j " ++ done,
                refill ++ ":" ]
           ++ (case bumpRefill pools i of
@@ -723,7 +734,8 @@ rvMakeCell ctx dest tid variant fields = do
       w = rvWordBytes ctx
       raw = 8 + w * fromIntegral (length fields)
   case bumpCellFor (cfgPolicy cfg) raw of
-    Just _ | bumpAllocates (cfgPolicy cfg), cfgWidth cfg == W64, cfgHart cfg `elem` [HartTls, HartTlsIe] -> do
+    Just _ | (bumpAllocates (cfgPolicy cfg) && cfgWidth cfg == W64 && cfgHart cfg `elem` [HartTls, HartTlsIe])
+          || (polBumpAlloc (cfgPolicy cfg) && cfgWidth cfg == W32 && polProfile (cfgPolicy cfg) == Rv32 && cfgHart cfg == HartTp) -> do
       l <- freshLabel
       emit (Protocol.selectProtocol Calling.RiscV ((plain (O.Common O.BumpAlloc) [anyV dest] [OI raw]) {siAnnotation = EntryLabels l}))
     _ -> do
@@ -1080,16 +1092,8 @@ rvRawAdapter cfg c vs d
         bit <- fresh; ri R.AndImmediate bit a 7; z <- fresh; li z 0; isPtr <- fresh; rr (R.Compare Eq) isPtr bit z; branch isPtr slow) $
           if n == "$arc.retain" then emit (plain (O.RV R.Move) [anyV d] [anyV a]) else li d 2)
       (n, [a, b]) | Just op <- M.lookup n intBinary -> yes (do
-        x <- fresh; y <- fresh; result <- fresh
-        ri R.ShiftRightArithmeticImmediate x a 1; ri R.ShiftRightArithmeticImmediate y b 1
-        guarded (\slow -> do
-          when (op == R.Divide) $ do z <- fresh; li z 0; zero <- fresh; rr (R.Compare Eq) zero y z; branch zero slow
-          rr op result x y
-          when (op == R.Multiply) $ do
-            hi <- fresh; sign <- fresh; rr R.MultiplyHigh hi x y; ri R.ShiftRightArithmeticImmediate sign result 63
-            bad <- fresh; rr (R.Compare Ne) bad hi sign; branch bad slow
-          fit <- fresh; ri R.ShiftLeftImmediate fit result 1; ri R.ShiftRightArithmeticImmediate fit fit 1
-          bad <- fresh; rr (R.Compare Ne) bad fit result; branch bad slow) (rvTagged result d))
+        result <- fresh
+        guarded (checkedTaggedArith (toInteger (wordBytes cfg)) op result a b) (rvTagged result d))
       (n, [a, b]) | n `elem` ["$arc.eq", "$arc.ne"] -> yes (guarded (\slow -> do
         both <- fresh; ri R.AndImmediate both a 1; bit <- fresh; ri R.AndImmediate bit b 1
         rr R.And both both bit; bad <- fresh; ri R.XorImmediate bad both 1; branch bad slow) $ do
@@ -1124,7 +1128,7 @@ rvRawAdapter cfg c vs d
     memoryGuard _ 0 body = body
     memoryGuard a mask body = guarded (aligned a mask) body
     aligned a mask slow = when (mask /= 0) $ do t <- fresh; ri R.AndImmediate t a mask; branch t slow
-    intBinary = M.fromList [("$arc." ++ n, op) | (n, op) <- [("add", R.Add), ("sub", R.Subtract), ("mul", R.Multiply), ("div", R.Divide)]]
+    intBinary = M.fromList [("$arc." ++ n, op) | (n, op) <- [("add", Add), ("sub", Sub), ("mul", Mul), ("div", Div)]]
     reads = M.fromList [("$arc.memread" ++ n, (op, mask, small)) | (n, op, mask, small) <- [("8", R.LoadByte, 0, True), ("16", R.LoadHalf, 1, True), ("32", R.Load32, 3, True), ("64", R.Load64, 7, False)]]
     writes = M.fromList [("$arc.memwrite" ++ n, (op, mask, small)) | (n, op, mask, small) <- [("8", R.StoreByte, 0, True), ("16", R.StoreHalf, 1, True), ("32", R.Store32, 3, True), ("64", R.Store64, 7, False)]]
 

@@ -109,6 +109,12 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
     Just (_, packed) | Options.cgLocalProducts codegen -> do
       (out, n) <- checkedStage "checked local products" (Linked.localProductsLinked (not . packed) resolved)
       pure (out, ["# typed local products: artifacts=" ++ show n | n > 0])
+    -- RV32 has no register packs or reuse ABI. Project directly into
+    -- locals, retaining the existing purity and duplication budget.
+    Nothing | Backend.tgtW (oTarget opts) == 4, not (usesRawAbi opts), not (oBuiltin opts),
+              Options.cgLocalProducts codegen -> do
+      (out, n) <- checkedStage "checked RV32 local products" (Linked.localProductsLinked (const True) resolved)
+      pure (out, ["# typed local products: artifacts=" ++ show n | n > 0])
     _ -> pure (resolved, [])
   -- ARC erasure routes the proven store through its consuming adapter.
   -- The allocation-free raw runtime and 32-bit ABI remain excluded.
@@ -117,10 +123,11 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
       then pure (local, [])
       else checkedStage "checked TRMC" (Linked.trmcLinked caseKnownOn local)
   -- A product parameter rebuilt at every recursive call travels as its
-  -- fields (FPR_NO_FIELD_WORKERS=1 keeps the functions as written). On the
-  -- targets the optimizer's private workers serve: 64-bit, not ARC.
+  -- fields (FPR_NO_FIELD_WORKERS=1 keeps the functions as written). The worker
+  -- takes ordinary arguments on both word sizes. RV32 still returns boxed
+  -- products and does not require the private register-result convention.
   (fielded, fieldNotes) <-
-    if usesRawAbi opts || oBuiltin opts || Backend.tgtW (oTarget opts) /= 8 || not (Options.cgFieldWorkers codegen)
+    if usesRawAbi opts || oBuiltin opts || not (Options.cgFieldWorkers codegen)
       then pure (built, [])
       else checkedStage "checked field workers" (Linked.fieldWorkersLinked built)
   -- Where the regions go is decided here, on the program the stages above

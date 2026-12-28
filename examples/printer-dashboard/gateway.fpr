@@ -18,7 +18,7 @@ Clock = use "std/clock".
 Camera = use "cameraservice".
 cookieName = "print_room_session".
 bindingName = "print_room_challenge".
-Sys.alive : Int -> Bool .
+Sys.alive : Actor q -> Bool .
 Request = Record {method : String, path : String, target : String, headers : List (String, String), body : String}.
 budget ms = case T.forMs ms of Ok b -> b | Err _ -> error "gateway: invalid budget".
 now u = Sys.timeUs Unit / 1000.
@@ -217,7 +217,8 @@ Notice = Type (Finished AnyActor).
 # Completion notices are an optimization, not a liveness authority. A
 # handler can fail before notifying us, or its final send can be refused.
 # Dead actors must never permanently consume the public connection budget.
-liveHandlers active = L.filter (fn who -> Sys.alive (Handle.ofAny who)) active.
+# Liveness needs an actor handle but never sends a protocol message.
+liveHandlers active = L.filter (fn who -> Sys.alive (TA.untyped who)) active.
 acceptStep cfg listener me active =
   message = receiveNow me;
   reported = case message of Err _ -> active | Ok m ->

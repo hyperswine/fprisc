@@ -1133,6 +1133,9 @@ fuseFloatTrees summary = fn {fnBlocks = map blk (fnBlocks fn)}
               add m = if once v then M.insert v tree m else m
            in Instr (Just (v, ty)) op' : go (if single then ds else add ds) (if single then add ss else ss) rest
       | Just op' <- comparison ds ss op = Instr (Just (v, ty)) op' : go ds ss rest
+    -- The leaves are already evaluated SSA values. Only the arithmetic
+    -- moves past a plain load. Runtime calls (including fuel) still stop it.
+    go ds ss (i@(Instr _ OLoad{}) : rest) = i : go ds ss rest
     go ds ss (i@(Instr _ op) : rest) = i : (if opEffect op == Pure then go ds ss else go M.empty M.empty) rest
     treeOf ds _ (OFloatBin o a b) | o /= FSqrt = Just (False, fst (fuse ds o a b), snd (fuse ds o a b))
     treeOf _ ss (OFloat32Bin o a b) | o /= FSqrt = Just (True, fst (fuse ss o a b), snd (fuse ss o a b))
@@ -1151,12 +1154,10 @@ fuseFloatTrees summary = fn {fnBlocks = map blk (fnBlocks fn)}
     graft cands (FLeaf v) = M.findWithDefault (FLeaf v) v cands
     graft cands (FNode o x y) = FNode o (graft cands x) (graft cands y)
 
--- Division by a literal. q = x / d with d a literal other than 0 and -1
--- cannot trap (no zero divisor) and cannot overflow (|q| <= |x|); then
--- p = q * d cannot overflow (|p| <= |x|), and x - p, the remainder, cannot
--- either (|x - p| < |d|). `%` reaches here as exactly that Div/Mul/Sub, so
--- `x % 2` loses its zero test, its fit tests and its second division.
--- First traps are unchanged: none of the three could trap.
+-- A small dividend divided by a literal other than 0 or -1 stays small.
+-- Floor division can round q*d below minInt or above maxInt. For positive
+-- powers of two, minInt is an exact multiple and minInt <= q*d <= x.
+-- Only then remove both checks in the remainder expansion.
 foldDivisors :: Summary -> Fn
 foldDivisors summary=fn {fnBlocks=map block (fnBlocks fn)}
   where
@@ -1164,9 +1165,10 @@ foldDivisors summary=fn {fnBlocks=map block (fnBlocks fn)}
     defs=instructionDefs summary
     literal v=case M.lookup v defs of Just (OConstInt d) -> Just d; _ -> Nothing
     safe d=d/=0 && d/=(-1)
+    safeProduct d=d>0 && (d .&. (d-1))==0
     quotient v=case M.lookup v defs of
-      Just (OArith Div x b) | Just d<-literal b, safe d -> Just (x,d)
-      Just (OArithU Div x b) | Just d<-literal b, safe d -> Just (x,d)
+      Just (OArith Div x b) | Just d<-literal b, safeProduct d -> Just (x,d)
+      Just (OArithU Div x b) | Just d<-literal b, safeProduct d -> Just (x,d)
       _ -> Nothing
     -- q * d (either order), q a quotient of x by d
     product' v=case M.lookup v defs of
@@ -1266,9 +1268,9 @@ hoistVariantDispatch summary
       _ -> Nothing
     linkTest tid x bid = case M.lookup bid byId of
       Just b | bid /= fnEntry fn, null (bParams b), M.lookup bid predCounts == Just 1 ->
-        case (bInstrs b, bTerm b) of
-          ([Instr (Just (p, TPred)) op], TCondBr p' _ _ e bs)
-            | p == p', useCount summary p == 1, Just (tid', c, x') <- validTest op, tid' == tid, x' == x ->
+        case (reverse (bInstrs b), bTerm b) of
+          (Instr (Just (p, TPred)) op : prefix, TCondBr p' _ _ e bs)
+            | all (\(Instr _ i) -> opEffect i == Pure) prefix, p == p', useCount summary p == 1, Just (tid', c, x') <- validTest op, tid' == tid, x' == x ->
                 Just (b, p, c, if null bs then Just e else Nothing)
           _ -> Nothing
       _ -> Nothing
@@ -1290,7 +1292,7 @@ hoistVariantDispatch summary
                   b0' = b {bInstrs = init (bInstrs b) ++ [Instr (Just (vVar, TInt)) (OVariantOf tid x), Instr (Just (k0, TInt)) (OConstInt (fromIntegral c0)), Instr (Just (p0, TPred)) (OCmp Eq vVar k0)]}
                   (nextV', chainBlocks) = foldl' (\(nv, bs) (eb, pe, ce) ->
                     let ke = VId nv
-                        eb' = eb {bInstrs = [Instr (Just (ke, TInt)) (OConstInt (fromIntegral ce)), Instr (Just (pe, TPred)) (OCmp Eq vVar ke)]}
+                        eb' = eb {bInstrs = init (bInstrs eb) ++ [Instr (Just (ke, TInt)) (OConstInt (fromIntegral ce)), Instr (Just (pe, TPred)) (OCmp Eq vVar ke)]}
                      in (nv + 1, (bId eb, eb') : bs)) (nextV + 2, [(bId b, b0')]) chain
                   claimed' = S.union claimed (S.fromList (map fst chainBlocks))
                in (nextV', claimed', M.union (M.fromList chainBlocks) acc)

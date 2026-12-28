@@ -18,6 +18,14 @@ main=do
     let parsed=parseCompileArguments args
     require (usesRawAbi parsed==want && oArcFlag parsed==("--arc" `elem` args)) ("ABI selection "++show args)
   let baseline=identity []
+      native = [("--system=qos-native", True), ("--system=qos-portable", False), ("--target=rv32", False)]
+  -- A plain RV target must never acquire the native hart contract.
+  forM_ native $ \(arg,want) ->
+    require (nativeQosTarget (parseCompileArguments [arg])==want) ("native ABI gate "++arg)
+  forM_ ["--lib","--raw","--heap-budget=256","--target=qx64"] $ \arg ->
+    require (not (nativeQosTarget (parseCompileArguments ["--system=qos-native",arg]))) ("unsafe native ABI gate "++arg)
+  let trial=[("FPR_QOS_NATIVE_OPT","1")]
+  require (identity trial/=baseline && identity trial/=identity (("FPR_NO_QOS_LOOP_MOTION","1"):trial)) "QOS optimization cache collision"
   forM_ [[],[("FPR_TYPED_IR_BACKEND","")],[("FPR_TYPED_IR_BACKEND","mixed")],[("FPR_TYPED_IR_BACKEND","1")],
          [("FPR_NO_TYPED_RETURNS","1")],[("FPR_NO_TYPED_REUSE","1")],
          [("FPR_NO_RECEIVE_TURNS","0")],[("FPR_NO_INLINE","unexpected")],
