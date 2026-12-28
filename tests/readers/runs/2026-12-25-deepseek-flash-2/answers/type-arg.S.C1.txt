@@ -1,0 +1,8 @@
+LINE: 4
+CAUSE: `count` is declared to take a `List Int`, but `main` passes the integer `5` instead of a list.
+FIXED:
+```
+count : (xs : List Int | measure xs) -> Int .
+count xs = case xs of [] -> 0 | x :: rest -> 1 + count rest.
+main = print (count [5]).
+```

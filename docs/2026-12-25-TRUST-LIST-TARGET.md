@@ -1,4 +1,40 @@
-# The trust list: what it vouches for, and a target (25 December 2026, proposal)
+# The trust list: what it vouches for, and a target (25 December 2026)
+
+**Decided (Jasen, 25 December 2026):**
+
+- **Owner: Jasen.** Entry to the list and exit from it, and the prelude's
+  marked functions, are theirs to approve.
+- **Target: 3 entries at 1.0-rel,** down from 104. In what the list and the
+  prelude vouch for, that is 66 marked functions and 4 contracts, down from
+  166 and 4.
+
+**Done the same day: the list has 3 entries.**
+
+- `approvedLibraries` in `compiler/Safety.hs` is `std/list.fpr`,
+  `std/live.fpr` and `std/vector.fpr`. They vouch for 8 marked functions (the
+  live server's loops) and 4 `trusted pure` contracts (`parMap` and
+  `parMapReduce`, twice).
+- **The rule changed** from "every std module is listed" to "every entry has
+  a row in `std/trust.tsv` that says what it vouches for and why". The
+  `trust` check fails on an entry with no row and holds the three numbers.
+- **The Prolog engine is no longer trusted.** `sol/lib/logic.sol` and
+  `sol/lib/plparse.sol` keep their 100 marked functions, and
+  `sol/examples/prolog.sol` marks the three of its own that call them
+  (`runQ`, `runQs`, `runProgram`). The proposal below said two; the compiler
+  asked for the third once the first two were marked.
+- **`std/typedactor.fpr` left the list** with the other 98. Its one marked
+  function already needed a marked caller.
+- **No other program changed.** Of the 1,367 programs and scripts of this
+  tree, the Prolog example was the only one the shorter list refused.
+- **Another repository that calls `sol/lib/logic` or `sol/lib/plparse`**
+  from an unmarked function is refused at its next compiler pin. None was
+  found when the proposal searched.
+
+The prelude is trusted without being listed, and still holds 58 marked
+functions. Across both doors that is 66 and 4, down from 166 and 4.
+
+The rest of this page is the proposal as it was written, with the counts
+behind the number.
 
 Kind: proposal for B6 of the
 [pre-1.0 audit](2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md). The
@@ -125,8 +161,8 @@ today, 66 and 4 after step 2, 58 and 4 after step 3.
 
 ## Suggested rules for the owner
 
-- **One named person owns the list and the prelude's marked functions.** Not
-  named here.
+- **One named person owns the list and the prelude's marked functions.**
+  Jasen, since 25 December 2026.
 - **Entry is a row.** A file comes to vouch for something, or for more, only
   with a row in [std/trust.tsv](../std/trust.tsv) that says what it is and why
   it is not proved, and with the owner's approval on that change. The check
@@ -166,10 +202,8 @@ a file, where before it was nothing.
 
 ## Left for the owner
 
-1. The target: the number, and whether it is counted in entries or in what is
-   vouched for.
-2. The owner's name.
-3. Whether to cut the list to five now (step 1). It is tested and changes no
-   program, but it changes the policy from "std is vouched for" to "what is
-   listed is vouched for", and that is a decision.
-4. Whether the Prolog engine stays a trusted library (step 2).
+1. The target: **decided, 3 entries** (above).
+2. The owner's name: **decided, Jasen.**
+3. Whether to cut the list to five now (step 1): **decided and done.**
+4. Whether the Prolog engine stays a trusted library (step 2): **decided, it
+   does not; done.**

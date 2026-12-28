@@ -1,0 +1,6 @@
+LINE: 1
+CAUSE: The lambda arrow is written `=>` but FP-RISC expects `->`.
+FIXED:
+```
+main = f = fn x -> x + 1; print (f 2).
+```

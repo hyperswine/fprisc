@@ -1,0 +1,8 @@
+LINE: 3
+CAUSE: The `print` expression is missing a semicolon before the final period that terminates the program.
+FIXED:
+```
+main =
+  v = Vector.Lin.fromList [1, 2, 3];
+  print "done";
+```

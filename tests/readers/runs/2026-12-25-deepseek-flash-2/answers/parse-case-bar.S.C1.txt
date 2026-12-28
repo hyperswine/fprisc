@@ -1,0 +1,7 @@
+LINE: 1
+CAUSE: The case expression is missing the `|` separator before the `_ -> "many"` arm.
+FIXED:
+```
+pick n = case n of 0 -> "zero" | 1 -> "one" | _ -> "many".
+main = print (pick 2).
+```

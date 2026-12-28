@@ -124,7 +124,14 @@ unifyWith fact ctx a0 b0 = do
       let detail = fact ctx pa pb
           message = case detail of
             Diag.ArgumentMismatch{} -> "I expected " ++ pa ++ " here, but this argument has type " ++ pb ++ "."
-            _ -> "The types " ++ pa ++ " and " ++ pb ++ " do not match."
+            _ -> "The types " ++ pa ++ " and " ++ pb ++ " do not match." ++ joining
+          -- `"count: " + n` is the common way to arrive here from another
+          -- language, and nothing in the mismatch says how text is built
+          -- (reader study, 25 December 2026).
+          joining
+            | ctx == "(+)", "String" `elem` [pa, pb] =
+                " (+) adds numbers. To put a value into text, write it in braces inside the string: \"count: {n}\"."
+            | otherwise = ""
       reportFact Diag.TypeMismatch (Just detail) ("Type mismatch in " ++ ctx ++ ". " ++ message)
   where
     bindT v t

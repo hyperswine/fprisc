@@ -1,0 +1,8 @@
+LINE: 3
+CAUSE: The function name `totl` is misspelled; it should be `total`.
+FIXED:
+```
+total : List Int -> Int .
+total xs = List.fold (fn acc x -> acc + x) 0 xs.
+main = print (total [1, 2, 3]).
+```

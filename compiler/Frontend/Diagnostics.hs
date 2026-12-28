@@ -32,7 +32,7 @@ import Data.Void (Void)
 import Text.Megaparsec (parse, ParseErrorBundle(..), ParseError(..), ErrorItem(..),
                         ErrorFancy(ErrorFail), errorBundlePretty, errorOffset, parseErrorTextPretty)
 import Core.Syntax ( Name )
-import Data.List ( isPrefixOf, nub )
+import Data.List ( dropWhileEnd, isPrefixOf, nub )
 import Frontend.Syntax ( STop(TSig, TBind, TShape) )
 import qualified Data.Map.Strict as M
     ( fromList, Map )
@@ -104,6 +104,18 @@ parseDiagnostics path src bundle = (map fst (NE.toList items), errorBundlePretty
         Set.member expressionPeriod wants,
         Right _ <- parse program path (take pos src ++ "." ++ drop pos src) =
           friendly pos D.MissingPeriod "I expected a period after this definition. Add `.` here before the next definition."
+    -- A step of a body with no `;` runs on into the next line, so the parser
+    -- stops a line or more after the mistake, at the `.` that ends the body
+    -- or at the `=` of the next step. Look back through the definition for
+    -- the nearest line end where a `;` makes the whole file parse, and point
+    -- there. The reader study of 25 December 2026 found the bare
+    -- "unexpected '.'" one line late sends a reader to the wrong line.
+    describe (TrivialError off (Just (Tokens found)) expected)
+      | NE.length (bundleErrors bundle) == 1,
+        Set.member (Tokens (NE.fromList ";")) expected,
+        NE.head found `elem` ".=",
+        pos:_ <- [p | p <- stepEnds off, Right _ <- [parse program path (take p src ++ ";" ++ drop p src)]] =
+          friendly pos D.MissingSemicolon "I expected a semicolon here. Every step of a body but the last ends with `;`. Add `;` at the end of this line."
     describe err =
       let off = errorOffset err
           at code msg = (D.diagnostic code Nothing msg)
@@ -111,6 +123,20 @@ parseDiagnostics path src bundle = (map fst (NE.toList items), errorBundlePretty
       in case explain err of
         Just (code,msg) -> friendly off code msg
         Nothing -> (at D.ParseError (parseErrorTextPretty err), err)
+    -- The ends of the lines before the one that holds `off`, back to the
+    -- start of its definition (the nearest line that begins in column 0),
+    -- nearest first: the offset after each line's last character that is not
+    -- a space. Blank lines have none.
+    stepEnds off =
+      let before = lines (take off src)
+          earlier = if null before then [] else init before
+          starts = scanl (\o l -> o + length l + 1) 0 earlier
+          body = takeWhile' (reverse (zip starts earlier))
+          takeWhile' [] = []
+          takeWhile' (x@(_, l):rest') = x : if atLeft l then [] else takeWhile' rest'
+          atLeft l = case l of c:_ -> c /= ' ' && c /= '\t'; [] -> False
+          trimmed l = length (dropWhileEnd (`elem` " \t\r") l)
+      in [o + trimmed l | (o, l) <- body, trimmed l > 0]
     friendly pos code msg =
       ((D.diagnostic code Nothing msg) {D.diagnosticSpan = Just (pointSpan path (SourceOffset pos))},
        FancyError pos (Set.singleton (ErrorFail msg)))

@@ -75,6 +75,11 @@ progC = [
 
 showSols sols = List.fold (fn u s -> print "  {s}") Unit sols.
 
+# Marked: the solver of sol/lib/logic recurses over goals with no stated
+# measure, and since 25 December 2026 the trust list no longer vouches for it
+# (docs/2026-12-25-TRUST-LIST-TARGET.md). The step limit below is what ends a
+# query that would not end.
+runQ : unsafe List (Int, logic.PT, List logic.PT, Int) -> s -> (List logic.PT, Int, List (v, Int), List (String, Int)) -> Unit .
 runQ db syms q =
   (gp, nqv, qpairs, s2) = q;
   (sols, fl) = logic.runQuery db s2 gp nqv qpairs 200000;
@@ -83,9 +88,13 @@ runQ db syms q =
   | False -> showSols sols.
 
 # run each query in order; the result counts them
+runQs : unsafe List (Int, logic.PT, List logic.PT, Int) -> List (String, Int) -> List (List logic.PT, Int, List (v, Int)) -> Int .
 runQs db syms qs = List.fold (fn n q -> u = runQ db syms (withSyms q syms); n + 1) 0 qs.
 withSyms (gp, nqv, qp) syms = (gp, nqv, qp, syms).
 
+# Marked for the same reason: it reads the program with sol/lib/plparse and
+# runs its queries.
+runProgram : unsafe t -> List String -> Int .
 runProgram title extra =
   u0 = print "";
   u1 = print "=== {title} ===";

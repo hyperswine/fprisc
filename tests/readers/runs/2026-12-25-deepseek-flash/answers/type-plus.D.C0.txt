@@ -1,0 +1,6 @@
+LINE: 1
+CAUSE: The operands of (+) are in the wrong order: the String "count: " must come before the Int 3, since (+) requires matching types and the compiler reports Int and String.
+FIXED:
+```
+main = print ("count: " + 3).
+```

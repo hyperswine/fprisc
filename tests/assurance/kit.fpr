@@ -90,4 +90,4 @@ fixed cases = L.each (fn c -> case c of (k, x, f) -> see k x f) cases.
 stopped : String -> String .
 stopped why = case S.split "trap:" why of
     _ :: rest :: _ -> (case S.split ";" rest of n :: _ -> n | [] -> why)
-  | _ -> if S.contains "division by zero" why then "zero" else if S.contains "out of range" why then "index" else if S.contains "recondition" why then "need" else S.replace "\n" "\\n" why.
+  | _ -> if S.contains "division by zero" why then "zero" else if S.contains "out of range" why or S.contains "requires (i >= 0 and i < " why then "index" else if S.contains "recondition" why then "need" else S.replace "\n" "\\n" why.

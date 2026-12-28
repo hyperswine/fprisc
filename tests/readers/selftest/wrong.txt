@@ -1,0 +1,7 @@
+LINE: 1
+CAUSE: The string uses the wrong quotes.
+FIXED:
+```
+greeting = 'hi'.
+main = print greeting
+```

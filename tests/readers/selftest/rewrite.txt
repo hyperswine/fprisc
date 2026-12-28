@@ -1,0 +1,10 @@
+LINE: 2
+CAUSE: A period is missing at the end.
+FIXED:
+```
+import io.
+greeting = "hi".
+show x = print x.
+helper = 1.
+main = show greeting.
+```

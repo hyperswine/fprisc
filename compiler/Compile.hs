@@ -924,10 +924,10 @@ checkAndApplyPreconds report note anchored codegen diagnostic profile listing ch
       root'' = removeShared (snd (applyPreconds preTab preIntTab root')) ++ sharedEntryTops
       units' = [(h, removeShared (snd (applyPreconds preTab preIntTab uts))) | (h, uts) <- units]
       rootBinds = S.fromList [fst3 b | b@TBind {} <- root']
-      obligations = [n | n <- pnAll, pnStatus n /= IndexTrap]
+      obligations = pnAll
       pnRoot = [n | n <- obligations, S.member (pnCaller n) rootBinds]
       nDis = length [() | n <- pnAll, pnStatus n == Discharged]
-      nRt = length [() | n <- pnAll, pnStatus n == RuntimeCheck]
+      nRt = length [() | n <- pnAll, pnStatus n `elem` [RuntimeCheck, IndexTrap]]
       nTrap = length [() | n <- pnAll, pnStatus n == BuiltinTrap]
       msgs = refusals tier pnAll
   unless (null msgs) $ do
@@ -937,6 +937,12 @@ checkAndApplyPreconds report note anchored codegen diagnostic profile listing ch
   -- compile buried the errors.  FPR_PRECOND_NOTES=1 restores them;
   -- the one-line summary below prints unless --quiet.
   when (Options.diagPreconditions diagnostic) $ mapM_ (note . renderNote) pnRoot
+  -- FPR_OPEN_INDEXES=1: every index of the whole program that nothing proves,
+  -- the modules it imports and the prelude included. tests/sol-checks/open-indexes.sol
+  -- holds std's count with it, so that Builtin can come to refuse them.
+  when (Options.diagOpenIndexes diagnostic) $
+    forM_ [n | n <- pnAll, pnStatus n == IndexTrap, pnCallee n `elem` ["String.at", "Vector.get", "Vector.set", "(!)"]] $ \n ->
+      note ("open index: " ++ pnCaller n ++ " -> " ++ pnCallee n ++ " (" ++ pnPred n ++ ")")
   unless (null obligations) $
     note ("precond: " ++ show (length obligations) ++ " obligations: "
               ++ show nDis ++ " discharged, " ++ show nRt
@@ -945,7 +951,7 @@ checkAndApplyPreconds report note anchored codegen diagnostic profile listing ch
   -- an unproved precondition is as visible as a type error avoided.
   -- Its child runs with --quiet, so these lines are not `note`s
   when checkOnly $
-    forM_ [n | n <- pnRoot, pnStatus n == RuntimeCheck] $ \n ->
+    forM_ [n | n <- pnRoot, pnStatus n `elem` [RuntimeCheck, IndexTrap]] $ \n ->
       Editor.say report ("precond: runtime check: " ++ shownName (pnCaller n)
                 ++ (if pnCallee n == "require" then ": require (" else " -> " ++ shownName (pnCallee n) ++ " (")
                 ++ pnPred n ++ ")\n")

@@ -13,7 +13,7 @@ data Severity = Error | Warning | Note deriving (Eq,Ord,Show,Generic)
 data RemarkKind = FusionRemark | RegionRemark | InlineRemark | CallbackRemark | TypeSpecRemark deriving (Eq,Ord,Show,Generic)
 data DiagnosticCode = InferenceError | TypeMismatch | UnboundName | CoverageError
   | ParseError | MissingPeriod | MissingElse | MissingThen | MissingClosingParen
-  | MissingClosingBracket | MissingClosingBrace | MissingClosingQuote
+  | MissingClosingBracket | MissingClosingBrace | MissingClosingQuote | MissingSemicolon
   | SignatureGenerality | SafetyError | MeasureError | LinearityError | EffectError
   -- a definition under a name a later version gives a meaning (today: toString); a warning, never an error
   | ReservedName

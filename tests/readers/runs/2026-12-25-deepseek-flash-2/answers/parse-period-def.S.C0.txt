@@ -1,0 +1,7 @@
+LINE: 1
+CAUSE: The function `area` is defined with two parameters but the language requires curried definitions or the multiplication operator is not valid in this form.
+FIXED:
+```
+area w h = w * h
+main = print (area 2 3)
+```

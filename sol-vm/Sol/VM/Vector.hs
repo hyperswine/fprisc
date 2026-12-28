@@ -726,9 +726,9 @@ vecSchemeWith vh scheme f macc r = do
 pvec :: [Value] -> Value
 pvec xs = VPVec (A.listArray (0, length xs - 1) xs)
 
--- native's words (runtime/prims.inc fpr_trap_index): a program can read them
+-- native's words (runtime/prims.inc fpr_trap_at): a program can read them
 -- as the reason an actor ended
 vecIndex :: String -> Integer -> Int -> IO ()
 vecIndex who i len =
   when (i < 0 || i >= toInteger len) $
-    vmPanic (who ++ ": index out of range (" ++ shownInt i ++ ", length " ++ show len ++ ")")
+    vmPanic ("precondition violated: " ++ who ++ " requires (i >= 0 and i < " ++ show len ++ "), got i=" ++ shownInt i)

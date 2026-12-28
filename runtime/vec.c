@@ -489,17 +489,17 @@ static V h_len(V vec) {
  * index that is not below len, or not even a small Int, is the caller's own
  * mistake: a trap that names it, which ends the actor and not the program. */
 static inline uw vindex(V iv, uw len, const char *who) {
-  if (!ISINT(iv) || UNTAG(iv) < 0 || (uw)UNTAG(iv) >= len) fpr_trap_index(who, iv, len);
+  if (!ISINT(iv) || UNTAG(iv) < 0 || (uw)UNTAG(iv) >= len) fpr_trap_at(who, iv, len);
   return (uw)UNTAG(iv);
 }
 static V h_get(V iv, V vec) {
   vec_t *x = vchk(vec, "Vector.Lin.get: not a Vector");
-  return mktup2(row_at(x, vindex(iv, x->len, "Vector.Lin.get: index out of range")), (V)x);
+  return mktup2(row_at(x, vindex(iv, x->len, "Vector.Lin.get")), (V)x);
 }
 
 static V h_set(V iv, V v, V vec) {
   vec_t *x = vchk(vec, "Vector.Lin.set: not a Vector");
-  uw i = vindex(iv, x->len, "Vector.Lin.set: index out of range");
+  uw i = vindex(iv, x->len, "Vector.Lin.set");
   switch (VREP(x)) {
     case VR_TREE: { uw cursor=0; tree_put(x,&cursor,(uw)i,v); break; }
     case VR_INT:
@@ -665,7 +665,7 @@ FPR_FN(fpr_g_Vector_x2eLin_x2eset, h_set, 3);
  * per element read, in every vector loop.  Same checks, same messages. */
 static V h_peek_get(V iv, V vec) {
   vec_t *x = vchk(vec, "Vector.Lin.get: not a Vector");
-  return row_at(x, vindex(iv, x->len, "Vector.Lin.get: index out of range"));
+  return row_at(x, vindex(iv, x->len, "Vector.Lin.get"));
 }
 static V h_peek_len(V vec) {
   vec_t *x = vchk(vec, "Vector.Lin.len: not a Vector");
@@ -774,12 +774,12 @@ static V p_toList(V v) {
 static V p_len(V v) { return TAG((sw)pvec_chk(v, "Vector.len: not a Vector")); }
 static V p_get(V iv, V v) {
   uw n = pvec_chk(v, "Vector.get: not a Vector");
-  return pvec_items(v)[vindex(iv, n, "Vector.get: index out of range")];
+  return pvec_items(v)[vindex(iv, n, "Vector.get")];
 }
 /* a copy with element i replaced; the original is unchanged */
 static V p_set(V iv, V x, V v) {
   uw n = pvec_chk(v, "Vector.set: not a Vector");
-  uw i = vindex(iv, n, "Vector.set: index out of range");
+  uw i = vindex(iv, n, "Vector.set");
   V out = pvec_alloc(n, "Vector.set: length out of range");
   if (n) __builtin_memcpy(pvec_items(out), pvec_items(v), n * sizeof(V));
   pvec_items(out)[i] = x;
@@ -1069,16 +1069,24 @@ static V h_zipAdd(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.Experimental.zipAdd",
 static V h_zipMul(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.Experimental.zipMul", A * B); }
 static V h_zipMin(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.Experimental.zipMin", A < B ? A : B); }
 static V h_zipLt(V dv, V sv)  { VS_ZIP(dv, sv, "Vector.Lin.Experimental.zipLt", A < B); }
-static V h_zipDiv(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.Experimental.zipDiv", B == 0 ? 0 : A / B); }
+/* A divisor of 0 stops the actor, as `/` does: it answered 0 until 2026-12-25,
+ * which hid the mistake (v1.0 semantics §7). */
+static sw zip_div(sw a, sw b) {
+  if (b == 0) fpr_trap("precondition violated: Vector.Lin.Experimental.zipDiv requires (divisor != 0)");
+  return a / b;
+}
+static V h_zipDiv(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.Experimental.zipDiv", zip_div(A, B)); }
 
-/* gather: idx[i] := src[idx[i]] (out of range -> 0); src threads back */
+/* gather: idx[i] := src[idx[i]]; src threads back. An index outside src stops
+ * the actor, as every other index does: it answered 0 until 2026-12-25. */
 static V h_gather(V iv, V sv) {
   vec_t *x = vnum(iv, "Vector.Lin.Experimental.gather: not a Vector");
   vec_t *s = vnum(sv, "Vector.Lin.Experimental.gather: not a Vector");
   VS_BLOCKS(x, {
     for (uw i = 0; i < n; i++) {
       sw ix = p[i];
-      p[i] = (ix >= 0 && (uw)ix < s->len) ? *(sw *)vl_slot(s->cols[0], (uw)ix) : 0;
+      if (ix < 0 || (uw)ix >= s->len) fpr_trap_at_n("Vector.Lin.Experimental.gather", ix, s->len);
+      p[i] = *(sw *)vl_slot(s->cols[0], (uw)ix);
     }
   });
   return mktup2((V)x, (V)s);

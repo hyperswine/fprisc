@@ -1,0 +1,8 @@
+LINE: 2
+CAUSE: The `Vector.Lin.fromList` call is missing its type/representation argument, so the compiler cannot resolve the overloaded `fromList`.
+FIXED:
+```
+main =
+  v = Vector.Lin.fromList [1, 2, 3];
+  print "done".
+```

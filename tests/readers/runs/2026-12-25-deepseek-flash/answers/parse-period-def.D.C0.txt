@@ -1,0 +1,7 @@
+LINE: 1
+CAUSE: The first definition is missing the required period at the end of the line.
+FIXED:
+```
+area w h = w * h.
+main = print (area 2 3).
+```

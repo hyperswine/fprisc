@@ -1,0 +1,7 @@
+LINE: 1
+CAUSE: The list literal is missing its closing `]` before the semicolon.
+FIXED:
+```
+main = xs = [1, 2, 3];
+  print xs.
+```

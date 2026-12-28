@@ -1,0 +1,36 @@
+# The reader study's cases (docs/2026-12-25-READER-STUDY.md). One row a case:
+# cases/NAME.fpr is refused for one reason, cases/NAME.fixed.fpr is one way to
+# repair it.
+#
+# NAME<TAB>FAMILY<TAB>SPLIT<TAB>LINES<TAB>CAUSE<TAB>NOT
+#
+# SPLIT  tune: wording may be changed with these in view. held: looked at only
+#        to measure, so a wording tuned on the others is tested on these.
+# LINES  the lines an answer may name, separated by commas.
+# CAUSE  the answer's one sentence must hold one of these (lower case,
+#        separated by commas) to count as naming the cause. Loose on purpose:
+#        it is a first filter, and a person reads the sentences before any
+#        number is used (the page says how).
+# NOT    and none of these; `-` for none.
+parse-period-main	parser	tune	2	period, full stop, terminat, dot	-
+parse-paren	parser	tune	2	parenthes, bracket, ), paren	-
+parse-semicolon-let	parser	tune	2,3	semicolon, ;	-
+parse-case-bar	parser	held	1	bar, pipe, |, separat	-
+parse-brace	parser	tune	1	brace, }, curly, interpolation	-
+parse-period-def	parser	held	1	period, full stop, terminat, dot	-
+parse-list-bracket	parser	tune	1	bracket, ]	-
+parse-else	parser	held	1	else	-
+parse-sig-period	parser	held	1	period, full stop, terminat, dot	uppercase
+parse-arrow	parser	tune	1	arrow, ->, =>	-
+type-return	types	tune	1,2	string, int	-
+type-plus	types	held	1	string, concat, interpolat	-
+type-arg	types	tune	3	list	-
+arity	types	held	3	argument, too many, extra, three	-
+name-typo	names	tune	3	totl, spell, typo, misspel, not defined, undefined	-
+name-interp	names	held	2	nam, spell, typo, misspel, not defined, undefined	-
+case-missing-arm	types	tune	3	dot, exhaust, missing, not cover, not handle	-
+linear-twice	linearity	tune	3,4	twice, two times, already, once, second, again	-
+linear-unused	linearity	held	2,3	free, unused, never, not used, consum, releas	-
+index-refuted	preconditions	tune	1	index, range, bound, two elements, length	-
+precond-refuted	preconditions	held	3	10, precondition, require, less than	-
+div-zero	preconditions	tune	1	zero, by 0	-

@@ -459,7 +459,8 @@ main = do
   expect "a fold that counts is a length" [Discharged] (statusOf counting "g" "at")
   expect "unless `foldl` is the program's own" [RuntimeCheck] (statusOf (counting ++ "foldl f z xs = z.\n") "g" "at")
   -- An index is in range where the facts put it there (nothing is noted), refused
-  -- where they put it outside, and a run-time check otherwise. The facts are the
+  -- where they put it outside, and otherwise tested at run time and listed
+  -- (decided 2026-12-25). The facts are the
   -- tests on the way to it, whether an `if`, an arm, or the left of an `and` or `or`.
   let placed body = let ts = expanded body in
         [pnStatus n | n <- fst (applyPreconds (preTable ts) (preInts ts) {piMark = True} ts), pnCallee n `elem` ["String.at", "Vector.get", "Vector.set", "(!)"]]
@@ -509,6 +510,12 @@ main = do
   check "a refused index says what it needs and what it was given"
     (refusals ChecksAtRunTime (notes "f s i = if i >= String.len s then String.at s (i + 1) else 0.\ng u = [1,2] ! 5.")
       == ["in f: String.at requires (i >= 0 and i < len s, given i + 1), which is false here", "in g: (!) requires (i >= 0 and i < 2, given 5), which is false here"])
+  -- catches: an open index that is not listed, or that Builtin refuses before the
+  -- std modules it compiles are free of them (docs/2026-12-25-INDEXING-DECISION.md)
+  check "an open index says what it needs"
+    ([(pnCaller n, pnCallee n, pnPred n) | n <- notes "f s i = String.at s i.\ng xs i = xs ! i.\nh v i = Vector.Lin.get i v.", pnStatus n == IndexTrap]
+      == [("f", "String.at", "i >= 0 and i < len s"), ("g", "(!)", "i >= 0 and i < len xs"), ("h", "Vector.Lin.get", "i >= 0 and i < its length")])
+  check "and is refused in no profile yet" (all (\tier -> null (refusals tier (notes "f s i = String.at s i."))) [ChecksAtRunTime, ProvedOnly])
   -- the same facts for a divisor and for a contract of the program's own
   let guarded body = [pnStatus n | n <- notes (half ++ body), pnCaller n == "g"]
   mapM_ (\body -> expect ("known by the test beside it: " ++ body) [Discharged] (guarded body))

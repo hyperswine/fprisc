@@ -1,0 +1,6 @@
+LINE: 1
+CAUSE: The string literal is missing its closing quotation mark before the closing brace.
+FIXED:
+```
+main = print "total {1 + 2}".
+```

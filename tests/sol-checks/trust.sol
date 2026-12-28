@@ -7,18 +7,19 @@
 # prelude (always), and a platform's core/trusted-modules.txt (not in this
 # repository). std/trust.tsv says, a row a file, what comes through the first
 # two; this check holds that file to the source. It fails on:
-#   * a std module that is not on the list (port of the retired
-#     tests/check_trust.py), or an entry with no file;
+#   * an entry that vouches for nothing (no row), or an entry with no file:
+#     since 25 December 2026 the list is what it vouches for, and a std module
+#     is no longer listed for being one;
 #   * a listed or prelude file whose marked functions or contracts no row
 #     counts, or counts differently: the row says what is vouched for and why;
 #   * a row with nothing behind it, so an entry leaves the ledger by itself;
 #   * a blanket `unsafe module.` in a trusted file, which would mark everything;
-#   * more behind the list than the ceilings below. They are today's state, not
-#     a target: the target and the owner of entry and exit are the owner's to
-#     publish, and until then the numbers may only go down.
-# It catches the case the list alone cannot show: every std module is on the
-# list, so a new `unsafe` function in any of them is vouched for the day it is
-# written, with no change to the list.
+#   * more behind the list than the ceilings below. They are the published
+#     target (3 entries at 1.0-rel, owner Jasen), reached on 25 December 2026:
+#     the numbers may only go down.
+# It catches a new `unsafe` function in a listed file, which would be vouched
+# for the day it is written with no change to the list, and a file put on the
+# list without a reason.
 #
 # The scan reads source text, as the compiler's mark is text: a signature
 # `name : unsafe ...` at the start of a line, and `| trusted pure` in code
@@ -29,8 +30,8 @@ doors = ["list", "caller", "prelude"].
 preludeFiles = ["core/prelude.fpr", "core/builtin.fpr", "sol-vm/Sol/Preamble.hs"].
 # What the list vouches for today. Lower a number when it goes down; raising
 # one is the list owner's decision.
-vouchingCeiling = 5.
-markedCeiling = 108.
+vouchingCeiling = 3.
+markedCeiling = 8.
 contractsCeiling = 4.
 
 moduleChar c = (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 95.
@@ -105,12 +106,8 @@ unique xs = List.rev (List.fold (fn acc x -> if List.has x acc then acc else x :
   entries = listEntries (String.lines safety);
   listedStd = List.filter quotedModule entries;
   listedSol = List.filter quotedSolLib entries;
-  modules = List.map (fn n -> "std/{n}") (List.filter (fn n -> String.endsWith ".fpr" n) (ls "{root}/std"));
-  missing = List.filter (fn m -> not (List.has m listedStd)) modules;
   stale = List.filter (fn m -> not (H.isFile "{root}/{m}")) entries;
-  _ = List.map (fn m -> print "{m}: not on the safety allow-list (compiler/Safety.hs approvedLibraries)") missing;
-  _ = List.map (fn m -> print "{m}: on the allow-list but no such file") stale;
-  _ = print "Safety allow-list: {List.len modules} std modules, {List.len missing} not listed, {List.len stale} stale";
+  _ = List.map (fn m -> print "{m}: on the trust list but no such file") stale;
   # the names whose callers must be marked whatever the list says
   inverseLine = List.filter (String.startsWith "assertedInverses = ") (String.lines safety);
   inverses = (case inverseLine of l :: _ -> List.filter (fn s -> String.contains "." s and not (String.contains " " s)) (String.split 34 l) | [] -> []);
@@ -119,6 +116,9 @@ unique xs = List.rev (List.fold (fn acc x -> if List.has x acc then acc else x :
   found = List.map (fn p -> (p, holds root inverses p)) present;
   rows = List.concat (List.map rowOf (List.filter (fn l -> l != "" and not (String.startsWith "#" l)) (String.lines (readPath "{root}/std/trust.tsv"))));
   rowFor path = List.filter (fn r -> (_, p, _, _, _) = r; p == path) rows;
+  # an entry is on the list because a row says what it vouches for and why
+  missing = List.filter (fn m -> rowFor m == []) entries;
+  _ = List.map (fn m -> print "{m}: on the trust list (compiler/Safety.hs approvedLibraries) with no row in std/trust.tsv: it vouches for nothing, so take it off the list") missing;
   # a trusted file that holds something no row counts, or counts differently
   uncounted = List.filter (fn f -> (p, (m, _, c, _)) = f; (m > 0 or c > 0) and (case rowFor p of (_, _, rm, rc, _) :: _ -> rm != m or rc != c | [] -> True)) found;
   _ = List.map (fn f -> (p, (m, _, c, _)) = f; print (case rowFor p of
@@ -152,7 +152,7 @@ unique xs = List.rev (List.fold (fn acc x -> if List.has x acc then acc else x :
     (if marked (through "list") < markedCeiling then ["markedCeiling to {marked (through "list")}"] else []),
     (if contracts (through "list") < contractsCeiling then ["contractsCeiling to {contracts (through "list")}"] else [])];
   _ = List.map (fn s -> print "trust list: it vouches for less than the ceiling says: lower {s} in this check") under;
-  _ = print "Trust list: {List.len entries} entries ({List.len entries - List.len listedSol} std, {List.len listedSol} sol/lib); {vouching} vouch for something ({marked (through "list")} marked functions, {contracts (through "list")} trusted pure contracts), {List.len entries - vouching} for nothing";
+  _ = print "Trust list: {List.len entries} entries ({List.len listedStd} std, {List.len listedSol} sol/lib), which vouch for {marked (through "list")} marked functions and {contracts (through "list")} trusted pure contracts";
   _ = print "Prelude, always trusted: {marked (through "prelude")} marked functions in {List.len (through "prelude")} files. Marked, but on the caller's word: {marked (through "caller")}";
   pathsOf rs = List.map (fn r -> (_, p, _, _, _) = r; p) rs;
   findings = unique (List.concat [missing, stale, noInverses, List.map (fn f -> (p, _) = f; p) uncounted, pathsOf empty, pathsOf twice,

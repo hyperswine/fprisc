@@ -693,7 +693,13 @@ cmpOps = ["==", "!=", "<", "<=", ">", ">="]
 -- masking), so an unproved one is refused like a false one.
 data PreStatus
   = Discharged | RuntimeCheck | BuiltinTrap | Refuted | Unproved
-  | IndexTrap -- an index not proved in range; noted only with piMark, for a bound's report
+  -- An index not proved in range: the operation tests it, in every profile,
+  -- and stops with the words of a failed precondition. It is listed as the
+  -- open preconditions are, but Builtin does not refuse it yet: 85 functions
+  -- of the prelude and the std modules that Builtin compiles hold one
+  -- (docs/2026-12-25-INDEXING-DECISION.md; tests/sol-checks/open-indexes.sol
+  -- holds the count, which may only fall).
+  | IndexTrap
   deriving (Eq)
 
 data PreNote = PreNote
@@ -717,7 +723,7 @@ renderNote (PreNote caller callee p st) =
       BuiltinTrap -> "runtime trap (builtin)"
       Refuted -> "always false here (refused)"
       Unproved -> "not proved here (refused: a builtin precondition is compile-time only)"
-      IndexTrap -> "runtime trap (index)"
+      IndexTrap -> "runtime check inserted (index)"
 
 -- What an obligation the facts do not prove becomes (v1.0 semantics §7):
 -- one reported check or trap at run time in Base and above (rule 4), a
@@ -1203,16 +1209,16 @@ closure nodes edges = foldl' via start nodes
   where
     start =
       M.fromListWith min ([((n, n), 0) | n <- nodes] ++ [((a, b), w) | (a, b, w) <- edges])
+    -- Every path through k, from the distances before k was allowed. Only the
+    -- pairs that k joins are touched: building the whole table again for each
+    -- k made this the dearest thing in a compile once the prelude stated the
+    -- bounds of its string loops (a third more allocation for the smallest
+    -- program; tests/sol-checks/compile-budget.sol holds it).
     via dist k =
-      M.fromListWith min
-        ( M.toList dist
-            ++ [ ((i, j), dik + dkj)
-                 | i <- nodes,
-                   Just dik <- [M.lookup (i, k) dist],
-                   j <- nodes,
-                   Just dkj <- [M.lookup (k, j) dist]
-               ]
-        )
+      let known = M.toList dist
+          ins = [(i, w) | ((i, k'), w) <- known, k' == k]
+          outs = [(j, w) | ((k', j), w) <- known, k' == k]
+       in foldl' (\m ((i, dik), (j, dkj)) -> M.insertWith min (i, j) (dik + dkj) m) dist [(a, b) | a <- ins, b <- outs]
 
 --------------------------------------------------------------------------------
 -- the pass
@@ -1506,8 +1512,10 @@ goE tab ints caller = go
                not ((caller ++ ".") `isPrefixOf` f) ->
         do note (PreNote caller f (renderP p0 ++ ", for " ++ argName pn ++ " not given at the call") open)
            pure e
+      -- (a list has no length to test without walking it, so an open `!` keeps
+      -- the run-time's own test; it is listed like the others)
       SBin "!" xs i -> do
-        checkIndex sh facts "(!)" xs i
+        _ <- checkIndex sh facts "(!)" xs i
         SBin "!" <$> go sh facts xs <*> go sh facts i
       -- builtin axiom: the divisor of / must be nonzero.  Analyzed and
       -- reported; the dynamic tier is the runtime's existing trap (no
@@ -1736,36 +1744,58 @@ goE tab ints caller = go
 
     -- An index must lie in 0 .. the length, less 1. One that the facts put outside is
     -- refused, as any precondition that is false where it is reached; one that they do
-    -- not place keeps the run-time check.
+    -- not place is tested at run time and listed, as an open precondition is (v1.0
+    -- semantics §7, decided 2026-12-25); see IndexTrap for Builtin.
+    -- The answer says which halves are left open: the lower bound, the upper one
+    -- (nothing reads it yet; it is what a test of the open half alone would need).
     checkIndex sh facts name xs i =
       let env = M.fromList [(x,k) | (SVar x,"==",SInt k) <- facts]
           size = indexLength facts xs
           misses index = unless (impossible facts) $
             note (PreNote caller name ("i >= 0 and i < " ++ maybe lengthOf show size ++ ", given " ++ index) Refuted)
       in case evalA env (stripMarks i) of
-        Just k | k < 0 || maybe False (k >=) size -> misses (show k)
-        Just _ | Just _ <- size -> pure ()
-        _ | predFrag sh low, refutesI DInt facts low || predFrag sh high && refutesI DInt facts high -> misses (renderP (stripMarks i))
-          | predFrag sh high, entailsI DInt facts low, entailsI DInt facts high -> pure ()
-          | otherwise -> when (piMark ints && not (impossible facts)) (mayMiss name)
-          where low = canonLen ints sh (SBin ">=" i (SInt 0))
+        Just k | k < 0 || maybe False (k >=) size -> closed <$ misses (show k)
+        Just _ | Just _ <- size -> pure closed
+        _ | predFrag sh low, refutesI DInt facts low || predFrag sh high && refutesI DInt facts high -> closed <$ misses (renderP (stripMarks i))
+          | lowHolds, highHolds -> pure closed
+          | impossible facts -> pure closed
+          | otherwise -> (not lowHolds, not highHolds) <$ note (PreNote caller name ("i >= 0 and i < " ++ maybe lengthOf show size) IndexTrap)
+          where lowHolds = predFrag sh low && entailsI DInt facts low
+                highHolds = predFrag sh high && entailsI DInt facts high
+                low = canonLen ints sh (SBin ">=" i (SInt 0))
                 high = canonLen ints sh (SBin "<" i (maybe (SApp (SVar "$indexLength") (unmark xs)) SInt size))
       where lengthOf = case stripMarks xs of { SVar v -> "len " ++ v; _ -> "its length" }
+            closed = (False, False)
 
-    -- an index the run may miss with, for a bound's report
-    mayMiss name = when (piMark ints) $ note (PreNote caller name "index in range" IndexTrap)
+    -- the operations that take one index: where it and what it reads stand among the
+    -- arguments
+    indexed f args = case (f, args) of
+      ("String.at", xs : i : _) -> Just (xs, i)
+      ("Vector.get", i : xs : _) -> Just (xs, i)
+      ("Vector.set", i : _ : xs : _) -> Just (xs, i)
+      _ -> Nothing
+    -- An open index gets no test here. The operation tests its own index and
+    -- stops with the words of a failed precondition (runtime/prims.inc,
+    -- fpr_trap_at), so a second test where it is used buys only the caller's
+    -- name in the reason. Measured on tests/cases/kernel_costs.fpr, that second
+    -- test cost 15% more instructions on RV64 and 72% on RV32 for a string scan,
+    -- and it hid the loop from the scan specialisation. It is not paid.
+
+    -- an index into a linear vector, which the run-time always tests itself
+    mayMiss name = note (PreNote caller name "i >= 0 and i < its length" IndexTrap)
 
     goSpine sh facts e = do
       let (h, args) = spine e
       args' <- mapM (go sh facts) args
       case (unmark h,args') of
         (SVar f,_) | S.member f sh -> pure ()
-        (SVar "String.at",xs:i:_) -> checkIndex sh facts "String.at" xs i
-        (SVar "Vector.get",i:xs:_) -> checkIndex sh facts "Vector.get" xs i
-        (SVar "Vector.set",i:_:xs:_) -> checkIndex sh facts "Vector.set" xs i
         (SVar f,_) | f `elem` ["Vector.Lin.get","Vector.Lin.set"] -> mayMiss f
         _ -> pure ()
       case unmark h of
+        SVar f | not (S.member f sh), Just at <- indexed f args' -> do
+          let (xs, i) = at
+          _ <- checkIndex sh facts f xs i
+          pure (foldl' SApp h args')
         SVar f
           | not (S.member f sh),
             Just pres <- M.lookup f tab -> do

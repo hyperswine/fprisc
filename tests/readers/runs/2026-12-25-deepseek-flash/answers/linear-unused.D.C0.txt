@@ -1,0 +1,9 @@
+LINE: 2
+CAUSE: The linear variable `v` is bound but never used, and linear variables must be used exactly once.
+FIXED:
+```
+main =
+  v = Vector.Lin.fromList [1, 2, 3];
+  print v;
+  print "done".
+```
