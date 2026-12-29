@@ -84,10 +84,9 @@ measureKernel name n run =
   r.
 # heapUsed counts new allocations from the current actor’s slabs. Running each
 # kernel in a fresh actor keeps previous loops from priming its free lists.
-timed name n run = T.withMailbox (fn inbox ->
-  parent = T.address inbox;
-  _ = spawn (fn _ -> send parent (measureKernel name n run));
-  receive inbox).
+timed name n run = case T.aside (T.current Unit) (fn _ -> measureKernel name n run) of
+    Ok sum -> sum
+  | Err why -> error "{name}: {why}".
 main =
   # the sums stay small numbers on a 32-bit word
   n = 10000;

@@ -1,4 +1,7 @@
-# Compile only. No camera, database, listener or printer is opened.
+# Intent: every host example compiles, and the printer services link. One of them
+# is started too: the printer host, as a demo, which contacts no printer, on a
+# free port of this machine and with its store in the work folder. Nothing else
+# opens a camera, a database or a listener.
 # Library examples have no main. The Tang Nano programs need board-specific
 # primitives and are qualified with their images.
 H = use "helpers".
@@ -13,6 +16,23 @@ job root work native name =
   (name, argv, root, [("FPR_HOME",root)], 600000).
 report (name,code,out,err) =
   if code == 0 then [] else _ = print "FAIL {name}\n{out}{err}"; [name].
+# A program that links may still not start. The printer host did not, from the
+# commit that let an actor take its mailbox only once (1ccf3f41): it stopped
+# before it answered anybody, and the check that only built it passed. So it is
+# started here and gets the questions that a deployed one gets.
+started root work =
+  argv = ["{work}/printer-host.fpr.bin","--demo","--port=0","--auth={root}/examples/printer-dashboard/auth.json","--store={work}/printer-demo"];
+  (said, child) = Child.expect "gateway-ready " 20000 (unwrap (Child.open argv));
+  (port, child2) = Child.expect "\n" 5000 child;
+  problem = case (said, port) of
+      (Ok _, Ok text) ->
+        base = "http://127.0.0.1:{String.trim (H.text text)}";
+        ProcessResult code out err = H.call ["{root}/fpr","sol","{root}/examples/printer-dashboard/smoke.sol",base] [("FPR_HOME",root)] 60000;
+        if code == 0 then "" else "{out}{err}"
+    | (Err why, _) -> "it never said gateway-ready: {why}"
+    | (_, Err why) -> "it did not say its port: {why}";
+  _ = Child.kill child2;
+  if problem == "" then [] else _ = print "FAIL printer-host.fpr, started: {problem}"; ["printer-host.fpr, started"].
 main : unsafe Unit -> Unit.
 main u =
   root = H.root Unit;
@@ -24,6 +44,7 @@ main u =
   lib = opensslDir "libdir";
   native = ["--with","machine/unix/tls_openssl.c","--with","machine/unix/crypto_openssl.c",
             "--cflag","-I{inc}","--link","-L{lib}","--link","-lssl","--link","-lcrypto"];
-  failed = List.concat (List.map report (H.parallel 2 (List.map (job root work native) names)));
-  if failed == [] then print "host examples: {List.len names} passed" else error "host examples failed: {failed}".
+  built = List.concat (List.map report (H.parallel 2 (List.map (job root work native) names)));
+  failed = if List.has "printer-host.fpr" built then built else List.append built (started root work);
+  if failed == [] then print "host examples: {List.len names} passed, and the printer host starts" else error "host examples failed: {failed}".
 >! main Unit.

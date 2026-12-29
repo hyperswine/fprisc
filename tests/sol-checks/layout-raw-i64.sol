@@ -1,4 +1,4 @@
-# C6 stage 3c: a constructor field declared I64 holds the integer's bits, not a
+# Intent: C6 stage 3c: a constructor field declared I64 holds the integer's bits, not a
 # box, and the raw-field masks carry an I64 mask so every walker leaves it alone.
 # The program's values sweep 2^31-spaced addresses over 0x5500.. and 0x7e00..,
 # where a Linux heap reservation lies (on this box's 1 TiB span 512 of the 2048
@@ -37,6 +37,8 @@ prog = "profile base.\n" +
   "  _ = send who (s, n);\n" +
   "  _ = drop m;\n" +
   "  sharer me.\n" +
+  "# main's mailbox takes one type of message: another is heard in an actor of its own\n" +
+  "own f = case A.aside (A.current Unit) f of Ok r -> r | Err why -> error why.\n" +
   "main : unsafe Unit -> Unit.\n" +
   "main u = A.withMailbox (fn self ->\n" +
   "  me = A.address self;\n" +
@@ -53,7 +55,7 @@ prog = "profile base.\n" +
   "  _ = print (xs == ys);\n" +
   "  _ = print (List.take 2 ys);\n" +
   "  _ = print (incr (sweep 0 3 [T (I64.shl (I64.truncN 1) 63) 0]));\n" +
-  "  shared = A.withMailbox (fn totals -> _ = sendFrozen arc (A.address totals, ys); receiveFrom totals arc);\n" +
+  "  shared = own (fn totals -> _ = sendFrozen arc (A.address totals, ys); receiveFrom totals arc);\n" +
   "  print shared).\n".
 want = "(239818879180734464, 1049600)\n(239818879180736512, 1049600)\nTrue\nFalse\n" +
   "[T 138540612583425 1, T 138542760067073 2]\n" +

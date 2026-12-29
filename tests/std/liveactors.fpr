@@ -4,12 +4,19 @@ profile extbase.
 # helper as well; every ended actor keeps its control block for good, about 900
 # bytes each (docs/2026-12-24-CONNECTION-ACTORS.md).  Server and client are one
 # program (a fixed port: Live prints it): Sys.stkStats counts every actor this process ever started.
+#
+# The server is run by an actor that main started, as the printer host's is
+# (examples/printer-host.fpr). Regression: the server took the mailbox of the
+# actor that ran it, and one that somebody started has it already, so it ended
+# there. `ready` speaks as the actor that runs the server: main waits for its
+# word alone.
 M = use "std/mvu".
 Live = use "std/live".
 Tcp = use "std/tcp".
 Stream = use "std/stream".
 S = use "std/string".
 List = use "std/list".
+T = use "std/typedactor".
 Msg = Type (Quit).
 
 started u = case Sys.stkStats 0 of n :: _ -> n | Nil -> error "no actor count".
@@ -36,9 +43,13 @@ client port =
   _ = print "300 refused upgrades: {refused}, the same: {few400}";
   Sys.exit 0.
 
-main =
+hosted ready =
   spec = {codec = @Msg, fields = Nil, css = (fn n -> ""), same = (fn a b -> a == b),
           cache = Unit, view = (fn sid n cache -> ((["count {n}"], Nil), cache))};
-  options = Live.projected {Live.defaults | port = 47193, journal = False} Nil (fn port -> _ = spawn (fn self -> client port); Unit) spec;
+  options = Live.projected {Live.defaults | port = 47193, journal = False} Nil ready spec;
   app = M.App (fn _ -> (7, M.none)) (fn ev n -> (n, M.none)) (fn n -> M.SubNone) (fn n sid -> n);
-  print (M.run (Live.driver options) app).
+  M.run (Live.driver options) app.
+main = T.withMailbox (fn self ->
+  here = T.address self;
+  host = T.start (fn mine -> hosted (fn port -> _ = T.tell here port; Unit));
+  case T.takeFrom self host of Ok port -> client port | Err why -> error "the server did not start: {why}").

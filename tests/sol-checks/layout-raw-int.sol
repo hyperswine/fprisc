@@ -65,6 +65,8 @@ prog = "profile base.\n" +
   "name c = case c of T.Cell 0 3 -> \"both\" | T.Cell 0 _ -> \"first\" | T.Cell _ s -> \"s=\{s}\" | _ -> \"other\".\n" +
   "part : T.Mix -> Int.\n" +
   "part m = case m of T.Mix a b -> a * 3 + b.\n" +
+  "# main's mailbox takes one type of message: another is heard in an actor of its own\n" +
+  "own f = case A.aside (A.current Unit) f of Ok r -> r | Err why -> error why.\n" +
   "main : unsafe Unit -> Unit.\n" +
   "main u = A.withMailbox (fn self ->\n" +
   "  me = A.address self;\n" +
@@ -77,9 +79,9 @@ prog = "profile base.\n" +
   "  _ = print (total ys 0 0);\n" +
   "  _ = print (incr xs == ys, xs == ys);\n" +
   "  _ = print (List.take 2 ys);\n" +
-  "  shared = A.withMailbox (fn totals -> _ = sendFrozen arc (A.address totals, ys); receiveFrom totals arc);\n" +
+  "  shared = own (fn totals -> _ = sendFrozen arc (A.address totals, ys); receiveFrom totals arc);\n" +
   "  _ = print shared;\n" +
-  "  summed = A.withMailbox (fn sums ->\n" +
+  "  summed = own (fn sums ->\n" +
   "    add = spawnOn (Sys.harts Unit - 1) (adder (A.address sums) 0);\n" +
   "    _ = send add (T.Cell 281474976710656 (-1000));\n" +
   "    _ = send add (T.Edge (-4611686018427387904));\n" +

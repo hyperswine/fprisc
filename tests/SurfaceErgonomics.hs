@@ -7,12 +7,13 @@ import Control.Monad (unless)
 import Data.List (isInfixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+import qualified Diagnostic.Syntax as Diagnostic
 import FPRISC
 import Frontend.Normalize (mergePreludeParts)
 import Home (preludeParts)
 import Frontend.Linearity (buildLinInfo, lcheck, liOwners, liSigs)
 import Infer (aotProf, builtinLinShapes, inferTopsInterfaces)
-import Safety (safetyCheck)
+import Safety (checkActorSafety, safetyDiagnostics)
 import Struct (expandStructs, sigTable, structTable)
 import System.Directory (createDirectoryIfMissing, removeDirectoryRecursive)
 import System.Exit (ExitCode (..), exitFailure)
@@ -44,7 +45,10 @@ checkProgram preludeTops src =
       li = li0 {liSigs = M.unions [M.fromList linSigs, liSigs li0, builtinLinShapes (liOwners li0)]}
       lerrs = lcheck li expanded
       preludeNames = S.fromList [n | TBind n _ _ _ <- preludeTops]
-      (saferrs, _) = safetyCheck S.empty preludeNames expanded notes
+      -- As the compiler calls it (Compile.hs, checkSafetyPhase): the prelude is part of
+      -- the actor protocol, which may use the raw handles. Without that, a correct
+      -- program is blamed for the prelude's own handleOwn and handleBox.
+      saferrs = map Diagnostic.renderLegacyDiagnostic (safetyDiagnostics (checkActorSafety preludeNames S.empty preludeNames expanded notes))
    in (serrs ++ terrs, lerrs, saferrs)
 
 sameAst :: String -> String -> String -> IO ()

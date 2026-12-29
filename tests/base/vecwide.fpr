@@ -1,10 +1,13 @@
-# Vectors of records of every width, through push, get, set, map, filter,
+# Intent: vectors of records of every width, through push, get, set, map, filter,
 # fold, an actor round trip (the deep copier) and free.  The descriptor is
 # sized to the record: no eight-column slot limit, no bitmap
 # (docs/2026-10-03-VECTOR-DESCRIPTORS.md).  Expected output computed in
 # tests/check_base.py.
 unsafe base.
 T = use "std/typedactor".
+# Each width is another type of message, and a mailbox takes one: each round has
+# an actor of its own.
+own f = case T.aside (T.current Unit) f of Ok r -> r | Err why -> error why.
 R2 = Record { f0 : Int, f1 : Int }.
 mk2 b = { f0 = b * 1, f1 = b * 2 }.
 fill2 : (Vector 1 R2) -> (i : Int | measure (n - i)) -> (n : Int) -> (Vector 1 R2) .
@@ -14,7 +17,7 @@ sum2 : R2 -> Int .
 sum2 r = r.f0 + r.f1.
 bump2 r = { r | f0 = r.f0 + 1000 }.
 keep2 r = r.f1 > 5.
-run2 = T.withMailbox (fn self ->
+run2 = own (fn self ->
   v = fill2 (Vector.Lin.new Unit) 0 10;
   (r3, v2) = Vector.Lin.get 3 v;
   v3 = Vector.Lin.set 0 (mk2 7) v2;
@@ -38,7 +41,7 @@ sum4 : R4 -> Int .
 sum4 r = r.f0 + r.f1 + r.f2 + r.f3.
 bump4 r = { r | f0 = r.f0 + 1000 }.
 keep4 r = r.f1 > 5.
-run4 = T.withMailbox (fn self ->
+run4 = own (fn self ->
   v = fill4 (Vector.Lin.new Unit) 0 10;
   (r3, v2) = Vector.Lin.get 3 v;
   v3 = Vector.Lin.set 0 (mk4 7) v2;
@@ -62,7 +65,7 @@ sum8 : R8 -> Int .
 sum8 r = r.f0 + r.f1 + r.f2 + r.f3 + r.f4 + r.f5 + r.f6 + r.f7.
 bump8 r = { r | f0 = r.f0 + 1000 }.
 keep8 r = r.f1 > 5.
-run8 = T.withMailbox (fn self ->
+run8 = own (fn self ->
   v = fill8 (Vector.Lin.new Unit) 0 10;
   (r3, v2) = Vector.Lin.get 3 v;
   v3 = Vector.Lin.set 0 (mk8 7) v2;
@@ -86,7 +89,7 @@ sum9 : R9 -> Int .
 sum9 r = r.f0 + r.f1 + r.f2 + r.f3 + r.f4 + r.f5 + r.f6 + r.f7 + r.f8.
 bump9 r = { r | f0 = r.f0 + 1000 }.
 keep9 r = r.f1 > 5.
-run9 = T.withMailbox (fn self ->
+run9 = own (fn self ->
   v = fill9 (Vector.Lin.new Unit) 0 10;
   (r3, v2) = Vector.Lin.get 3 v;
   v3 = Vector.Lin.set 0 (mk9 7) v2;
@@ -110,7 +113,7 @@ sum32 : R32 -> Int .
 sum32 r = r.f0 + r.f1 + r.f2 + r.f3 + r.f4 + r.f5 + r.f6 + r.f7 + r.f8 + r.f9 + r.f10 + r.f11 + r.f12 + r.f13 + r.f14 + r.f15 + r.f16 + r.f17 + r.f18 + r.f19 + r.f20 + r.f21 + r.f22 + r.f23 + r.f24 + r.f25 + r.f26 + r.f27 + r.f28 + r.f29 + r.f30 + r.f31.
 bump32 r = { r | f0 = r.f0 + 1000 }.
 keep32 r = r.f1 > 5.
-run32 = T.withMailbox (fn self ->
+run32 = own (fn self ->
   v = fill32 (Vector.Lin.new Unit) 0 10;
   (r3, v2) = Vector.Lin.get 3 v;
   v3 = Vector.Lin.set 0 (mk32 7) v2;
@@ -134,7 +137,7 @@ sum65 : R65 -> Int .
 sum65 r = r.f0 + r.f1 + r.f2 + r.f3 + r.f4 + r.f5 + r.f6 + r.f7 + r.f8 + r.f9 + r.f10 + r.f11 + r.f12 + r.f13 + r.f14 + r.f15 + r.f16 + r.f17 + r.f18 + r.f19 + r.f20 + r.f21 + r.f22 + r.f23 + r.f24 + r.f25 + r.f26 + r.f27 + r.f28 + r.f29 + r.f30 + r.f31 + r.f32 + r.f33 + r.f34 + r.f35 + r.f36 + r.f37 + r.f38 + r.f39 + r.f40 + r.f41 + r.f42 + r.f43 + r.f44 + r.f45 + r.f46 + r.f47 + r.f48 + r.f49 + r.f50 + r.f51 + r.f52 + r.f53 + r.f54 + r.f55 + r.f56 + r.f57 + r.f58 + r.f59 + r.f60 + r.f61 + r.f62 + r.f63 + r.f64.
 bump65 r = { r | f0 = r.f0 + 1000 }.
 keep65 r = r.f1 > 5.
-run65 = T.withMailbox (fn self ->
+run65 = own (fn self ->
   v = fill65 (Vector.Lin.new Unit) 0 10;
   (r3, v2) = Vector.Lin.get 3 v;
   v3 = Vector.Lin.set 0 (mk65 7) v2;
@@ -158,7 +161,7 @@ sum128 : R128 -> Int .
 sum128 r = r.f0 + r.f1 + r.f2 + r.f3 + r.f4 + r.f5 + r.f6 + r.f7 + r.f8 + r.f9 + r.f10 + r.f11 + r.f12 + r.f13 + r.f14 + r.f15 + r.f16 + r.f17 + r.f18 + r.f19 + r.f20 + r.f21 + r.f22 + r.f23 + r.f24 + r.f25 + r.f26 + r.f27 + r.f28 + r.f29 + r.f30 + r.f31 + r.f32 + r.f33 + r.f34 + r.f35 + r.f36 + r.f37 + r.f38 + r.f39 + r.f40 + r.f41 + r.f42 + r.f43 + r.f44 + r.f45 + r.f46 + r.f47 + r.f48 + r.f49 + r.f50 + r.f51 + r.f52 + r.f53 + r.f54 + r.f55 + r.f56 + r.f57 + r.f58 + r.f59 + r.f60 + r.f61 + r.f62 + r.f63 + r.f64 + r.f65 + r.f66 + r.f67 + r.f68 + r.f69 + r.f70 + r.f71 + r.f72 + r.f73 + r.f74 + r.f75 + r.f76 + r.f77 + r.f78 + r.f79 + r.f80 + r.f81 + r.f82 + r.f83 + r.f84 + r.f85 + r.f86 + r.f87 + r.f88 + r.f89 + r.f90 + r.f91 + r.f92 + r.f93 + r.f94 + r.f95 + r.f96 + r.f97 + r.f98 + r.f99 + r.f100 + r.f101 + r.f102 + r.f103 + r.f104 + r.f105 + r.f106 + r.f107 + r.f108 + r.f109 + r.f110 + r.f111 + r.f112 + r.f113 + r.f114 + r.f115 + r.f116 + r.f117 + r.f118 + r.f119 + r.f120 + r.f121 + r.f122 + r.f123 + r.f124 + r.f125 + r.f126 + r.f127.
 bump128 r = { r | f0 = r.f0 + 1000 }.
 keep128 r = r.f1 > 5.
-run128 = T.withMailbox (fn self ->
+run128 = own (fn self ->
   v = fill128 (Vector.Lin.new Unit) 0 10;
   (r3, v2) = Vector.Lin.get 3 v;
   v3 = Vector.Lin.set 0 (mk128 7) v2;
