@@ -22,6 +22,7 @@ import Codegen.Expression (Prim, Reason, lowerEntry, lowerPlanTail)
 import Codegen.Policy
 import Core.Identity (BinderId (..))
 import Core.Opt.Vector.Site (walkSites)
+import Data.Bits ((.&.),popCount)
 import Data.Functor.Identity (Identity(..))
 import Core.LoweringPlan
 import qualified Core.ProductResult as Product
@@ -527,7 +528,23 @@ planExpr layout = go
             let named = case args of
                   [_, _, handle] -> Read.storeNameAs (Read.elementOf (exprType handle)) name
                   _ -> name
-            pure (PApp named args', n1)
+            -- Intent: exact floor division and modulus by positive powers
+            -- of two. The bit primitives retain their arbitrary-precision
+            -- fallback, including for negative dividends. Evaluate x once.
+            let power d = d > 0 && d .&. (d-1) == 0
+            case (named,args') of
+              ("Int.mod",[x,PInt d]) | power d ->
+                pure (PApp "band" [x,PInt (d-1)], n1)
+              ("/",[x,PInt d]) | power d ->
+                pure (PApp "BITSHIFTR" [x,PInt (toInteger (popCount (d-1)))], n1)
+              ("Int.mod",[x,d@(PInt k)]) | k /= 0 ->
+                -- Exact Int multiplication can promote at the small-Int
+                -- boundary. Keep zero on the ordinary precondition path.
+                let key = KScrut n1
+                    v = PRef key
+                    q = PApp "/" [v,d]
+                in pure (PLet key x (PApp "-" [v,PApp "*" [q,d]]), n1+1)
+              _ -> pure (PApp named args', n1)
           -- any other head (a local, a closure, a code call's result):
           -- erasure's curried application, dispatched by Lower
           _ -> do

@@ -235,12 +235,15 @@ knownExpr env s@(Scope _ values _) e = case exprNode (unNote e) of
 binderAt :: CbEnv -> Scope -> BinderId -> CbM Binder
 binderAt env (Scope bEnv _ _) uid = maybe (cbBad env "absent value identity") pure (M.lookup uid bEnv)
 
+-- Intent: only widen already evaluated local captures. A closed,
+-- arrow-free type plus a non-linear shape permits passing the same value
+-- into the specialized walker. Keep computed PAP arguments conservative.
 safeValue :: CbEnv -> Scope -> S.Set BinderId -> Expr -> Bool
 safeValue env s@(Scope bEnv values assumed) visited e = case exprNode (unNote e) of
   Var (Local uid)
     | uid `S.member` assumed -> True
     | uid `S.member` visited -> False
-    | Just b <- M.lookup uid bEnv, plain (binderType b), not (isLin (binderShape b)) -> True
+    | Just b <- M.lookup uid bEnv, captureValue env (binderType b), not (isLin (binderShape b)) -> True
     | Just k <- M.lookup uid values -> safeKnown env s (S.insert uid visited) k
     | otherwise -> False
   _ | Just k <- knownExpr env s e -> safeKnown env s visited k
@@ -282,6 +285,7 @@ captureValue env ty = let (vs, rs) = U.variables ty in S.null vs && S.null rs &&
       TC n
         | n `S.member` seen || n == "List" -> True -- List's element is the argument checked beside it
         | Just fields <- M.lookup n (cbNominalFields env) -> all (arrowFree (S.insert n seen)) fields
+        | n `elem` ["I32","I64","Addr"] -> True
         | otherwise -> plain t -- a type without constructors here proves nothing
       where rowFree r = case r of RExt _ ft rest -> arrowFree seen ft && rowFree rest; _ -> True
 

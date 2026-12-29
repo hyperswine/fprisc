@@ -87,6 +87,43 @@ measureKernel name n run =
 timed name n run = case T.aside (T.current Unit) (fn _ -> measureKernel name n run) of
     Ok sum -> sum
   | Err why -> error "{name}: {why}".
+# P1 regressions. Exercise helper return across a recursive argument,
+# written field order, unchanged state, captures and constant arithmetic.
+stepT : (k : Int | measure k) -> Tally -> Tally.
+stepT k t = if k <= 0 then {total = t.total + 1, seen = t.seen + 1} else stepT (k - 1) t.
+helped : (n : Int | measure n) -> Tally -> Tally.
+helped n t = if n <= 0 then t else helped (n - 1) (stepT 1 t).
+direct : (n : Int | measure n) -> Tally -> Tally.
+direct n t = if n <= 0 then t else direct (n - 1) {total = t.total + 1, seen = t.seen + 1}.
+# Keep a real call boundary. The nonrecursive version inlines away.
+maybeStep : (k : Int | measure k) -> Int -> Tally -> Tally.
+maybeStep k n t = if k > 0 then maybeStep (k - 1) n t else if n <= 2 then t else {t | total = t.total + 1}.
+maybeLoop : (n : Int | measure n) -> Tally -> Tally.
+maybeLoop n t = if n <= 0 then t else maybeLoop (n - 1) (maybeStep 1 n t).
+walk : (n : Int | measure n) -> (Int -> Int) -> Int -> Int.
+walk n f z = if n <= 0 then z else walk (n - 1) f (f z).
+capList : Int -> List Int -> Int.
+capList n xs = walk n (fn z -> case xs of [] -> z | h :: _ -> z + h) 0.
+capShape : Int -> Shape -> Int.
+capShape n s = walk n (fn z -> case s of Round v -> z + v | _ -> z) 0.
+capWord : Int -> I64 -> Int.
+capWord n w = walk n (fn z -> z + I64.toInt w) 0.
+masked : (n : Int | measure n) -> Int -> Int.
+masked n z = if n <= 0 then z else masked (n - 1) (z + n % 64).
+divide : (n : Int | measure n) -> Int -> Int.
+divide n z = if n <= 0 then z else divide (n - 1) (z + n / 64).
+# The variable-divisor oracle must not take the literal shortcut.
+reference : (k : Int | measure k) -> Int -> Int -> (Int,Int).
+reference k x d = if k > 0 then reference (k - 1) x d
+  else if d == 0 then (0,0) else (Int.mod x d, x / d).
+oracle x d = reference 1 x d.
+checkDiv : Int -> Unit.
+checkDiv x =
+  if (x % 64, x / 64) != oracle x 64 then error "power of two {x}"
+  else if (x % 7, x / 7) != oracle x 7 then error "odd divisor {x}"
+  else if (x % (-7), x / (-7)) != oracle x (-7) then error "negative divisor {x}"
+  else if (x % 1, x / 1) != (0,x) then error "identity {x}"
+  else Unit.
 main =
   # the sums stay small numbers on a 32-bit word
   n = 10000;
@@ -101,4 +138,17 @@ main =
     timed "word32" n (fn k -> I32.toInt (word32 k (I32.truncN k))), timed "word64" n (fn k -> I64.toInt (word64 k (I64.truncN k))),
     timed "float" n (fn k -> case F64.toInt (float k 1000.0) of Some r -> r | None -> 0), timed "scanned" n (fn k -> scanned 0 n text 0),
     timed "indexed" n (fn k -> indexed k v 0), timed "written" n (fn k -> third (written k (Vector.Lin.fromList (L.range 0 64))))];
+  p1 = [timed "helped" n (fn k -> (helped k {total = 0, seen = 1}).total),
+    timed "direct" n (fn k -> (direct k {total = 0, seen = 1}).total),
+    timed "maybeLoop" n (fn k -> (maybeLoop k {total = 0, seen = 1}).total),
+    timed "capList" n (fn k -> capList k [3]),
+    timed "capShape" n (fn k -> capShape k (Round 3)),
+    timed "capWord" n (fn k -> capWord k (I64.truncN 3)),
+    timed "masked" n (fn k -> masked k 0),
+    timed "divide" n (fn k -> divide k 0)];
+  _ = if p1 == [10000,10000,9998,30000,30000,30000,314632,776412] then Unit else error "wrong P1 results {p1}";
+  _ = checkDiv 0; _ = checkDiv 64; _ = checkDiv (-65); _ = checkDiv (-64);
+  _ = checkDiv 1073741823; _ = checkDiv (-1073741824);
+  _ = checkDiv 4611686018427387903; _ = checkDiv (-4611686018427387904);
+  _ = checkDiv 1267650600228229401496703205383; _ = checkDiv (-1267650600228229401496703205383);
   print "{sums} {rest}".

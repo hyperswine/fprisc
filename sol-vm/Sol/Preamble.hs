@@ -559,7 +559,7 @@ prelude =
       "  sum = fn xs -> foldl (fn a x -> a + x) 0 xs,",
       "  has = fn v xs -> case filter (fn x -> x == v) xs of Nil -> False | _ -> True,",
       "  zip = fn xs ys -> _solListZip xs ys,",
-      "  concat = fn xss -> foldl (fn acc xs -> List.append acc xs) [] xss,",
+      "  concat = fn xss -> foldl (fn acc xs -> List.append xs acc) [] (List.rev xss),",
       "  range = fn lo hi -> _solListRange lo hi,",
       "  last = fn xs -> foldl (fn a x -> x) (xs ! 0) xs,",
       "  rev = fn xs -> foldl (fn acc x -> x :: acc) [] xs,",

@@ -214,6 +214,17 @@ main=do
       known3=admitted S.empty 2 8 as3
   check "a let of a record read by its fields is a site" (M.member (DefinitionCallee "record") known3
     && sitesClosed known3 as3 reads==S.singleton (DefinitionCallee "record"))
+  -- One leaf returns the input as-is. Only the private twin should
+  -- unpack it, and both branches must use the same shape.
+  let original=b 120 rec; flag=b 121 bool
+      keep=close (Function "keep" [flag,original] (e rec (If (ref flag) (ref original)
+        (e rec (RecordValue [("a",e int (IntValue 2)),("c",e int (IntValue 3))])))))
+      aKeep=answers [keep]
+      kKeep=admitted S.empty 2 8 aKeep
+      (withKeep,countKeep)=twin kKeep aKeep [DefinitionCallee "keep"] keep
+  check "unchanged record parameter supplies fields to the private result"
+    (countKeep==1 && verifyClosed types withKeep==Right () && show (closedRoot withKeep)==show (closedRoot keep)
+      && maybe False (names "RecordField" . codeBody) (code "$worker.ret2.keep" withKeep))
   -- clauses with a guard share their rest through a join point:
   --   pick 0 flag | flag = (0, 0)
   --   pick n _ = (n, n)

@@ -19,7 +19,7 @@ have tool = ProcessResult code _ _ = H.call ["sh","-c","command -v {tool}"] [] 5
 widths = ["64","32"].
 arches = ["a64","x64"].
 kernels = ["plain","folded","called","paired","wrapped","closed","recorded","proved","handled","there","piped","built","matched",
-  "word32","word64","float","scanned","indexed","written"].
+  "word32","word64","float","scanned","indexed","written","helped","direct","maybeLoop","capList","capShape","capWord","masked","divide"].
 # Alternative spellings of the plain sum on both word widths.
 nicer = ["folded","called","paired","wrapped","closed","recorded","proved","handled"].
 columns = ["rv64","rv32","a64","x64","heap64","heap32"].
@@ -84,7 +84,13 @@ compared columns base (name, now) = was = lookup "tests/kernel_costs.tsv" name b
   List.map (fn ((column, n), b) -> (name, column, n, b)) (List.zip (List.zip columns now) was).
 say (name, column, n, b) = "{name} {column}: {n}, the table has {b}".
 main : unsafe Unit -> Unit.
-main u = root = H.root Unit; work = tempDir "fpr-kernel-costs"; path = "{root}/tests/kernel_costs.tsv";
+# Right association must keep both levels in source order, including
+# empty chunks. This runs on the same preamble as the benchmark driver.
+main u =
+  if List.concat [] != [] or List.concat [[],[1,2],[],[3],[]] != [1,2,3]
+     or List.concat [[[1],[]],[],[[2,3]]] != [[1],[],[2,3]]
+  then error "List.concat order" else
+  root = H.root Unit; work = tempDir "fpr-kernel-costs"; path = "{root}/tests/kernel_costs.tsv";
   (now, adds) = measured root work;
   at name i = (lookup "the run" name now) ! i;
   # one instruction a step is what the clock and the register choice can move

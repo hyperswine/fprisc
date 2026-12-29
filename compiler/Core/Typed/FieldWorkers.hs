@@ -218,6 +218,8 @@ quiet :: Expr -> Bool
 quiet e
   | atom e=True
   | otherwise=case exprNode x of
+      RecordField base [_] | Var (Local _)<-exprNode (unNote base),
+                             not (isLin (exprShape base)), scalar x->True
       Apply {} | (h,args)<-applicationSpine x,Var (Global n _)<-exprNode (unNote h)->
         n `elem` safePrimitives && safePrimitiveArity n==Just (length args) && all scalar (x:args) && all quiet args
       _->False
@@ -430,6 +432,15 @@ rewriteBody fresh linears constructors forwards inside=walk tailLeaf id
     call e key caps j pr (parameters,result) args=
       let arg=args!!j
           mine=case inside of Just k->pr==inProduct k;Nothing->False
+          -- A helper result has to be evaluated once at this argument's
+          -- position. Bind its fields here so ProductReturns can select
+          -- the private return convention later, after region placement.
+          helper x=case (inside,calleeOf x,productShape pr) of
+            (Just k,Just _,shape) | key==inKey k, mine, own x,not (isLin (exprShape x)),
+                shape==TupleShape || isRecord shape->True
+            _->False
+          isRecord (RecordShape _)=True
+          isRecord _=False
           splits x=(isP x && mine && own x) || maybe False ((==pr) . fst) (builtIn x)
           retag x=x {exprType=exprType e,exprShape=exprShape e}
           attempt=do
@@ -441,6 +452,15 @@ rewriteBody fresh linears constructors forwards inside=walk tailLeaf id
                 direct bs x
                   | isP x=to bs fieldRefs
                   | Just (_,xs)<-builtIn x=mapM inner xs >>= to bs
+                  | helper x=do
+                      rhs<-inner x
+                      bs'<-mapM (liftState . fresh "result" . binderType) fields
+                      pat<-case productShape pr of
+                        RecordShape ns->pure (RecordPattern (zip ns bs'))
+                        TupleShape->pure (TuplePattern [Pattern (binderType b) "" (Bind b) | b<-bs'])
+                        _->failR
+                      rest<-to bs (map ref bs')
+                      pure (gen (exprType e) (LetPattern (Pattern (exprType x) "" pat) rhs rest))
                   | otherwise=failR
                 leaf bs x
                   | failing x=pure (retag (unNote x))
@@ -455,7 +475,7 @@ rewriteBody fresh linears constructors forwards inside=walk tailLeaf id
                 pure (bs++[(t,b)],as++[ref t])) ([],[]) before
               pushed<-walk (leaf beforeAtoms) retag arg
               pure (foldr (\(t,b) rest->gen (exprType e) (Let t b rest)) pushed bindings)
-          pushes=any splits (leaves arg) && all (\x->splits x || failing x) (leaves arg)
+          pushes=any (\x->splits x || helper x) (leaves arg) && all (\x->splits x || helper x || failing x) (leaves arg)
       in if splits arg || pushes then attempt else failR
     -- a worker reached with a product for its own worker
     again e=case exprNode e of
@@ -701,7 +721,8 @@ fieldWorkersClosed (Namespace ns) types@(TypeContext linears constructors) sole 
         -- A product only callers build must reach every turn of a loop: a
         -- worker that hands the next turn back to the general entry is one
         -- turn of the loop copied out, and the next round would copy another.
-        stays pr=and [isP x || failing x || shaped linears constructors x==Just pr |
+        stays pr=and [isP x || failing x || shaped linears constructors x==Just pr ||
+            (sameType (binderType p) (exprType x) && maybe False (const True) (calleeOf x)) |
           e<-everywhere,Just args<-[selfCall self mine (length ps) e],x<-leaves (args!!i)]
         strays made=or [case exprNode e of
           Var (Global n _)->n==owner && not root

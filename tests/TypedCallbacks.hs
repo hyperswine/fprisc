@@ -109,6 +109,16 @@ main=do
         (expr int (T.Let helperBinder helperValue (apply (ref helperBinder) (ref local))))))
   check "an arrow type does not prove the callback environment unrestricted"
     (S.null (callbackClones (run uncertain)))
+  -- A list by itself proves nothing about closures in its elements.
+  -- Passing this callback to a walker must keep the indirect call.
+  let functions=binder "functions" 0 "functions" (TAp (TC "List") callbackTy)
+      use=expr callbackTy (T.Lambda [callbackArg]
+        (expr int (T.Let (binder "functions" 1 "held" (T.binderType functions))
+          (ref functions) (ref callbackArg))))
+      withFunctions=T.Function "functions" [functions] (expr int (T.Let callback use
+        (expr int (T.Let helperBinder helperValue (apply (ref helperBinder) (ref callback))))))
+  check "a captured list of functions is not a plain capture"
+    (S.null (callbackClones (run withFunctions)))
   let opaqueBody=expr int (T.Let local localValue nullaryBody)
       opaque=run (T.Function "opaque" [unknown] opaqueBody)
   check "unused closures without capture ownership proof remain in the graph"

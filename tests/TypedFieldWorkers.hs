@@ -100,6 +100,19 @@ main=do
   check "a record written out of name order with plain arithmetic gets a worker" (tallyMade==1 && verifyClosed types tallyAfter==Right ())
   check "a record written out of name order with calls keeps its order" (orderedMade==0)
 
+  -- A helper in the middle argument must run once, after the first
+  -- observation and before the last, even after the product is split.
+  let observe name=invoke int name [ref ta]
+      next=invoke rec "next" [observe "beforeNext"]
+      ordered=close (Function "turn" [ta,t,tn] (e int (If (e bool (BoolValue False))
+        (e int (RecordField (ref t) ["acc"]))
+        (invoke int "turn" [observe "firstArg",next,observe "lastArg"]))))
+      suppliedTurn=M.singleton (DefinitionCallee "turn",1) [(3,Product (RecordShape ["acc","n"]) 2)]
+      (turnAfter,turnCount,_)=run suppliedTurn ordered
+      order=[n | w<-workers turnAfter,x<-universe (codeBody w),Var (Global n _)<-[exprNode x]]
+  check "helper split keeps ordered arguments exactly once"
+    (turnCount==1 && verifyClosed types turnAfter==Right () && order==["firstArg","next","beforeNext","lastArg"])
+
   -- first q = let (x, y) = q in x; called as first (z, z) from another definition
   let q=b 20 pair;x=b 21 int;y=b 22 int;z=b 23 int;m=b 24 pair
       firstFn=close (Function "first" [q] (e int (LetPattern (Pattern pair "p" (TuplePattern [bindP x,bindP y])) (ref q) (ref x))))

@@ -7927,12 +7927,12 @@
  "List.concat": {
   "sig": "List.concat xss",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nList.concat = fn xss -> foldl (fn acc xs -> List.append acc xs) [] xss\n```",
+  "doc": "```\nList.concat = fn xss -> foldl (fn acc xs -> List.append xs acc) [] (List.rev xss)\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "List.concat xss",
-    "doc": "```\nList.concat = fn xss -> foldl (fn acc xs -> List.append acc xs) [] xss\n```",
+    "doc": "```\nList.concat = fn xss -> foldl (fn acc xs -> List.append xs acc) [] (List.rev xss)\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }

@@ -34,7 +34,7 @@ import Data.Maybe (isJust)
 import qualified Data.Set as S
 
 rvSelectionRev :: Int
-rvSelectionRev = 37 -- shared checked small-Int arithmetic for raw adapters
+rvSelectionRev = 38 -- tagged masks and floor division by a known constant
 
 -- Native startup, shared by every RVV unit. The runtime calls the surviving
 -- COMDAT definition on each hart; ordinary builds retain its weak no-op.
@@ -671,7 +671,19 @@ rvArithSmall ctx op d ma mb a b = do
   xa <- rawSide a ma
   yb <- rawSide b mb
   result <- fresh
-  exactSmall (rvWordBytes ctx) op result xa yb slow slow
+  -- A known divisor of magnitude >= 2 cannot overflow a small
+  -- quotient. Correct truncation only when the remainder has the
+  -- opposite sign to the divisor. Keep the normal bigint edge.
+  case (op,rvConstOf ctx b) of
+    (Div,Just k) | abs k >= 2 -> do
+      q <- fresh; p <- fresh; r <- fresh; z <- fresh; adjust <- fresh
+      rr R.Divide q xa yb
+      rr R.Multiply p q yb
+      rr R.Subtract r xa p
+      li z 0
+      if k > 0 then rr (R.Compare Lt) adjust r z else rr (R.Compare Lt) adjust z r
+      rr R.Subtract result q adjust
+    _ -> exactSmall (rvWordBytes ctx) op result xa yb slow slow
   sh <- fresh
   ri R.ShiftLeftImmediate sh result 1
   ri R.OrImmediate d sh 1
@@ -927,6 +939,20 @@ rvSelectVariantOf d t v = do
 -- T_BIGINT slow path through fpr_g_band/bor/bxor_call2
 rvSelectBitVal :: RVSelCtx -> VReg -> BitOp -> VId -> VId -> S ()
 rvSelectBitVal ctx d op a b
+  -- For tagged integers the low tag survives a tagged AND mask.
+  | BAnd <- op, Just mask <- rvConstOf ctx b, mask >= 0, mask <= 1023,
+    Nothing <- rvRawOf ctx a = do
+      slow <- freshLabel; done <- freshLabel
+      bit <- fresh; badTag <- fresh
+      ri R.AndImmediate bit (vreg a) 1
+      ri R.XorImmediate badTag bit 1
+      branch badTag slow
+      ri R.AndImmediate d (vreg a) (2*mask+1)
+      jump done
+      markRare IntNotSmall (halCallSymbol (bitName op) 2) slow
+      tb <- rvTaggedV ctx b
+      call (CodeSymbol (halCallSymbol (bitName op) 2)) Calling.RuntimeCall [vreg a,tb] (Just d) False
+      mark done
   | Just ua <- rvRawOf ctx a, Just ub <- rvRawOf ctx b = do
       xa <- rvRawV ctx ua; xb <- rvRawV ctx ub
       t <- fresh; sh <- fresh

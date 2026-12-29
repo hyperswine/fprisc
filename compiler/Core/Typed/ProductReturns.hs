@@ -54,7 +54,7 @@ import Core.Typed.FieldWorkers (Callee(..),calleeLabel,Product(..),Shape(..),cal
 import Core.Identity
 import Type.Syntax
 import Ownership.TypeShape (linShapeT)
-import Ownership.Shape (LShape)
+import Ownership.Shape (LShape,isLin)
 import Control.Monad.State.Strict
 import Data.List (foldl',stripPrefix)
 import Text.Read (readMaybe)
@@ -126,9 +126,19 @@ entries input=Entry (DefinitionCallee (functionName root)) False [] (functionPar
     codeKind c==EntryCode || codeKind c==JoinCode]
   where root=closedRoot input
 
+-- Intent: a closed record parameter can answer its fields unchanged.
+-- Expose projections only to analysis and the private twin. Never copy
+-- a linear value or rebuild a record at the original public entry.
+parameterLeaf :: TypeContext -> [Binder] -> Expr -> Expr
+parameterLeaf (TypeContext linears _) ps e
+  | Var (Local u)<-exprNode e, any ((==u) . binderId) ps
+  , not (isLin (exprShape e)),Just row<-closedRow (exprType e),length row>=2 =
+      e {exprNode=RecordValue [(n,Expr t (linShapeT linears t) Generated Nothing (RecordField e [n])) | (n,t)<-row]}
+  | otherwise=e
+
 answersClosed :: TypeContext -> ClosedFunction -> [(Callee,Answer)]
 answersClosed types@(TypeContext _ constructors) input=
-  [(callee,Answer (map binderType ps) (exprType body) (if (null ps && not join) || not (all ordinary (nodes body)) then Nothing else mapM (leaf (exprType body)) (leaves body)))
+  [(callee,Answer (map binderType ps) (exprType body) (if (null ps && not join) || not (all ordinary (nodes body)) then Nothing else mapM (leaf (exprType body) . parameterLeaf types ps) (leaves body)))
   | Entry callee join _ ps body<-entries input]
   where
     leaf result e
@@ -366,7 +376,7 @@ twinsClosed (Namespace ns) types known answers wanted library input
         pure b {binderId=BinderId space n}) originals
       let renames=M.fromList (zip (map binderId originals) (map binderId copies))
           key=twinKey (productWidth pr) callee
-          renamed=renameBinders renames body
+          renamed=renameBinders renames (mapLeaves (parameterLeaf types ps) body)
           (cs',rest)=splitAt (length cs) copies
       body'<-if productWidth pr==1 then unwrapResults space types known answers (`S.member` here) pr renamed
         else pure (mapLeaves (consCell . forward types known answers (`S.member` here)) renamed)

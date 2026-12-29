@@ -22,7 +22,51 @@ is the later and measured statement. The order of work at the end of the
 page is replaced by one that follows the measurements. How the numbers were
 taken is in [the last section](#how-the-review-measured).
 
-## Short answer
+## P1 implementation check, 30 December 2026
+
+The four P1 changes below are implemented locally. The earlier sections
+describe the audit baseline. The new [cost table](../tests/kernel_costs.tsv)
+tracks 27 loops. Run `FPR_HOME="$PWD" ./fpr sol tests/sol-checks/kernel-costs.sol`
+from the repository root.
+
+These figures are executed instructions per iteration for a one-hart
+10,000-step QEMU run, before and after the changes to `ff0224c3`. The isolated
+probes use the same inputs on both compilers. Minor instruction differences
+in the combined suite come from the surrounding program. Counts include
+loop control and accumulation. They are not hardware timings.
+
+| Probe | RV64 before → after | RV32 before → after |
+|---|---:|---:|
+| Remainder by 64 | 102.0 → 29.4 | 113.1 → 54.5 |
+| Floor division by 64 | 74.3 → 30.3 | 67.5 → 49.4 |
+| Capture a list | 174.6 → 36.4 | 184.6 → 47.4 |
+| Capture a constructor | 179.6 → 42.4 | 194.7 → 57.5 |
+| Capture an I64 | 219.5 → 81.4 | 237.6 → 98.4 |
+| Recursive helper feeding record state | 228.6 → 62.3 | 161.2 → 161.2 |
+| Out-of-order record literal | 95.1 → 39.5 | 90.0 → 44.5 |
+| Recursive helper that may return its input | 220.5 → 54.2 | 164.1 → 164.1 |
+
+- Keep literal modulus visible through inlining. Use an exact mask or
+  arithmetic shift for positive powers of two. Other nonzero constant
+  remainders use a single evaluation of the dividend and exact floor
+  arithmetic. RISC-V corrects a truncated quotient by its remainder sign.
+  The tests compare with a recursive variable-divisor reference, including
+  negative inputs, small-Int boundaries and arbitrary-precision values.
+- Specialize callbacks with closed, non-linear, arrow-free local captures.
+  Capturing a list of functions still requires the closure. The I64 loop
+  includes conversion back to Int.
+- Bind helper results at their original argument position before planning
+  regions, so private product returns can feed field workers. An unchanged
+  non-linear record parameter can supply the private result fields. On RV64
+  the recursive helper dropped from 196,640 bytes to 32 bytes over the run.
+  Ordinary RV32 retains its boxed return ABI. The out-of-order literal
+  improved on both widths. Ordered calls stay ordered.
+- Sol `List.concat` reverses the outer spine and prepends each chunk with
+  append. For 400 lists of ten, three M4 runs took 281/255/256 ms before
+  and 3/2/2 ms after (millisecond resolution). The regression covers empty
+  input, empty chunks, element order and nested lists.
+
+## Short answer (audit baseline)
 
 The 26 December [optimization check](2026-12-26-OPTIMIZATION-CHECK.md)
 measured G1 and G3–G10 at 0.74–1.00× the hand-lowered instruction counts.

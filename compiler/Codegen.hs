@@ -61,7 +61,7 @@ import Core.Opt.ProductParameters
 -- bump on ANY change to emitted code: it keys the build/units cache
 -- (a unit's content hash names its SOURCE, not its compilation)
 codegenRev :: Int
-codegenRev = 325 -- floor-aware overflow proofs and checked RV raw arithmetic
+codegenRev = 326 -- power-of-two arithmetic, callback and product workers
 -- 323: generalized fusedSend (Sys.sendCon1..4), owned Map.delete/split/unionWith, raw-Int container loops
 -- 321: share exact expressions across branches and merge identical arms
 -- 317: carry post-simplification region cost hints to the native runtime

@@ -156,6 +156,10 @@ inlineClosedWithDecisions reporting forbidden (Namespace ns) types@(TypeContext 
     function self fn=do
       let scope=M.fromList [(binderId b,b) | b<-functionParameters fn++allBinders (functionBody fn)]
           walk e=case call e of
+            -- Keep a literal divisor visible until native lowering. Expanding
+            -- the prelude first hides the modulus behind quotient correction.
+            Just (RootTarget "Int.mod",[],[_,b]) | IntValue d<-exprNode (unNote b),d/=0 ->
+              mapChildrenM walk e
             Just (target,_,_) | Just (Left why)<-eligible self target->record target why >> mapChildrenM walk e
             Just (target,ids,args) | Just (Right (Template caps ps _ _ _))<-eligible self target,
               length caps/=length ids || length ps/=length args->
