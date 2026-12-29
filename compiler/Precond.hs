@@ -53,6 +53,7 @@ module Precond
     PreInts (..),
     PreStatus (..),
     PreNote (..),
+    preNote,
     preTable,
     preInts,
     assumeAtoms,
@@ -706,17 +707,28 @@ data PreNote = PreNote
   { pnCaller :: Name,
     pnCallee :: Name,
     pnPred :: String,
-    pnStatus :: PreStatus
+    pnStatus :: PreStatus,
+    -- For a refuted call: the parameter the predicate is about and the
+    -- argument as written, kept apart from the predicate so that the refusal
+    -- can say each in its own words.
+    pnGiven :: Maybe (Name, String),
+    -- The nearest source mark around the site (a statement, a branch, a case
+    -- arm or a clause body), from which the drivers find the line and column.
+    pnAt :: Maybe Int
   }
 
+preNote :: Name -> Name -> String -> PreStatus -> PreNote
+preNote caller callee p st = PreNote caller callee p st Nothing Nothing
+
 renderNote :: PreNote -> String
-renderNote (PreNote caller callee p st) =
+renderNote (PreNote caller callee p0 st given _) =
   if callee == "require"
     then "precond: " ++ shownName caller ++ ": require (" ++ p ++ "): " ++ s
     else if callee == "ensures"
     then "precond: " ++ shownName caller ++ " ensures (" ++ p ++ "): " ++ s
     else "precond: " ++ shownName caller ++ " -> " ++ shownName callee ++ " requires (" ++ p ++ "): " ++ s
   where
+    p = p0 ++ maybe "" ((", given " ++) . snd) given
     s = case st of
       Discharged -> "discharged statically"
       RuntimeCheck -> "runtime check inserted"
@@ -735,14 +747,28 @@ data Tier = ChecksAtRunTime | ProvedOnly deriving (Eq)
 -- one that is not proved.  Such a site carries no run-time check, so every
 -- consumer of applyPreconds must report these.  `/` and `%` are left to
 -- `divisionRefusal`: their operand type is not known yet.  Each begins
--- "in NAME:", which the drivers turn into the definition's file and line.
+-- "in NAME:", which the drivers turn into the definition's file and line,
+-- and then "@OFFSET~ " when the site's source mark is known
+-- (Diagnostic.Render.legacyDiagnostic), which they turn into the column.
+--
+-- A refuted call names the callee first, in backticks: the renderer looks for
+-- that name from the mark on, so the caret lands on the call. It says the
+-- predicate and the argument apart ("requires `n < 10` ... passes `12` for
+-- `n`"); they used to be one bracket, "(n < 10, given 12)". It suggests no
+-- repair, because none is certain: the argument, a guard and the
+-- precondition may each be the thing that is wrong (audit of 29 December
+-- 2026, item 12).
 refusals :: Tier -> [PreNote] -> [String]
 refusals tier notes =
-  [ "in " ++ if pnCallee n == "require"
-      then pnCaller n ++ ": require (" ++ pnPred n ++ ") is false here"
+  [ "in " ++ pnCaller n ++ ": " ++ site n ++ if pnCallee n == "require"
+      then "require (" ++ pnPred n ++ ") is false here"
       else if pnCallee n == "ensures"
-      then pnCaller n ++ ": the result type ensures (" ++ pnPred n ++ "), which is false at this return"
-      else pnCaller n ++ ": " ++ shownName (pnCallee n) ++ " requires (" ++ pnPred n ++ "), which is false here"
+      then "the result type ensures (" ++ pnPred n ++ "), which is false at this return"
+      else "`" ++ shownName (pnCallee n) ++ "` requires `" ++ pnPred n ++ "`, which is false here"
+        ++ case pnGiven n of
+          -- an argument written as the parameter's own name adds nothing
+          Just (param, arg) | arg /= param -> ": this call passes `" ++ arg ++ "` for `" ++ param ++ "`."
+          _ -> "."
     | n <- notes, pnStatus n == Refuted
   ]
   ++
@@ -755,6 +781,9 @@ refusals tier notes =
     | tier == ProvedOnly,
       n <- notes, pnStatus n == RuntimeCheck || pnStatus n == BuiltinTrap && pnCallee n `notElem` ["(/)", "(%)"]
   ]
+
+site :: PreNote -> String
+site n = maybe "" (\o -> "@" ++ show o ++ "~ ") (pnAt n)
 
 -- the refusal of one obligation nothing proved, and why it needs a proof
 unproved :: String -> PreNote -> String
@@ -776,7 +805,7 @@ openDivision = "?divides"
 
 -- the same refusal for a division inference found to be an integer's
 divisionRefusal :: Name -> Name -> String
-divisionRefusal caller op = unproved noRunTimeTier (PreNote caller ("(" ++ op ++ ")") "divisor != 0" BuiltinTrap)
+divisionRefusal caller op = unproved noRunTimeTier (preNote caller ("(" ++ op ++ ")") "divisor != 0" BuiltinTrap)
 
 -- Builtin preconditions: (what an unproved call gets, index of the
 -- constrained argument, its name and numeric domain, the predicate over it).
@@ -1224,7 +1253,7 @@ closure nodes edges = foldl' via start nodes
 -- the pass
 --------------------------------------------------------------------------------
 
-data PEnv = PEnv {pFresh :: Int, pNotes :: [PreNote]}
+data PEnv = PEnv {pFresh :: Int, pNotes :: [PreNote], pHere :: Maybe Int}
 
 type PM = State PEnv
 
@@ -1237,7 +1266,7 @@ freshV = do
   pure ("$pcv" ++ show (pFresh s))
 
 note :: PreNote -> PM ()
-note n = modify (\s -> s {pNotes = n {pnCallee = plainName (pnCallee n)} : pNotes s})
+note n = modify (\s -> s {pNotes = n {pnCallee = plainName (pnCallee n), pnAt = pHere s} : pNotes s})
 
 -- transform every TBind; fresh counter resets per bind so a bind
 -- rewrites identically whether it is visited in the merged program or
@@ -1261,14 +1290,14 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
             (g', sh, facts) <- guards n shadow (map (canonAtom shadow) (ownFacts n pats) ++ fall) g
             body' <- goE tab ints n sh facts (ensureReturns n (S.union shadow rebound) body)
             pure (g', entry body')
-          ((g', body'), PEnv _ ns) = runState rewrite (PEnv 0 [])
+          ((g', body'), PEnv _ ns _) = runState rewrite (PEnv 0 [] Nothing)
        in (TBind n pats g' body', reverse ns)
     top _ (TEval body) =
-      let (body', PEnv _ ns) = runState (goE tab ints "<eval>" S.empty [] body) (PEnv 0 [])
+      let (body', PEnv _ ns _) = runState (goE tab ints "<eval>" S.empty [] body) (PEnv 0 [] Nothing)
        in (TEval body', reverse ns)
     top _ (TStruct n sigs fs) =
       let field (f, body) =
-            let (body', PEnv _ ns) = runState (goE tab ints (n ++ "." ++ f) S.empty [] body) (PEnv 0 [])
+            let (body', PEnv _ ns _) = runState (goE tab ints (n ++ "." ++ f) S.empty [] body) (PEnv 0 [] Nothing)
              in ((f, body'), reverse ns)
           (fs', ns) = unzip (map field fs)
        in (TStruct n sigs fs', concat ns)
@@ -1320,7 +1349,7 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
             obs = [(i, SVar a, if i < supplied && i `notElem` deferred supplied pres then Nothing else p)
                   | (i, a, p) <- zip3 [0 ..] args pres]
             entry = checkedName n supplied
-            (body, PEnv _ ns) = runState (buildChecked ints n "higher-order call" n obs) (PEnv 0 [])
+            (body, PEnv _ ns _) = runState (buildChecked ints n "higher-order call" n obs) (PEnv 0 [] Nothing)
             -- Resource declarations belong to the original body. The
             -- added checks have a real cost, derived normally; never
             -- copy a budget or invent an unsafe escape to hide that cost.
@@ -1510,7 +1539,7 @@ goE tab ints caller = go
       -- it, and what reads the field is settled where it does)
       SVar f | not (S.member f sh), not (M.member f tab), Just (open, _, pn, _, p0) <- M.lookup f builtinPres,
                not ((caller ++ ".") `isPrefixOf` f) ->
-        do note (PreNote caller f (renderP p0 ++ ", for " ++ argName pn ++ " not given at the call") open)
+        do note (preNote caller f (renderP p0 ++ ", for " ++ argName pn ++ " not given at the call") open)
            pure e
       -- (a list has no length to test without walking it, so an open `!` keeps
       -- the run-time's own test; it is listed like the others)
@@ -1526,7 +1555,7 @@ goE tab ints caller = go
         let divisors = [(known, SBin "!=" c (SInt 0), fragA sh c) | (known, x) <- choices sh facts b', let c = canonLen ints sh x]
             always test = and [decidable && test known p || impossible known | (known, p, decidable) <- divisors]
             shown = case divisors of [(_, p, _)] -> renderP p; _ -> "divisor != 0"
-            tell p = note . PreNote caller ("(" ++ op ++ ")") p
+            tell p = note . preNote caller ("(" ++ op ++ ")") p
             division = SBin op a' b'
         if always entails
           then division <$ tell shown Discharged
@@ -1542,7 +1571,14 @@ goE tab ints caller = go
         SBin op a' <$> go sh (facts ++ learned sh (if op == "and" then conjuncts left else negAtom left)) b
       SBin "|>" _ _ -> goSpine sh facts e
       SApp _ _ -> goSpine sh facts e
-      SMark o e -> SMark o <$> go sh facts e
+      -- Remember the mark while its expression is checked, so that a note
+      -- made inside knows where in the source it stands.
+      SMark o e -> do
+        outer <- gets pHere
+        modify (\s -> s {pHere = Just o})
+        e' <- go sh facts e
+        modify (\s -> s {pHere = outer})
+        pure (SMark o e')
       SBin op a b -> SBin op <$> go sh facts a <*> go sh facts b
       SUnary op a -> SUnary op <$> go sh facts a
       SDelay a -> SDelay <$> go sh facts a
@@ -1560,7 +1596,7 @@ goE tab ints caller = go
       -- a structure's own division, `s.(/)`: at Int it traps as `/` does
       SProj a fs -> do
         a' <- go sh facts a
-        when (take 1 (reverse fs) == ["/"]) $ note (PreNote caller "a structure's (/)" "divisor != 0" BuiltinTrap)
+        when (take 1 (reverse fs) == ["/"]) $ note (preNote caller "a structure's (/)" "divisor != 0" BuiltinTrap)
         pure (SProj a' fs)
       SRec fs -> SRec <$> mapM (\(f, x) -> (,) f <$> go sh facts x) fs
       SUpd a us -> SUpd <$> go sh facts a <*> mapM (\(p, x) -> (,) p <$> go sh facts x) us
@@ -1642,11 +1678,11 @@ goE tab ints caller = go
           shown = renderResult (renderP (named ints qc))
           unit = SVar "Unit"
       if entailsI DOther facts qc || impossible facts
-        then note (PreNote caller "ensures" shown Discharged) >> pure unit
+        then note (preNote caller "ensures" shown Discharged) >> pure unit
         else if refutesI DOther facts qc
-          then note (PreNote caller "ensures" shown Refuted) >> pure unit
+          then note (preNote caller "ensures" shown Refuted) >> pure unit
           else do
-            note (PreNote caller "ensures" shown RuntimeCheck)
+            note (preNote caller "ensures" shown RuntimeCheck)
             let text = SStrI [SegStr ("postcondition violated: " ++ piShown ints caller ++ " ensures " ++ shown ++ ", got result="), SegExpr (SVar resultVar)]
             pure (SCase q [(PCon "True" [], unit), (PWild, SApp (SVar "error") text)])
     renderResult = go
@@ -1671,11 +1707,11 @@ goE tab ints caller = go
           -- proved: the condition as written is a fact for the code generator
           proved = assumeAtoms (piAssume ints) caller sh S.empty (conjuncts (stripMarks c')) unit
       if decidable && entailsI DOther facts cc || impossible facts
-        then note (PreNote caller "require" shown Discharged) >> pure (proved, given)
+        then note (preNote caller "require" shown Discharged) >> pure (proved, given)
         else if decidable && refutesI DOther facts cc
-          then note (PreNote caller "require" shown Refuted) >> pure (unit, given)
+          then note (preNote caller "require" shown Refuted) >> pure (unit, given)
           else do
-            note (PreNote caller "require" shown RuntimeCheck)
+            note (preNote caller "require" shown RuntimeCheck)
             let text = SStrI ([SegStr ("requirement violated: " ++ shown ++ " (in " ++ piShown ints caller ++ ")")]
                                ++ maybe [] (\m -> [SegStr ": ", SegExpr m]) msg')
             pure (SCase c' [(PCon "True" [], unit), (PWild, SApp (SVar "error") text)], given)
@@ -1752,14 +1788,14 @@ goE tab ints caller = go
       let env = M.fromList [(x,k) | (SVar x,"==",SInt k) <- facts]
           size = indexLength facts xs
           misses index = unless (impossible facts) $
-            note (PreNote caller name ("i >= 0 and i < " ++ maybe lengthOf show size ++ ", given " ++ index) Refuted)
+            note (preNote caller name ("i >= 0 and i < " ++ maybe lengthOf show size) Refuted) {pnGiven = Just ("i", index)}
       in case evalA env (stripMarks i) of
         Just k | k < 0 || maybe False (k >=) size -> closed <$ misses (show k)
         Just _ | Just _ <- size -> pure closed
         _ | predFrag sh low, refutesI DInt facts low || predFrag sh high && refutesI DInt facts high -> closed <$ misses (renderP (stripMarks i))
           | lowHolds, highHolds -> pure closed
           | impossible facts -> pure closed
-          | otherwise -> (not lowHolds, not highHolds) <$ note (PreNote caller name ("i >= 0 and i < " ++ maybe lengthOf show size) IndexTrap)
+          | otherwise -> (not lowHolds, not highHolds) <$ note (preNote caller name ("i >= 0 and i < " ++ maybe lengthOf show size) IndexTrap)
           where lowHolds = predFrag sh low && entailsI DInt facts low
                 highHolds = predFrag sh high && entailsI DInt facts high
                 low = canonLen ints sh (SBin ">=" i (SInt 0))
@@ -1782,7 +1818,7 @@ goE tab ints caller = go
     -- and it hid the loop from the scan specialisation. It is not paid.
 
     -- an index into a linear vector, which the run-time always tests itself
-    mayMiss name = note (PreNote caller name "i >= 0 and i < its length" IndexTrap)
+    mayMiss name = note (preNote caller name "i >= 0 and i < its length" IndexTrap)
 
     goSpine sh facts e = do
       let (h, args) = spine e
@@ -1832,7 +1868,7 @@ goE tab ints caller = go
                   Just (pn, p0) -> do
                     let exact = case drop i intParams of d : _ -> d; [] -> DOther
                         resolved x = canonLen ints sh <$> resolveRefs (`M.lookup` givenAt) (substV pn x p0)
-                    settled <- settleArgument sh callFacts caller f exact (substV pn (SVar pn) p0) RuntimeCheck resolved proofArg
+                    settled <- settleArgument sh callFacts caller f pn exact (substV pn (SVar pn) p0) RuntimeCheck resolved proofArg
                     pure (i, arg, if settled then Nothing else Just (pn, p0))
               let target = if entryNeeded pres supplied
                              then checkedName f supplied else f
@@ -1846,10 +1882,10 @@ goE tab ints caller = go
               case drop i args' of
                 arg : _ -> do
                   let resolved x = Just (canonLen ints sh (substV pn x p0))
-                  _ <- settleArgument sh facts caller f exact p0 open resolved arg
+                  _ <- settleArgument sh facts caller f pn exact p0 open resolved arg
                   pure (foldl' SApp h args')
                 [] -> do
-                  note (PreNote caller f (renderP p0 ++ ", for " ++ argName pn ++ " not given at the call") open)
+                  note (preNote caller f (renderP p0 ++ ", for " ++ argName pn ++ " not given at the call") open)
                   pure (foldl' SApp h args')
         _ -> do
           h' <- go sh facts h
@@ -1858,18 +1894,18 @@ goE tab ints caller = go
     -- One argument's obligation: proved when each value the argument may be
     -- satisfies it, false when none does, `open` otherwise. The answer says
     -- whether anything is left to check.
-    settleArgument sh facts who f exact shown open resolved arg
+    settleArgument sh facts who f pn exact shown open resolved arg
       | always entailsI = True <$ tell (case cases of [(_, Just p)] -> renderP p; _ -> renderP shown) Discharged
-      | always refutesI = True <$ tell (renderP shown ++ given) Refuted
+      | always refutesI = True <$ note (preNote who f (renderP shown) Refuted) {pnGiven = case cases of [_] -> Just (pn, renderP arg); _ -> Nothing}
       | otherwise = False <$ tell (renderP shown ++ (if open == Unproved then given else "")) open
       where
         cases = [(known, resolved x) | (known, x) <- choices sh facts arg]
         always test = and [maybe False (\p -> predFrag sh p && test exact known p) q || impossible known | (known, q) <- cases]
         given = case cases of [_] -> ", given " ++ renderP arg; _ -> ""
-        tell p = note . PreNote who f p
+        tell p = note . preNote who f p
 
     checkedValueNotes f pres = mapM_ report [p | Just (_, p) <- pres]
-      where report p = note (PreNote caller f (renderP p) RuntimeCheck)
+      where report p = note (preNote caller f (renderP p) RuntimeCheck)
 
 -- Bind arguments once, in source order, before checking them in parameter
 -- order. This matters for effectful expressions and for partial calls:

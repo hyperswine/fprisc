@@ -1,1 +1,1 @@
-in at: String.at requires (i >= 0 and i < len s, given i), which is false here
+in at: `String.at` requires `i >= 0 and i < len s`, which is false here.

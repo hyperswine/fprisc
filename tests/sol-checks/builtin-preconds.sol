@@ -23,7 +23,7 @@ cases =
    ("divide-i32","q : I32 -> I32 -> I32 .\nq a b = a / b.\nmain = I32.toInt (q (I32.truncN 3) (I32.truncN 4)).\n","in q: (/) requires (divisor != 0)"),
    ("divide-unsigned","q : I32 -> I32 -> I32 .\nq a b = I32.divU a b.\nmain = I32.toInt (q (I32.truncN 3) (I32.truncN 4)).\n","in q: I32.divU requires (b != 0)"),
    ("remainder-as-a-value","apply : (Int -> Int -> Int) -> Int -> Int .\napply f x = f x 2.\nmain = apply Int.mod 3.\n","in main: Int.mod requires (b != 0"),
-   ("literal-zero","main = 1 / 0.\n","in main: (/) requires (divisor != 0), which is false here"),
+   ("literal-zero","main = 1 / 0.\n","in main: `(/)` requires `divisor != 0`, which is false here."),
    # a branch that a constant switches off asks for nothing
    ("switched-off","chunk = 0.\nq : Int -> Int .\nq a = if chunk > 0 then a / chunk else a.\nmain = q 3.\n",""),
    ("shift","q : Int -> Int -> Int .\nq a b = BITSHIFTL a b.\nmain = q 3 4.\n","in q: BITSHIFTL requires (k >= 0)"),

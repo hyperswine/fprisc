@@ -18,23 +18,23 @@ runs ctx text want = ProcessResult c o e = script ctx text;
 >! root = H.root Unit; work = tempDir "fpr-sol-preconds"; ctx = (root, work);
   _ = refused ctx "> _ = require (1 > 2) \"no\"; print 1.\n" "require (1 > 2) is false here";
   _ = refused ctx ">! _ = require (1 > 2) \"no\"; print 1.\n" "require (1 > 2) is false here";
-  _ = refused ctx "> print ([1,2] ! 2).\n" "(!) requires (i >= 0 and i < 2, given 2), which is false here" >>
-      refused ctx "> print (String.at \"é\" 2).\n" "String.at requires (i >= 0 and i < 2, given 2), which is false here" >>
-      refused ctx "> print (Vector.get 3 (Vector.fromList [1,2,3])).\n" "Vector.get requires (i >= 0 and i < 3, given 3), which is false here";
-  _ = refused ctx "> v = Vector.fromList [1]; print (Vector.set 1 0 v).\n" "Vector.set requires (i >= 0 and i < 1, given 1), which is false here";
+  _ = refused ctx "> print ([1,2] ! 2).\n" "`(!)` requires `i >= 0 and i < 2`, which is false here: this call passes `2` for `i`." >>
+      refused ctx "> print (String.at \"é\" 2).\n" "`String.at` requires `i >= 0 and i < 2`, which is false here: this call passes `2` for `i`." >>
+      refused ctx "> print (Vector.get 3 (Vector.fromList [1,2,3])).\n" "`Vector.get` requires `i >= 0 and i < 3`, which is false here: this call passes `3` for `i`.";
+  _ = refused ctx "> v = Vector.fromList [1]; print (Vector.set 1 0 v).\n" "`Vector.set` requires `i >= 0 and i < 1`, which is false here: this call passes `1` for `i`.";
   _ = runs ctx "> print (String.at \"é\" 1).\n" "169" >>
-      refused ctx "{half}> print (half 0).\n" "half requires" >>
-      refused ctx "{half}g n = if n < 0 then half n else 1.\n> print (g 3).\n" "g: half requires" >>
-      refused ctx "{half}main = print (half 0).\n" "main: half requires" >>
-      refused ctx "{pos}> print (dbl 0).\n" "dbl requires" >>
-      refused ctx "Pos = Refine (n : Int | n > 0).\nW = Type (W Pos | Z).\n> print (W 0).\n" "W requires (n > 0, given 0)" >>
+      refused ctx "{half}> print (half 0).\n" "`half` requires" >>
+      refused ctx "{half}g n = if n < 0 then half n else 1.\n> print (g 3).\n" "g: `half` requires" >>
+      refused ctx "{half}main = print (half 0).\n" "main: `half` requires" >>
+      refused ctx "{pos}> print (dbl 0).\n" "`dbl` requires" >>
+      refused ctx "Pos = Refine (n : Int | n > 0).\nW = Type (W Pos | Z).\n> print (W 0).\n" "`W` requires `n > 0`, which is false here: this call passes `0` for `n`." >>
       checked ctx "Pos = Refine (n : Int | n > 0).\nW = Type (W Pos | Z).\nmk n = W n.\n> print (mk (0 - 1)).\n" "precondition violated: W requires (n > 0), got n=-1" >>
       runs ctx "Pos = Refine (n : Int | n > 0).\nW = Type (W Pos | Z).\nget w = case w of W p -> p | Z -> 0.\n> print (get (W 3)).\n" "3" >>
       refused ctx "> print (1 / 0).\n" "divisor != 0";
   # nothing before a refused statement runs either
-  _ = refused ctx "{half}> print \"first\".\n> print (half 0).\n" "half requires" >>
+  _ = refused ctx "{half}> print \"first\".\n> print (half 0).\n" "`half` requires" >>
       must "a write before a refused statement landed" (not (H.isFile "{work}/first.txt")) "" >>
-      refused ctx "{half}> writePath \"first.txt\" \"x\".\n> print (half 0).\n" "half requires" >>
+      refused ctx "{half}> writePath \"first.txt\" \"x\".\n> print (half 0).\n" "`half` requires" >>
       must "a write before a refused statement landed" (not (H.isFile "{work}/first.txt")) "";
   ProcessResult ec eo ee = sol ctx ["-e","_ = require (1 > 2) \"no\"; print 1"];
   _ = must "-e" (ec != 0 and eo == "" and String.contains "is false here" ee) "exit {ec}\n{eo}{ee}";
@@ -49,8 +49,8 @@ runs ctx text want = ProcessResult c o e = script ctx text;
   # a refined result is a postcondition (Int amendment A5)
   _ = refused ctx "Pos = Refine (n : Int | n > 0).\nz : Int -> Pos .\nz x = 0.\n> print (z 1).\n" "z: the result type ensures (result > 0), which is false at this return" >>
       checked ctx "Pos = Refine (n : Int | n > 0).\nr : Int -> Pos .\nr x = x - 1.\n> print (r 1).\n" "postcondition violated: r ensures result > 0, got result=0" >>
-      refused ctx "NonEmpty = Refine (s : String | len s > 0).\nBox = Type (Box NonEmpty).\n> print (Box \"\").\n" "Box requires (len s > 0" >>
-      refused ctx "Items = Refine (xs : List Int | len xs > 0).\nBox = Type (Box Items).\n> print (Box []).\n" "Box requires (len xs > 0";
+      refused ctx "NonEmpty = Refine (s : String | len s > 0).\nBox = Type (Box NonEmpty).\n> print (Box \"\").\n" "`Box` requires `len s > 0" >>
+      refused ctx "Items = Refine (xs : List Int | len xs > 0).\nBox = Type (Box Items).\n> print (Box []).\n" "`Box` requires `len xs > 0";
   # A nested call may discharge the consumer only because the producer
   # still checks its own promise, including inside a constructor.
   producer = "{pos}r : Int -> Pos .\nr x = x - 1.\n";

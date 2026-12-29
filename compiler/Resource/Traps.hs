@@ -15,7 +15,7 @@ import qualified Data.Map.Lazy as M
 import qualified Data.Set as S
 import Frontend.Syntax (SGuard (..), STop (..))
 import Frontend.Traverse (sFree)
-import Precond (PreNote (..), PreStatus (..))
+import Precond (PreNote (..), PreStatus (..), preNote)
 import Resource.SmallInt (Operation (..))
 
 data Traps = Traps
@@ -36,7 +36,7 @@ traps notes divisions program = Traps
   where
     site f o = S.singleton (Operation f o)
     open = [n | n <- notes, pnStatus n `elem` [RuntimeCheck, BuiltinTrap], pnCallee n `notElem` ["(/)", "(%)"]]
-      ++ [PreNote f ("(" ++ op ++ ")") "divisor != 0" BuiltinTrap | (f, op) <- divisions]
+      ++ [preNote f ("(" ++ op ++ ")") "divisor != 0" BuiltinTrap | (f, op) <- divisions]
     called = M.fromListWith (++)
       [ (f, sFree body ++ concat [sFree e | g <- guards, e <- case g of GBool e -> [e]; GPat _ e -> [e]])
       | TBind f _ guards body <- program ]

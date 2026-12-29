@@ -1,0 +1,7 @@
+# A call that can never meet the callee's precondition is refused with the
+# predicate and the argument said apart, and no repair, because none is certain.
+small : (n : Int | n < 10) -> Int.
+small n = n.
+main =
+  a = small 3;
+  print (a + small 12).

@@ -39,13 +39,13 @@ faults =
   , types "unknown-field" id "(({count = $0, name = \"\"})).count" "(({count = $0, name = \"\"})).missingField" "closed record has no field .missingField"
   , types "unknown-constructor" id "case Some $0 of Some v -> v | _ -> 0" "case Some $0 of Missing v -> v | _ -> 0" "unknown constructor Missing"
   , onNative (types "widths-mixed" (wrap 32 . (+ 1)) "I32.toInt (I32.truncN $0 + I32.truncN 1)" "I32.toInt (I32.truncN $0 + I64.truncN 1)" "Type mismatch in (+). The types I64 and I32 do not match")
-  , needs "need-zero" (+ 200) "$0 + H.share 5" "$0 + H.share 0" "share requires (n > 0, given 0), which is false here"
-  , needs "need-sign" (+ 500) "$0 + H.share (5 - 3)" "$0 + H.share (0 - 3)" "share requires (n > 0, given 0 - 3), which is false here"
-  , needs "zero-divisor" (`div` 4) "$0 / 4" "$0 / 0" "(/) requires (divisor != 0), which is false here"
-  , needs "zero-divisor-named" (`mod` 3) "z$u = 3; $0 % z$u" "z$u = 0; $0 % z$u" "(%) requires (divisor != 0), which is false here"
-  , needs "index-past-end" (+ 2) "$0 + ([1, 2] ! 1)" "$0 + ([1, 2] ! 7)" "(!) requires (i >= 0 and i < 2, given 7), which is false here"
-  , onNative (needs "wide-shift" (wrap 32 . (* 2 ^ (31 :: Int))) "I32.toInt (I32.shl (I32.truncN $0) 31)" "I32.toInt (I32.shl (I32.truncN $0) 32)" "I32.shl requires (k >= 0 and k < 32, given 32), which is false here")
-  , onNative (needs "negative-shift" ((`div` 8) . wrap 64) "I64.toInt (I64.shr (I64.truncN $0) 3)" "I64.toInt (I64.shr (I64.truncN $0) (0 - 1))" "I64.shr requires (k >= 0 and k < 64, given 0 - 1), which is false here")
+  , needs "need-zero" (+ 200) "$0 + H.share 5" "$0 + H.share 0" "`share` requires `n > 0`, which is false here: this call passes `0` for `n`."
+  , needs "need-sign" (+ 500) "$0 + H.share (5 - 3)" "$0 + H.share (0 - 3)" "`share` requires `n > 0`, which is false here: this call passes `0 - 3` for `n`."
+  , needs "zero-divisor" (`div` 4) "$0 / 4" "$0 / 0" "`(/)` requires `divisor != 0`, which is false here."
+  , needs "zero-divisor-named" (`mod` 3) "z$u = 3; $0 % z$u" "z$u = 0; $0 % z$u" "`(%)` requires `divisor != 0`, which is false here."
+  , needs "index-past-end" (+ 2) "$0 + ([1, 2] ! 1)" "$0 + ([1, 2] ! 7)" "`(!)` requires `i >= 0 and i < 2`, which is false here: this call passes `7` for `i`."
+  , onNative (needs "wide-shift" (wrap 32 . (* 2 ^ (31 :: Int))) "I32.toInt (I32.shl (I32.truncN $0) 31)" "I32.toInt (I32.shl (I32.truncN $0) 32)" "`I32.shl` requires `k >= 0 and k < 32`, which is false here: this call passes `32` for `k`.")
+  , onNative (needs "negative-shift" ((`div` 8) . wrap 64) "I64.toInt (I64.shr (I64.truncN $0) 3)" "I64.toInt (I64.shr (I64.truncN $0) (0 - 1))" "`I64.shr` requires `k >= 0 and k < 64`, which is false here: this call passes `0 - 1` for `k`.")
   , arms "arm-option" id "case Some $0 of Some v -> v | None -> 0" "case Some $0 of Some v -> v" "not exhaustive -- no arm matches None"
   , arms "arm-list" id "case [$0] of v :: _ -> v | [] -> 0" "case [$0] of v :: _ -> v" "not exhaustive -- no arm matches Nil"
   , arms "arm-sum" id "case H.Bar $0 of H.Bar v -> v | H.Dot -> 0 | H.Box v _ -> v | H.Tag _ _ -> 1" "case H.Bar $0 of H.Bar v -> v | H.Dot -> 0 | H.Box v _ -> v" "not exhaustive -- no arm matches Tag"
@@ -127,7 +127,8 @@ told wrongs src messages = silent ++ slandered ++ [(c, "shows a module's hash: "
   where
     -- Sol says a module's names as the program does, native without the module
     blames = [(c, unqualified m) | (c, m) <- blamed src messages]
-    unqualified m = case m of { ' ' : 'H' : '.' : rest -> ' ' : unqualified rest; c : rest -> c : unqualified rest; [] -> [] }
+    -- (after a space, or after the backtick that opens a quoted name)
+    unqualified m = case m of { q : 'H' : '.' : rest | q `elem` " `" -> q : unqualified rest; c : rest -> c : unqualified rest; [] -> [] }
     hashed m = case break (== '@') m of
       (_, _ : rest) -> length (takeWhile isHexDigit rest) >= 32 || hashed rest
       _ -> False

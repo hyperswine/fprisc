@@ -699,6 +699,18 @@ below exists.
    the caller.
 3. **Refuted precondition** (item 12): values out of the predicate text,
    one repair, a column. Two of the three precondition reader cases.
+   **Done 29 December:** `` `small` requires `n < 10`, which is false
+   here: this call passes `12` for `n`. `` The predicate and the argument
+   are said apart, the clause about the argument is left out when it is
+   the parameter's own name, and no repair is suggested, because the
+   argument, a guard and the precondition may each be the thing that is
+   wrong. The caret is on the call when that is certain: the one use of
+   the callee followed by the quoted argument, or the only use in the
+   definition. Otherwise it is the statement, branch or arm around the
+   call, or the definition's line. Left as they were: the `require` and
+   `ensures` forms, which still give the definition's line when the site
+   is a binding, the unproved forms, and an operator such as `(!)`, whose
+   site has no name to look for. Conformance `precond-refuted-call`.
 4. **Raw parse families** (item 1) through `explain`, each repair verified
    by a reparse: missing `|`, `=>`, bad escape, `__x`, and the or-pattern
    that binds a name in one alternative.

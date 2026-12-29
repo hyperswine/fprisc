@@ -532,9 +532,11 @@ main = do
     , "f s = case s of \"ab\" -> String.at s 2 | _ -> 0."
     , "f i = if i > 2 then [1,2,3] ! i else 0."
     ]
-  check "a refused index says what it needs and what it was given"
+  -- "@34~" is the offset of the `then` branch, the nearest source mark around
+  -- the call; `g` has one clause and no statement, so it has none.
+  check "a refused index says what it needs, what it was given and where"
     (refusals ChecksAtRunTime (notes "f s i = if i >= String.len s then String.at s (i + 1) else 0.\ng u = [1,2] ! 5.")
-      == ["in f: String.at requires (i >= 0 and i < len s, given i + 1), which is false here", "in g: (!) requires (i >= 0 and i < 2, given 5), which is false here"])
+      == ["in f: @34~ `String.at` requires `i >= 0 and i < len s`, which is false here: this call passes `i + 1` for `i`.", "in g: `(!)` requires `i >= 0 and i < 2`, which is false here: this call passes `5` for `i`."])
   -- catches: an open index that is not listed, or that Builtin refuses before the
   -- std modules it compiles are free of them (docs/2026-12-25-INDEXING-DECISION.md)
   check "an open index says what it needs"

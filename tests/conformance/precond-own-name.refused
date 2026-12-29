@@ -1,1 +1,1 @@
-half requires (n > 0, given 0)
+`half` requires `n > 0`, which is false here: this call passes `0` for `n`.

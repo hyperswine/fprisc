@@ -2,8 +2,8 @@
 # (docs/2026-11-29-PRECONDITIONS-SWEEP.md).
 #   * Transport.open and OwnedTransport.open take (chunk : Int | chunk > 0):
 #     a literal or a caller's own precondition proves it with no run-time
-#     check; `fpr check` refuses a literal 0 ("requires (chunk > 0, given 0),
-#     which is false here").
+#     check; `fpr check` refuses a literal 0 ("requires `chunk > 0`, which is
+#     false here: this call passes `0` for `chunk`.").
 #   * Json.fromWire walks a Wire under a structural measure, not `unsafe`.
 profile base.
 T = use "std/transport".
