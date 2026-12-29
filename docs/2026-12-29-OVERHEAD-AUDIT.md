@@ -1,37 +1,40 @@
-# FP-RISC remaining runtime/codegen overhead — audit at `e3dabbd`
+# FP-RISC runtime and code generation overhead
 
-Date: 2026-12-29. Tree: `origin/main` `e3dabbd` ("Simplify Sol sequencing and
-error propagation"), read in a detached worktree. Scope: runtime overhead in
-generated code and the runtime system — checks, boxing, allocation, dispatch,
-calling convention, regions/ARC, actors, stdlib algorithms, Sol. Not compiler
-compile-time. No benchmarks were re-run; impact figures are either quoted from
-in-tree measurements (named) or mechanism counts (operations per event), and
-are labelled as such.
+**29 December 2026 · Corrected audit**
+
+The original audit used `e3dabbd2`. The review used `1be1ec8d`, which differs
+from that baseline only in this document. The scope is execution of generated
+programs, the runtime and Sol. Compiler build time is outside the scope.
+
+**Reading the evidence.** The original survey used source inspection and
+existing measurements. The Linux cross-check below added Callgrind and QEMU
+results. The follow-up review reproduced the official benchmark failure and
+inspected two new RV64 assembly probes. The official cost table remains
+unverified on this revision. Instruction counts, heap growth and elapsed
+cycles are different metrics. Priorities below are proposals, not measured
+speedups.
 
 ## Short answer
 
-Yes. The abstraction layer is mostly closed — G1, G3–G10 of the 23 Nov
-zero-cost audit measured 0.74–1.00× hand-lowered on 26 Dec
-(`docs/2026-12-26-OPTIMIZATION-CHECK.md`), and the measured G2 shapes
-(record/newtype as loop state) were closed by `74b62fa` the same night
-(`FieldWorkers` now hoists non-atom siblings; `tests/OptRegression.hs:326-383`
-asserts zero `OMake` in the loop worker for those shapes; the cross-check
-below re-ran the measured programs end-to-end and found them at 1.00×
-hand-lowered). What remains is concentrated in five places:
+The 26 December [optimization check](2026-12-26-OPTIMIZATION-CHECK.md)
+measured G1 and G3–G10 at 0.74–1.00× the hand-lowered instruction counts.
+After `74b62fa`, the five G2 programs in the cross-check also reached 1.00×.
+That result covers those particular loop shapes. Five areas still warrant work.
 
 1. **Composition gaps between passes that each work alone** — a product
-   returned by a non-inlined helper and fed into a loop/another helper still
-   boxes; the `piped` kernel's `range |> map |> sum` still builds both
+   returned by a non-inlined helper can still be boxed on the next
+   loop iteration. The `piped` kernel's `range |> map |> sum` still builds both
    lists, because it mixes prelude `List.map` into a `std/list` pipeline
    (see #2 and the cross-check below).
-2. **Profile gates** — QosApp-64, Builtin and plain RV32 get width-0
-   product/variant returns, no inline bump allocation, and (RV32) a
-   runtime-call-bound scalar path.
-3. **Fixed-width numbers on hosted profiles** — I32 is a C call + box per op;
-   I64 boxes outside loops; F64/F32/I64 are boxed/runtime calls on RV32.
+2. **Profile gates** — private result registers depend on the target and
+   calling convention. Inline allocation separately needs a compatible
+   runtime window. QOS Native RV32 has a guarded path for both.
+3. **Fixed-width arithmetic** — hosted 64-bit I32 arithmetic calls runtime
+   helpers on tagged immediates. Ordinary I64 results can allocate. On RV32, I32, I64, F32
+   and F64 use numeric boxes in the ordinary runtime.
 4. **Runtime-system scaling tails** — several O(n)-per-event paths in
    allocation buckets, message copy, selective receive, sleeper drain,
-   `loopWith` settle, and a global ARC lock taken twice per heap message.
+   `loopWith` settle, and ARC lock traffic for copied heap messages.
 5. **Stdlib/Sol asymptotics** — a handful of quadratic string/list/map
    algorithms, and Sol's interpreter/JIT-decline costs.
 
@@ -44,7 +47,7 @@ specialization for the common capture types, dead generated-code dropping
 
 ---
 
-## Clear wins, ranked
+## Findings and candidate optimizations
 
 ### 1. Product-return ∘ field-worker composition (generalised G2)
 
@@ -53,26 +56,43 @@ specialization for the common capture types, dead generated-code dropping
   place*); `compiler/Core/Typed/ProductReturns.hs:192-200,270` (sites are
   only destructuring contexts); pass order `compiler/Compiler/Compile/Link.hs:132,160`
   (field workers before product returns).
-- **Overhead:** loop state produced by a helper that doesn't inline
-  (recursive callee, weight >64 in a recursive caller / >24 elsewhere,
-  cross-unit) allocates every iteration, or the loop gets no field worker.
-  Inlining is the only bridge between the two twins.
-- **Impact:** measured G2 gap was 2.55–3.33× hand-lowered, ~35–50 extra
-  instructions/iteration in 18–26-instruction loops (alloc + load fields
-  back). Any non-inlined step function in a loop pays it. This is the
-  MVU-state / nbody-record shape.
-- **Eliminate:** (a) product-returns pre-pass before field workers, teach
-  `shaped` to recognise a call to a ret-twin as a shaped leaf; or
-  (b) a ProductReturns site kind "argument of a known field-worker/self
-  call". (a) is more general.
-- **Effort/risk:** medium; evaluation-order and region-exit rules need
-  re-checking at argument sites.
-- **Docs:** not acknowledged — the missed-optimizations audit treats the
-  passes separately. The original G2 programs have now been re-measured
-  end-to-end (cross-check below): the in-place shapes are 1.00×. The
-  2.55–3.33× figure above was measured on those old in-place shapes; the
-  non-inlined-helper composition this item describes has not been
-  measured, so its impact here is an estimate.
+- **Observed on RV64:** in the recursive helper probe below, both functions
+  get field workers. The step worker still returns a record pointer. The
+  caller passes it to `$loop.in.recorded`, which loads the two fields at
+  offsets 8 and 16 and jumps back to the scalar worker.
+- **Separate control:** the direct construction probe also emits allocation
+  code in `recorded` on a path back into the loop. Check each path before
+  attributing all allocations to the helper boundary. Static sites do not
+  establish how often a particular input allocates or refills the heap.
+- **Impact:** the historical 2.55–3.33× gap belonged to the original G2
+  programs, now at 1.00×. There is no measured ratio for these new probes.
+- **Next test:** compare both probes with a scalar loop on identical inputs.
+  Count executed instructions and allocated bytes at several iteration counts.
+  Inspect the loop back edge separately from the final returned record.
+- **Candidate change:** teach product returns about arguments to known
+  field workers, or expose eligible result shapes before worker selection.
+  Preserve argument evaluation order, trapping behavior and region lifetimes.
+
+#### Reproducing the two assembly probes
+
+Save this as `helper.fpr`. For `direct.fpr`, change only `(step 1 t)` in
+`recorded` to `{total = t.total + 1, seen = t.seen + 1}`. Keep the helper
+definition in both inputs. Inspect reachable code in each caller.
+
+```text
+profile base.
+Tally = Record { total : Int, seen : Int }.
+step : (k : Int | measure k) -> Tally -> Tally.
+step k t = if k <= 0 then {total = t.total + 1, seen = t.seen + 1} else step (k - 1) t.
+recorded : (n : Int | measure n) -> Tally -> Tally.
+recorded n t = if n <= 0 then t else recorded (n - 1) (step 1 t).
+main = (recorded 10000 {total = 0, seen = 1}).total.
+```
+
+```sh
+./fpr compile --system=posix --target=rv64 helper.fpr helper.s
+./fpr compile --system=posix --target=rv64 direct.fpr direct.s
+```
 
 ### 2. Mixed prelude/`std/list` pipelines still materialise
 
@@ -90,10 +110,12 @@ specialization for the common capture types, dead generated-code dropping
   all-`std/list` version show `$typed.listfusion` and `foldRange`; the
   mixed version keeps `_rangeGo` and `List.map`. Isolated RV64 `piped`
   measured 226 instructions/step and 64 B/step, matching the table.
-- **Impact:** ~9× the hand loop and 64 B/step allocation whenever a
-  pipeline mixes the prelude `List` functions with `std/list`. `built` (cons
-  recursion) is 153/step, 32 B/step (isolated: 151/step) — inherent, that's
-  the data structure.
+- **Impact:** the isolated RV64 mixed kernel retired about 8.94× as many
+  instructions as `plain` and grew the heap by about 64 B/step. The Linux
+  Callgrind comparison against the all-`std/list` spelling is about 4.32×.
+  Neither ratio predicts arbitrary mixed pipelines. Keep both spellings in
+  the suite. The isolated RV64 `built` control cost 151 instructions and
+  about 32 B per step while constructing an actual list.
 - **Eliminate:** teach fusion the prelude `List.map` (and kin), for example
   by proving it equal to `std/list.map` and rewriting it before fusion; or
   write the kernel entirely in `std/list`. A new fold∘map∘range rule is not
@@ -103,29 +125,36 @@ specialization for the common capture types, dead generated-code dropping
 - **Docs:** the kernel-costs note should be corrected to name the mixed
   spelling as the cause.
 
-### 3. Profile gates: product/variant returns and bump allocation off outside HostedBase
+### 3. Private returns and inline allocation have separate gates
 
-- **Where:** `compiler/Compiler/Compile/Emit.hs:341-378`
-  (`typedProductWidth`: HostedBase-64 → backend width, RV32 only under
-  `FPR_QOS_NATIVE_OPT=1` → 2, else 0); `compiler/Codegen.hs:461-467`
-  (width 0 for DirectQX64 and RV32); `compiler/Codegen/Policy.hs:100`
-  (inline bump allocation requires HostedBase). Builtin-64 additionally
-  loses field workers/reuse/local-products (`Link.hs:108-132`).
-- **Overhead:** on QosApp-64 (qa64/qrv64/qx64), Builtin and plain RV32,
-  every Option/Result/pair-returning helper boxes its result and every
-  surviving allocation is an `fpr_alloc` call. qa64/qrv64 backends already
-  supply 8 product registers — only the profile test zeroes them. RV32
-  width 2 excludes 3+-field products (a0–a7 exist).
-- **Eliminate:** admit QosApp/Builtin at backend width (private twins don't
-  cross the host ABI; public entries stay boxed); plain RV32 at width 2,
-  consider 4–8; plain-RV32 bump is the qos-native path minus the opt-in.
-- **Effort/risk:** low code, medium validation. Code-size/cache risk is
-  real and measured: QOS P1 replay retired fewer instructions but cost
-  +1.87% cycles from cache fills (`docs/2026-12-26-QOS-OPTIMIZATION-AUDIT.md`
-  §5). Gate per profile, measure, keep the allocation-budget tool
-  (`docs/2026-12-27-RV32-ALLOCATION-BUDGET.md`) in the loop.
-- **Docs:** acknowledged for QOS (§2.1/§2.3, opt-in RV32 only); Builtin
-  not discussed.
+| Target | Private typed product width | Inline constructor allocation |
+|---|---|---|
+| HostedBase, 64-bit | Backend width, zero on DirectQX64 | Eligible with the required hart access and cell layout |
+| QosApp, 64-bit | 0 | No hosted bump path |
+| Builtin and raw units | 0 | Separate heap contracts |
+| Ordinary RV32 | 0 | No default portable window assumption |
+| Eligible QOS Native RV32 with `FPR_QOS_NATIVE_OPT=1` | 2 | Eligible with `HartTp`, bump enabled and a supported cell |
+
+These are upper bounds with pair returns enabled. A zero width disables a
+private convention. Inlining, immediate constructors and local elimination
+can still remove allocations. Variant results have additional specialization
+and site checks. Public entries retain their normal calling convention.
+
+- **Returns:** see `compiler/Compiler/Compile/Emit.hs:293,341–346` and
+  `compiler/Codegen.hs:461–467`. A backend register count alone does not
+  authorize the compiler to change a caller or callee. Keep raw exports out
+  of experiments and check both ends of every private call.
+- **Allocation:** `compiler/Codegen/Policy.hs:99–100` covers the hosted path.
+  The separate W32 branch in `compiler/Codegen/Target/RV.hs:736–748` also
+  depends on `compiler/Compiler/Compile/Target.hs:132–149`. Bare-metal code
+  can use the same thread register without a valid allocation window.
+  `nativeQosTarget` in `compiler/Compiler/CommandLine.hs:181–189` excludes
+  loaded apps, libraries, raw units and Builtin. Verify window ownership,
+  refill behavior and allocation accounting before extending this path.
+- **Validation:** change one gate per experiment. Track text size, retired
+  instructions, cache fills and cycles. The [QOS replay](2026-12-26-QOS-OPTIMIZATION-AUDIT.md)
+  spent 1.87% more cycles despite retiring fewer instructions. Retain the
+  [RV32 allocation budget](2026-12-27-RV32-ALLOCATION-BUDGET.md).
 
 ### 4. RV32 scalar path is runtime-call bound
 
@@ -133,58 +162,56 @@ specialization for the common capture types, dead generated-code dropping
   — RV32 Int loops keep tagged ops with bignum slow-path tag tests per op,
   and 31-bit Int overflows *more* often. Float inline W64-only
   (`compiler/Codegen/Expression.hs:93,1048-1145`): F64/F32 ops are C calls
-  on RV32 and F64 results are boxed leaves that allocate. Vector/string
-  fast reads require W64 + Hosted/Qos (`VectorRead.hs:33-35`,
-  `StringRead.hs:28-31`) — a C call per `Vector.Lin.get`/`String.at`.
-  No InlineCalls/TRMC/reuse/normalize on RV32.
-- **Impact:** kernel table, per step RV32 vs RV64: `float` 559 vs 23
-  instructions, `word32` 255 vs 54, `word64` 250 vs 75, `indexed` 145 vs
-  141 (the remainder + checked read are calls on both). Per-op C call vs
-  1–3 inline instructions is likely the largest RV32 delta after allocation.
-- **Eliminate, in value/effort order:** F32 inline on RV32 (bits fit the
-  word); RawInts at W32 (fit tests at 31 bits; `Interval` already runs at
-  W32); guarded string/vector reads at W32; F64 inline with
-  unbox/rebox or a raw-pair convention (check hard-float first — on
-  soft-float targets inline F64 is a libcall anyway).
-- **Effort/risk:** medium each.
-- **Docs:** QOS audit §4 notes RV32 lacks reuse/TRMC/LoopCalls; the
-  float/vector-read gates are not itemised. Kernel-costs acknowledges
-  `word32/64`/`indexed` prices.
+  on RV32. Both result types allocate ordinary numeric leaves. The 32-bit
+  F32 payload fits a register, but arbitrary float bits can resemble a tagged
+  integer or a pointer. `runtime/numeric.inc:18–51` explicitly uses `T_BITS`
+  variants 5 and 6 for F64 and F32 on RV32.
+- **Impact:** the recorded RV32/RV64 instruction counts per step are
+  `float` 559/23, `word32` 255/54 and `word64` 250/75. The `float` loop uses
+  **F64**. It gives no isolated estimate for F32. Persistent `Vector.get`
+  remains a call on hosted RV64 too. See #6.
+- **Next steps:** test W32 integer loop versioning with 31-bit fit checks
+  and exact overflow fallback. Assess guarded string and vector reads
+  independently. For F32, separate targets with floating-point instructions
+  from soft-float targets. Keep raw bits within proven typed paths and box
+  at ordinary value boundaries. Test NaNs, signed zero and transport through
+  generic containers. On RV32IMAC, measure integer and memory work first.
 
-### 5. I32 arithmetic is a C call + box per op (hosted); I64 boxes outside loops
+### 5. Hosted I32 calls and I64 allocations
 
-- **Where:** no I32 lowering in `compiler/Codegen/Expression.hs`;
-  `compiler/Representation/Primitives.hs:165-202` shows I32 `Managed`
-  (boxed) with runtime entries for every op including `+` and comparisons.
-  I64 `+ - *`/bit-ops/comparisons inline unbox/op/rebox on W64, but
-  `/ %`, shifts, `neg/not/clz/ctz/popcnt`, conversions stay C, and the
-  rebox allocates whenever raw-bits forwarding can't apply (non-loop code,
-  escaping result).
-- **Impact:** kernel `word32` 54 instructions/step RV64 vs `plain` 25;
-  `word64` 75/step and ~20 heap bytes/step. "The hosted profiles where
-  `Int` is the cheaper number" (kernel-costs) — fixed-width code pays for
-  the width it asked for.
-- **Eliminate:** mirror the I64 inline treatment for I32 on W64
-  (unbox/op/rebox, comparisons to predicate); add I64 shift/neg/not
-  inline. The bigger version — I32 as bits-in-word like F32 — is ABI-wide.
-- **Effort/risk:** low–medium for inline ops.
-- **Docs:** prices acknowledged in kernel-costs; no fix proposed there.
+- **I32 representation:** `runtime/i32.h:5–26` packs a signed, sign-extended
+  32-bit value as a tagged immediate on 64-bit machines. Only the RV32
+  branch allocates a `T_BITS` leaf for that result. The compiler's
+  `Managed` classification alone says nothing about a heap allocation.
+- **Measured evidence:** the hosted x86-64 loop calls two additions and a
+  conversion per iteration. In the isolated QEMU runs, RV64 `word32` took
+  about 54 instructions/step with zero measured heap growth. RV32 took
+  about 255 instructions/step and grew the heap by 196,608 bytes over
+  10,000 steps. Heap growth depends on reuse and is not an allocation count.
+- **Candidate change:** inline common W64 I32 arithmetic, comparisons and
+  conversions using the current tagged representation. Match the wrapping,
+  signedness and shift checks in `runtime/i32.c`. Test extrema and overflow
+  against the runtime. No public ABI change is needed for these operations.
+- **I64 is different:** ordinary results use a numeric leaf
+  (`runtime/numeric.inc:583–612`), with a separate raw Builtin path.
+  W64 raw forwarding can avoid materialization. Inspect remaining reboxes
+  and calls for shifts, division, unary operations and conversions separately.
+  The isolated RV64 `word64` loop took about 76 instructions/step with
+  196,640 bytes of heap growth over 10,000 steps.
 
-### 6. A proved index is still tested; no unchecked read exists
+### 6. Persistent reads and proven bounds are separate opportunities
 
-- **Where:** `docs/2026-12-25-INDEXING-DECISION.md`: "today a proved index
-  is still tested by the operation… No such read exists." Guarded
-  vector/string reads pay tag test + length load + 2 compares per access
-  with C fallback on miss. Kernel `indexed` is 141 instructions/step on
-  RV64 (includes `i % 64` remainder call); `scanned` 26/step.
-- **Eliminate:** an unchecked read used after the compiler's own test or
-  proof — makes proved indexing cheaper than now and would let the
-  `(in f)` precondition naming come back for free (it was removed because
-  the second test cost +15–72% on scan/index kernels).
-- **Effort/risk:** medium; the proof must be the one the interval/precond
-  pass already discharges, so the trusted surface is the prover.
-- **Docs:** acknowledged, explicitly "separate work". Builtin refusing
-  unproved indexes is decided-not-for-1.0 (139 open indexes on the ledger).
+- **Guarded reads first.** RV64 `indexed` calls persistent `Vector.get`.
+  The guarded path in `compiler/Codegen/VectorRead.hs` serves `Vector.Lin.get`.
+  Test a persistent fast path that checks layout, tag and bounds and retains
+  the existing fallback. Measure `i % 64` separately. The historical 141 and
+  isolated 135 instructions per step include both indexing and remainder.
+- **Proof-based elimination later.** The [indexing decision](2026-12-25-INDEXING-DECISION.md)
+  records duplicate-check costs of 15–72%. A proof of bounds applies only
+  to the specific index and collection whose length was established. Retain
+  representation checks unless separately justified. Keep the checked path
+  whenever proof is unavailable. This is independent of whether Builtin
+  should reject programs with open indexing obligations.
 
 ### 7. Return-twin and callback admission declines (the missed-audit residue)
 
@@ -223,32 +250,36 @@ shape; all are contained extensions of patterns a sibling pass already has.
 
 ### 8. Runtime scaling tails (mechanism counts, not measured)
 
-- **Bucket reuse is O(bucket) CAS per allocation.**
-  `runtime/runtime.c:528` `bucket_take` exchanges the whole free-list head
-  to NULL, takes one block, CAS-pushes every remaining block back
-  individually; same for exact-fit `bigfree` (`:879-896`). After a region
-  frees many same-size cells, the next allocation of that size is O(n)
-  atomic RMWs on one cache line — worst in exactly the churn buckets exist
-  for. Fix: pool-private local remainder list, or pop-one CAS loop.
-  Small–medium. Not acknowledged.
-- **Send copies before learning the mailbox is full.**
-  `runtime/actors_api.inc:566` `fpr_send_as` deep-copies + ARC-increfs,
-  then `chan_send` discovers full/dead and decrefs; the inline attempt
-  already resolved the channel (and for fan-in >7 senders scanned the
-  shared ring under `shlock`, up to 64 slots), and the fallback repeats
-  both. Backpressure loops pay a full graph copy per refused send; fan-in
-  pays ~2×64 tag compares under a spinlock per small message. Fix:
-  capacity pre-check on the resolved channel, pass the channel through,
-  cache shared-ring membership. Medium. Not acknowledged.
+- **Bucket recycling republishes every remaining block.** In
+  `runtime/runtime.c:517–544`, the owner takes the list by acquire exchange.
+  For a nonempty list of length n it performs n−1 successful atomic pushes
+  plus any retries. Repeating this until empty without intervening frees
+  takes n(n−1)/2 successful pushes. The exact-fit `bigfree` path also scans
+  for a match (`runtime/runtime.c:879–900`). Real cost depends on bucket
+  occupancy and refill frequency. Prefer an owner-private remainder after
+  the exchange. Preserve cross-hart publication and account for pool reset,
+  migration and teardown. A simple compare-and-swap pop needs a separate
+  proof that node reuse cannot invalidate the saved head and next pointer
+  (the ABA problem).
+- **A refused send can still pay for copying.** In
+  `runtime/actors_api.inc:566–612`, the initial dead-actor check and a
+  successful inline send bypass the ordinary copy. Bounded inboxes size
+  and reserve before copying (`runtime/actors.c:966–1029`). Rejection at
+  reservation can pay for sizing but avoids the copy. Immediate integers
+  travel in their slots. On the fallback path a heap message can be copied
+  and retained before the final ring push fails, for example on a full
+  static channel without a bounded inbox or a receiver exiting concurrently.
+  Count early refusals, late refusals and bytes copied separately. Preserve
+  reservation rollback, dynamic growth and the final synchronized check.
 - **`Sys.loopWith` rescans every boxed vector cell every turn.**
   `runtime/regions.inc:1048` `vec_settle` iterates all elements of all
   non-raw columns per turn with ownership checks — O(len × cols) per frame
   even if one cell changed. Fix: dirty-range/epoch tracking on writes.
   Medium. Not acknowledged.
-- **`Sys.arena` copies the result graph twice** (`regions.inc:965`:
+- **Hosted `Sys.arena` can copy an escaping graph twice** (`regions.inc:965`:
   transfer copy to ownerless slab, teardown, `kp_dup` into caller pool),
-  contradicting its own "one deep copy" comment. Fix: copy directly
-  arena→caller or adopt the slab. Medium. Not acknowledged.
+  on the ordinary path without a memory plane. Explore copying directly
+  from the arena to the caller or adopting the slab. Medium. Not acknowledged.
 - **Message copy restarts on slab overflow** — up to 3 copies of a large
   graph (`runtime/xfer.inc:835`). Fix: size-first threshold heuristic or
   chained slabs. Small–medium. One-pass design deliberate; triple-copy
@@ -261,13 +292,14 @@ shape; all are contained extensions of patterns a sibling pass already has.
 - **Sleeper drain scans all sleepers + reads the clock every hart-loop
   pass** (`actors_chan.inc:626`; POSIX `hal_mtime` is `clock_gettime`).
   Fix: cache nearest deadline, walk only when due. Small. Not acknowledged.
-- **Generic vector tier reconstructs rows and grows by push.**
-  `runtime/vec.c:542-639`: map/filter/fold allocate a tuple per SoA row
-  and `h_push` per element (capacity checks + doubling copies) despite
-  known input length; `h_split` row-reconstructs both halves though
-  `vcopy_range` memcpy exists; `fromList` push-doubles without counting
-  (persistent version already counts). Fix: presize + direct column fill.
-  Small–medium, localised. Mostly unacknowledged.
+- **Generic vector costs depend on the operation.** In `runtime/vec.c:542–646`,
+  `map` and `mapAs` use `row_at` and push each result. Reserve the known
+  length where layout permits, retaining first-element layout inference.
+  `filter` already compacts kept rows in place. `fold` updates its accumulator
+  with `fpr_apply2` and returns the accumulator and vector together. Neither
+  grows an output vector by pushing. Reconstructing composite rows and
+  invoking callbacks can still cost time in all three. Evaluate bulk range
+  copies for `split` and compare counting versus growth for `fromList`.
 - **Layout derivation repeated per cell per graph walk.**
   `runtime/runtime.c:390` `layout_total` → layout-table probe behind
   `PREHEADER`, called per cell in copy sizing *and* copying, region
@@ -326,7 +358,7 @@ shape; all are contained extensions of patterns a sibling pass already has.
   collapses to one allocation; Sol already has HAL equivalents native
   std doesn't use. Medium.
 
-### 10. Sol-only clear wins (scripting/tooling speed, not native programs)
+### 10. Sol interpreter and tooling costs
 
 - **JIT decline not cached; conversion before threshold.**
   `Sol/HandJIT.hs:214-290` caches successes only — a declined kernel
@@ -337,7 +369,7 @@ shape; all are contained extensions of patterns a sibling pass already has.
   threshold. Conversion was 30.5 ms of a 284 ms bench wall (2026-12-14).
   Fix: peek 64 spine cells first, single-pass classify+encode,
   negative-cache declines. Small, low risk.
-- **Preamble quadratics native std fixed:** `String.mapCodes`/`repeat`,
+- **Preamble costs to measure separately:** `String.mapCodes`/`repeat`,
   `List.concat` (foldl append), `groupby`, `find/any/has` via full
   `filter` (no short-circuit), `len/sum/rev/last` as lambda foldl (no
   scheme JIT, PAP apply per element). Small each.
@@ -363,10 +395,10 @@ shape; all are contained extensions of patterns a sibling pass already has.
 
 ## Trade-off decisions (real cost; fixing changes representation, policy or ABI)
 
-1. **Uniform tagged ABI / scalar baseline.** Every parameter/result is one
-   tagged word (63-bit Int, 31-bit RV32); Bool materialises
+1. **Uniform tagged ABI / scalar baseline.** Ordinary arguments and results each
+   occupy one word (63-bit tagged Int, 31-bit RV32). Bool materialises
    (`setl/movzbq` remains in both spellings — G8 closed on ratio, not on
-   mechanism); F64 is bits in a GPR shuttled to FP registers per op.
+   mechanism); W64 F64 bits travel in a GPR between FP operations.
    Hand-lowered loops were 3.5–6.6× C on x86-64 in November (G11: fuel via
    TLS/memory on x64 — A64/RV keep it in a register — overflow guards,
    duplicated adds). A private raw-scalar worker convention would help
@@ -378,7 +410,7 @@ shape; all are contained extensions of patterns a sibling pass already has.
    This is the price of exact Int + fuel/WCET accounting; the question is
    how much of it the versioning/interval passes can be taught to remove,
    not whether to remove the semantics.
-2. **Global ARC lock twice per heap message.** `fpr_arc_incref`
+2. **Global ARC lock on copied heap messages.** `fpr_arc_incref`
    (`runtime/regions.inc:1455`) always locks + hash-probes; receiver drop
    decrefs under the same lock — message throughput across all harts
    serialises on one spinlock even though a fresh copy root has count
@@ -438,25 +470,65 @@ shape; all are contained extensions of patterns a sibling pass already has.
     pattern matching as sequential tag tests (jump-table switch possible,
     code-size vs dispatch depth; all-nullary enums already immediate).
 
-## Suggested order
+## Recommended order and acceptance criteria
 
-1. Fix the `kernel-costs` mailbox panic so the table can be re-checked.
-   G2 is re-measured (1.00×); add the non-inlined-helper loop variant as a
-   regression probe and measure it (#1). Prelude `List.map` fusion (#2).
-2. Cheap admission widenings: float `cheap`, VariantReturns
-   entries/sites, ProductReturns Var/PlannedUpdate leaves (#7).
-3. Runtime small/mechanical: bucket local remainder, sleeper deadline
-   cache, vec.c presizing, exact-size reserve (#8).
-4. QosApp/Builtin product width + plain-RV32 bump behind flags, with
-   cache-aware measurement; F32 inline on RV32; I32 inline ops (#3–#5).
-5. Stdlib quadratics A1/A2 + Sol decline caching (#9, #10) — small,
-   local, quadratic→linear.
-6. Design discussions before code: ARC lock pair, scheduler selection,
-   unchecked proved-index read, raw-scalar workers.
+### P0 — Restore the benchmark
 
----
+Claim the parent mailbox once around the kernel sequence in
+`tests/cases/kernel_costs.fpr`. Pass that inbox to the timing helper.
+Keep one fresh child per kernel so earlier allocations do not prime the
+next measurement. Preserve the runtime guard against duplicate claims.
+Run the official check to completion on both widths, verify the answers
+and inspect regressions before updating any baseline.
 
-## Cross-check, 2026-12-29
+### P1 — Six independent changes
+
+| Work | Evidence required before enabling |
+|---|---|
+| Mixed prelude and std/list fusion (#2) | Compare mixed, all-library and hand loops. Check results, callback order, traps, instructions and heap growth. |
+| Product returns feeding field workers (#1) | Compare both probes and a scalar loop. Separate final boxes from per-iteration work and test region exits. |
+| Hosted I32 lowering (#5) | Compare edge values with runtime results and verify fewer calls in emitted code. |
+| Guarded persistent vector reads (#6) | Measure indexing separately from remainder. Test invalid indices and unsupported layouts against fallback. |
+| Sol buffers and JIT admission (#10) | Sweep append sizes, short lists and repeated declines. Cache only stable refusals for the same program and type context. |
+| Standard library algorithms (#9) | Test scaling for strings and collections. Preserve callback order, failure behavior and observable effects. |
+
+### P2 — Runtime and target experiments
+
+Measure bucket churn, late send failures, sleeper scans and generic vector
+mapping before changing the runtime. Test QOS private return widths and
+allocation policies independently. On Spectre MPU, prioritize integer loops,
+persistent reads and allocation reduction. Compare the same QOS Native
+workloads at fixed clock and cache configuration, checking output, code size,
+instructions, fills and cycles. Require target-specific evidence for F32.
+
+### P3 — Design review
+
+Review ARC ownership, arena transfer, scheduler fairness, proof-based
+unchecked reads and raw scalar calling conventions before implementation.
+The remaining admission cases in #7 can be tested independently.
+
+## Follow-up review at `1be1ec8d`
+
+The official check failed locally on RV64 with FP-RISC 0.25.0-dev. Run from
+the repository root with the RISC-V compiler and both QEMU targets installed.
+
+```sh
+FPR_KERNEL_RECORD=0 FPR_HOME="$PWD" ./fpr sol tests/sol-checks/kernel-costs.sol
+```
+
+```text
+plain 10000 253056 0
+[ERR] withMailbox: this actor already has a typed mailbox
+```
+
+The first count differs slightly from the Linux run below. Both stop on
+the same second mailbox claim. This failure prevents a full table comparison.
+The RV64 probes in #1 were compiled and inspected only. Source checks covered
+the representation and profile gates, send admission, bucket recycling,
+generic vector operations, arena copies and selected Sol paths. No board
+timings, new speedup measurements or baseline updates were made.
+
+## Original Linux cross-check, 2026-12-29
 
 A separate read-only check of the same tree (`e3dabbd`, `fpr 0.25.0-dev`,
 GHC 9.8.2, x86-64 Linux) measured with QEMU `-icount`, callgrind and
@@ -514,9 +586,9 @@ emitted assembly. It corrects #2 above and adds the following.
   `word64` 76/step, ~20 B/step), except `indexed`, which measured 135/step
   on RV64 rather than 141.
 - **`built` on RV32 rose** from 1,198,885 to about 1.37M instructions; the
-  27 Dec table update records 1,388,303. Likely from `74b62fa`'s RV32
-  codegen; not bisected.
-- **The 28 Dec heap regressions were a measurement effect.** Run in
+  27 Dec table update records 1,388,303. Attribution to `74b62fa` remains a hypothesis
+  pending a bisect.
+- **The sequential heap measurements were sensitive to reuse.** Run in
   sequence, cheaper RV32 pair/record loops left fewer recycled slots for
   later kernels (sequential `word32` heap32 523,328; isolated 196,608).
   `7118f94d` isolates each kernel in a fresh actor.
@@ -526,7 +598,8 @@ emitted assembly. It corrects #2 above and adds the following.
   persistent `Vector.get` the same read, and strength-reducing `i % 64`
   when the length is known, is a separate win from the RV32 gates in #4.
 - **Hosted `I32`:** the `word32` loop on x86-64 calls `fpr_g_I32_+_call2`
-  twice and `fpr_g_I32_truncN_call1` once per iteration. Raw Builtin
+  twice and `fpr_g_I32_truncN_call1` once per iteration. These calls use
+  tagged I32 immediates on this target. Raw Builtin
   already has inline wrapping adapters
   (`compiler/Codegen/Target/RV/ScalarAdapters.hs`) that #5 could reuse.
 
