@@ -381,10 +381,17 @@ _startServer routes cfg app0 initial =
   _ = _postAll db (DF.begin app.fields (_storeOf db) model);
   _ = (case KV.trySync db of Ok _ -> Unit | Err why -> error "live: the store refused the first save: {why}");
   listener = (case TCP.listen cfg.address cfg.port of Ok l -> l | Err why -> error "live: cannot listen on {cfg.address}:{cfg.port}: {why}");
+  _ = Sys.stderr "live: http://{(if String.len cfg.address == 0 then "127.0.0.1" else cfg.address)}:{TCP.port listener}/  (store {cfg.store})\n";
+  _ = print "ready {TCP.port listener}";
+  _ = cfg.ready (TCP.port listener);
+  # The caller's mailbox is not the server's to take (std/typedactor withMailbox):
+  # it may hear something else, and an actor that somebody started has it already.
+  # The register's last word is all that comes here, and it is read by its sender.
+  # `ready` may read this mailbox, so it is called before there is a register.
+  me = T.current Unit;
+  last = A.answersTo me;
   # `send` never waits for room, so everything many actors send to has a mailbox
   # that GROWS (std/actor.fpr): a burst costs memory, never a lost request
-  T.withMailbox (fn main ->
-  last = T.address main;
   reg = T.startWith (A.Dynamic 256) (fn self ->
     state = Rs cfg app model (M.empty Ord.int) 1 db saved Nil 1 (M.empty Ord.int) (M.empty Ord.int);
     opened0 = case initial of Nil -> O.Some (_startTickers self state)
@@ -392,9 +399,6 @@ _startServer routes cfg app0 initial =
           app.update (model,L.map (fn c -> (0,c)) initial));
     opened = (case opened0 of O.None -> O.None | O.Some st1 -> _bootReload self st1);
     T.tell last (case opened of O.Some st -> _register self listener st A.tidy0 | O.None -> "quit"));
-  _ = Sys.stderr "live: http://{(if String.len cfg.address == 0 then "127.0.0.1" else cfg.address)}:{TCP.port listener}/  (store {cfg.store})\n";
-  _ = print "ready {TCP.port listener}";
-  _ = cfg.ready (TCP.port listener);
   # ONE actor waits on every socket (std/poller.fpr): idle sessions sleep in their
   # mailboxes and cost no CPU
   poller = PL.start Unit;
@@ -411,7 +415,7 @@ _startServer routes cfg app0 initial =
   # the register's last word is a received root's payload: kept, so it
   # outlives the turn that received it, whatever loop the caller is in.  A
   # register that died ends the program: a server nobody answers is worse
-  (case T.takeFrom main reg of Ok why -> keep why | Err why -> error "live: the register ended: {why}")).
+  case T.takeFrom (A.answers me) reg of Ok why -> keep why | Err why -> error "live: the register ended: {why}".
 
 # ---- the register: the model's single writer ---------------------------------------------
 _register : Self (Reg msg view gate ans) -> TCP.Listener -> Rs -> A.Tidy -> String .

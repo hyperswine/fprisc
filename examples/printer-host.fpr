@@ -229,7 +229,8 @@ run v =
     O.Some {id = row.id, port = camera.port, gate = gate, video = row.h264}) printers;
   # "DETECT SPAGHETTI": a detector on this machine judges one camera picture (see printcheck.fpr).
   _ = PrintCheck.start registry (text "print-check" v) (L.map (fn row -> row.id) printers) cameras;
-  viewPort = TA.withMailbox (fn self ->
+  # The view's port is heard in an actor of its own: this one's mailbox is the gateway's.
+  viewPort = case TA.aside (TA.current Unit) (fn self ->
    parent = TA.address self;
    view = TA.startWith (A.Static 16) (fn me ->
     cfg = {Live.defaults | port = 0, title = "Print room", store = text "store" v, journal = False,
@@ -239,7 +240,7 @@ run v =
        same = (fn a b -> a == b), cache = Unit, view = (fn sid m cache -> (View.view 1000 sid m, Unit)), css = View.css};
     _ = Mvu.run (Live.driver (Live.projected liveConfig UI.document (fn port -> _ = send parent port; Unit) liveSpec)) (Live.application liveSpec);
     Unit);
-   case receiveFromRes self view of Ok port -> port | Err _ -> P.fail 2 "printer host: view unavailable");
+   receiveFromRes self view) of Ok (Ok port) -> port | _ -> P.fail 2 "printer host: view unavailable";
   Gateway.run {address = text "address" v, port = integer 6730 "port" v, origin = text "origin" v, auth = auth, authLimits = authLimits,
     loginHtml = Login.html Unit, loginScript = LoginProgram.src Unit, sessionScript = SessionProgram.src Unit,
     viewPort = viewPort, cameras = cameras, picture = JobBook.picture (text "store" v), snapshot = (fn u -> notes = Care.get care; Registry.merge (Registry.get registry) (J.object [("maintenance",Care.value notes.state),("maintenance_problem",J.Text notes.problem)])), peer = ""}.
