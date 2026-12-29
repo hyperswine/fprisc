@@ -59,8 +59,11 @@ validateProfileMatrix opts0 opts profile system checkOnly stackBudget heapBudget
     exitFailure
   when (oArcFlag opts) $
     refuse "--arc was removed by the ARC amendment (25 Nov 2026): use --raw for the raw ABI (--lib, --export, machineInterrupt); a --heap-budget library unit manages its own memory without a flag"
-  when (oBuiltin opts && usesRawAbi opts && tgtName (oTarget opts) == "rv32") $ do
-    hPutStrLn stderr "profile builtin RV32 currently supports manual ownership only; --raw/--lib/--export/--heap-budget require RV64"
+  when (oWordABI opts && not (oBuiltin opts && oLib opts && not (null (oExports opts))
+          && not (oHardFloat opts || isJust stackBudget || isJust heapBudget))) $
+    refuse "--raw-word-v1 requires Builtin --lib, explicit --export and soft-float without budgets"
+  when (oBuiltin opts && usesRawAbi opts && not (oWordABI opts) && tgtName (oTarget opts) == "rv32") $ do
+    hPutStrLn stderr "profile builtin RV32: general --raw and heap budgets require RV64. Use --raw-word-v1 --lib --export for I32 libraries"
     exitFailure
   when (oBase opts && (oBuiltin opts || oQosApp opts || oRvv opts)) $ do
     hPutStrLn stderr "--system=posix supports hosted executables/modules: no builtin, no QOS app image, no RVV"
@@ -109,7 +112,8 @@ buildTargetConfig opts codegen diagnostic heapBudget halAr compilerStamp =
     rvv = oRvv opts && not a64 && not x64
 
     irPolicy = Policy
-      { polProfile = if usesRawAbi opts then BuiltinArc
+      { polProfile = if oWordABI opts && tgtName (oTarget opts) == "rv32" then BuiltinWord32
+                     else if usesRawAbi opts then BuiltinArc
                      else if oBuiltin opts then (if tgtName (oTarget opts) == "rv32" then Builtin32 else Builtin)
                      else if tgtName (oTarget opts) == "rv32" then Rv32
                      else if qapp then QosApp

@@ -23,6 +23,7 @@ data CompileArguments = CompileArguments
     -- `--heap-budget` library unit selects it with the internal ownership
     -- pass (oRaw False). See usesRawAbi.
     oArcFlag :: Bool, -- `--arc` was given: refused, it was removed for 1.0
+    oWordABI :: Bool, -- checked one-XLEN library, selected by --raw-word-v1
     oRaw :: Bool, -- a RAW unit: allocation-free, no ownership instrumentation (Arc.lowerRaw)
     oLib :: Bool, -- a LIBRARY unit: the file is compiled as an imported module (names qualified), no main, weak shared stubs
     oExports :: [(String, String)], -- C-callable trampolines: (fpr function, C symbol)
@@ -84,7 +85,7 @@ compileOptions =
     "--target=qx64", "--target=qrv64", "--target=qa64", "--target=qa64single", "--target=qa64mac",
     "--float-abi=hard", "--float-abi=soft",
     "--arc", "--callables", "--callables=", "--cost", "--trace-fn", "--trace-fn=", "--remarks", "--remarks=",
-    "--lib", "--raw", "--stdcheck", "--editor-json", "--check-only", "--quiet", "--sol", "--plugin", "--rvv",
+    "--lib", "--raw", "--raw-word-v1", "--stdcheck", "--editor-json", "--check-only", "--quiet", "--sol", "--plugin", "--rvv",
     "--stack-report", "--no-safety", "--no-inline",
     "--prelude=", "--depfile=", "--wcet-facts=", "--manifest=", "--heap-budget=", "--stack-budget=",
     "--foreign=", "--export="
@@ -99,7 +100,7 @@ parseCompileArguments = resolveHost . foldl step defaults . targetArgs
     defaults = CompileArguments
       { oTarget=rv64, oTargetFlag=False, oBuiltin=False, oBase=False,
         oSystem=Nothing, oHost=Nothing, oProfileFlag=Nothing, oFeaturesFlag=[],
-        oArcFlag=False, oRaw=False, oLib=False, oExports=[], oHardFloat=False,
+        oArcFlag=False, oRaw=False, oWordABI=False, oLib=False, oExports=[], oHardFloat=False,
         oA64=False, oA64Mac=False, oX64=False, oX64Mac=False,
         oQosApp=False, oQosSingle=False, oPlugin=False, oRvv=False,
         oStdCheck=False, oSol=False, oPrelude=Nothing, oNoSafety=False,
@@ -139,6 +140,7 @@ parseCompileArguments = resolveHost . foldl step defaults . targetArgs
     step o a | "--remarks=" `isPrefixOf` a = o {oRemarks = Just (drop (length "--remarks=") a)}
     step o "--lib" = o {oLib = True}
     step o "--raw" = o {oRaw = True}
+    step o "--raw-word-v1" = o {oRaw = True, oWordABI = True}
     step o "--float-abi=hard" = o {oHardFloat = True}
     step o "--float-abi=soft" = o {oHardFloat = False}
     step o "--stdcheck" = o {oStdCheck = True}

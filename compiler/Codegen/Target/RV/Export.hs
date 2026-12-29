@@ -1,7 +1,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 -- Final assembly for an already checked RV64 C adapter. No source types,
 -- argument-bank counting, arity admission or placement decisions live here.
-module Codegen.Target.RV.Export (LoweredAdapter, lowerAdapter, adapterAssembly, loweredStack, loweredHeap, renderAdapter, adapterStack, adapterHeap) where
+module Codegen.Target.RV.Export (LoweredAdapter, lowerAdapter, lowerWord32, adapterAssembly, loweredStack, loweredHeap, renderAdapter, adapterStack, adapterHeap) where
 import Codegen.Export.Plan
 import Codegen.Selected (Phys(..),CodeSymbol(..))
 import qualified Codegen.Stack as Stack
@@ -20,13 +20,20 @@ data LoweredAdapter = LoweredAdapter
   }
 
 lowerAdapter :: CheckedAdapter -> LoweredAdapter
-lowerAdapter checked = LoweredAdapter (map render steps) stack heap
+lowerAdapter = lowerWith False
+
+-- Only used after wordProgram has excluded stack, float and tagged transfers.
+lowerWord32 :: CheckedAdapter -> LoweredAdapter
+lowerWord32 = lowerWith True
+
+lowerWith :: Bool -> CheckedAdapter -> LoweredAdapter
+lowerWith narrow checked = LoweredAdapter (map render steps) stack heap
   where
     plan = adapterPlan checked
     CExportSymbol public = adapterPublic plan
     symbol = CodeSymbol public
     bytes = toInteger (frameBytes (adapterFrame plan))
-    steps = adapterSteps checked
+    steps = adapterSteps narrow checked
     implementations = [target | Implementation target <- steps]
     runtime = [target | Runtime target <- steps]
     boundary target = "runtime:" ++ codeName target
@@ -54,17 +61,17 @@ uniformHelper direction kind="fpr_fn__x24arc_x2euniform"++direction++case kind o
   KWord->"Word";KAddr->"Addr";KF64->"F64";KF32->"F32"
   _->error "checked RV64 export: non-raw uniform conversion"
 
-adapterSteps :: CheckedAdapter -> [Step]
-adapterSteps checked=
+adapterSteps :: Bool -> CheckedAdapter -> [Step]
+adapterSteps narrow checked=
   map Asm [ "",
     "# export "++public++" -> "++entry++" ("++unwords (map show (signatureParams sig))++" -> "++show (signatureResult sig)++")",
     "    .section .text."++public++",\"ax\",@progbits",
     "    .balign 4", "    .globl "++public, public++":",
     "    addi sp, sp, -"++show bytes,
-    "    sd ra, "++show saved++"(sp)"
+    (if narrow then "    sw ra, " else "    sd ra, ")++show saved++"(sp)"
   ]++(if adapterUniform plan then uniformArguments else concatMap argument (adapterArguments plan))
    ++[Implementation (CodeSymbol entry)]++result (adapterResult plan)
-   ++map Asm ["    ld ra, "++show saved++"(sp)","    addi sp, sp, "++show bytes,"    ret"]
+   ++map Asm [(if narrow then "    lw ra, " else "    ld ra, ")++show saved++"(sp)","    addi sp, sp, "++show bytes,"    ret"]
   where
     plan=adapterPlan checked
     CExportSymbol public=adapterPublic plan

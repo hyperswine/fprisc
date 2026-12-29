@@ -250,7 +250,7 @@ runSelectWith :: String -> Policy -> Summary.Summary -> (SelectFacts -> [(Block,
 runSelectWith tag policy summary body = do
   let fn = Summary.summaryFn summary
   validatePolicy policy
-  when (polProfile policy `elem` [Builtin, Builtin32, BuiltinArc]) (Left "builtin native lowering requires RISC-V")
+  when (polProfile policy `elem` [Builtin, Builtin32, BuiltinWord32, BuiltinArc]) (Left "builtin native lowering requires RISC-V")
   unless (policyWidth policy == W64) (Left "this native target requires the 64-bit word policy")
   let maxV = Summary.nextValue summary
       tyMap = Summary.valueTypes summary

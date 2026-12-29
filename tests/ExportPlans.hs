@@ -21,6 +21,7 @@ refused label needle value=case value of
 checkExports :: IO ()
 checkExports=do
   checkRepresentations
+  checkWords
   let build abi params result=right (planAdapter abi (CExportSymbol "public") (FprEntrySymbol "fpr_fn_private") (Signature params result))
       mixed=[KF64,KInt,KF32,KBool,KWord,KUnit,KAddr,KF64]
       hard=adapterPlan (build HardFloat mixed KF32)
@@ -166,3 +167,23 @@ checkRepresentations=do
                      (Core.CMk 2 1 [Core.CApp (Core.CVar "I64.truncN") (Core.CInt 2),Core.CMk 2 0 []])))]
   refused "List Int and List I64 values meeting in one branch are refused" "incompatible representations"
     (Representation.solveDirect 0 M.empty True mempty M.empty mixedBranches)
+
+-- No implicit tag conversion, width coercion or unresolved raw calls.
+checkWords :: IO ()
+checkWords = forM_ ["I32","I64"] $ \word -> do
+  let ty = TCon word []
+      wrong = TCon (if word == "I32" then "I64" else "I32") []
+      sig name t n = TSig name (replicate n t,t) (replicate n Nothing)
+      ident = Core.CVar "x"
+      call = Core.CApp (Core.CVar "peer") ident
+      lower t imports body = Exports.wordProgram word [sig "local" t 1] imports
+        [("local","out")] (M.singleton "local" (["x"],body))
+      accepted = lower ty [sig "peer" ty 1] call
+  check "word import" (snd (right accepted) == [("peer",1)])
+  refused "word mismatch" "requires" (lower wrong [] ident)
+  refused "managed word" "requires" (lower (TCon "Int" []) [] ident)
+  refused "missing import" "unsupported" (lower ty [] call)
+  refused "wrong import width" "requires" (lower ty [sig "peer" wrong 1] call)
+  refused "wrong import arity" "unsupported" (lower ty [sig "peer" ty 2] call)
+  refused "stack argument" "requires" (lower ty [sig "peer" ty 9] call)
+  refused "managed expression" "expected a word" (lower ty [] (Core.CStr "bad"))

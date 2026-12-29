@@ -31,7 +31,7 @@ import qualified Codegen.Heap as Heap
 import Codegen.Selected (CodeSymbol (..))
 import qualified Codegen.Stack as Stack
 import Codegen.Target.Common (dataSyntax, functionSymbol)
-import Codegen.Target.RV.Export (LoweredAdapter, loweredHeap, loweredStack, lowerAdapter, adapterAssembly)
+import Codegen.Target.RV.Export (LoweredAdapter, loweredHeap, loweredStack, lowerAdapter, lowerWord32, adapterAssembly)
 import Compiler.CommandLine (CompileArguments (..), nativeQosTarget, usesRawAbi)
 import Compiler.Compile.Link (linkAndOptimize)
 import Codegen.Policy (Policy (..), Profile (..))
@@ -526,12 +526,23 @@ emitNative ei = do
   when (oBuiltin opts && not (usesRawAbi opts) && M.member "machineInterrupt" rootProgRaw) $ do
     hPutStrLn stderr "machineInterrupt requires --raw (the raw, allocation-free handler ABI)"
     exitFailure
-  checkWidth rootProgRaw
+  let wordType = if tgtName tgt == "rv32" then "I32" else "I64"
+      wordRoots = [n | n <- M.keys rootProgRaw, takeWhile (/= '@') n `elem` map fst (oExports opts)]
+      wordLive = reach (M.map definitionReferences rootProgRaw) S.empty wordRoots
+  (wordProg,wordImports) <- if oWordABI opts
+    then either (\why -> hPutStrLn stderr why >> exitFailure) pure
+         (Exports.wordProgram wordType tops0RL foreignTops (oExports opts) (M.restrictKeys rootProgRaw wordLive))
+    else pure (rootProgRaw,[])
+  checkWidth wordProg
   reportTurnsOf (artifactRegions Linked.RootArtifact)
   let importedTemplates = if Options.cgSpecialize codegen && not (usesRawAbi opts) then importedCore else M.empty
       boundarySignatures = maybe M.empty (\(signatures, _, _) -> signatures) arc
+      prepareBoundary
+        | oWordABI opts = Exports.prepareWordExports wordType
+        | usesRawAbi opts && not (oRaw opts) = Exports.prepareUniformExportsWith boundarySignatures
+        | otherwise = Exports.prepareExports
   checkedExports <-
-    case (if usesRawAbi opts && not (oRaw opts) then Exports.prepareUniformExportsWith boundarySignatures else Exports.prepareExports)
+    case prepareBoundary
       (if oHardFloat opts then HardFloat else SoftFloat)
       (oExports opts)
       tops0RL
@@ -546,16 +557,21 @@ emitNative ei = do
           (resultProducts (artifactRegions Linked.RootArtifact))
       (rootSpecialized, rootProductParameters) = mono rootFacts ("root" ++ take 12 rootHash) importedTemplates rootProgRaw
       borrowed = M.restrictKeys importedTemplates importedPrivateNames
-  (rootProg, physicalEntries) <- own arc rootSpecialized
+  (rootProg, physicalEntries) <- if oWordABI opts
+    then own Nothing wordProg
+    else own arc rootSpecialized
   rootReady <-
     ready physicalEntries
       borrowed
       Linked.RootArtifact
       (if usesRawAbi opts then M.keysSet rootProg else Linked.artifactExports (artifactOf Linked.RootArtifact))
-      (rootProg `M.union` erasedConstructorStubs rootProg)
-  let rootExt = NativeImports.importArities rootReady `M.union` extFor
+      -- A word library has no constructors. Even an unreachable stub
+      -- would leave a spurious dependency on the managed allocator.
+      (if oWordABI opts then rootProg else rootProg `M.union` erasedConstructorStubs rootProg)
+  let rootExt = M.fromList wordImports `M.union` NativeImports.importArities rootReady `M.union` extFor
       (rootLowered, rootInput) = typedInput Linked.RootArtifact rootReady rootExt
-      adapters = map (lowerAdapter . Exports.exportAdapter) checkedExports
+      lowerExport = if oWordABI opts && tgtName tgt == "rv32" then lowerWord32 else lowerAdapter
+      adapters = map (lowerExport . Exports.exportAdapter) checkedExports
       adapterFrames = map loweredStack adapters
       publicEntries = map Stack.frameSymbol adapterFrames
       rootEmission =
@@ -565,7 +581,7 @@ emitNative ei = do
           linkedTgt
           rvv
           spec
-          imageExports
+          (if oWordABI opts then [] else imageExports)
           rootExt
           (NativeImports.readySymbols rootReady)
           (Linked.artifactElided (artifactOf Linked.RootArtifact))
@@ -596,8 +612,18 @@ emitNative ei = do
     writeFile file (Wcet.renderFacts (wcetFacts (eiMeasures ei) preTab tops interfaces (emPaths rootEmission) units))
   writeFile (out ++ ".units") (unlines (map fst (preludeOut ++ unitOuts)))
   writeFile (out ++ ".abirev") (show codegenRev)
+  when (oWordABI opts) $ do
+    let entry checked = let plan = Adapter.adapterPlan (Exports.exportAdapter checked)
+                            Adapter.CExportSymbol public = Adapter.adapterPublic plan
+                        in unwords ["export",public,show (length (Adapter.adapterArguments plan))]
+    writeFile (out ++ ".wordabi") $ unlines $
+      ["fpr-raw-" ++ tgtName tgt ++ "-v1"] ++ map entry checkedExports ++
+      [unwords ["import",functionSymbol n,show k] | (n,k) <- wordImports]
   forM_ (oDepfile opts) (writeDepfile out sources (oManifest opts))
-  logEmissionSummary out preludeOut unitOuts pruneEligible reflective imageTableReaders allUnitDefs usedUnitNames rootProg imageExports extFor
+  if oWordABI opts
+    then putStrLn ("wrote " ++ out ++ " and " ++ out ++ ".wordabi (" ++ show (length checkedExports)
+                   ++ " word exports, " ++ show (length wordImports) ++ " word imports)")
+    else logEmissionSummary out preludeOut unitOuts pruneEligible reflective imageTableReaders allUnitDefs usedUnitNames rootProg imageExports extFor
 
 -- Helpers
 

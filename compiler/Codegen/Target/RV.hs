@@ -412,8 +412,8 @@ emitFnRVWithSummary symbols cfg summary = do
                  ++ (if large then " reserve=yes" else "") ++ (if shallow then " shallow=yes" else " shallow=no") ++ " saved="
                  ++ (if null (alSaved allocation) then "none" else intercalate "," (map reg (alSaved allocation))) ++ " " ++ statsLine (alStats allocation)
       header = ["# fn " ++ name ++ " (arity " ++ show (length (sfParams sf)) ++ ") typed-ir rv" ++ show (widthBits (cfgWidth cfg)) ++ " frame=" ++ frameDescription]
-          ++ ["    .section .text." ++ functionSymbol name ++ ",\"ax\",@progbits" | polProfile (cfgPolicy cfg) == BuiltinArc]
-          ++ ["    .balign 4" | polProfile (cfgPolicy cfg) == BuiltinArc]
+          ++ ["    .section .text." ++ functionSymbol name ++ ",\"ax\",@progbits" | polProfile (cfgPolicy cfg) `elem` [BuiltinArc,BuiltinWord32]]
+          ++ ["    .balign 4" | polProfile (cfgPolicy cfg) `elem` [BuiltinArc,BuiltinWord32]]
           ++ visibilityLines ELF WeakDirective (visibilityFor (cfgWeak cfg) symbols name) (functionSymbol name)
           ++ [functionSymbol name ++ ":"]
   checkForms regFile name body
@@ -1085,7 +1085,14 @@ rvSelectTerminator ctx b = case bTerm b of
 -- need no retain/release, exactly as both builtin heaps specify.
 rvRawAdapter :: RVConfig -> Callee -> [VReg] -> VReg -> S Bool
 rvRawAdapter cfg c vs d
-  | polProfile (cfgPolicy cfg) /= BuiltinArc || not (isForeign c) = pure False
+  | not (isForeign c) = pure False
+  -- Only the validated raw-word-v1 library supplies these RV32 operands.
+  -- These operands are all 32 bits, with no managed integer tag.
+  | polProfile (cfgPolicy cfg) == BuiltinWord32, [a,b] <- vs,
+    Just op <- lookup (calleeName c) [("$arc.I32add", R.Add), ("$arc.I32sub", R.Subtract),
+                                      ("$arc.I32and", R.And), ("$arc.I32or", R.Or), ("$arc.I32xor", R.Xor)]
+    = rr op d a b >> pure True
+  | polProfile (cfgPolicy cfg) /= BuiltinArc = pure False
   | cfgWidth cfg == W64, Just adapter <- Scalar.scalarAdapter c (length vs) = rvScalarAdapter d adapter vs >> pure True
   | otherwise = case (calleeName c, vs) of
       (n, [a]) | n `elem` ["$arc.retain", "$arc.release"] -> yes (guarded (\slow -> do

@@ -17,6 +17,7 @@ data Profile
   = HostedBase -- the actor runtime on a hosted OS: fuel, growable stacks, no moving collector
   | Builtin -- the bare-metal profile: no fuel, its own allocator and root scans
   | Builtin32 -- builtin with a 32-bit word, fixed stack, no actor fuel
+  | BuiltinWord32 -- fixed-stack RV32 XLEN library, no tagged or owned values
   | BuiltinArc -- builtin with compiler ARC: consuming/borrowing calls, alias retains
   | QosApp -- a loaded QOS app: the plane's allocation, scheduling and stack growth
   | Rv32 -- the 32-bit word: Int is signed 31-bit, every width needs legalization
@@ -77,6 +78,7 @@ validatePolicy p = case polProfile p of
   Rv32 -> hosted "RV32 builtin ownership/allocator policy is not implemented"
   Builtin -> builtin
   Builtin32 -> builtin
+  BuiltinWord32 -> builtin
   BuiltinArc -> builtin
   where
     hosted withoutFuel
@@ -90,7 +92,7 @@ validatePolicy p = case polProfile p of
 
 -- Word width is separate from the fixed/growable-stack distinction.
 policyWidth :: Policy -> Width
-policyWidth p = if polProfile p `elem` [Rv32,Builtin32] then W32 else W64
+policyWidth p = if polProfile p `elem` [Rv32,Builtin32,BuiltinWord32] then W32 else W64
 
 -- The inline bump fast path (docs/2026-11-03-INLINE-BUMP-ALLOC.md) needs the
 -- hosted runtime's hart window (runtime/fpr.h bump_slab), which only an image

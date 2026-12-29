@@ -95,7 +95,7 @@ compileMain = do
     [] -> compileWithArguments parsed (\_ _ -> pure ())
 
 compileUsage :: String
-compileUsage = "usage: fpr compile [--system=posix|bare-metal|qos-native|qos-portable] [--host=unix] [--profile=builtin|base|extbase|sol[,effects]] [--raw] [--lib] [--target=rv32|rv64|a64|a64mac|x64|x64mac|qx64|qrv64|qa64|qa64single|qa64mac] [--plugin] [--rvv] [--stdcheck] [--quiet] [--prelude=FILE] <in.fpr> <out.s>"
+compileUsage = "usage: fpr compile [--system=posix|bare-metal|qos-native|qos-portable] [--host=unix] [--profile=builtin|base|extbase|sol[,effects]] [--raw|--raw-word-v1] [--lib] [--target=rv32|rv64|a64|a64mac|x64|x64mac|qx64|qrv64|qa64|qa64single|qa64mac] [--plugin] [--rvv] [--stdcheck] [--quiet] [--prelude=FILE] <in.fpr> <out.s>"
 
 -- | What the checker hands back once it has accepted a unit: the module hash
 -- of the unit it read (a library's own; for a program, its root's) and that

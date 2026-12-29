@@ -197,6 +197,32 @@ image on the FP-RISC allocator. The automatic-ARC images (`ARC=1`, `--arc`) were
 removed by the [ARC amendment](docs/2026-11-25-V1-ARC-AMENDMENT.md); only
 `--heap-budget` library units still manage ownership, internally.
 
+For a small unboxed integer library shared with Phantasm, select
+`--raw-word-v1 --lib` with explicit exports. For example, with a sibling
+Phantasm checkout containing the word-v1 fixture, run
+
+```sh
+./fpr compile --profile=builtin --system=bare-metal --target=rv32 \
+  --raw-word-v1 --lib --export=triple:triple,combine:combine,edge:edge \
+  --foreign=../phantasm/test/word-v1/peer32.fpr \
+  ../phantasm/test/word-v1/word32.fpr word.s
+```
+
+Use `I32` for RV32 and `I64` for RV64. Each reachable function needs a
+signature with one to eight words and one word result. The first argument
+and result use a0, and the remaining arguments use a1 through a7. Direct
+calls, parameters, lets, addition, subtraction and bitwise AND, OR and XOR
+are supported. The program cannot use managed data, the heap, floating
+point, indirect calls or refinements. The ordinary I32 representation is
+unchanged outside this mode.
+
+The compiler writes `word.s.wordabi` alongside `word.s.abirev`. The first
+file names the stable profile, directions, linker symbols and arities.
+The second contains the code generation revision. Use the matching
+`--contract word.s.wordabi` with Phantasm. Foreign declarations in the
+word profile use the `fpr_fn_` symbol spelling recorded in that file.
+See the sibling Phantasm test `test/word_abi.sol` for both QEMU images.
+
 The [machine primitive API](docs/archive/2026-09-18-MACHINE-PRIMITIVES.md) adds assembly-backed bit/memory
 operations, CSR access, interrupt masking, atomics and fences. Try
 `make bare-metal-builtin-run PROG=tests/builtin_machine.fpr`.

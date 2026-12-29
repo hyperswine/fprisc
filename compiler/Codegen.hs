@@ -520,7 +520,7 @@ emitNativeUnit adapters source products imports tgt rvv spec exports ext symbols
         ++ (if null floats then [] else rodataDirective format : concatMap (uncurry boxedFloatObject) floats)
         ++ (if null bigInts then [] else rodataDirective format : concatMap (bigIntObject (policyWidth (tgtPolicy tgt)) format) bigInts)
       dat = NativeData.emitStaticDataWithLayout format (policyWidth (tgtPolicy tgt)) (tgtArc tgt) (tgtWeak tgt) exports symbols
-              (if polProfile (tgtPolicy tgt) `elem` [Builtin,Builtin32,BuiltinArc] then Nothing else Just (".Lfpr_layout_table",if polCompactCells (tgtPolicy tgt) then 8 else 16)) emitted
+              (if polProfile (tgtPolicy tgt) `elem` [Builtin,Builtin32,BuiltinWord32,BuiltinArc] then Nothing else Just (".Lfpr_layout_table",if polCompactCells (tgtPolicy tgt) then 8 else 16)) emitted
               (S.fromList (concatMap nfNullaries allFns))
    in Emission
       { emNotes = kernelNotes ++ typedIrNotes (tgtTypedIr tgt) (tgtPolicy tgt) (M.size emitted) loweredIR ++ notes,

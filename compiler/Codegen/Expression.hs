@@ -438,7 +438,7 @@ calleeOf cx h n
   -- Ownership lowering introduces a closed set of consuming C adapters.
   -- Local source definitions still win; these calls have runtime costs,
   -- and never become generated-code fuel boundaries.
-  | polProfile (cxPolicy cx) == BuiltinArc, "$arc." `isPrefixOf` h,
+  | polProfile (cxPolicy cx) `elem` [BuiltinArc,BuiltinWord32], "$arc." `isPrefixOf` h,
     Just a <- M.lookup h (cxExt cx), a == n =
       Just (Callee h (Foreign (functionSymbol h)) (replicate n TVal) TVal)
   -- a product-return twin of another unit answers in registers as it does at home
