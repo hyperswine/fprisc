@@ -136,8 +136,9 @@ jobs:
       LANG: C.UTF-8
     # A run took 28 to 39 minutes in December 2026, depending on the machine, and one was
     # cancelled at the 40 that this used to be. A cancelled job looks like a failed check
-    # and says nothing about the change.
-    timeout-minutes: ${{ github.event_name == 'schedule' && 120 || 60 }}
+    # and says nothing about the change. On 29 December 2026 a run took 50 minutes, and one
+    # on a machine a third slower was cancelled at 60, with 73 of the 102 checks done.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 120 || 90 }}
     defaults:
       run:
         shell: sh
