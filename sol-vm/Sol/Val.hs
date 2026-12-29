@@ -613,16 +613,24 @@ renderNum d
 
 -- vecmapr's landing pad: allocate k native columns, hand their raw base
 -- pointers to the filler (the JIT driver writes every row), then
--- assemble the SoA store AROUND them -- zero copy, no boxing, the
--- constructed vector is column-native from its first instant
+-- assemble the SoA store AROUND them -- zero copy, no boxing (but for a
+-- Bool field), the constructed vector is column-native from its first instant
 vecFromColsM :: Int -> Int -> [ColKind] -> ([Ptr Int64] -> IO ()) -> IO Value
 vecFromColsM n tid ks fill = do
   fps <- mapM (const (mallocForeignPtrArray (max 1 n))) ks
   withMany withForeignPtr fps fill
-  let col KInt fp = CI (max 1 n) fp
-      col KNum fp = CD (max 1 n) (castForeignPtr fp)
-      col KBox _ = error "vecmapr: boxed column cannot be native-built"
-  VVec <$> newIORef (VecStore n (zipWith col ks fps) (RSoA tid ks))
+  cols <- zipWithM (nativeCol n) ks fps
+  VVec <$> newIORef (VecStore n cols (RSoA tid ks))
+
+-- a column around the n raw words native code wrote. The only boxed values a
+-- kernel answers are Bools, written as 0 or 1.
+nativeCol :: Int -> ColKind -> ForeignPtr Int64 -> IO Col
+nativeCol n KInt fp = pure (CI (max 1 n) fp)
+nativeCol n KNum fp = pure (CD (max 1 n) (castForeignPtr fp))
+nativeCol n KBox fp = withForeignPtr fp $ \p -> do
+  a <- newArray_ (0, max 1 n - 1)
+  mapM_ (\i -> peekElemOff p i >>= \w -> writeArray a i $! vBool (w /= 0)) [0 .. n - 1]
+  pure (CB (max 1 n) a)
 
 -- fresh scalar KNum vector from JITted map output
 vecFromNums :: [Double] -> IO Value

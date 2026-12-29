@@ -103,22 +103,35 @@ valBits :: JTy -> Value -> Int64
 valBits JI (VInt a) = fromIntegral a
 valBits _ (VInt a) = d2b (intToDouble a)
 valBits _ (VNum d) = d2b d
-valBits _ _ = 0
+valBits _ v = maybe 0 fst (boolBits v)
 
+-- A Bool rides in and out of a kernel as 0 or 1 (JT). It must come back as
+-- True or False: the Int 1 is not True to a `case`, an `if` or ==.
 bitsVal :: JTy -> Int64 -> Value
 bitsVal JI r = VInt (fromIntegral r)
+bitsVal JT r = vBool (r /= 0)
 bitsVal _ r = VNum (b2d r)
+
+boolBits :: Value -> Maybe (Int64, JTy)
+boolBits (VData t v []) | t == boolT = Just (fromIntegral v, JT)
+boolBits _ = Nothing
 
 accTyOf :: Maybe Value -> Maybe JTy
 accTyOf Nothing = Just JI
 accTyOf (Just (VInt i)) = if fitsI64 i then Just JI else Nothing
 accTyOf (Just (VNum _)) = Just JD
-accTyOf _ = Nothing
+accTyOf (Just v) = snd <$> boolBits v
 
 kindTy :: ColKind -> JTy
 kindTy KInt = JI
 kindTy KNum = JD
 kindTy KBox = JW -- marker: unloadable; jitOKVec rejects any touch
+
+-- the column a kernel's result belongs in: Bools are boxed, as `kindOf` says
+tyKind :: JTy -> ColKind
+tyKind JI = KInt
+tyKind JT = KBox
+tyKind _ = KNum
 
 schemeArities :: M.Map Name Int
 schemeArities = M.fromList [("map", 2), ("filter", 2), ("foldl", 3)]
@@ -197,7 +210,7 @@ schemeCallWith vh name args = case (name, args) of
                         Just v -> pure v
                         Nothing -> do
                           jitIncOverflow jc
-                          verbose ("[jit] " ++ scheme ++ "<" ++ g ++ "> overflowed i64; falling back to interpreter")
+                          verbose ("[jit] " ++ scheme ++ "<" ++ g ++ "> stopped (i64 overflow, division by zero or error); rerunning in the interpreter")
                           fallback
             Just (_, bits) | length bits >= jitThreshold -> jitIncDecline jc >> fallback
             _ -> fallback
@@ -247,18 +260,21 @@ jitCallableWith core scheme f = case f of
   _ -> Nothing
   where
     -- captured scalars carry their own definite type: a VNum weight rides
-    -- as f64 bits, a VInt as a plain i64 (typed inside the driver)
+    -- as f64 bits, a VInt as a plain i64, a Bool as 0 or 1 (typed inside the
+    -- driver)
     toTV (VInt i) = if fitsI64 i then Just (fromIntegral i, JI) else Nothing
     toTV (VNum d) = Just (d2b d, JD)
-    toTV _ = Nothing
+    toTV v = boolBits v
 
 -- hand the native code a fuel cell; reconcile with the VM counter after.
 -- Native code only decrements (accounting, per the function-entry contract);
 -- exhaustion mid-scheme is impossible to act on there — which is fine,
 -- because the schemes are bounded — so the refill/preempt bookkeeping
 -- happens here, once, on return. Returns Nothing when the native kernel
--- overflowed i64 (SFOverflow), signalling the caller to re-run in the
--- exact arbitrary-precision interpreter.
+-- stopped, signalling the caller to re-run in the interpreter: past i64 it
+-- computes the exact answer, and for a division by zero or an `error` it
+-- raises the panic in the program's own words. Kernels are pure, so running
+-- one again changes nothing.
 withFuelCellWith :: VecHooks -> (Ptr Int64 -> IO a) -> IO (Maybe a)
 withFuelCellWith vh body = alloca $ \p -> do
   f0 <- readIORef (vhFuel vh)
@@ -266,8 +282,8 @@ withFuelCellWith vh body = alloca $ \p -> do
   r <- body p
   f1 <- peek p
   case solClassifyFuel f1 of
-    SFTrap -> vmPanic "error raised inside a native kernel (rerun with SOL_JIT=0 for the message)"
-    SFDivZero -> vmPanic "division by zero"
+    SFTrap -> pure Nothing
+    SFDivZero -> pure Nothing
     SFOverflow -> pure Nothing
     _ -> do
       if f1 <= 0
@@ -646,7 +662,7 @@ vecSchemeWith vh scheme f macc r = do
                     Nothing -> jitIncDecline jc >> pure Nothing
                     Just (addr, tid, ftys) -> do
                       res <- withColPtrs st $ \cols -> withFuelCellWith vh $ \pfuel ->
-                        vecFromColsM n tid [if t == JI then KInt else KNum | t <- ftys] $ \outs -> do
+                        vecFromColsM n tid (map tyKind ftys) $ \outs -> do
                           tk0 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
                           runVecMapR addr pfuel (map fst extras) cols n outs
                           when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tk1 -> jitAddKernelNs jc (tk1 - tk0)
@@ -667,7 +683,8 @@ vecSchemeWith vh scheme f macc r = do
                     buf <- mallocForeignPtrArray n
                     withForeignPtr buf (runScalarMap jc (retTy == JI && not (isNothing (vhGpu vh))) addr pfuel (map fst extras) cols n)
                     when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tk1 -> jitAddKernelNs jc (tk1 - tk0)
-                    let (col,kind) = if retTy == JI then (CI n buf,KInt) else (CD n (castForeignPtr buf),KNum)
+                    let kind = tyKind retTy
+                    col <- nativeCol n kind buf
                     VVec <$> newIORef (VecStore n [col] (RScalar kind))
                   _ -> do
                     tk0 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0

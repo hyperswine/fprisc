@@ -16,6 +16,10 @@
  * kind 0/2: map or filter, expected = k : out[k]
  * kind 1/3: fold,          expected = [r]
  * kind 4:   vecmapr,       expected = nOuts : out[nOuts][n]
+ *
+ * The VM throws away what a stopped kernel wrote and runs the loop in the
+ * interpreter. Past the stop the two ISAs may differ (a float too large for
+ * an Int converts to another word on each), so there only the reason counts.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -27,6 +31,11 @@ typedef int64_t (*drv4)(int64_t *, int64_t *, int64_t, int64_t *);
 typedef int64_t (*drvf)(int64_t *, int64_t *, int64_t, int64_t);
 typedef int64_t (*drv5)(int64_t *, int64_t *, int64_t **, int64_t, int64_t *);
 typedef int64_t (*drvf5)(int64_t *, int64_t *, int64_t **, int64_t, int64_t);
+
+/* Codegen.Eval's solClassifyFuel: 0 ran on, 1 overflow, 2 zero divisor, 3 trap */
+static int stopped(int64_t fuel) {
+  return fuel > -(1LL << 60) ? 0 : (int)((-fuel + (1LL << 60)) >> 61);
+}
 
 static void *slurp(const char *path, long *len) {
   FILE *f = fopen(path, "rb");
@@ -76,6 +85,11 @@ int main(int argc, char **argv) {
               for (int64_t j = 0; j < nOuts; j++) { memcpy(got + ngot, outs[j], n * 8); ngot += n; }
               break; }
     default: fprintf(stderr, "unknown kind %ld\n", (long)kind); return 2;
+  }
+  if (hasFuel && stopped(trailer[1])) {
+    int why = stopped(fuel), want = stopped(trailer[1]);
+    printf("%s %s: stopped for reason %d, expected %d\n", why == want ? "ok" : "FAIL", argv[2], why, want);
+    return why != want;
   }
   if (hasFuel && fuel != trailer[1]) {
     printf("FAIL %s: fuel %lld, expected %lld\n", argv[2], (long long)fuel, (long long)trailer[1]);

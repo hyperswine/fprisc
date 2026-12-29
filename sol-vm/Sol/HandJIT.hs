@@ -15,8 +15,9 @@
 -- Everything else is the interpreter's job, by a decline that is
 -- printed under SOL_JIT_DEBUG=1.
 --
--- Integer division rounds down. Arithmetic overflow requests an
--- exact-integer interpreter retry via the shared fuel protocol.
+-- Integer division rounds down. An Int past 64 bits, a zero divisor and an
+-- `error` each stop the kernel via the shared fuel protocol, and the loop
+-- runs again in the interpreter for its exact answer or its own panic.
 --
 -- Cross-checking the OTHER ISA from this host: SOL_HJIT_XCHECK=<dir>
 -- makes every install also assemble the A64 (or x86-64) blob and every

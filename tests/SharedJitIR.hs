@@ -238,6 +238,132 @@ testListSchemes = do
   putStrLn "  [ok] list schemes (map, filter, foldl, overflow, div0, trap, fuel, floats)"
 
 -- ---------------------------------------------------------------------
+-- 2b. Bools, and the prims behind the prelude's %, ^ and F64.ofInt
+-- ---------------------------------------------------------------------
+
+-- Intent: a kernel that answers a Bool says so in its type (JT), which is
+-- what makes the VM hand back True or False and not the Int 1; and a body
+-- that mixes a Bool with a number is refused, never compiled as a number.
+-- The live runs dump cases, so CI replays them on ARM64 as well.
+testBoolsAndPrims :: IO ()
+testBoolsAndPrims = do
+  let x = CVar "x"
+      true = CMk 1 1 []
+      false = CMk 1 0 []
+      -- the prelude's own bodies (Sol.Preamble)
+      prelude =
+        [ ("mod", (["a", "b"], cApp2 "-" (CVar "a") (cApp2 "*" (cApp2 "Num.floorDiv" (CVar "a") (CVar "b")) (CVar "b"))))
+        , ("and", (["a", "b"], CIf (CTagEq 1 1 (CVar "a")) (CVar "b") (CIf (CTagEq 1 0 (CVar "a")) false (CErr "no match"))))
+        , ("or", (["a", "b"], CIf (CTagEq 1 1 (CVar "a")) true (CIf (CTagEq 1 0 (CVar "a")) (CVar "b") (CErr "no match"))))
+        , ("not", (["b"], CIf (CTagEq 1 1 (CVar "b")) false (CIf (CTagEq 1 0 (CVar "b")) true (CErr "no match"))))
+        ]
+      prog :: Prog
+      prog = M.fromList $ prelude ++
+        [ ("mod7", (["x"], cApp2 "mod" x (CInt 7)))
+        , ("modNeg7", (["x"], cApp2 "mod" x (CInt (-7))))
+        , ("modZero", (["x"], cApp2 "mod" x (CInt 0)))
+        , ("whole", (["x"], cApp1 "Num.trunc" x))
+        , ("half", (["x"], cApp2 "/" (cApp1 "F64.ofInt" x) (cApp1 "F64.ofInt" (CInt 2))))
+        , ("small", (["x"], cApp2 "and" (cApp2 ">" x (CInt 2)) (cApp1 "not" (cApp2 "or" (cApp2 ">" x (CInt 5)) (cApp2 "==" x (CInt 4))))))
+        , ("isSmall", (["x"], cApp2 "==" (cApp1 "small" x) true))
+        , ("every", (["ok", "x"], cApp2 "and" (CVar "ok") (cApp2 "<" x (CInt 9))))
+        , ("gated", (["on", "x"], CIf (CVar "on") x (CInt 0)))
+        , ("pairUp", (["x"], CMk 100 2 [cApp1 "mod7" x, cApp1 "small" x]))
+        -- a Bool is not a number, whichever way round
+        , ("join", (["x"], CIf (cApp2 ">" x (CInt 0)) true (CInt 1)))
+        , ("plus", (["x"], cApp2 "+" (cApp2 ">" x (CInt 0)) (CInt 1)))
+        , ("less", (["x"], cApp2 "<" (cApp2 ">" x (CInt 0)) true))
+        , ("equal", (["x"], cApp2 "==" (cApp2 ">" x (CInt 0)) (CInt 1)))
+        , ("tested", (["x"], CIf x (CInt 1) (CInt 0)))
+        , ("matched", (["x"], CIf (CTagEq 1 1 x) (CInt 1) (CInt 0)))
+        , ("ofBool", (["x"], cApp1 "F64.ofInt" (cApp2 ">" x (CInt 0))))
+        , ("floorHalf", (["x"], cApp2 "Num.floorDiv" (cApp2 "Num.div" x (CInt 2)) (CInt 1)))
+        , ("adds", (["ok", "x"], x))
+        , ("floor", (["x"], cApp1 "Num.floor" x))
+        , ("round", (["x"], cApp1 "Num.round" x))
+        ]
+      ints = [-15, -14, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 14]
+      small v = v > 2 && not (v > 5 || v == 4)
+      bit b = if b then 1 else 0
+      evalMap name = do
+        (drv, ir, _, ret) <- assertRight ("build " ++ name) (buildListProgram M.empty "drv_b" prog "map" name JI JI)
+        let mem = M.fromList [(1, mkIntBuf ints), (2, M.empty)]
+            oc = evalSolProgram ir drv [SVAddr 0, SVAddr 1, SVRaw64 (fromIntegral (length ints)), SVAddr 2] 1000 mem
+        assert (name ++ " runs") (soFallback oc == SFNone)
+        pure (ret, soMem oc)
+      wants name ty want = do
+        (ret, mem) <- evalMap name
+        assert (name ++ " type") (ret == ty)
+        assert (name ++ " output") (readIntBuf mem 2 (length ints) == map want ints)
+  wants "mod7" JI (`mod` 7)
+  wants "modNeg7" JI (`mod` (-7))
+  wants "whole" JI id
+  wants "small" JT (bit . small)
+  wants "isSmall" JT (bit . small)
+  (retH, memH) <- evalMap "half"
+  assert "F64.ofInt promotes" (retH == JD && readF64Buf memH 2 (length ints) == map ((/ 2) . fromIntegral) ints)
+
+  -- An Int64 cannot hold a float from 2^63 up, one below -2^63, or a NaN: the
+  -- kernel must stop there, never answer the nearest Int64 (or 0) as it once did.
+  let edge = 9223372036854775808 :: Double
+      inRange = [1024 - edge, -2.5, -0.5, 0.5, 1.5, 2.5, 1e15 + 0.5, edge - 1024]
+      outside = [edge, -edge - 2048, 1e300, 1 / 0, -1 / 0, 0 / 0]
+      floats xs = map (fromIntegral . castDoubleToWord64) xs :: [Int64]
+      toInts = [("floor", map floor inRange), ("round", map round inRange)] :: [(String, [Int64])]
+  forM_ toInts $ \(name, want) -> do
+    (drv, ir, _, ret) <- assertRight ("build " ++ name) (buildListProgram M.empty "drv_f" prog "map" name JD JI)
+    let runOn xs = evalSolProgram ir drv [SVAddr 0, SVAddr 1, SVRaw64 (fromIntegral (length xs)), SVAddr 2] 1000
+          (M.fromList [(1, mkF64Buf xs), (2, M.empty)])
+        oc = runOn inRange
+    assert (name ++ " in range") (ret == JI && soFallback oc == SFNone && readIntBuf (soMem oc) 2 (length inRange) == want)
+    forM_ outside $ \v -> assert (name ++ " stops at " ++ show v) (soFallback (runOn [1.5, v]) == SFOverflow)
+    -- Sol.Parallel shares a map out over the cores only when its kernel is one block
+    (opt, _) <- assertRight ("simplify " ++ name) (simplifySolProgram ir)
+    assert (name ++ " stays one block") (map (length . IR.fnBlocks) (M.elems (M.delete drv opt)) == [1])
+
+  forM_ ["join", "plus", "less", "equal", "tested", "matched", "ofBool", "floorHalf"] $ \name ->
+    assertLeft ("a Bool with a number: " ++ name) (buildListProgram M.empty "drv_no" prog "map" name JI JI)
+  (_, _, accE, retE) <- assertRight "build foldl every" (buildListProgram M.empty "drv_e" prog "foldl" "every" JI JT)
+  assert "a Bool accumulator stays a Bool" (accE == JT && retE == JT)
+  assertLeft "a Bool accumulator that turns into an Int" (buildListProgram M.empty "drv_no" prog "foldl" "adds" JI JT)
+  assertLeft "an Int accumulator that turns into a Bool" (buildListProgram M.empty "drv_no" prog "foldl" "every" JI JI)
+  assertLeft "a filter by an Int" (buildListProgram M.empty "drv_no" prog "filter" "mod7" JI JI)
+  (_, _, _, ftys) <- assertRight "build vecmapr pairUp" (buildVecMapRProgram M.empty "drv_p" prog "pairUp" True [JI] [])
+  assert "a Bool field stays a Bool" (ftys == [JI, JT])
+
+  mjc <- HJ.initJIT
+  forM_ mjc $ \jc -> do
+    let live name = do
+          Just (addr, _, ret) <- HJ.compileScheme jc prog "map" name JI JI
+          (_, out) <- with (1000 :: Int64) $ \pf -> HJ.runMapFilter addr pf ints
+          pure (ret, out)
+    forM_ [("mod7", JI, (`mod` 7)), ("modNeg7", JI, (`mod` (-7))), ("small", JT, bit . small)] $ \(name, ty, want) -> do
+      got <- live name
+      assert ("native " ++ name) (got == (ty, map want ints))
+    Just (addrZ, _, _) <- HJ.compileScheme jc prog "map" "modZero" JI JI
+    stopped <- with (1000 :: Int64) $ \pf -> HJ.runMapFilter addrZ pf [7] >> peek pf
+    assert "native % by zero stops" (solClassifyFuel stopped == SFDivZero)
+    Just (addrE, _, _) <- HJ.compileScheme jc prog "foldl" "every" JI JT
+    forM_ toInts $ \(name, want) -> do
+      Just (addr, _, _) <- HJ.compileScheme jc prog "map" name JD JI
+      (_, out) <- with (1000 :: Int64) $ \pf -> HJ.runMapFilter addr pf (floats inRange)
+      assert ("native " ++ name) (out == want)
+      forM_ outside $ \v -> do
+        why <- with (1000 :: Int64) $ \pf -> HJ.runMapFilter addr pf (floats [1.5, v]) >> peek pf
+        assert ("native " ++ name ++ " stops at " ++ show v) (solClassifyFuel why == SFOverflow)
+    held <- with (1000 :: Int64) $ \pf -> (,) <$> HJ.runFold addrE pf 1 [1, 2, 8] <*> HJ.runFold addrE pf 1 [1, 9, 2]
+    assert "native Bool fold" (held == (1, 0))
+    forM_ [(1, ints), (0, map (const 0) ints)] $ \(on, want) -> do
+      Just (addrG, _, _) <- HJ.compileVecScheme jc prog "vecmap" "gated" True [JI] "s:i" [JT] JI
+      out <- with (1000 :: Int64) $ \pf -> withArray ints $ \col -> withArray [col] $ \cols ->
+        allocaArray (length ints) $ \buf -> do
+          HJ.runScalarMap jc False addrG pf [on] cols (length ints) buf
+          peekArray (length ints) buf
+      assert "native Bool capture" (out == want)
+
+  putStrLn "  [ok] Bools (literal, state, capture, field), %, Num.trunc, F64.ofInt, floor and round past 64 bits"
+
+-- ---------------------------------------------------------------------
 -- 3. Vec schemes: vecmap, vecfilter, vecfold, vecmapr
 -- ---------------------------------------------------------------------
 
@@ -512,10 +638,12 @@ testJ4AndJ1 = do
 
   -- J1: crossCheckBinderSigs agrees on matching checked types, flags mismatches
   let checkedGood = M.fromList [("bump", ([tInt], tInt)), ("isPos", ([tInt], tBool)), ("scale", ([tF64], tF64))]
-      inferredGood = M.fromList [(("bump", [JI]), JI), (("isPos", [JI]), JI), (("scale", [JD]), JD)]
+      inferredGood = M.fromList [(("bump", [JI]), JI), (("isPos", [JI]), JT), (("scale", [JD]), JD)]
       inferredBad = M.fromList [(("bump", [JI]), JD)]
+      boolAsInt = M.fromList [(("isPos", [JI]), JI)]
   assert "J1 crossCheck accepts matching sigs" (null (crossCheckBinderSigs (projectBinderSigs checkedGood) inferredGood))
   assert "J1 crossCheck flags mismatch" (not (null (crossCheckBinderSigs (projectBinderSigs checkedGood) inferredBad)))
+  assert "J1 crossCheck tells a Bool from an Int" (not (null (crossCheckBinderSigs (projectBinderSigs checkedGood) boolAsInt)))
 
   putStrLn "  [ok] J4 A64/X64 codegen, spill stress, live execution & J1 binder cross-check"
 
@@ -547,6 +675,7 @@ main = do
   putStrLn "SharedJitIR:"
   testProfileVerification
   testListSchemes
+  testBoolsAndPrims
   testVecSchemes
   testMetal
   let lanes = Par.lanesFor 10

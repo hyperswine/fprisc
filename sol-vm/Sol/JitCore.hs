@@ -9,11 +9,12 @@
 -- ambiguous / JB bottom).  Nothing here knows how code is emitted; the
 -- shared SSA lowering consumes the typed closure produced here.
 module Sol.JitCore
-  ( JTy (..), BinderSigs, VKey, joinT, promoT, tyChar, isF, numPrims,
+  ( JTy (..), BinderSigs, VKey, joinT, promoT, arithTy, primTy, tyChar, isF, numPrims,
     simpCore, gatherFns, jitOK, jitOKVec, satJoins, prepClosure, checkAll,
     tyExpr, tyExprV, inferSigs, splitMkR,
   ) where
 
+import Control.Monad (guard)
 import Control.DeepSeq (NFData)
 import Data.Binary (Binary)
 import GHC.Generics (Generic)
@@ -33,12 +34,17 @@ fitsI64 i = i >= toInteger (minBound :: Int64) && i <= toInteger (maxBound :: In
 -- reaches the LEAST fixed point -- without it, a recursive call would
 -- poison `join` into JW and stick there.
 --
--- Cross-reference: Sol's JIT uses `JTy` (JB/JI/JD/JW: bottom, exact i64,
--- inexact f64, ambiguous numeric) for dynamic numeric promotion in Sol
+-- JT is a Bool: a raw 0 or 1 inside a kernel, True or False outside it. It
+-- must stay apart from JI. While comparisons were typed JI, a compiled map
+-- answered the Int 1 for True, which every `case` reads as False. So a Bool
+-- never joins, promotes or compares with a number: such a body is refused.
+--
+-- Cross-reference: Sol's JIT uses `JTy` (JB/JI/JD/JW/JT: bottom, exact i64,
+-- inexact f64, ambiguous numeric, Bool) for dynamic numeric promotion in Sol
 -- kernels, whereas the AOT compiler uses `Compiler.DataLayout.Kind` (KI/KD/KS/KB:
 -- raw Int, F64, F32, boxed) for static raw-word callback ABIs. They are
 -- intentionally distinct representations; see `compiler/Compiler/DataLayout.hs`.
-data JTy = JB | JI | JD | JW deriving (Eq, Show, Ord, Generic)
+data JTy = JB | JI | JD | JW | JT deriving (Eq, Show, Ord, Generic)
 
 instance Binary JTy
 instance NFData JTy
@@ -47,32 +53,58 @@ instance NFData JTy
 -- polymorphic positions whose representation depends on the call site.
 type BinderSigs = M.Map Name ([Maybe JTy], Maybe JTy)
 
-joinT :: JTy -> JTy -> JTy
-joinT a b | a == b = a
-joinT JB t = t
-joinT t JB = t
-joinT _ _ = JW
+-- the type of a value that is one or the other; Nothing for a Bool and a number
+joinT :: JTy -> JTy -> Maybe JTy
+joinT a b | a == b = Just a
+joinT JB t = Just t
+joinT t JB = Just t
+joinT a b | a == JT || b == JT = Nothing
+joinT _ _ = Just JW
 
 tyChar :: JTy -> Char
 tyChar JB = '_'
 tyChar JI = 'i'
 tyChar JD = 'd'
 tyChar JW = 'w'
+tyChar JT = 'b'
 
 isF :: JTy -> Bool
 isF t = t == JD || t == JW
 
--- the Numeric HAL prims the typed tier compiles as LLVM intrinsics:
--- (name, arity, arg promotion target, result type)
-numPrims :: M.Map Name (Int, JTy)
+-- can this value stand where a Bool is tested?
+isBool :: JTy -> Bool
+isBool t = t == JT || t == JB
+
+-- the Numeric HAL prims the typed tier compiles inline:
+-- (name, (argument types, result type)). A JD argument also takes an Int and
+-- promotes it; a JI argument takes nothing but an Int.
+--
+-- The prelude's % and ^ are ordinary functions over Num.floorDiv and
+-- Num.trunc, so a prim they gain must be listed here too. Without its row
+-- every loop using them runs in the interpreter, about 100 times slower, and
+-- only SOL_JIT_DEBUG=1 says so. tests/sol-checks/sol-jit-fragment.sol fails then.
+numPrims :: M.Map Name ([JTy], JTy)
 numPrims =
   M.fromList
-    [ ("Num.div", (2, JD)), -- fdiv, always inexact
-      ("F32.ofF64", (1, JD)),
-      ("Num.sqrt", (1, JD)), -- llvm.sqrt.f64
-      ("Num.floor", (1, JI)), -- llvm.floor.f64 + fptosi
-      ("Num.round", (1, JI)) -- llvm.rint.f64 (nearest-even = Haskell round) + fptosi
+    [ ("Num.div", ([JD, JD], JD)), -- fdiv, always inexact
+      ("Num.floorDiv", ([JI, JI], JI)), -- Int `/`, which rounds down as well
+      ("Num.trunc", ([JI], JI)), -- an Int is already whole
+      ("F64.ofInt", ([JD], JD)), -- the promotion itself
+      ("F32.ofF64", ([JD], JD)),
+      ("Num.sqrt", ([JD], JD)), -- llvm.sqrt.f64
+      ("Num.floor", ([JD], JI)), -- llvm.floor.f64 + fptosi
+      ("Num.round", ([JD], JI)) -- llvm.rint.f64 (nearest-even = Haskell round) + fptosi
     ]
+
+-- what a prim answers for arguments of these types, if it takes them
+primTy :: Name -> [JTy] -> Maybe JTy
+primTy g ats = case M.lookup g numPrims of
+  Just (ps, ret) | length ps == length ats, and (zipWith takes ps ats) -> Just ret
+  _ -> Nothing
+  where
+    takes _ JB = True
+    takes JD t = t /= JT
+    takes p t = p == t
 
 -- ---- JITtability: arithmetic-only Core, closed over other such fns --------
 
@@ -131,6 +163,7 @@ jitOK fnAr = ok
       CLet x a b -> ok locals a && ok (x : locals) b
       CIf c t e -> ok locals c && ok locals t && ok locals e
       CTagEq 1 v e | v <= 1 -> ok locals e -- bool test: (e != 0) / (e == 0)
+      CMk 1 v [] -> v == 0 || v == 1 -- False and True
       e@CApp {} ->
         let (h, args) = B.spine e
          in case h of
@@ -139,7 +172,7 @@ jitOK fnAr = ok
                 | g == "f64frombits", [CInt _, CInt _] <- args -> True
                 | g == "f32frombits", [CInt _] <- args -> True
                 | g `notElem` locals, M.member g B.arithOps, length args == 2 -> all (ok locals) args
-                | g `notElem` locals, Just (npAr, _) <- M.lookup g numPrims, npAr == length args -> all (ok locals) args
+                | g `notElem` locals, Just (ps, _) <- M.lookup g numPrims, length ps == length args -> all (ok locals) args
                 | g `notElem` locals, Just ar <- M.lookup g fnAr, ar == length args -> all (ok locals) args
               _ -> False
       _ -> False -- strings, data construction, lambdas, errors: interpreter's job
@@ -222,7 +255,7 @@ checkAll cl =
 -- entries read as JI — the optimistic bottom — and the recomputation is
 -- capped, bailing on the pathological case). Inference returns Nothing
 -- when a construct can't be compiled faithfully: `/` over int-ambiguous
--- (JW) operands, or a non-JI value in a boolean position.
+-- (JW) operands, a number where a Bool is tested, or a Bool used as a number.
 
 type VKey = (Name, [JTy])
 
@@ -236,6 +269,16 @@ promoT a b
   | a == JD || b == JD = JD
   | a == JW || b == JW = JW
   | otherwise = JI
+
+-- what an operator answers for operands of these types; Nothing when it cannot
+-- be compiled faithfully. Only == and != take Bools, and only two of them.
+arithTy :: B.ArithOp -> JTy -> JTy -> Maybe JTy
+arithTy op tx ty
+  | JT `elem` [tx, ty] = if op `elem` [B.OEq, B.ONe] && joinT tx ty == Just JT then Just JT else Nothing
+  | otherwise = case op of
+      B.ODiv | promoT tx ty == JW -> Nothing -- quot or true division? undecidable: bail
+      _ | op `elem` [B.OAdd, B.OSub, B.OMul, B.ODiv] -> Just (promoT tx ty)
+      _ -> Just JT
 
 -- type one Core body; collects demanded callee variants
 tyExpr :: M.Map VKey JTy -> M.Map Name ([Name], Core) -> M.Map Name JTy -> Core -> Maybe (JTy, [VKey])
@@ -255,15 +298,16 @@ tyExpr sigs cl = goT
         pure (tb, d1 ++ d2)
       CIf c t e2 -> do
         (tc, d0) <- goT env c
-        if isF tc
-          then Nothing -- a non-int in boolean position: interpreter's job
-          else do
-            (tt, d1) <- goT env t
-            (te, d2) <- goT env e2
-            pure (joinT tt te, d0 ++ d1 ++ d2)
+        guard (isBool tc) -- a number in boolean position: interpreter's job
+        (tt, d1) <- goT env t
+        (te, d2) <- goT env e2
+        tj <- joinT tt te
+        pure (tj, d0 ++ d1 ++ d2)
       CTagEq 1 _ s -> do
         (ts, d) <- goT env s
-        if isF ts then Nothing else pure (JI, d)
+        guard (isBool ts)
+        pure (JT, d)
+      CMk 1 _ [] -> Just (JT, [])
       ap@CApp {} ->
         let (h, args) = B.spine ap
          in case h of
@@ -283,9 +327,10 @@ tyExpr sigs cl = goT
                     (ty, d2) <- goT env y
                     rt <- arithTy op tx ty
                     pure (rt, d1 ++ d2)
-                | Just (_, ret) <- M.lookup g numPrims,
+                | M.member g numPrims,
                   not (M.member g env) -> do
                     ds <- mapM (goT env) args
+                    ret <- primTy g (map fst ds)
                     pure (ret, concatMap snd ds)
                 | not (M.member g env),
                   M.member g cl -> do
@@ -295,15 +340,6 @@ tyExpr sigs cl = goT
                     pure (M.findWithDefault JB k sigs, k : concatMap snd ds)
               _ -> Nothing
       _ -> Nothing
-
-    arithTy op tx ty = case op of
-      B.ODiv -> case promoT tx ty of
-        JW -> Nothing -- quot or true division? undecidable: bail
-        t -> Just t
-      B.OAdd -> Just (promoT tx ty)
-      B.OSub -> Just (promoT tx ty)
-      B.OMul -> Just (promoT tx ty)
-      _ -> Just JI -- comparisons reify as i64 bools
 
 -- like tyExpr, but the root of a vec dual: the element param (and its
 -- let-aliases) types by COLUMN KIND — CProj k -> colTys !! k
@@ -321,15 +357,15 @@ tyExprV sigs cl scalar colTys es0 env0 e0 = goV es0 env0 e0
         pure (tb, d1 ++ d2)
       CIf c t e2 -> do
         (tc, d0) <- goV es env c
-        if isF tc
-          then Nothing
-          else do
-            (tt, d1) <- goV es env t
-            (te, d2) <- goV es env e2
-            pure (joinT tt te, d0 ++ d1 ++ d2)
+        guard (isBool tc)
+        (tt, d1) <- goV es env t
+        (te, d2) <- goV es env e2
+        tj <- joinT tt te
+        pure (tj, d0 ++ d1 ++ d2)
       CTagEq 1 _ s -> do
         (ts, d) <- goV es env s
-        if isF ts then Nothing else pure (JI, d)
+        guard (isBool ts)
+        pure (JT, d)
       ap@CApp {} ->
         let (h, args) = B.spine ap
          in case h of
@@ -348,12 +384,13 @@ tyExprV sigs cl scalar colTys es0 env0 e0 = goV es0 env0 e0
                   not (S.member g es) -> do
                     (tx, d1) <- goV es env x
                     (ty, d2) <- goV es env y
-                    rt <- arithTyV op tx ty
+                    rt <- arithTy op tx ty
                     pure (rt, d1 ++ d2)
-                | Just (_, ret) <- M.lookup g numPrims,
+                | M.member g numPrims,
                   not (M.member g env),
                   not (S.member g es) -> do
                     ds <- mapM (goV es env) args
+                    ret <- primTy g (map fst ds)
                     pure (ret, concatMap snd ds)
                 | not (M.member g env),
                   not (S.member g es),
@@ -365,12 +402,6 @@ tyExprV sigs cl scalar colTys es0 env0 e0 = goV es0 env0 e0
               _ -> Nothing
       -- delegate the shared leaves
       _ -> tyExpr sigs cl env e
-    arithTyV op tx ty = case op of
-      B.ODiv -> case promoT tx ty of JW -> Nothing; t -> Just t
-      B.OAdd -> Just (promoT tx ty)
-      B.OSub -> Just (promoT tx ty)
-      B.OMul -> Just (promoT tx ty)
-      _ -> Just JI
 
 -- fixpoint over all demanded HELPER variants, seeded by the root body's
 -- demands. rootTy types the root itself (list roots use tyExpr; vec roots
@@ -419,6 +450,7 @@ jitOKVec fnAr scalar loadable elemP0 locals0 = ok (S.singleton elemP0) locals0
       CLet x a b -> ok es locals a && ok (S.delete x es) (x : locals) b
       CIf c t e -> ok es locals c && ok es locals t && ok es locals e
       CTagEq 1 v e | v <= 1 -> ok es locals e -- bool test as int compare
+      CMk 1 v [] -> v == 0 || v == 1 -- False and True
       e@CApp {} ->
         let (h, args) = B.spine e
          in case h of
@@ -428,7 +460,7 @@ jitOKVec fnAr scalar loadable elemP0 locals0 = ok (S.singleton elemP0) locals0
                 | g == "f64frombits", [CInt _, CInt _] <- args -> True
                 | g == "f32frombits", [CInt _] <- args -> True
                 | not (S.member g es), g `notElem` locals, M.member g B.arithOps, length args == 2 -> all (ok es locals) args
-                | not (S.member g es), g `notElem` locals, Just (npAr, _) <- M.lookup g numPrims, npAr == length args -> all (ok es locals) args
+                | not (S.member g es), g `notElem` locals, Just (ps, _) <- M.lookup g numPrims, length ps == length args -> all (ok es locals) args
                 | not (S.member g es), g `notElem` locals, Just ar <- M.lookup g fnAr, ar == length args -> all (ok es locals) args
               _ -> False
       _ -> False

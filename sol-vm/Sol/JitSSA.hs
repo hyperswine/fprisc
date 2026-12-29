@@ -33,6 +33,7 @@ import Control.Monad.State.Strict
 import Data.Bits (shiftL, (.&.), (.|.))
 import Data.List (nub)
 import qualified Data.Map.Strict as M
+import Data.Maybe (fromMaybe)
 import qualified Data.Set as S
 import GHC.Float (castDoubleToWord64, castWord32ToFloat, float2Double)
 import qualified Sol.Bytecode as B
@@ -42,6 +43,7 @@ import Type.Syntax (Type (..))
 
 -- Map Sol JIT numeric types to SolJitIR representations.
 -- JI (exact signed 64-bit integer) -> TRaw W64
+-- JT (a Bool, 0 or 1) -> TRaw W64
 -- JD / JW (IEEE binary64) -> TF64
 -- JB (bottom, e.g. from `error` trap) -> TRaw W64
 jtyToTy :: JTy -> IR.Ty
@@ -51,7 +53,7 @@ jtyToTy t = if isF t then IR.TF64 else IR.TRaw IR.W64
 checkedTypeToJTy :: Type -> Maybe JTy
 checkedTypeToJTy = \case
   TC "Int" -> Just JI
-  TC "Bool" -> Just JI
+  TC "Bool" -> Just JT
   TC "F64" -> Just JD
   TC "F32" -> Just JD
   _ -> Nothing
@@ -167,6 +169,7 @@ coerceSSA (v, from) to
       if isF to
         then emitVal IR.TF64 (IR.OConstF64 0)
         else pure v
+  | (from == JT) /= (to == JT) = error ("JitSSA coerce: a Bool and a number, " ++ show from ++ " -> " ++ show to ++ " (inference bug)")
   | isF from == isF to = pure v
   | not (isF from) = emitVal IR.TF64 (IR.OF64FromRaw64 v)
   | otherwise = error ("JitSSA coerce: demotion " ++ show from ++ " -> " ++ show to ++ " (inference bug)")
@@ -215,7 +218,7 @@ lowerExprSSA le es0 env0 e0 = go es0 env0 e0
       CIf c t f -> do
         (vc, _) <- go es env c
         vp <- emitVal IR.TPred (IR.OPredOfRaw64 vc)
-        let tj = joinT (tyOfSSA le es env t) (tyOfSSA le es env f)
+        let tj = fromMaybe (error "JitSSA lower: a Bool joins a number (inference bug)") (joinT (tyOfSSA le es env t) (tyOfSSA le es env f))
             resTy = jtyToTy tj
         bThen <- freshB
         bElse <- freshB
@@ -237,7 +240,10 @@ lowerExprSSA le es0 env0 e0 = go es0 env0 e0
         vz <- emitVal (IR.TRaw IR.W64) (IR.OConstRaw64 0)
         vp <- emitVal IR.TPred (IR.ORawCmp (if v == 1 then IR.Ne else IR.Eq) ve vz)
         vr <- emitVal (IR.TRaw IR.W64) (IR.ORaw64OfPred vp)
-        pure (vr, JI)
+        pure (vr, JT)
+      CMk 1 b [] -> do
+        v <- emitVal (IR.TRaw IR.W64) (IR.OConstRaw64 (fromIntegral b))
+        pure (v, JT)
       e@CApp {} ->
         let (h, args) = B.spine e
          in case h of
@@ -253,12 +259,12 @@ lowerExprSSA le es0 env0 e0 = go es0 env0 e0
                     (vy, ty) <- go es env y
                     vy' <- if isF rt then coerceSSA (vy, ty) JD else pure vy
                     lowerArith op rt vx' vy'
-                | Just (_, _) <- M.lookup g numPrims,
+                | Just (ps, _) <- M.lookup g numPrims,
                   not (M.member g env),
                   not (S.member g es) -> do
-                    vs <- forM args $ \a -> do
+                    vs <- forM (zip ps args) $ \(p, a) -> do
                       va <- go es env a
-                      coerceSSA va JD
+                      coerceSSA va p
                     lowerNumPrim g vs
                 | not (M.member g env),
                   not (S.member g es) -> do
@@ -304,21 +310,32 @@ lowerExprSSA le es0 env0 e0 = go es0 env0 e0
               then emitVal IR.TPred (IR.OF64Cmp cc vx vy)
               else emitVal IR.TPred (IR.ORawCmp cc vx vy)
           vr <- emitVal (IR.TRaw IR.W64) (IR.ORaw64OfPred vp)
-          pure (vr, JI)
+          pure (vr, JT)
 
     lowerNumPrim g vs = case (g, vs) of
       ("Num.div", [a, b]) -> (,JD) <$> emitVal IR.TF64 (IR.OF64Bin IR.FDiv a b)
+      ("Num.floorDiv", [a, b]) -> (,JI) <$> emitVal (IR.TRaw IR.W64) (IR.OSolArith IR.Div a b)
+      ("Num.trunc", [a]) -> pure (a, JI)
+      ("F64.ofInt", [a]) -> pure (a, JD) -- its JD argument is already promoted
       ("F32.ofF64", [a]) -> (,JD) <$> emitVal IR.TF64 (IR.OF64Unary IR.FURound32 a)
       ("Num.sqrt", [a]) -> (,JD) <$> emitVal IR.TF64 (IR.OF64Unary IR.FUSqrt a)
-      ("Num.floor", [a]) -> do
-        vf <- emitVal IR.TF64 (IR.OF64Unary IR.FUFloor a)
-        vi <- emitVal (IR.TRaw IR.W64) (IR.ORaw64FromF64 vf)
-        pure (vi, JI)
-      ("Num.round", [a]) -> do
-        vf <- emitVal IR.TF64 (IR.OF64Unary IR.FURint a)
-        vi <- emitVal (IR.TRaw IR.W64) (IR.ORaw64FromF64 vf)
-        pure (vi, JI)
+      ("Num.floor", [a]) -> emitVal IR.TF64 (IR.OF64Unary IR.FUFloor a) >>= wholeToInt
+      ("Num.round", [a]) -> emitVal IR.TF64 (IR.OF64Unary IR.FURint a) >>= wholeToInt
       _ -> error ("JitSSA numPrim: " ++ g)
+
+    -- A whole float as an Int. For a NaN, and for anything past 64 bits, the
+    -- machine conversion clamps (ARM64) or answers the least Int (x86-64) where
+    -- the interpreter has an exact Int, so such a value must stop the kernel.
+    -- v * v < 2^126 is |v| < 2^63, and false for a NaN. The add overflows only
+    -- when that fails. No branch: Sol.Parallel shares out one-block kernels only.
+    wholeToInt v = do
+      square <- emitVal IR.TF64 (IR.OF64Bin IR.FMul v v)
+      limit <- emitVal IR.TF64 (IR.OConstF64 (castDoubleToWord64 (2 ^^ (126 :: Int))))
+      fits <- emitVal IR.TPred (IR.OF64Cmp IR.Lt square limit)
+      outside <- emitVal IR.TPred (IR.ONot fits) >>= emitVal (IR.TRaw IR.W64) . IR.ORaw64OfPred
+      top <- emitVal (IR.TRaw IR.W64) (IR.OConstRaw64 maxBound)
+      _ <- emitVal (IR.TRaw IR.W64) (IR.OSolArith IR.Add outside top)
+      (,JI) <$> emitVal (IR.TRaw IR.W64) (IR.ORaw64FromF64 v)
 
 -- Compile a Sol helper/root variant into a SolJitIR Fn.
 lowerVariantSSA :: SSALowerEnv -> VKey -> JTy -> IR.Fn
@@ -561,14 +578,15 @@ buildListProgram checked sym prog scheme root elemTy accTy0 =
                       (ps, body) <- M.lookup root closure
                       tyExpr sigs closure (M.fromList (zip ps rootArgs)) body
                 (sigs, rt) <- inferSigs closure rootTy
-                if isFold && rt /= acc && joinT acc rt /= acc
-                  then stab (joinT acc rt) (n - 1)
+                next <- if isFold then joinT acc rt else Just acc
+                if next /= acc
+                  then stab next (n - 1)
                   else Just (sigs, if isFold then acc else rt, rt)
        in case (length rootPs == (if isFold then 2 else 1), stab accTy0 3) of
             (False, _) -> Left ("JitSSA: arity mismatch for " ++ root)
             (_, Nothing) -> Left ("JitSSA: untypeable kernel " ++ root)
             (True, Just (sigs, accTy, retTy))
-              | scheme == "filter" && retTy /= JI -> Left ("JitSSA: filter predicate must return JI")
+              | scheme == "filter" && retTy /= JT -> Left ("JitSSA: filter predicate must return a Bool")
               | retTy == JW -> Left ("JitSSA: JW result escapes")
               | otherwise ->
                   let rootKey = (root, if isFold then [accTy, elemTy] else [elemTy])
@@ -607,15 +625,16 @@ buildVecProgram checked sym prog scheme root scalar colTys exTys accTy0 =
                 let env0 = M.fromList (zip exPs exTys ++ maybe [] (\a -> [(a, acc)]) accP)
                     rootTy sigs = tyExprV sigs closure scalar colTys (S.singleton elemP) env0 rootBody
                 (sigs, rt) <- inferSigs closure rootTy
-                if isFold && rt /= acc && joinT acc rt /= acc
-                  then stab (joinT acc rt) (n - 1)
+                next <- if isFold then joinT acc rt else Just acc
+                if next /= acc
+                  then stab next (n - 1)
                   else Just (sigs, if isFold then acc else rt, rt)
        in if not (helpersOK && rootOK)
             then Left ("JitSSA: vec kernel " ++ root ++ " failed fragment guard")
             else case stab accTy0 3 of
               Nothing -> Left ("JitSSA: untypeable vec kernel " ++ root)
               Just (sigs, accTy, retTy)
-                | scheme == "vecfilter" && retTy /= JI -> Left ("JitSSA: vecfilter must return JI")
+                | scheme == "vecfilter" && retTy /= JT -> Left ("JitSSA: vecfilter must return a Bool")
                 | retTy == JW -> Left ("JitSSA: JW result escapes")
                 | otherwise ->
                     let le = SSALowerEnv sigs helpers (sym ++ "_") Nothing
@@ -653,7 +672,7 @@ buildVecMapRProgram checked sym prog root scalar colTys exTys =
                       inferF fb = inferSigs closure (\sigs -> tyExprV sigs closure scalar colTys (S.singleton elemP) env0 fb)
                    in case mapM inferF fbodies of
                         Just rs
-                          | all (\(_, t) -> t == JI || t == JD) rs ->
+                          | all ((`elem` [JI, JD, JT]) . snd) rs ->
                               let ftys = map snd rs
                                   sigsAll = M.unions (map fst rs)
                                   le = SSALowerEnv sigsAll helpers (sym ++ "_") Nothing

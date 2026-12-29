@@ -4,8 +4,8 @@
 --
 -- Cross-reference: AOT raw-word specialization uses `Kind` (KI/KD/KS/KB:
 -- raw Int, F64, F32, boxed), whereas Sol's JIT uses `Sol.JitCore.JTy`
--- (JB/JI/JD/JW: bottom, exact i64, inexact f64, ambiguous numeric). They are
--- intentionally separate lattices; see `compiler/Sol/JitCore.hs`.
+-- (JB/JI/JD/JW/JT: bottom, exact i64, inexact f64, ambiguous numeric, Bool).
+-- They are intentionally separate lattices; see `sol-vm/Sol/JitCore.hs`.
 module KernelKinds (Bodies, verifyProjected, verifyProjectedComponent, usesPrimitive) where
 import Core.LoweringPlan (TE(..),keyName)
 import Compiler.DataLayout (Kind(..))
