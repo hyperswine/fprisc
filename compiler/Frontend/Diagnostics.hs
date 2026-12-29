@@ -104,6 +104,20 @@ parseDiagnostics path src bundle = (map fst (NE.toList items), errorBundlePretty
         Set.member expressionPeriod wants,
         Right _ <- parse program path (take pos src ++ "." ++ drop pos src) =
           friendly pos D.MissingPeriod "I expected a period after this definition. Add `.` here before the next definition."
+    -- Some Megaparsec versions stop at the next definition's equals sign
+    -- after reading its name and parameters as part of a signature. Confirm
+    -- that the previous declaration is a signature and that the full repair parses.
+    describe (TrivialError off _ expected)
+      | NE.length (bundleErrors bundle) == 1,
+        Set.member (Tokens (NE.fromList ".")) expected,
+        '=':_ <- drop off src,
+        let start = off - length (takeWhile (/='\n') (reverse (take off src))),
+        start > 0,
+        Just pos <- declarationEnd (start - 1),
+        Right prefix <- parse program path (take pos src ++ "."),
+        TSig{}:_ <- reverse prefix,
+        Right _ <- parse program path (take pos src ++ "." ++ drop pos src) =
+          missingDeclarationPeriod pos
     -- A step of a body with no `;` runs on into the next line, so the parser
     -- stops a line or more after the mistake, at the `.` that ends the body
     -- or at the `=` of the next step. Look back through the definition for
@@ -140,7 +154,7 @@ parseDiagnostics path src bundle = (map fst (NE.toList items), errorBundlePretty
       | NE.length (bundleErrors bundle) == 1,
         Just pos <- declarationEnd off,
         Right _ <- parse program path (take pos src ++ "." ++ drop pos src) =
-          friendly pos D.MissingPeriod "I expected a period here. Add `.` to end this declaration before the next one starts."
+          missingDeclarationPeriod pos
     describe err =
       let off = errorOffset err
           at code msg = (D.diagnostic code Nothing msg)
@@ -182,6 +196,8 @@ parseDiagnostics path src bundle = (map fst (NE.toList items), errorBundlePretty
       in case (reverse [o + trimmed l | (o, l) <- own ++ more, trimmed l > 0], drop (length more) after') of
            (pos:_, _:_) -> Just pos
            _ -> Nothing
+    missingDeclarationPeriod pos =
+      friendly pos D.MissingPeriod "I expected a period here. Add `.` to end this declaration before the next one starts."
     friendly pos code msg =
       ((D.diagnostic code Nothing msg) {D.diagnosticSpan = Just (pointSpan path (SourceOffset pos))},
        FancyError pos (Set.singleton (ErrorFail msg)))
