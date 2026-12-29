@@ -367,7 +367,8 @@ main=do
                      "ambiguous cold cord = coed.", "wrong = double \"x\".",
                      "early = tripel 2.", "triple x = x * 3.",
                      "clauses n =", "  go apple b | apple > 5 = apple;",
-                     "  go banana b = bananna + b;", "  go n 2."]
+                     "  go banana b = bananna + b;", "  go n 2.",
+                     "extra = double 1 2 3.", "three = 3.", "called = three 4."]
       tree = either (error . errorBundlePretty) id (parse program "names.fpr" src)
       sig = sigTable tree
       st = structTable tree
@@ -381,6 +382,13 @@ main=do
     check "argument mismatch preserves expected and actual types"
       (D.ArgumentMismatch "application of double" "Int" "String" `elem` facts &&
        any (isInfixOf "I expected Int here, but this argument has type String." . D.diagnosticMessage) ds)
+    -- Regression: both used to read "The types Int and Int -> t do not match."
+    check ("a call with extra arguments counts them " ++ show facts)
+      (D.ArgumentCount "application of double" 1 3 `elem` facts &&
+       any (isInfixOf "`double` takes 1 argument, but this call gives it 3." . D.diagnosticMessage) ds)
+    check "a call of a value that is not a function names its type"
+      (D.NotAFunction "application of three" "Int" `elem` facts &&
+       any (isInfixOf "I can't call `three`: its type is `Int`, which is not a function." . D.diagnosticMessage) ds)
   let source="unsafe base.\nlate =\n  value = \"a\" % \"b\";\n  value.\nbad = neverBound Unit.\n"
       tops=either (error . errorBundlePretty) id (parse program "contract.fpr" source)
       sigs=sigTable tops; structs=structTable tops

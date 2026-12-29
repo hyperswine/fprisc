@@ -85,6 +85,8 @@ tokenPosition sources anchors file line d=do
     Just (UnknownName name _) -> Just name
     Just (ArgumentMismatch ctx _ _) -> messageToken ctx
     Just (ConflictingTypes ctx _ _) -> messageToken ctx
+    Just (NotAFunction ctx _) -> messageToken ctx
+    Just (ArgumentCount ctx _ _) -> messageToken ctx
     _ -> messageToken (diagnosticMessage d)
   let end=case [l | (_, (f,l))<-M.toList anchors,f==file,l>line] of
         []->length (lines source); ls->minimum ls-1

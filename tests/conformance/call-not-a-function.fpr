@@ -1,0 +1,3 @@
+# A call of a value whose type is not a function names the value and its type.
+n = 3.
+main = print (n 4).

@@ -493,10 +493,18 @@ inferERaw ctx e0 = case e0 of
              pure (t, SApp (SVar (markerPrefix ++ show site ++ "#vec")) e')
          | otherwise -> pure (t, e')
   SApp f x -> do
-    (tf, f') <- inferE ctx f
-    (tx, x') <- inferE ctx x
+    -- Count the whole call's arguments on the way down, so that a callee that
+    -- turns out to take fewer can say how many the call gives.
+    let outside = icArgsOutside ctx
+        inner = case f of SApp{} -> outside + 1; _ -> 0
+        spine = \case SApp g _ -> 1 + spine g; _ -> 0 :: Int
+        -- The name keeps its module hash: the renderer turns it into the name as written.
+        callee = \case SApp g _ -> callee g; SVar n -> Just n; _ -> Nothing
+        given = spine f + 1
+    (tf, f') <- inferE ctx {icArgsOutside = inner} f
+    (tx, x') <- inferE ctx {icArgsOutside = 0} x
     r <- freshT
-    unifyApplication (describe f) tf tx r
+    unifyApplication (Call (describe f) (callee f) given (given + outside)) tf tx r
     transfer ctx f x tf tx
     pure (r, SApp f' x')
   SLam ps b -> do
@@ -962,7 +970,7 @@ sessionRun se0 = do
   -- statement-offset stamp instead of a file:line:col
   rwEvals <- forM (zip [1 :: Int ..] evals) $ \(evi, e) -> do
     nerrs0 <- length <$> gets iErrs
-    r <- snd <$> inferE (ICtx env cons (seSigs se) prof S.empty M.empty (Just ("<eval " ++ show evi ++ ">")) M.empty M.empty M.empty) e
+    r <- snd <$> inferE (ICtx env cons (seSigs se) prof S.empty M.empty (Just ("<eval " ++ show evi ++ ">")) M.empty M.empty M.empty 0) e
     modify $ \st ->
       let (old, new) = splitAt nerrs0 (iErrs st)
        in st {iErrs = old ++ map (Diag.inDefinition ("<eval " ++ show evi ++ ">")) new}
@@ -1108,7 +1116,7 @@ sessionInferSCC se cons written env ns = do
       nerrs0 <- gets (length . iErrs)
       -- params: PSig gets its sig's record type; others infer
       (ptys, penvs, patterns) <- unzip3 <$> mapM (sessionInferParam se cons) ps
-      let baseCtx = ICtx recEnv cons (seSigs se) (seProf se) S.empty M.empty (Just n) M.empty M.empty (M.restrictKeys env (S.fromList ns))
+      let baseCtx = ICtx recEnv cons (seSigs se) (seProf se) S.empty M.empty (Just n) M.empty M.empty (M.restrictKeys env (S.fromList ns)) 0
       ctx <- extendScoped Evidence.ClauseParameter (M.unions penvs) baseCtx
       forM_ (zip [0 ..] patterns) $ \(i, pat) -> rememberPattern (ParameterOf n clauseIndex i) (bindPattern (icLocalIds ctx) pat)
       -- guards run left to right; a pattern guard's binds are in

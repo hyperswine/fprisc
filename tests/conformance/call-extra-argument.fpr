@@ -1,0 +1,4 @@
+# A call that gives a function more arguments than it takes says how many.
+add : Int -> Int -> Int.
+add a b = a + b.
+main = print (add 1 2 3).

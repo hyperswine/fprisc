@@ -4,9 +4,11 @@ Audit at `origin/main` `ef5c057` (29 Dec 2026; after the overhead-audit doc
 `0d5c8aa` and several merges since). Read-only audit of message wording across
 parser/frontend, inference, preconditions/Refine, measures/WCET/cost,
 effects, linearity/ownership, safety, CLI, runtime, Sol VM/REPL, LSP and
-stdlib. No code changed, no messages re-run through a built compiler;
-wording is quoted from source and from `tests/conformance/*.refused`
-substring files and the reader-study cases.
+stdlib. No code changed. The first pass quoted wording from source, from
+`tests/conformance/*.refused` substring files and from the reader-study
+cases without running a compiler. Two later passes did run one: the "Five
+review cases" section, and the review of the same day at the end of this
+page, which also changes the order of work.
 
 ## Short answer
 
@@ -264,7 +266,7 @@ local version gives (`:2319,2347`).
 
 ### 8. CLI/imports: no suggestions where they are obvious
 
-`unknown subcommand` dumps 35 lines of usage, no did-you-mean for `fpr
+`unknown subcommand` dumps 40 lines of usage, no did-you-mean for `fpr
 chek`; unknown options suggest only for 6 retired spellings, not typos
 like `--no-safty` (`app/Main.hs:143-145`, `compiler/Compile.hs:87`,
 `compiler/Compiler/CommandLine.hs:73-80`). `use: no such module file:
@@ -462,6 +464,45 @@ step), except runtime/stdlib which keep the policy shape and gain values.
     `SortedMap.popMin: empty` → `SortedMap.popMin: called on an empty map`
     · delete `[repl] input rejected`.
 
+## Five review cases for direct wording
+
+The first four cases were reproduced with `fpr check`. The fifth comes from
+inspection of the module loader. Start with the integer call and the case
+alternatives. Both diagnostics can point directly to the offending expression.
+
+- **Calling an integer.** With `n = 3.` and `main = n 4.`, the checker
+  says “The types Int and Int -> t16 do not match.” Suggested wording:
+  “I can’t call `n` because it’s an `Int`. This call needs a function.”
+  Use this when the callee already has a known non-function type. An
+  extra argument to a known function is the separate arity case in item 3.
+  [Application checking](../compiler/Infer/Unify.hs)
+- **A name bound in only one case alternative.** For
+  `f x = case x of Some a | None -> a.`, the parser prints
+  `["a"] vs []` and places the caret on the final period. Point at
+  `None` and say “`Some a` binds `a`, but `None` doesn’t. Give `None`
+  its own case arm so you can choose what it returns.”
+  [Pattern parser](../compiler/Frontend/Parser.hs)
+- **Passing a function to itself.** The reproduction for item 6 is
+  `apply f = f f.`, which reports `application of f: occurs check (infinite type)`.
+  Suggested wording: “I can’t infer a type for `f`. Passing `f` to itself
+  would require its type to contain itself.” Use this explanation only
+  when the expression shows self-application. Other infinite types need
+  an explanation grounded in the expression that produced them.
+  [Type unification](../compiler/Infer/Unify.hs)
+- **Requesting an undeclared linear form.** Declare `Packet = Type (Mk Int).`
+  and use `Packet 1` in a signature. The checker says “`Packet 1` names
+  nothing” and puts both repairs in parentheses. Suggested wording:
+  “`Packet 1` asks for the linear form of `Packet`. Only `Packet` is
+  declared. Use `Packet` here, or declare a linear form with `Type 1`.”
+  [Linear form resolution](../compiler/Frontend/LinearForms.hs)
+- **An import cycle.** The loader detects a repeated path on its active
+  import stack and prints `use: module cycle through <path>`. For the
+  cycle rewrite above, show the segment from the first visit to the
+  repeated module, in import order. For example, if `Main` imports `A`
+  and the cycle closes at `A`, say “I can’t load `A` because its imports
+  form a cycle” and show `A → B → C → A`.
+  [Module loader](../compiler/Modules.hs)
+
 ## Shared infrastructure: how migration can be systematic
 
 The plumbing mostly exists; producers don't use it uniformly. That is the
@@ -525,7 +566,7 @@ main finding for planning: this is not 1,000 string edits.
   Prefer one template with values over per-site prose, ≲150 chars, keep
   formatting in trap helpers (failure path only; WCET/fuel unaffected).
   Protocol tokens (above) must not be reworded as prose.
-- **Tests lock old wording:** 142 `tests/conformance/*.refused` substring
+- **Tests lock old wording:** 143 `tests/conformance/*.refused` substring
   files (17 lock `used N time(s)`, 7 `Type mismatch`, 51 touch
   precond/WCET/effects/linearity/safety). Keeping a stable core phrase per
   message minimises churn; substrings update in the same change.
@@ -535,6 +576,9 @@ main finding for planning: this is not 1,000 string edits.
   held cases, since two were spent tuning linearity/`+`.
 
 ## Suggested order
+
+Superseded by "Order after the review" at the end of this page. Kept as
+first written.
 
 1. **Frames:** structured diagnostics for legacy gates → drop banners,
    check-failed fallback, panic wrappers (runtime/Sol print sites
@@ -574,3 +618,97 @@ prose (`Wcet.hs:262-301`); CLI profile-line and subcommand-question
 messages (`Compile.hs:513`, `app/Main.hs:144`); Sol capability grant
 (`Cap.hs:180`); Int overflow (`prims.inc:886`); `View` duplicate-attribute
 (`std/view.fpr:150`); REPL already-defined (`Repl.hs:147`).
+
+## Review, 29 December 2026
+
+A second reading against `main` at `efff5ff2`, with a compiler built from
+it.
+
+### What was checked
+
+- About 25 of the file and line references above were opened. All match.
+- Thirteen quoted messages were run through `fpr check`: extra argument,
+  missing `|` between arms, `=>`, `"\a"`, `__x`, calling an `Int`, the
+  or-pattern, self-application, `Packet 1`, the refuted precondition, the
+  unsafe marker, the record field and `fpr chek`. All print what this page
+  says.
+- The count of 11 first-person sites is right (9 parse rewrites, unbound
+  name, argument mismatch). So are the 17 and 7 locked test wordings.
+- Not checked: the template counts in the inventory table.
+
+### Changed since the audit
+
+`efff5ff2` gave one raw parse case its own message: a bare statement in a
+case arm (`A -> f; g | B -> h`) now says that the `;` ended the case and
+names the three forms that work. It is in the block parser
+(`compiler/Frontend/Parser.hs`, `armStatementMessage`), not in `explain`,
+and it is not in the first person. Bring it into line when the style rule
+below exists.
+
+### Refinements
+
+- **The ranking has no frequency data.** "Frequency x confusion" is a
+  judgement. The only measurement is the reader study, and it covers parse,
+  type, precondition and linearity cases. Nothing measured the banners or
+  the panic wrappers, which are ranked first.
+- **Frames are the riskiest place to start, not the first.** The language
+  server and Sol's trial compile read the `=== ... ===` banners as text.
+  They go last, after the legacy gates emit structured diagnostics.
+- **A rewrite states the fact and one certain repair.** The style here is
+  to suggest only a fix the compiler has checked or that is locally
+  unambiguous. Several rewrites above add general advice that is neither:
+  "convert the text first" (5), "use `F64` division and rounding" (10),
+  "make the recursive call a tail call" (17), "move the shared definitions
+  into a third module" (24). Drop such clauses. Where two repairs are both
+  certain (raise the bound, or price the call), keep both.
+- **Item 15 keeps the jargon it criticises.** The rewrite still prints
+  `ω(print)`. Say "a call to `print`, which has no price" and keep `ω` for
+  `--cost` output.
+- **Where a message points matters as much as its words.** The refuted
+  precondition, the unsafe marker and the record field give a line and no
+  column. The or-pattern error puts its caret on the final period. Each
+  family that is reworded gets its position fixed in the same change.
+- **Runtime prefixes are cheap to change.** `precondition violated:` is
+  matched in 8 files under fprisc's tests, tools and std, the panic markers
+  in 2 each, and none in qos.
+
+### Two things before any rewording
+
+1. **A style rule of one page**, written the same day as
+   [the diagnostic style page](2026-12-29-DIAGNOSTIC-STYLE.md): first person
+   for the compiler's own refusals; expected before found; one checked
+   repair; names as written; no `show` lists, `(s)` or capitals for
+   emphasis; runtime and std keep the shape of the std error policy. Without
+   it each family drifts again.
+2. **Fresh reader cases.** The 18 to 22 result was tuned on the failing
+   answers. Add held-out cases for a family before rewording it, run the
+   study on the old words, then on the new.
+
+### Order after the review
+
+1. Style rule and held-out reader cases for families 2 to 4 below.
+2. **Extra argument and calling a non-function** (item 3 and the first
+   review case). One producer in `Infer/Unify.hs`; the commonest type
+   error; today it reads "The types Int and Int -> r22 do not match."
+   **Done 29 December:** `` `add` takes 2 arguments, but this call gives
+   it 3. `` and ``I can't call `n`: its type is `Int`, which is not a
+   function.`` Facts `ArgumentCount` and `NotAFunction`; conformance
+   `call-extra-argument` and `call-not-a-function`. Neither suggests a
+   repair, because none is certain. A function passed as a parameter and
+   called with too many arguments still reads as an argument mismatch at
+   the caller.
+3. **Refuted precondition** (item 12): values out of the predicate text,
+   one repair, a column. Two of the three precondition reader cases.
+4. **Raw parse families** (item 1) through `explain`, each repair verified
+   by a reparse: missing `|`, `=>`, bad escape, `__x`, and the or-pattern
+   that binds a name in one alternative.
+5. Mismatch direction for signatures (item 4) and the argument position
+   (item 5).
+6. Suggestions for fields, constructors, effects, subcommands, options and
+   imports, on the existing `suggestName`.
+7. The verdict renderer for cost and WCET, and the safety suggestion
+   printed always.
+8. Linearity and effects frames.
+9. Runtime, Sol and std: values added under the std error policy.
+10. Frames: banners, the check-failed fallback and the panic wrappers,
+    together with the language server's text parsing.

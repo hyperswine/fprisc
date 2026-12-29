@@ -135,7 +135,11 @@ data ICtx = ICtx
     icOwner :: Maybe Name,
     icEvidence :: M.Map Name Name,
     icCaptures :: M.Map Name [Capture],
-    icRecursiveSignatures :: TEnv -- published interfaces behind this SCC's provisional calls
+    icRecursiveSignatures :: TEnv, -- published interfaces behind this SCC's provisional calls
+    -- How many arguments the enclosing call gives after this expression, when
+    -- this expression is the callee of that call (`f a` inside `f a b c` has 2).
+    -- Zero anywhere else. Only the extra-argument message reads it.
+    icArgsOutside :: Int
   }
 
 extend :: TEnv -> ICtx -> ICtx

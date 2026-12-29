@@ -23,6 +23,11 @@ data DefinitionStyle = ContextPrefix | MentionedInMessage deriving (Eq,Ord,Show,
 data DiagnosticFact = UnknownName String (Maybe String)
   | ArgumentMismatch String String String
   | ConflictingTypes String String String
+  -- A call whose callee is known not to be a function: the context and its type.
+  | NotAFunction String String
+  -- A call with more arguments than its head takes: the context, how many it
+  -- takes and how many the whole call gives.
+  | ArgumentCount String Int Int
   deriving (Eq,Show,Generic)
 instance NFData DiagnosticFact
 data Diagnostic = Diagnostic
@@ -64,6 +69,8 @@ asWritten called d=d {diagnosticMessage=named (diagnosticMessage d),diagnosticFa
       UnknownName n guess->UnknownName n (named <$> guess)
       ArgumentMismatch ctx a b->ArgumentMismatch (named ctx) (named a) (named b)
       ConflictingTypes ctx a b->ConflictingTypes (named ctx) (named a) (named b)
+      NotAFunction ctx a->NotAFunction (named ctx) (named a)
+      ArgumentCount ctx takes given->ArgumentCount (named ctx) takes given
     named text=case text of
       c:_ | isAlpha c || c `elem` "_$", (name,rest) <- span inName text -> case rest of
         '@':more | (h,after) <- span isHexDigit more, length h==32 -> said name h++named after

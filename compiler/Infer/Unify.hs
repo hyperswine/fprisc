@@ -8,7 +8,7 @@ module Infer.Unify
   ( freshT,
     freshR,
     report,
-    reportCode, reportFact, unifyApplication,
+    reportCode, reportFact, unifyApplication, Call (..),
     warnCode,
     reportIn,
     unify,
@@ -98,12 +98,32 @@ unify = unifyWith Diag.ConflictingTypes
 
 -- In an application the callee supplies the expected parameter type.
 -- Keep ordinary unification symmetric for other constraints.
-unifyApplication :: String -> Type -> Type -> Type -> I ()
-unifyApplication ctx tf tx result = do
+-- Intent: one call site as the argument and arity messages need it. `callHere`
+-- counts the arguments up to and including the one being checked; `callTotal`
+-- counts every argument the whole written call gives.
+data Call = Call {callContext :: String, callHead :: Maybe Name, callHere :: Int, callTotal :: Int}
+
+unifyApplication :: Call -> Type -> Type -> Type -> I ()
+unifyApplication call tf tx result = do
   callee <- zonk tf
   case callee of
     TFn param ret -> unifyWith Diag.ArgumentMismatch ctx param tx >> unify ctx ret result
-    _ -> unify ctx tf (TFn tx result)
+    TV _ -> unify ctx tf (TFn tx result)
+    -- A known type that is not a function can never unify with one. Say what
+    -- is wrong with the call, where the general message would print two types
+    -- ("Int and Int -> r22") that the reader has to decode (audit of
+    -- 29 December 2026, item 3).
+    _ -> do
+      shown <- prettyT callee
+      let named = fmap (\n -> "`" ++ n ++ "`") (callHead call)
+          takes = callHere call - 1
+          count n = show n ++ (if n == 1 then " argument" else " arguments")
+      if takes == 0
+        then reportFact Diag.TypeMismatch (Just (Diag.NotAFunction ctx shown))
+               ("I can't call " ++ fromMaybe "this expression" named ++ ": its type is `" ++ shown ++ "`, which is not a function.")
+        else reportFact Diag.TypeMismatch (Just (Diag.ArgumentCount ctx takes (callTotal call)))
+               (fromMaybe "This expression" named ++ " takes " ++ count takes ++ ", but this call gives it " ++ show (callTotal call) ++ ".")
+  where ctx = callContext call
 
 unifyWith :: (String -> String -> String -> Diag.DiagnosticFact) -> String -> Type -> Type -> I ()
 unifyWith fact ctx a0 b0 = do
