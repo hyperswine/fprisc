@@ -14,7 +14,7 @@ checker. Build the [optional Spot adapter](../tools/srs/README.md) for LTL.
 make srs
 ./fpr srs run examples/srs/shop.srs
 ./srs trace examples/srs/retry.srs --seed 7 > /tmp/retry.trace
-./srs replay examples/srs/retry.srs /tmp/retry.trace --engine ref
+./srs replay examples/srs/retry.srs /tmp/retry.trace --engine vm
 make srs-spot
 ./srs check examples/srs/shop.srs
 ./srs check examples/srs/retry.srs
@@ -185,21 +185,24 @@ as one more field before normalization.
 ## One execution interface
 
 [Engine.hs](../sol-vm/SRS/Engine.hs) supplies the same `initialState`,
-`successors` and `observe` operations to every command. `--engine ref`
-uses the reference matcher over immutable terms. The default `--engine vm`
+`successors` and `observe` operations to every command. The default
+`--engine ref` uses the reference matcher over immutable terms. `--engine vm`
 lowers each equation and transition to its own closed Sol function via
 [Bytecode.hs](../sol-vm/SRS/Bytecode.hs). The existing VM executes matching,
 structural equality and substitution. The host walks terms, enforces
 budgets and calls every applicable rule. Keeping the scheduler outside
-the generated code preserves all choices.
+the generated code preserves all choices. Both give the same answers. The
+VM converts a term for every call, so it is slower. It was the default
+[until 29 December](2026-12-29-SRS-INCREMENTAL-STEPS.md).
 
 Before calling an engine, the host compares the symbol and arity of a
 rule's root and of its direct children with the term. A rule that fails
 this index cannot match and is skipped. Everything deeper, and every
-repeated variable, is still decided by the engine. After an equation
-fires, only the nodes its right side builds are normalized again. A part
-bound to a variable is already normal, so `4096 - 4096` fits the default
-budgets.
+repeated variable, is still decided by the engine. After an equation or a
+transition fires, only the nodes its right side builds are normalized again,
+and an observation examines only the name it appends. A part bound to a
+variable is already normal, so `4096 - 4096` fits the default budgets and a
+step costs what its rules write, not what the state holds.
 
 | Command | Behavior |
 | --- | --- |
@@ -261,6 +264,9 @@ normalization order and root-only transitions.
 
 - [Compare the interpreter and Sol VM](../tests/SRS.hs) on 512 generated small ground terms.
   Check normal forms, complete labeled successor sets and observations.
+- [Compare both with an independent engine](../tests/SRSDifferential.hs) on 1,500
+  generated models and every model in `examples/srs` and `models`. The two
+  matchers share one driver, so comparing them cannot show a fault in it.
 - Check the four checkout states above, the empty cart and underpayment.
   Add retry, replay its cycle and verify that removing retry restores progress.
 - Test a terminal unfinished state, two labels with the same destination,

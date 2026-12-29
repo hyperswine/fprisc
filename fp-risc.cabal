@@ -753,6 +753,12 @@ test-suite SRS
   main-is:            SRS.hs
   build-depends:      sol-vm
 
+test-suite SRSDifferential
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            SRSDifferential.hs
+  build-depends:      sol-vm
+
 test-suite SRSVerify
   import:             unit-test
   type:               exitcode-stdio-1.0

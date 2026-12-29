@@ -43,6 +43,13 @@ package stays at `0.24.0` until release.
   (x, rest) = Vector.Lin.at 1 (Vector.Lin.set 1 42 a);
   (y, other) = Vector.Lin.at 1 b;   # x == 42, y == 1 (independent storage)
   ```
+- **Large rewriting models step faster.** A step of a
+  [Sol rewriting model](docs/2026-12-20-SOL-REWRITING-SYSTEM-PROPOSAL.md) used to
+  go over the whole state again, however little it changed. It now costs
+  [what its rules write](docs/2026-12-29-SRS-INCREMENTAL-STEPS.md). `fpr srs`
+  uses the reference matcher by default, which was as fast or faster on every
+  model measured, and `--engine vm` selects the other. `--work` counts fewer
+  nodes, so a run that stopped at that limit may now finish.
 - **Semantic property tests.** Subtle divergences between fused native code,
   unfused native code, and Sol were hard to catch with hand-written tests
   alone. The [semantic property tests](docs/2026-12-24-SEMANTIC-PROPERTIES.md)

@@ -1,4 +1,9 @@
 {-# LANGUAGE PatternSynonyms #-}
+-- Intent: the matcher behind @--engine vm@. 'withVM' gives the driver an
+-- 'Apply' that answers exactly as 'SRS.Engine.reference' does, computed by
+-- the Sol VM. It is slower: every call converts the term to VM values and the
+-- result back, so the reference matcher is the default.
+--
 -- Lower each rule to a closed, first-order Sol function. Each invocation
 -- returns either a miss or a constructed result. The engine owns traversal,
 -- reduction budgets and enumeration across functions, including ties.
@@ -24,8 +29,11 @@ encode :: Term -> Value
 encode (Node name xs) = VData termTag (length xs) (VStr name : map encode xs)
 encode (Var _) = error "SRS invariant: VM input must be ground"
 
+-- Finish the whole term, names included. The engine keeps the parts that a rule
+-- only moved, so whatever is left undone here gains a layer at every step.
 decode :: Value -> Term
-decode (VData t ar (VStr name:xs)) | t==termTag && ar==length xs = Node name (map decode xs)
+decode (VData t ar (VStr name:xs)) | t==termTag && ar==length xs =
+  let ys = map decode xs in name `seq` foldr seq (Node name ys) ys
 decode _ = error "SRS invariant: VM generated malformed term"
 
 lower :: Rule -> ([String], Core)
@@ -78,6 +86,6 @@ withVM model action = bracket newTx txCleanup $ \tx ->
           result <- execFn env (key r) [input]
           case result of
             VData k 0 [] | k==resultTag -> pure Nothing
-            VData k 1 [value] | k==resultTag -> pure (Just (decode value))
+            VData k 1 [value] | k==resultTag -> pure (Just $! decode value)
             _ -> fail "SRS invariant: malformed rule result"
     action execute
