@@ -1,8 +1,13 @@
 profile base.
+# Intent: the terminal driver's half of tests/sol-checks/mvu-drivers.sol.
 C = use "counter".
 T = use "std/term".
 M = use "std/mvu".
 main =
   app = C.counter C.Begin C.Pulse (fn n -> ["count {n}"]);
   _ = C.verify app C.Begin C.Pulse;
+  # The check waits for the second of two programs that one actor runs. Regression:
+  # the driver took the actor's mailbox, which goes only once, so the second one
+  # stopped there, and left the terminal raw and on its other screen.
+  _ = M.run T.driver (C.counter C.Begin C.Pulse (fn n -> ["before {n}"]));
   M.run T.driver app.
