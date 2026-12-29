@@ -26,6 +26,7 @@ import qualified Data.Map.Strict as M
 import Modules (loadModule, muHash)
 import qualified Data.ByteString as B
 import Data.List (intercalate, isPrefixOf, isSuffixOf)
+import Diagnostic.Suggest (closestOption, didYouMean)
 import Foreign.C.Error (Errno (..), eACCES, eAGAIN)
 import GHC.IO.Exception (ioe_errno)
 import System.Directory
@@ -130,7 +131,7 @@ parseAppFlags = go [] False
     go mods _ ("--restart-on-change" : rest) = go mods True rest
     go mods restart ("--module" : spec : rest) = go (spec : mods) restart rest
     go _ _ ["--module"] = Left "--module requires a module name or path"
-    go _ _ (flag : _) = Left ("unknown option " ++ flag)
+    go _ _ (flag : _) = Left ("unknown option " ++ flag ++ maybe "" (\x -> "." ++ didYouMean (Just x)) (closestOption flag ["--restart-on-change", "--module"]))
 
 watchProject :: [String] -> Bool -> [String] -> IO ()
 watchProject cliMods cliRestart appArgs = do

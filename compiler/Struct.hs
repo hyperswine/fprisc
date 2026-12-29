@@ -55,6 +55,7 @@ import Frontend.Syntax
 import Frontend.Traverse (transformE,patVars,scopedChildren)
 import Control.Monad.State.Strict (state,runState)
 import Precond (checkedName)
+import Diagnostic.Suggest (closest, didYouMean)
 
 -- ---- tables -----------------------------------------------------------------
 
@@ -86,7 +87,7 @@ conformErrs :: Sigs -> Name -> [Name] -> [Name] -> [String]
 conformErrs sigs sname declared fields = concatMap one declared
   where
     one sg = case M.lookup sg sigs of
-      Nothing -> ["struct " ++ sname ++ ": unknown sig " ++ sg]
+      Nothing -> ["I can't find a sig `" ++ sg ++ "` for the struct `" ++ sname ++ "`." ++ didYouMean (closest sg (M.keys sigs))]
       Just row0 -> let row = map fst row0 in case row \\ fields of
         [] -> []
         missing ->
@@ -331,7 +332,7 @@ specializeSurface plan sigs structs tops0
 
     -- structural row check at the call site: the row IS the sig
     callConform f sg sn = case (M.lookup sg sigs, M.lookup sn structs) of
-      (Nothing, _) -> ["call of " ++ f ++ ": unknown sig " ++ sg]
+      (Nothing, _) -> ["I can't find a sig `" ++ sg ++ "`, which a parameter of `" ++ f ++ "` names." ++ didYouMean (closest sg (M.keys sigs))]
       (_, Nothing) -> []
       (Just row0, Just (_, fields)) -> let row = map fst row0 in case row \\ fields of
         [] -> []

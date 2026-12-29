@@ -22,6 +22,11 @@ parseRefused root env name args =
   failed = if okCode == 0 then _ = print "PASS known-flags"; [] else _ = print "FAIL known-flags: exit {okCode}\n{okOut}{okErr}"; ["known-flags"];
   failed = List.append failed (refused root work e "leading" ["compile","--no-safty",src,out] "fpr compile: unknown option --no-safty");
   failed = List.append failed (refused root work e "trailing" ["compile",src,out,"--targt=x64"] "fpr compile: unknown option --targt=x64");
+  # a mistyped option names the one spelling near it, with the value that was typed; one near nothing gets no guess
+  failed = List.append failed (refused root work e "near-flag" ["compile","--no-safty",src,out] "unknown option --no-safty. Did you mean `--no-safety`?");
+  failed = List.append failed (refused root work e "near-key" ["compile",src,out,"--targt=x64"] "unknown option --targt=x64. Did you mean `--target=x64`?");
+  failed = List.append failed (refused root work e "near-subcommand" ["chek"] "fpr: unknown subcommand `chek`. Did you mean `fpr check`?");
+  failed = List.append failed (refused root work e "far-subcommand" ["zzzz"] "fpr compile [flags]");
   # options and files follow a subcommand, and the spellings that 1.0 dropped say
   # what to write instead (audit N3)
   failed = List.append failed (refused root work e "bare" ["--profle=base",src,out] "fpr: unknown option --profle=base: options follow a subcommand");
@@ -43,7 +48,7 @@ parseRefused root env name args =
   names = "{work}/names.fpr";
   _ = H.writeFile names (unwrap (Utf8.encode "double : Int -> Int.\ndouble x = x + x.\nmain = print (doubele (double \"x\")).\n"));
   (code, stdout, stderr) = fprCall root e ["compile",names,out];
-  failed = if code == 1 and not (String.contains "TYPE ERRORS" stdout) and String.contains "Did you mean 'double'?" stderr and String.contains "I expected Int" stderr
+  failed = if code == 1 and not (String.contains "TYPE ERRORS" stdout) and String.contains "Did you mean 'double'?" stderr and String.contains "I expected `Int` for argument 1 of `double`" stderr
            then failed else _ = print "FAIL type errors on stderr: {stdout}{stderr}"; "type-errors" :: failed;
   (code, stdout, json) = fprCall root e ["compile","--editor-json",names,out];
   failed = if code == 1 and String.contains "\"suggestion\":\"double\"" json and String.contains "\"expected\":\"Int\"" json and String.contains "\"actual\":\"String\"" json

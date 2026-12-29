@@ -235,7 +235,7 @@ function parseReport(output, { cwd, mainPath, readText, failed }) {
       addItem({ path: m[1], line: +m[2] - 1, col: +m[3] - 1, message: msg.join('\n') || 'parse error' }, 'parse');
       continue;
     }
-    if ((m = /^use: no such module file: (.*?)(?:\s+\(nor |$)/.exec(l))) {
+    if ((m = /^use: no such module file: (.*?)(?:\s+\(nor |\. Did you mean |$)/.exec(l))) {
       add(mainPath, useRange(linesOf(mainPath), m[1]), l.slice('use: '.length).trim(), 'import');
       continue;
     }
@@ -587,7 +587,7 @@ function createChecker({ settings, workspaceRoot, readText, readOpen = () => nul
                 // For deliberately file-level legacy gates, retain the legacy
                 // range refinement, but keep the compiler's message and code.
                 const lines = (texts.get(d.file) || readText(d.file) || '').split(/\r?\n/);
-                const missing = /no such module file: (.*?)(?:\s+\(nor |$)/.exec(d.message);
+                const missing = /no such module file: (.*?)(?:\s+\(nor |\. Did you mean |$)/.exec(d.message);
                 const item = { message: d.message };
                 if (d.precision !== 'file') item.line = d.start.line;
                 if (d.precision === 'point') item.col = d.start.character;

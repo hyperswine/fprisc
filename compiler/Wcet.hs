@@ -30,6 +30,7 @@ import qualified Data.Set as S
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified Diagnostic.JSON as Write
+import Diagnostic.Suggest (closestOption, didYouMean)
 import Home (fprHome)
 import System.Directory (copyFile, createDirectory, doesDirectoryExist, doesFileExist, getTemporaryDirectory, makeAbsolute, removeDirectoryRecursive, removeFile)
 import System.Environment (getExecutablePath, lookupEnv)
@@ -89,7 +90,8 @@ wcetMain args
         | Just v <- flag "at" a -> case break (== ':') v of
             (n, ':' : rest) | not (null n), Just xs <- mapM binding (splitOn ',' rest) -> Right o {opAt = (n, xs) : opAt o}
             _ -> Left ("--at=" ++ v ++ ": write --at=NAME:x=N,y=N")
-        | "-" `isPrefixOf` a -> Left ("unknown option " ++ a)
+        | "-" `isPrefixOf` a -> Left ("unknown option " ++ a ++ maybe "" (\x -> "." ++ didYouMean (Just x))
+            (closestOption a ["--target-manifest=", "--march=", "--image=", "--json=", "--cross=", "--with=", "--function=", "--at=", "--help"]))
         | otherwise -> Right o {opFiles = a : opFiles o}
     flag n = stripPrefix ("--" ++ n ++ "=")
     binding s = case break (== '=') s of

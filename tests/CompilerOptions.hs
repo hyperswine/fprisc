@@ -14,6 +14,12 @@ main :: IO ()
 main=do
   require (oCallables (parseCompileArguments ["--callables","module.fpr","out.s"])==Just "summary") "callable report flag missing"
   require (oCallables (parseCompileArguments ["module.fpr","out.s"])==Nothing) "callable analysis enabled by default"
+  -- A spelling offered as "did you mean" must be one the parser takes: an
+  -- option it does not know is left among the files. Catches a suggestion
+  -- list that kept a spelling after the parser dropped it.
+  forM_ compileOptions $ \spelling -> do
+    let arg=if last spelling=='=' then spelling++"x" else spelling
+    require (null (oFiles (parseCompileArguments [arg]))) ("suggested option the parser does not take: "++spelling)
   forM_ [([],False),(["--arc"],False),(["--raw"],True),(["--heap-budget=256"],True)] $ \(args,want) -> do
     let parsed=parseCompileArguments args
     require (usesRawAbi parsed==want && oArcFlag parsed==("--arc" `elem` args)) ("ABI selection "++show args)

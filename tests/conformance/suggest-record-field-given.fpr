@@ -1,0 +1,7 @@
+# a record passed with a misspelt field: either side may be the wrong one, so the near field is pointed out and not offered as the fix
+P = Record { name : String, age : Int }.
+
+label : P -> String.
+label p = p.name.
+
+main = print (label { nam = "a", age = 3 }).

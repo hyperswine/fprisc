@@ -1,0 +1,8 @@
+profile base, effects.
+# a misspelt operation is compared with the operations of its own effect
+effect Ask { ask : Int -> Int }.
+
+g : Int -> Int | effect Ask.
+g n = perform Ask.aks n.
+
+main = print (handle Ask.ask n -> 3 in { g 1 }).

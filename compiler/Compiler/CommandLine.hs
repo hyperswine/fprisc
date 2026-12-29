@@ -1,6 +1,6 @@
 -- Command-line syntax and host/target resolution. Environment modes have a
 -- separate typed owner in Compiler.Options; Compile consumes both products.
-module Compiler.CommandLine (CompileArguments(..), usesRawAbi, nativeQosTarget, parseCompileArguments, retiredOptions) where
+module Compiler.CommandLine (CompileArguments(..), usesRawAbi, nativeQosTarget, parseCompileArguments, retiredOptions, compileOptions) where
 import Codegen (Target,rv32,rv64,tgtName)
 import Core.Syntax (Name)
 import Data.List (isPrefixOf)
@@ -69,6 +69,25 @@ retiredOptions =
     ("--profile=qos-portable", "--system=qos-portable"),
     ("--target=riscv32imc", "--target=rv32"),
     ("--target", "--target=NAME")
+  ]
+
+-- The spellings `fpr compile` takes, for the "did you mean" of a mistyped
+-- one (Diagnostic.Suggest.closestOption); one that ends in `=` takes a value.
+-- The parser below does not read this list, so a spelling missing here only
+-- loses its suggestion. tests/CompilerOptions.hs checks the other direction:
+-- everything listed is taken by the parser.
+compileOptions :: [String]
+compileOptions =
+  [ "--system=posix", "--system=bare-metal", "--system=qos-native", "--system=qos-portable", "--host=",
+    "--profile=builtin", "--profile=base", "--profile=extbase", "--profile=sol",
+    "--target=rv32", "--target=rv64", "--target=a64", "--target=a64mac", "--target=x64", "--target=x64mac",
+    "--target=qx64", "--target=qrv64", "--target=qa64", "--target=qa64single", "--target=qa64mac",
+    "--float-abi=hard", "--float-abi=soft",
+    "--arc", "--callables", "--callables=", "--cost", "--trace-fn", "--trace-fn=", "--remarks", "--remarks=",
+    "--lib", "--raw", "--stdcheck", "--editor-json", "--check-only", "--quiet", "--sol", "--plugin", "--rvv",
+    "--stack-report", "--no-safety", "--no-inline",
+    "--prelude=", "--depfile=", "--wcet-facts=", "--manifest=", "--heap-budget=", "--stack-budget=",
+    "--foreign=", "--export="
   ]
 
 parseCompileArguments :: [String] -> CompileArguments

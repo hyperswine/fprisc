@@ -34,6 +34,7 @@ import Data.Maybe (fromMaybe)
 import qualified Data.Set as S
 import Core.Syntax (Name)
 import qualified Diagnostic.Syntax as Diag
+import Diagnostic.Suggest (closest, didYouMean, listed)
 import Frontend.Syntax
 import Type.Syntax
 import Infer.State
@@ -196,8 +197,40 @@ unifyWith fact ctx a0 b0 = do
 -- Leijen-style row unification: to unify (l : τ | r1) with row2, rewrite
 -- row2 to expose l (inserting through its tail var if open), then unify
 -- τ with the exposed type and the remainders with each other.
+--
+-- A missing field is reported against the fields the record had when the two
+-- rows met: by the time the walk finds the field missing it has consumed
+-- them, and "has no field `nme`" without "it has `name`" leaves the reader
+-- to find the record. Both rows' fields are noted on entry for that.
 unifyRow :: String -> Row -> Row -> I ()
 unifyRow ctx r1z r2z = do
+  r1 <- zonkR r1z
+  r2 <- zonkR r2z
+  unifyRowIn (labels r1) (labels r2) ctx r1 r2
+  where
+    labels = \case
+      RExt l _ r -> l : labels r
+      _ -> []
+
+-- `l` is asked of a record whose fields are `has`. A projection is the
+-- program asking for the field by name, so a near name is offered as what
+-- was meant; elsewhere either side may be the misspelt one, so it is only
+-- pointed out.
+missingField :: String -> Name -> [Name] -> String
+missingField ctx l has =
+  "The record here has no field `" ++ l ++ "`" ++ fields ++ hint
+  where
+    fields = case has of
+      [] -> ": it has no fields."
+      [_] -> ": its only field is " ++ listed has ++ "."
+      _ -> ": its fields are " ++ listed has ++ "."
+    hint = case closest l has of
+      Just x | take 10 ctx == "projection" -> didYouMean (Just x)
+             | otherwise -> " `" ++ x ++ "` is spelled almost the same."
+      Nothing -> ""
+
+unifyRowIn :: [Name] -> [Name] -> String -> Row -> Row -> I ()
+unifyRowIn has1 has2 ctx r1z r2z = do
   r1 <- zonkR r1z
   r2 <- zonkR r2z
   case (r1, r2) of
@@ -205,14 +238,15 @@ unifyRow ctx r1z r2z = do
     (r, RV v) -> bindR v r
     (RNil, RNil) -> pure ()
     (RExt l t rest, r) -> walk l t rest r id
-    (RNil, RExt l _ _) -> report (ctx ++ ": closed record has no field ." ++ l)
+    (RNil, RExt l _ _) -> report (missingField ctx l has1)
   where
+    again = unifyRowIn has1 has2 ctx
     -- find l among r's EXPLICIT labels first; only if absent and r ends
     -- in a tail var do we instantiate the tail — and only THEN does a
     -- shared tail between the two rows mean an infinite row (Leijen)
     walk l t rest r acc = case r of
       RExt l' t' r'
-        | l == l' -> unify ctx t t' >> unifyRow ctx rest (acc r')
+        | l == l' -> unify ctx t t' >> again rest (acc r')
         | otherwise -> walk l t rest r' (acc . RExt l' t')
       RV v
         | rowTail rest == Just v -> report (ctx ++ ": recursive row (field " ++ l ++ ")")
@@ -221,10 +255,8 @@ unifyRow ctx r1z r2z = do
             tl <- freshR
             modify (\s -> s {iRSub = IM.insert v (RExt l a tl) (iRSub s)})
             unify ctx t a
-            unifyRow ctx rest (acc tl)
-      RNil -> do
-        p2 <- prettyRow (acc RNil)
-        report (ctx ++ ": record lacks field ." ++ l ++ " (has " ++ p2 ++ ")")
+            again rest (acc tl)
+      RNil -> report (missingField ctx l has2)
     bindR v r
       | r == RV v = pure ()
       | occursR v r = report (ctx ++ ": occurs check (recursive row)")

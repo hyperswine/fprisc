@@ -1,0 +1,7 @@
+# a parameter that names a sig nearly: the sig that exists is offered
+Close = Sig { close : t -> Int }.
+Nums = Struct Close { close = fn n -> n }.
+
+g (s : Clos) = s.close 3.
+
+main = print (g Nums).

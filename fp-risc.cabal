@@ -129,6 +129,7 @@ library
       Source.Span
       Diagnostic.Syntax
       Diagnostic.Remark
+      Diagnostic.Suggest
       Compiler.SHA256
       Diagnostic.JSON
       Diagnostic.Render

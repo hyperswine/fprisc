@@ -29,6 +29,7 @@ import Data.Bits (xor)
 import Data.Char (ord)
 import Data.List (foldl', isPrefixOf, isSuffixOf, partition)
 import Home (fprHome, inAliases, inHome, inPackages, underHome)
+import Diagnostic.Suggest (closestModule)
 import Blake3 (PinForm (..), moduleHashHex, pinForm, showModuleHash)
 import Modules (legacyPinMessage)
 import Frontend.Parser (programWith)
@@ -151,8 +152,22 @@ resolveModuleParsedWith record prefExt baseDir spec = do
     PinLegacy old | pinned -> pure (Left ("use: \"" ++ spec ++ "\" pins #" ++ old ++ ", a pre-1.0 module hash: " ++ legacyPinMessage))
     PinBad bad | pinned -> pure (Left ("use: \"" ++ spec ++ "\": #" ++ bad ++ " is not a module hash (a pin is `#b3:` and 32 hex digits)"))
     _ -> parseModuleSourceWith record path
+  -- A module in none of those places may be a misspelt one: the one file
+  -- with a near name in the same folder of a place searched is offered (the
+  -- compiler's resolver does the same, Modules.hs). The message then names
+  -- the other places first, in the compiler's words, so the path still ends
+  -- where the editor expects it to (lsp/server/compiler-check.js).
+  missing <- not <$> doesFileExist path
+  guess <- if missing && away && not explicit
+    then do
+      home <- fprHome
+      closestModule ([baseDir, home] ++ [home </> "sol/lib" | bare]) exts name
+    else pure Nothing
+  let offer e = case guess of
+        Just x | "use: no such module file: " `isPrefixOf` e -> e ++ "  (nor in .fpr/deps, nor under $FPR_HOME). Did you mean \"" ++ x ++ "\"?"
+        _ -> e
   case r of
-    Left e -> pure (Left e)
+    Left e -> pure (Left (offer e))
     Right (p, h, tops)
       | pinned && h /= wantHash ->
           pure $ Left

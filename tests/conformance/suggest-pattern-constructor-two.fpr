@@ -1,0 +1,9 @@
+# two constructors one letter from the misspelt one: no guess, since either could be meant
+Kind = Type (Bat Int | Bag Int).
+
+size : Kind -> Int.
+size k = case k of
+  Bat n -> n
+  | Bao n -> n.
+
+main = print (size (Bat 2)).

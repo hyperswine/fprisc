@@ -38,6 +38,7 @@ import Diagnostic.Syntax (Diagnostic, asWritten, unhashed)
 import qualified Diagnostic.Render as Diagnostic
 import qualified Compiler.Editor as Editor
 import qualified Diagnostic.Remark as Remark
+import Diagnostic.Suggest (closest, closestOption, didYouMean)
 import Infer.Result
 import Frontend.Desugar.Typed (prepareChecked, specializeCheckedSource, specializedTops, specializedArities, checkedTransportCatalog, selectUnit, selectSpecialized)
 import Infer (inferTopsChecked, aotProf, builtinLinShapes, canonicalTypeWith)
@@ -84,7 +85,11 @@ compileMain = do
   -- build their argument lists themselves.
   case [a | a@('-' : _ : _) <- oFiles parsed] of
     bad : _ -> do
-      hPutStrLn stderr ("fpr compile: unknown option " ++ bad ++ maybe "" (\now -> " (write " ++ now ++ ")") (lookup bad retiredOptions))
+      -- a retired spelling has one answer; any other is compared with the
+      -- spellings the parser takes (Compiler.CommandLine.compileOptions)
+      hPutStrLn stderr ("fpr compile: unknown option " ++ bad ++ case lookup bad retiredOptions of
+        Just now -> " (write " ++ now ++ ")"
+        Nothing -> maybe "" (\x -> "." ++ didYouMean (Just x)) (closestOption bad compileOptions))
       hPutStrLn stderr compileUsage
       exitFailure
     [] -> compileWithArguments parsed (\_ _ -> pure ())
@@ -734,7 +739,9 @@ checkUnknownTypes report inp rootSrc rootTopsParsed named tops0RL root0L prelude
         let here = maybe (inp ++ ": ") (\(fl, l) -> fl ++ ":" ++ show l ++ ": ") (M.lookup f rootSigAnchors)
          in here ++ "in " ++ f ++ ": unknown type " ++ n ++ ": " ++ case ofModule n of
               Just (_, t, path) -> path ++ " declares no type " ++ t ++ (if builtinOrDeclared t then " (`" ++ t ++ "` without the module is one)" else "")
-              Nothing -> "no declaration, import or alias names it"
+              -- one near name among the types this file can write without a
+              -- module: its own, the prelude's and the built-in ones
+              Nothing -> "no declaration, import or alias names it." ++ didYouMean (closest n (S.toList (S.union plainDeclared primitiveTypes)))
   unless (null unknownTypes) $ do
     let ms = map unknownMsg unknownTypes
     mapM_ (\m -> Editor.problem report "unknown-type" m Nothing) ms

@@ -61,6 +61,7 @@ import Ownership.TypeShape
 import Type.Syntax
 import Type.Relation (sameType, fieldType)
 import qualified Diagnostic.Syntax as Diag
+import Diagnostic.Suggest (closest, didYouMean, near)
 import Source.Span (SourceOffset(..))
 import Infer.State
 import Infer.Result
@@ -97,7 +98,10 @@ inferPattern cons p = do
       (ts,envs,cs)<-unzip3 <$> mapM (inferPattern cons) ps
       res<-freshT
       case M.lookup c cons of
-        Nothing -> report ("pattern: unknown constructor "++c)
+        -- the same question an unbound name in an expression asks, over the
+        -- constructors alone: a pattern can name nothing else
+        Nothing -> report ("I can't find a constructor `" ++ visibleName c ++ "` for this pattern." ++
+          maybe " Check the spelling and imports." (\x -> didYouMean (Just x)) (suggestName c (M.keysSet cons)))
         Just sc -> do ct<-instantiate sc; unify ("pattern "++c) ct (foldr TFn res ts)
       pure (res,M.unions envs,cs)
   pure (t,env,PatternInfo p t children M.empty)
@@ -673,13 +677,6 @@ suggestName name scope
     written n = case break (== '|') n of
       (a,'|':rest) -> a : written rest
       _ -> [n]
-    near (a:as) (b:bs)
-      | a == b = near as bs
-      | otherwise = as == bs || as == b:bs || a:as == bs ||
-          case (as,bs) of
-            (x:xs,y:ys) -> a == y && b == x && xs == ys
-            _ -> False
-    near xs ys = length xs + length ys == 1
 
 -- The name as the programmer wrote it, without a module's hash.
 visibleName :: Name -> Name
@@ -1236,7 +1233,7 @@ sessionInferParam se cons p = case p of
   PSig n sg ->
     sessionSigRecType se sg >>= \case
       Nothing -> do
-        report ("(" ++ n ++ " : " ++ sg ++ "): unknown sig")
+        report ("I can't find a sig `" ++ sg ++ "` for the parameter `" ++ n ++ "`." ++ didYouMean (closest sg (M.keys (seSigs se))))
         a <- freshT
         pure (a, M.singleton n (mono a), PatternInfo p a [] M.empty)
       Just (t, mcarrier) -> do

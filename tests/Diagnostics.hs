@@ -8,6 +8,7 @@ module Main where
 import qualified Diagnostic.Syntax as D
 import qualified Diagnostic.Render as R
 import qualified Diagnostic.Remark as Remark
+import qualified Diagnostic.Suggest as Suggest
 import Source.Span
 import Frontend.Parser (program)
 import Frontend.Diagnostics (bindAnchors,anchorMsg,parseDiagnostics)
@@ -405,6 +406,19 @@ main=do
     check "a call of a value that is not a function names its type"
       (D.NotAFunction "application of three" "Int" `elem` facts &&
        any (isInfixOf "I can't call `three`: its type is `Int`, which is not a function." . D.diagnosticMessage) ds)
+  -- One spelling correction, and only when it is the only one
+  -- (Diagnostic.Suggest). Regressions these catch: a guess between two
+  -- equally near names, a guess for a two-letter name, and an option's typed
+  -- value lost from the suggested spelling.
+  check "one slip is near: a letter changed, added, dropped, or two swapped"
+    (all (Suggest.near "check") ["chek","checck","chexk","chcek"] && not (Suggest.near "check" "check") && not (Suggest.near "check" "chk1"))
+  check "the one near name is offered" (Suggest.closest "Sqare" ["Circle","Square"]==Just "Square")
+  check "two near names give no guess" (Suggest.closest "Bao" ["Bat","Bag"]==Nothing)
+  check "a name under three letters gets no guess" (Suggest.closest "ab" ["abc"]==Nothing)
+  check "an option is compared whole first" (Suggest.closestOption "--no-safty" ["--no-safety","--prelude="]==Just "--no-safety")
+  check "a mistyped option name keeps its value" (Suggest.closestOption "--prelud=core/p.fpr" ["--no-safety","--prelude="]==Just "--prelude=core/p.fpr")
+  check "an option near nothing gets no guess" (Suggest.closestOption "--bogus" ["--no-safety","--prelude="]==Nothing)
+  check "names are listed as a sentence does" (map Suggest.listed [["a"],["a","b"],["a","b","c"]]==["`a`","`a` and `b`","`a`, `b` and `c`"])
   let source="unsafe base.\nlate =\n  value = \"a\" % \"b\";\n  value.\nbad = neverBound Unit.\n"
       tops=either (error . errorBundlePretty) id (parse program "contract.fpr" source)
       sigs=sigTable tops; structs=structTable tops

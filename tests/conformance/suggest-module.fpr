@@ -1,0 +1,4 @@
+# a `use` of a module file that is not there offers the one file with a near name in the same folder
+L = use "std/lsit".
+
+main = print 1.

@@ -1,0 +1,6 @@
+# a projection of a field the record does not have names the record's fields and the one spelled nearly the same
+P = Record { name : String, age : Int }.
+
+main =
+  p = { name = "a", age = 3 };
+  print p.nme.

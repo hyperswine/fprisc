@@ -1,0 +1,5 @@
+# a misspelt type in a signature names the type that is one letter away
+f : Int -> Strng.
+f n = "a".
+
+main = print (f 1).

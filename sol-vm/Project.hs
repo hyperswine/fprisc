@@ -30,6 +30,7 @@ import Control.Exception (SomeException, try)
 import Control.Monad (forM, forM_, unless, when)
 import Data.Char (isAlphaNum, isControl, isDigit, isHexDigit, isLower, isSpace, ord)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort)
+import Diagnostic.Suggest (closest, closestOption, didYouMean)
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import qualified Build
 import qualified BuildCache
@@ -380,6 +381,11 @@ loadProject version cmd = do
     usageError cmd (root </> manifestFile ++ ": the project asks for fpr " ++ asked ++ "; this is fpr " ++ identity)
   pure (Project root m)
 
+-- "unknown option --quite", with the one spelling near it when this command
+-- takes one (Diagnostic.Suggest.closestOption).
+unknownOption :: String -> [String] -> String
+unknownOption option spellings = "unknown option " ++ option ++ maybe "" (\x -> "." ++ didYouMean (Just x)) (closestOption option spellings)
+
 usageError :: String -> String -> IO a
 usageError cmd why = hPutStrLn stderr ("fpr " ++ cmd ++ ": " ++ why) >> exitWith (ExitFailure 2)
 
@@ -432,8 +438,8 @@ newMain version args = do
             "cli" -> parseNew TCli p rest
             "service" -> parseNew TService p rest
             "sol" -> parseNew TSol p rest
-            other -> Left ("unknown template `" ++ other ++ "`")
-        | "-" `isPrefixOf` a -> Left ("unknown option " ++ a)
+            other -> Left ("unknown template `" ++ other ++ "`." ++ maybe " The templates are `cli`, `service` and `sol`." (\x -> didYouMean (Just x)) (closest other ["cli", "service", "sol"]))
+        | "-" `isPrefixOf` a -> Left (unknownOption a ["--template=cli", "--template=service", "--template=sol"])
         | Nothing <- p -> parseNew t (Just a) rest
         | otherwise -> Left "one project at a time"
 
@@ -648,7 +654,7 @@ checkMain version args0 = do
   (overrides, args) <- either (\why -> usageError "check" (why ++ "\n" ++ usage)) pure (takeFeatures (filter (/= "--fresh") args0))
   case [a | a <- args, "-" `isPrefixOf` a] of
     [] -> pure ()
-    a : _ -> usageError "check" ("unknown option " ++ a ++ "\n" ++ usage)
+    a : _ -> usageError "check" (unknownOption a ["--fresh", "--feature="] ++ "\n" ++ usage)
   when (not (null args) && not (null overrides)) $
     usageError "check" ("--feature selects a project's features; it does not apply to named files\n" ++ usage)
   if not (null args)
@@ -839,7 +845,7 @@ testMain version args = do
   (overrides, named) <- either (\why -> usageError "test" (why ++ "\n" ++ usage)) pure (takeFeatures (filter (/= "-v") args))
   case [a | a <- named, "-" `isPrefixOf` a] of
     [] -> pure ()
-    a : _ -> usageError "test" ("unknown option " ++ a ++ "\n" ++ usage)
+    a : _ -> usageError "test" (unknownOption a ["-v", "--feature="] ++ "\n" ++ usage)
   when (not (null named) && not (null overrides)) $
     usageError "test" ("--feature selects a project's features; it does not apply to named files\n" ++ usage)
   files <-
@@ -1324,7 +1330,7 @@ describeMain version args = do
         | "--feature=" `isPrefixOf` a -> do
             ov <- parseFeatureOverride (drop (length "--feature=") a)
             parseDescribe j w (ov : fs) rest
-        | otherwise -> Left ("unknown option " ++ a)
+        | otherwise -> Left (unknownOption a ["--json", "--write", "--feature="])
 
 -- ---- small things -----------------------------------------------------------
 

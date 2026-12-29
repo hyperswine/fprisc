@@ -1,0 +1,9 @@
+# a misspelt constructor in a pattern gets the same help as one in an expression
+Shape = Type (Circle Int | Square Int).
+
+area : Shape -> Int.
+area s = case s of
+  Circle r -> r * r
+  | Sqare w -> w * w.
+
+main = print (area (Circle 2)).

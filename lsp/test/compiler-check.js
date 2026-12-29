@@ -43,7 +43,7 @@ console.log('== report parser ==');
     '  * loop is unsafe (recursive) but has no explicit `loop : unsafe ...` signature',
     '=== TYPED HOLES ===',
     '  * got into a typed hole, ?todo : x33',
-    'use: no such module file: ././nosuch.fpr  (nor $FPR_HOME/./nosuch.fpr)',
+    'use: no such module file: ././nosuch.fpr  (nor $FPR_HOME/./nosuch.fpr). Did you mean "./nosuck"?',
     'a.fpr:4:9:',
     '  |',
     '4 | h x = ?todo.',
@@ -170,9 +170,9 @@ const span = (d) => d && `${d.range.start.line + 1}:${d.range.start.character + 
   d = one('safety.fpr');
   ok(d && d.code === 'safety' && span(d) === '1:1-5', `unsafe recursion on 'loop' (${span(d)})`);
   d = one('script.sol');
-  ok(d && span(d) === '2:10-11' && /Type mismatch/.test(d.message), `.sol type error on the call it names (${span(d)} ${d && d.message})`);
+  ok(d && span(d) === '2:10-11' && /I expected `Int` for argument 1 of `f`/.test(d.message), `.sol type error on the call it names (${span(d)} ${d && d.message})`);
   d = fromCompiler(s.diags.get(uris['module-type.fpr'])).find((x) => x.message.startsWith('in value:'));
-  ok(d && d.code === 'type-error' && span(d) === '1:1-6' && /Type mismatch/.test(d.message),
+  ok(d && d.code === 'type-error' && span(d) === '1:1-6' && /The signature of `value` says `Int`/.test(d.message),
     `mainless module: declared type error on its signature (${span(d)} ${d && d.message})`);
   d = one('module-safety.fpr');
   ok(d && d.code === 'safety' && span(d) === '1:1-5', `mainless module: unsafe recursion on 'loop' (${span(d)})`);

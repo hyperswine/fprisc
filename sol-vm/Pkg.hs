@@ -24,6 +24,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import Data.Char (digitToInt, isAsciiLower, isAsciiUpper, isControl, isDigit, isHexDigit, isOctDigit, isSpace)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, sort, sortBy)
+import Diagnostic.Suggest (closest)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import qualified Data.Text as T
@@ -80,7 +81,9 @@ pkgMain version args = case args of
   ["-h"] -> putStr pkgUsage
   ["--help"] -> putStr pkgUsage
   [] -> putStr pkgUsage
-  (cmd : _) -> die ("unknown subcommand `" ++ cmd ++ "`\n" ++ pkgUsage)
+  (cmd : _)
+    | Just near <- closest cmd ["add", "install", "list", "remove", "pack"] -> die ("unknown subcommand `" ++ cmd ++ "`. Did you mean `fpr pkg " ++ near ++ "`?")
+    | otherwise -> die ("unknown subcommand `" ++ cmd ++ "`\n" ++ pkgUsage)
 
 pkgUsage :: String
 pkgUsage =

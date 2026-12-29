@@ -752,6 +752,51 @@ below exists.
    do not match."
 6. Suggestions for fields, constructors, effects, subcommands, options and
    imports, on the existing `suggestName`.
+   **Done 29 December.** One helper, `compiler/Diagnostic/Suggest.hs`,
+   answers "which one name is a single slip away" for every family, and
+   answers nothing when two names are that near or the name has under
+   three letters. What each family now says:
+   - A record field: ``The record here has no field `nme`: its fields are
+     `name` and `age`. Did you mean `name`?`` The fields are those the
+     record had when the two rows met. "Did you mean" is said only for a
+     projection, where the program asked for the field by name; where a
+     record is passed with a misspelt field either side may be the wrong
+     one, and the message says ``…`nam` is spelled almost the same.``
+   - A constructor in a pattern: ``I can't find a constructor `Sqare` for
+     this pattern. Did you mean `Square`?``
+   - A type in a signature keeps its sentence and adds the guess:
+     ``unknown type Strng: no declaration, import or alias names it. Did
+     you mean `String`?`` A sig named by a parameter: ``I can't find a sig
+     `Clos` for the parameter `s`. Did you mean `Close`?``
+   - An effect, a coeffect and an operation: ``I can't find an effect
+     `Askk`. Did you mean `Ask`?`` and ``The effect `Ask` has no operation
+     `aks`. Did you mean `ask`?``
+   - A subcommand: ``fpr: unknown subcommand `chek`. Did you mean `fpr
+     check`?``, without the 40 lines of usage, which still follow a word
+     near nothing. `fpr pkg` does the same.
+   - An option of `compile`, `check`, `test`, `new`, `describe`, `wcet`
+     and `watch`: ``unknown option --no-safty. Did you mean
+     `--no-safety`?`` An option with a value keeps it: `--targt=x64` is
+     answered with `--target=x64`. `compile`'s spellings are a list beside
+     its parser (`compileOptions`), and tests/CompilerOptions.hs checks
+     that the parser takes each one.
+   - A module file: ``use: no such module file: ./std/lsit.fpr  (nor in
+     .fpr/deps, nor $FPR_HOME/std/lsit.fpr). Did you mean "std/list"?``
+     The guess is the one file with a near name in the same folder, beside
+     the importer or under the toolchain's home (and `sol/lib` for a bare
+     name in Sol). The sentence comes after the path, which the language
+     server reads out of this message.
+
+   Left as they were: the lead words of the command-line and import
+   messages ("unknown option", "use: no such module file"), which tests
+   and the language server match and which step 10 rewrites; the options
+   of `fpr build`, `run`, `publish` and the `pkg` subcommands, which were
+   not looked at; std's `Cli.parse` (step 9). Found on the way and not
+   changed: a struct that names a sig the program does not declare
+   (`Nums = Struct Clse { … }`) is accepted, because the check's errors are
+   kept for the prelude only (`expandStructsAndRefined` in
+   `compiler/Compile.hs`); its message now has a suggestion that no
+   program can reach.
 7. The verdict renderer for cost and WCET, and the safety suggestion
    printed always.
 8. Linearity and effects frames.

@@ -1,0 +1,8 @@
+profile base, effects.
+# a misspelt effect in a signature is answered with the declared one
+effect Ask { ask : Int -> Int }.
+
+f : Int -> Int | effect Askk.
+f n = n.
+
+main = print (f 1).

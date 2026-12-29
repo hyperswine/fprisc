@@ -167,8 +167,8 @@ runChecks tmpDir = do
   expectMsgs
     "signature clause diagnostics"
     d5
-    [ "unknown coeffect 'MissingCfg'",
-      "unknown effect 'MissingEff'",
+    [ "I can't find a coeffect `MissingCfg`.",
+      "I can't find an effect `MissingEff`.",
       "'Proc' is an effect, not a coeffect",
       "'Cfg' is a coeffect, not an effect",
       "cannot declare both '| pure' and coeffect/effect clauses"
@@ -338,7 +338,7 @@ runChecks tmpDir = do
     d11
     [ "in badGet: coeffect 'Cfg' is not in scope",
       "in badCall: missing coeffect 'Cfg' (required by 'readCfg')",
-      "in badUnknown: unknown coeffect 'NoSuch'"
+      "in badUnknown: I can't find a coeffect `NoSuch`."
     ]
   expect "goodPure locally satisfies Cfg via with" (not (any ("goodPure" `isInfixOf`) (map diagnosticBody d11)))
 
@@ -464,7 +464,7 @@ runChecks tmpDir = do
     "Milestone 3 static checking"
     d16
     [ "in badPerform: effect 'Math' is not in scope",
-      "in badOp: effect 'Math' has no operation 'mul'",
+      "in badOp: The effect `Math` has no operation `mul`.",
       "in badArity: operation 'Math.add' expects 2 argument(s), got 1",
       "in badPartial: handler for effect 'Math' is missing operation(s): neg",
       "in badExit: 'exit' can only be used inside a 'handle' clause",

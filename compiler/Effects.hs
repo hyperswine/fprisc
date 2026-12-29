@@ -87,6 +87,7 @@ import qualified Data.Map.Strict as M
 import Data.Sequence (Seq (..))
 import qualified Data.Sequence as Seq
 import qualified Data.Set as S
+import Diagnostic.Suggest (closest, didYouMean)
 import Diagnostic.Syntax
   ( Diagnostic,
     DiagnosticCode (EffectError),
@@ -2137,7 +2138,7 @@ unknownCoeffectMsg :: CheckCtx -> Name -> String
 unknownCoeffectMsg ctx c =
   if M.member c (ccEffMap ctx)
     then "'" ++ displayName c ++ "' is an effect, not a coeffect"
-    else "unknown coeffect '" ++ displayName c ++ "'"
+    else "I can't find a coeffect `" ++ displayName c ++ "`." ++ didYouMean (closest (displayName c) (map displayName (M.keys (ccCoeffMap ctx))))
 
 unknownEffectMsg :: CheckCtx -> Name -> String
 unknownEffectMsg ctx e
@@ -2145,7 +2146,13 @@ unknownEffectMsg ctx e
   | otherwise =
       if M.member e (ccCoeffMap ctx)
         then "'" ++ displayName e ++ "' is a coeffect, not an effect"
-        else "unknown effect '" ++ displayName e ++ "'"
+        else "I can't find an effect `" ++ displayName e ++ "`." ++ didYouMean (closest (displayName e) (map displayName (M.keys (ccEffMap ctx))))
+
+-- An operation its effect does not declare. The effect is known here, so
+-- the guess is among that effect's own operations.
+unknownOperationMsg :: Name -> Name -> [(Name, Ty)] -> String
+unknownOperationMsg eff op ops =
+  "The effect `" ++ displayName eff ++ "` has no operation `" ++ op ++ "`." ++ didYouMean (closest op (map fst ops))
 
 -- Scope-aware site collection for every top-level binding and eval
 collectSiteMap :: [STop] -> M.Map Name [Site]
@@ -2331,7 +2338,7 @@ checkLocalSite ctx fn pureLocals baseC baseE isPure = \case
           Nothing -> [inDefinition fn (diagnostic EffectError Nothing (unknownEffectMsg ctx eff))]
           Just ops -> case lookup op ops of
             Nothing ->
-              [inDefinition fn (diagnostic EffectError Nothing ("effect '" ++ displayName eff ++ "' has no operation '" ++ op ++ "'"))]
+              [inDefinition fn (diagnostic EffectError Nothing (unknownOperationMsg eff op ops))]
             Just opTy ->
               let want = tyArity opTy
                   arErr =
@@ -2363,7 +2370,7 @@ checkLocalSite ctx fn pureLocals baseC baseE isPure = \case
       checkArm (ef, op, patCount) = case M.lookup ef (ccEffMap ctx) of
         Nothing -> [inDefinition fn (diagnostic EffectError Nothing (unknownEffectMsg ctx ef))]
         Just ops -> case lookup op ops of
-          Nothing -> [inDefinition fn (diagnostic EffectError Nothing ("effect '" ++ displayName ef ++ "' has no operation '" ++ op ++ "'"))]
+          Nothing -> [inDefinition fn (diagnostic EffectError Nothing (unknownOperationMsg ef op ops))]
           Just opTy ->
             let want = tyArity opTy
              in [ inDefinition fn (diagnostic EffectError Nothing ("handler for '" ++ displayName ef ++ "." ++ op ++ "' expects " ++ show want ++ " pattern(s), got " ++ show patCount))

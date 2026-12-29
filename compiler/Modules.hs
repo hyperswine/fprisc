@@ -68,7 +68,8 @@ import System.IO.Unsafe (unsafePerformIO)
 import Frontend.Traverse (bindingScope, identityTops, stripBodyPosTops)
 import Frontend.Diagnostics (Anchors, Sources, bindAnchors)
 import Numeric (showHex)
-import Home (beyondImporter, underHome)
+import Home (beyondImporter, fprHome, underHome)
+import Diagnostic.Suggest (closestModule)
 import StdDeprecations
 import System.Directory (canonicalizePath, doesFileExist)
 import System.FilePath (takeDirectory, (</>))
@@ -276,10 +277,18 @@ loadDeps watch importer cache stack dir tops = do
           hit <- if here then pure Nothing else beyondImporter dir nm
           let path = maybe path0 id hit
           r00 <- loadObserved watch cache stack path
-          let r0 = case (r00, hit, here) of
-                (Left _, Nothing, False) ->
-                  Left ("use: no such module file: " ++ path0 ++ "  (nor in .fpr/deps, nor " ++ specFile "$FPR_HOME" nm ++ ")")
-                _ -> r00
+          -- A module in none of those places may be a misspelt one: the one
+          -- file with a near name in the same folder, beside the importer or
+          -- under the toolchain's home, is offered. The sentence comes after
+          -- the path, which the editor reads out of this message
+          -- (lsp/server/compiler-check.js).
+          r0 <- case (r00, hit, here) of
+                (Left _, Nothing, False) -> do
+                  home <- fprHome
+                  guess <- closestModule [dir, home] [".fpr"] nm
+                  pure (Left ("use: no such module file: " ++ path0 ++ "  (nor in .fpr/deps, nor " ++ specFile "$FPR_HOME" nm ++ ")"
+                    ++ maybe "" (\x -> ". Did you mean \"" ++ x ++ "\"?") guess))
+                _ -> pure r00
           -- the committed-version fallback: a pinned use whose scratch file
           -- is missing OR has drifted from the pin resolves from the local
           -- .fpr store (fpr commit's content blobs) — the scratch file is a

@@ -36,6 +36,7 @@ import qualified SRS.Main
 import qualified Sol.Main
 import qualified Sol.Http
 import Data.List (isPrefixOf)
+import Diagnostic.Suggest (closest)
 import System.Environment (getArgs, getProgName, withArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
@@ -46,6 +47,11 @@ import GHC.IO.Encoding (mkTextEncoding, setFileSystemEncoding, setLocaleEncoding
 -- ghc, where that module does not exist.
 version :: String
 version = "0.25.0-dev"
+
+-- The subcommands, read off the usage text so the two cannot drift: a
+-- mistyped one is answered with the one near it instead of the whole list.
+subcommands :: [String]
+subcommands = [w | l <- lines usage, ("fpr" : w : _) <- [words l]]
 
 usage :: String
 usage =
@@ -142,5 +148,6 @@ main = do
     (a : _)
       | "-" `isPrefixOf` a -> refuse ("unknown option " ++ a ++ ": options follow a subcommand, as in `fpr compile " ++ a ++ "`")
       | '/' `elem` a || '.' `elem` a -> refuse ("which subcommand? `fpr run " ++ a ++ "`, `fpr check " ++ a ++ "` or `fpr compile " ++ a ++ " OUT.s`")
+      | Just near <- closest a subcommands -> refuse ("unknown subcommand `" ++ a ++ "`. Did you mean `fpr " ++ near ++ "`?")
       | otherwise -> refuse ("unknown subcommand `" ++ a ++ "`\n\n" ++ usage)
   where refuse why = hPutStrLn stderr ("fpr: " ++ why) >> exitFailure
