@@ -66,7 +66,7 @@ type ImportStamp = (String, FilePath, BS.ByteString, Bool)
 -- Changing the artifact format/meaning requires a new schema, even though a
 -- rebuilt executable normally also invalidates all entries through its identity.
 schema :: Int
-schema = 13 -- Prepared retains declared constructor float widths
+schema = 14 -- a binder signature tells a Bool (JT) from an Int
 
 fingerprint :: BS.ByteString -> Word64
 fingerprint = BS.foldl' (\h b -> (h `xor` fromIntegral b) * 0x100000001b3) 0xcbf29ce484222325
