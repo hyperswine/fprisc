@@ -74,6 +74,7 @@ store	_appendReady	3	world	the log cannot be appended to, or was replaced by a f
 store	_appendTo	1	world	the log cannot be appended to
 store	search	1	world	a shard did not answer a search
 supervisor	_restart	1	escalation	a child died more often than its window allows, so the supervisor gives up and ends with the reason
+typedactor	withMailbox	1	argument	an actor asks a second time for its mailbox, or one that somebody started asks at all
 typedactor	register	1	argument	an actor registered under another message type
 typedactor	_held	1	argument	a request answered by an actor it was not handed to
 typedactor	serveEach	1	invariant	the serving loop ended, which it never does

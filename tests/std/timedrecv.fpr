@@ -1,4 +1,4 @@
-# Deadline receives (receiveUntil / receiveFromUntil, runtime/actors.c) and the
+# Intent: deadline receives (receiveUntil / receiveFromUntil, runtime/actors.c) and the
 # std/actor deadline calls built on them: a queued message is taken at once,
 # even past its deadline; an empty mailbox times out at the deadline, not
 # before and not ~forever; a reply wakes the waiter long before its deadline,
@@ -104,17 +104,16 @@ main = T.withMailbox (fn inbox ->
   _ = print "slow: {r2} | {r3} | {r4}";
   # 9. a stale reply is dropped, an unrelated event stays queued
   st = spawn staleFirst;
-  (r5, ev) = T.withMailbox (fn events -> # empty by now, so it may take another type
-    _ = send (T.address events) "event";
-    r5 = AC.callWithin 5000 me st 0;
-    (r5, receiveFrom events (T.address events)));
-  _ = print "stale dropped: {r5}, event kept: {ev}";
+  _ = send address 9;
+  r5 = AC.callWithin 5000 me st 0;
+  _ = print "stale dropped: {r5}, event kept: {receiveFrom inbox address}";
   # 10. a stream of stale replies cannot hold the caller past its budget
   fl = spawn flood;
   t8 = Sys.uptimeMs Unit;
   r6 = AC.callWithin 20 me fl 0;
   _ = check (elapsed t8 < 2000) "stale stream held the caller";
   _ = kill fl;
-  _ = T.withMailbox (fn stray -> drainAll stray fl 0);
+  # what the stream left is no Int of this mailbox's: read as replies, by sender
+  _ = drainAll (AC.answers me) fl 0;
   _ = print "stale stream: {r6}";
   print "timedrecv: HOLDS").
