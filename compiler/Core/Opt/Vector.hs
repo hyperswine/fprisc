@@ -41,8 +41,12 @@ data Callbacks = Callbacks
     rowHelpers :: Helpers }
 
 checkedCallbacks :: Prog -> M.Map Name (Either String ([Key],TE)) -> Callbacks
-checkedCallbacks prog owners = Callbacks prog defs plans (ML.map (fmap body) plans) (helpersOf prog defs)
+checkedCallbacks prog owners = Callbacks prog defs plans (ML.map (fmap body) plans) (helpersOf prog helperDefs)
   where
+    -- Helper expansion probes every global in a callback, including imported
+    -- constructor stubs. Only typed owners can be copied. Directly selected
+    -- kernel callbacks still go through the mandatory owner check below.
+    helperDefs = ML.intersection defs owners
     defs = ML.mapWithKey definition prog
     definition name (params,_) = do
       let def@(ps,_) = case M.lookup name owners of

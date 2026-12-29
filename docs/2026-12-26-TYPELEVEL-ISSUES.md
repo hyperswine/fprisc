@@ -343,3 +343,11 @@ unboundedAdd  conditional  <= 341 cycles, 6314.9 ns  [if small-ints]
 - `kernel-costs` did not run in the earlier check only because `sol` was not
   on `PATH`. With the `fpr` built from `89015ed5` available as `sol`, it
   passed: `kernel-costs: 19 loops on 4 machines, ... PASS`.
+
+## Review comment, 27 December 2026
+
+Sections 3.3 and 3.4 describe actionable differences between equivalent expressions. Tests should check both the verdict and retention of the producer’s result check when its promise requires runtime enforcement. The documented limits on measures and Sol WCET have separate contracts.
+
+The local checker now uses literal length and saturated-call result facts when settling contracted arguments. The Preconditions suite covers direct empty and nonempty strings and lists, a nested call in a constructor, and a locally shadowed producer. The Sol precondition integration suite passed with the rebuilt compiler.
+
+The mini reproduced the original kernel-cost pass at `89015ed5`. At `15eb1ce0`, cheaper RV32 pair and record loops left fewer recycled slots for the loops measured after them. Running each loop in a fresh actor gave the same heap readings for `piped`, `built` and `word32` on both compilers. Reversing the two workload groups preserved all 19 RV32 heap readings. The updated table uses isolated measurements and checks the pair and record loops against the plain sum on RV32 as well as RV64.

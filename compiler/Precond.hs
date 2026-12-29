@@ -1803,11 +1803,27 @@ goE tab ints caller = go
               -- arguments belong to a later boundary: evaluate them only
               -- after the checked declared prefix has called f.
               let (given, trailing) = splitAt (length pres) args'
-              let intParams = M.findWithDefault [] f (piDoms ints)
-                  givenAt = M.fromList (zip [0 :: Int ..] given)
-              let supplied = length given
+              -- Each occurrence has its own proof name: even identical calls
+              -- may have effects and return different values. Emit the original
+              -- arguments in their original order, with their checks intact.
+              let proof i source value =
+                    let name = "argument " ++ show (i + 1 :: Int)
+                        result = postFacts sh name [] source
+                        literal = case unmark source of
+                          SList _ -> True
+                          SStrI _ -> True
+                          SVar "Nil" -> S.notMember "Nil" sh
+                          _ -> False
+                        size = [(SApp (SVar "$indexLength") (SVar name), "==", SInt n)
+                               | literal, Just n <- [indexLength [] source]]
+                     in (if null result && null size then value else SVar name, result ++ size)
+                  proofs = zipWith3 proof [0..] args given
+                  callFacts = facts ++ concatMap snd proofs
+                  intParams = M.findWithDefault [] f (piDoms ints)
+                  givenAt = M.fromList (zip [0 :: Int ..] (map fst proofs))
+                  supplied = length given
                   later = deferred supplied pres
-              obs <- forM (zip3 [0 :: Int ..] given pres) $ \(i, arg, mpre) ->
+              obs <- forM (zip3 [0 :: Int ..] (zip given (map fst proofs)) pres) $ \(i, (arg, proofArg), mpre) ->
                 case mpre of
                   Nothing -> pure (i, arg, Nothing)
                   -- it names an argument a partial application has not
@@ -1816,7 +1832,7 @@ goE tab ints caller = go
                   Just (pn, p0) -> do
                     let exact = case drop i intParams of d : _ -> d; [] -> DOther
                         resolved x = canonLen ints sh <$> resolveRefs (`M.lookup` givenAt) (substV pn x p0)
-                    settled <- settleArgument sh facts caller f exact (substV pn (SVar pn) p0) RuntimeCheck resolved arg
+                    settled <- settleArgument sh callFacts caller f exact (substV pn (SVar pn) p0) RuntimeCheck resolved proofArg
                     pure (i, arg, if settled then Nothing else Just (pn, p0))
               let target = if entryNeeded pres supplied
                              then checkedName f supplied else f

@@ -129,7 +129,7 @@ else
 fpr: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) $(SOL_PIXEL_SRC) compiler/cbits/fsx.c compiler/cbits/vecgpu.c compiler/cbits/handjit.c compiler/cbits/native_git.c compiler/cbits/native_archive.c compiler/cbits/native_host.c compiler/cbits/sol_digest.c compiler/cbits/fpr_blake3.c $(wildcard compiler/cbits/blake3/*) compiler/cbits/sol_http.c fp-risc.cabal Makefile
 	@set -e; fresh=$$(mktemp ./.fpr.tmp.XXXXXX); trap 'rm -f "$$fresh"' 0; \
 	if command -v cabal >/dev/null 2>&1; then \
-	  $(NATIVE_PKG_ENV) cabal build exe:fpr; cp "$$(cabal list-bin fpr)" "$$fresh"; \
+	  $(NATIVE_PKG_ENV) cabal build exe:fpr; cp "$$($(NATIVE_PKG_ENV) cabal list-bin fpr)" "$$fresh"; \
 	else \
 	  gcc -c compiler/cbits/fsx.c -o compiler/cbits/fsx.o; \
 	  $(call compile_pixels,compiler/cbits); \
@@ -223,7 +223,7 @@ fpr-prof: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) compiler/cbits/*.c $(SOL_PIXEL_SR
 fpr-cabal:
 	@set -e; fresh=$$(mktemp ./.fpr.tmp.XXXXXX); trap 'rm -f "$$fresh"' 0; \
 	if command -v cabal >/dev/null 2>&1; then \
-	  $(NATIVE_PKG_ENV) cabal build exe:fpr; cp "$$(cabal list-bin fpr)" "$$fresh"; \
+	  $(NATIVE_PKG_ENV) cabal build exe:fpr; cp "$$($(NATIVE_PKG_ENV) cabal list-bin fpr)" "$$fresh"; \
 	else \
 	  ghc -o build/Setup Setup.hs >/dev/null; \
 	  $(NATIVE_PKG_ENV) ./build/Setup configure --ghc >/dev/null; \

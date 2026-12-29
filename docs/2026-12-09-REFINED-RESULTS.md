@@ -44,11 +44,10 @@ of each clause body to `$result = e; <settle>; $result` and settles it with the
 existing prover. A bind of a saturated call to such a function adds the
 predicate, about the bound name, to the facts.
 
+A saturated call nested in a contracted argument also supplies its checked result fact. Each argument occurrence has its own proof name.
+
 ## Not yet
 
-- **A call nested in an argument** (`double (succN x)`) gets no fact from the
-  callee's postcondition: the argument is checked by `double`'s precondition
-  as before. Bind the result to use the fact.
 - **The prover's fragment is unchanged.** It reasons about differences
   (`x - y <= c`), so `0 - n` for `n < 0` is not proved non-negative and stays
   a run-time check.

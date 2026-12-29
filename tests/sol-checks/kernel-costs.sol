@@ -20,10 +20,8 @@ widths = ["64","32"].
 arches = ["a64","x64"].
 kernels = ["plain","folded","called","paired","wrapped","closed","recorded","proved","handled","there","piped","built","matched",
   "word32","word64","float","scanned","indexed","written"].
-# the plain sum said in a nicer way. A pair or a record that a loop passes along
-# is taken apart on a 64-bit word only.
+# Alternative spellings of the plain sum on both word widths.
 nicer = ["folded","called","paired","wrapped","closed","recorded","proved","handled"].
-boxed = ["paired","recorded"].
 columns = ["rv64","rv32","a64","x64","heap64","heap32"].
 # programs that differ in one more use
 grown = [("start", "Hm.size (start 3)"),
@@ -91,7 +89,6 @@ main u = root = H.root Unit; work = tempDir "fpr-kernel-costs"; path = "{root}/t
   at name i = (lookup "the run" name now) ! i;
   # one instruction a step is what the clock and the register choice can move
   dear = List.concat (List.map (fn name -> List.concat (List.map (fn (i, bits) ->
-      if bits == "32" and List.has name boxed then [] else
       if at name i > at "plain" i + 11000 or at name (i + 4) > at "plain" (i + 4) + 100 then
         ["{name} is the plain sum said another way, but on rv{bits} takes {at name i} instructions and {at name (i + 4)} bytes against {at "plain" i} and {at "plain" (i + 4)}"] else [])
     [(0, "64"), (1, "32")])) nicer);

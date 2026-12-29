@@ -9,13 +9,13 @@ Choose inline allocation sites across an entire RV32 application with a fixed te
 Compile the same sources once with `FPR_QOS_NATIVE_OPT=1`, explicit `--system=qos-native --target=rv32` and bump allocation enabled. Keep the original `main.s` and `main.s.units` together. Run the following from the FP-RISC root, with new output directories.
 
 ```sh
-python3 tools/rv32_alloc.py build/main.s training
+./fpr sol tools/rv32-alloc.sol build/main.s training
 # Assemble and link training/main.s and the units named by training/main.s.units.
 # Keep local symbols in the ELF. Use the HDL issue trace.c plugin on one hart.
-python3 tools/rv32_alloc.py build/main.s chosen --budget 16384 \
+./fpr sol tools/rv32-alloc.sol build/main.s chosen --budget 16384 \
   --elf training.elf --trace training.trace
 # Reuse matching counts to try another limit.
-python3 tools/rv32_alloc.py build/main.s smaller --budget 8192 \
+./fpr sol tools/rv32-alloc.sol build/main.s smaller --budget 8192 \
   --profile chosen/profile.json
 ```
 
@@ -36,7 +36,7 @@ Main from GUI shell 0f9b5fb4 and QOS a5fe9d4d used the original source syntax wi
 
 The selected build reserved 16,364 bytes, added 13,104 bytes and passed a relocatable link. These counts exercise the budget. They do not predict desktop speed or prove a packed image fits.
 
-`python3 tools/test_alloc.py full/main.s plugin.so` runs a separate RV32 QEMU path-selection regression. Supply Main's P1 assembly and the compiled HDL issue trace plugin. The test extracts a 12-byte allocation, uses a minimal hart window and a counting refill stub, and executes two copies 20 times and once respectively. A 120-byte budget retained the hot copy only. Growth was 90 bytes and the slow path count fell from 21 to one. Both runs checked the region counter. Real slab exhaustion, ownership, packing and a full desktop profile remain separate validation steps.
+`./fpr sol tools/test-alloc.sol full/main.s plugin.so` runs a separate RV32 QEMU path-selection regression. Supply Main's P1 assembly and the compiled HDL issue trace plugin. The test extracts a 12-byte allocation, uses a minimal hart window and a counting refill stub, and executes two copies 20 times and once respectively. A 120-byte budget retained the hot copy only. Growth was 90 bytes and the slow path count fell from 21 to one. Both runs checked the region counter. Real slab exhaustion, ownership, packing and a full desktop profile remain separate validation steps.
 
 The same regression passed on the current compiler using the repository probe. Run from the FP-RISC checkout with HDL pointing to the sibling HDL repository on macOS.
 
@@ -48,5 +48,9 @@ FPR_HOME="$PWD" FPR_PATH="$PWD" FPR_QOS_NATIVE_OPT=1 ./fpr compile \
 cc -O3 -dynamiclib -undefined dynamic_lookup -I"$(brew --prefix)/include" \
   $(pkg-config --cflags glib-2.0) "$HDL/tools/spectre-mpu/issue/trace.c" \
   -o "$out/plugin.so" $(pkg-config --libs glib-2.0)
-python3 tools/test_alloc.py "$out/main.s" "$out/plugin.so"
+./fpr sol tools/test-alloc.sol "$out/main.s" "$out/plugin.so"
 ```
+
+## Sol port verification
+
+On the M1 mini, the Sol and Python tools produced byte-identical assembly, ABI sidecars and JSON profiles for the 196-site compiler probe. Unit manifests named the same files under their respective output directories. Budgets of 0, 119 and 8,192 bytes produced 0, 88 and 6,512 bytes of measured growth. Both QEMU harnesses counted 20 hot attempts and one cold attempt. Keeping the hot path added 90 text bytes. Replaying the saved profile reproduced the selected assembly.

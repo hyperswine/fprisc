@@ -45,6 +45,19 @@ expect label want got = check (label ++ ": got " ++ show (map render got)) (map 
 
 main :: IO ()
 main = do
+  -- A literal has the same length at a call site as under a local bind.
+  let lengths = unlines
+        [ "s : (x : String | len x > 0) -> Int."
+        , "s x = 1."
+        , "l : (x : List Int | len x > 0) -> Int."
+        , "l x = 1."
+        , "emptyS u = s \"\"."
+        , "fullS u = s \"hi\"."
+        , "emptyL u = l []."
+        , "fullL u = l [1]."
+        ]
+  mapM_ (\(who, callee, verdict) -> expect who [verdict] (statusOf lengths who callee))
+    [("emptyS","s",Refuted), ("fullS","s",Discharged), ("emptyL","l",Refuted), ("fullL","l",Discharged)]
   let rejected src = not (null (refusals ChecksAtRunTime (notes src)))
   mapM_ (\src -> check ("expected invalid index: " ++ src) (rejected src))
     [ "f u = [1,2] ! 5."
@@ -196,6 +209,9 @@ main = do
         , "double n = n * 2."
         , "useOne x =\n  k = one x;\n  double k."
         , "useRaw x = double (raw x)."
+        , "Box = Type (BoxPos Pos)."
+        , "boxed x = BoxPos (raw x)."
+        , "shadow raw x = double (raw x)."
         , "partialOne = one."
         ]
   expect "a literal return is proved" [Discharged] (statusOf post "one" "ensures")
@@ -205,7 +221,9 @@ main = do
   expect "a provably false return is refused" [Refuted] (statusOf post "zero" "ensures")
   expect "a tail call to itself is not re-checked" [Discharged] (statusOf post "countdown" "ensures")
   expect "a bound result is a fact at the call site" [Discharged] (statusOf post "useOne" "double")
-  expect "a nested call is still checked by the callee's precondition" [RuntimeCheck] (statusOf post "useRaw" "double")
+  expect "a checked producer discharges the nested consumer" [Discharged] (statusOf post "useRaw" "double")
+  expect "a nested result proves a constructor field" [Discharged] (statusOf post "boxed" "BoxPos")
+  expect "a shadowed producer has no global postcondition" [RuntimeCheck] (statusOf post "shadow" "double")
   check "a refined result expands to its base type" (not ("TCon \"Pos\"" `isInfixOf` show (expanded post)))
   let postTops = let ts = expanded post in snd (applyPreconds (preTable ts) (preInts ts) ts)
   check "the run-time check blames the function"

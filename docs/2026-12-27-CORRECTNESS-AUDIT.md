@@ -125,3 +125,7 @@ including RV64 raw code that the RV32 desktop does not run.
 The ordered window state reports agreed. Frame signatures matched on 58
 of 76 pairs. Time-dependent content can differ between runs. QLink confirmed
 HDMI off before the volatile quiet image was restored.
+
+## Review comment, 27 December 2026
+
+The fixes and targeted regressions landed in `398a3b64`. C4 has an end-to-end wrong-answer witness on RV64. The interval fixtures exercise C1–C3 directly. Matching RV32 desktop images provide compatibility evidence for those workloads.
