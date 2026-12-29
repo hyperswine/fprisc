@@ -1,4 +1,4 @@
-# Selective polling, total budgets, late replies, and one helper for many calls.
+# Intent: selective polling, total budgets, late replies, and one helper for many calls.
 unsafe base.
 AC = use "std/actor". Result = use "std/result".
 T = use "std/typedactor".
@@ -88,8 +88,8 @@ main = T.withMailbox (fn self ->
   _ = check (AC.callWithin 20 me flood 0 == Err "deadline exceeded (outcome unknown)") "stale stream resets budget";
   _ = check (AC.nowMs Unit - t0 < 500) "timeout took too long";
   _ = kill flood;
-  # the stale answers it left are of another type, and only dropped
-  _ = T.withMailbox (fn stray -> drainOwned stray flood);
+  # the stale answers it left are of another type: read as replies, and only dropped
+  _ = drainOwned (AC.answers me) flood;
   # one helper for many calls: an answer after its deadline is not the next one's,
   # and no answer reaches this mailbox
   raw = spawn legacy;

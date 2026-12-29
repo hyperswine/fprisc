@@ -1,10 +1,11 @@
-# pingpong.fpr -- cross-hart wake stress, the FPRLive acceptor's shape:
+# Intent: pingpong.fpr -- cross-hart wake stress, the FPRLive acceptor's shape:
 # a PINNED actor on hart 1 round-trips a request to an UNPINNED replier
 # spawned on hart 0, yielding and napping like a poll loop; a third actor
 # spams the replier from hart 2 so its channels see traffic from more
 # than one sender.  A lost wake shows up as the deadlock detector's dump.
 unsafe program.
 
+A = use "../std/actor".
 T = use "../std/typedactor".
 Q = Type (Ask who | Reply n | Spam k).
 
@@ -36,15 +37,7 @@ pollTurn me st =
     True -> pollLoop me (boundary st2)
   | False -> pollLoop me st2.
 # the FPRLive frame boundary: state to self, reset, read back
-# (nothing else is queued here, so the mailbox may hold another type)
-boundary st = T.withMailbox (fn self ->
-  me = T.address self;
-  _ = send me st;
-  _ = Sys.poolReset 0;
-  m = receiveFrom self me;
-  st2 = keep m;
-  _ = drop m;
-  st2).
+boundary st = A.boundary (T.current Unit) st.
 
 spammer rep me = spamLoop rep me 0.
 spamLoop rep me k | k >= 20000 = k.

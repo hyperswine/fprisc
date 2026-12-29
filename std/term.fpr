@@ -255,9 +255,12 @@ _startTerminal options application = case OS.ttyRaw True of
     Err why -> _ = Sys.stderr "term: {why}\n"; 1
   | Ok _ ->
       _ = OS.write 1 ((if options.alt then altScreen else "") + hideCursor + clear);
-      _ = T.withMailbox (fn me -> _terminal me options.flags application);
+      # An actor, and so a mailbox, of its own: the caller's may hear something
+      # else (std/typedactor withMailbox). The screen is given back before a
+      # failed application ends the caller.
+      ended = T.aside (T.current Unit) (fn me -> _terminal me options.flags application);
       _ = OS.write 1 (showCursor + (if options.alt then mainScreen else ""));
       _ = OS.ttyRaw False;
-      0.
+      (case ended of Ok _ -> 0 | Err why -> error "term: {why}").
 driverWith options = M.driver (fn application -> _startTerminal options application).
 driver = driverWith {flags = Unit, alt = True}.
