@@ -804,3 +804,7 @@ they began.
 ## 26 December: typed actors
 
 - [Typed actors review: performance, correctness and syscall comparison (26 December)](2026-12-26-TYPED-ACTORS-REVIEW.md): review, no code changed. Time and memory of the typed actor operations, the typed-handle checks, conformance and assurance runs, programs with no `unsafe` that get past the message types, and a comparison with `getpid` and pipe round trips on the same computer.
+
+## 29 December
+
+- [SRS: a step costs what its rules write](2026-12-29-SRS-INCREMENTAL-STEPS.md) (29 December): change record with measurements. The rewriting engine no longer goes over the whole state after a step or for an observation, the reference matcher is the default, and both matchers are compared with an independent engine on generated models. What is left of the [26 December proposal](2026-12-26-SRS-SIMULATION-OPTIMIZATIONS-PROPOSAL.md).

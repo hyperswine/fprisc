@@ -1,3 +1,6 @@
+-- Intent: the SRS frontend, both matchers, budgets, traces and the Spot
+-- protocol on examples with answers worked out by hand. The driver itself is
+-- compared with an independent engine in tests/SRSDifferential.hs.
 module Main where
 
 import Control.Exception (bracket)
@@ -15,7 +18,7 @@ import System.Timeout (timeout)
 import SRS.Syntax
 import SRS.Engine
 import SRS.Graph
-import SRS.Main (simulate, replayTrace)
+import SRS.Main (Options(..), options, replayTrace, simulate)
 import SRS.Spot (checkProperty, parseReply)
 import SRS.Bytecode (withVM)
 
@@ -163,6 +166,41 @@ budgets = do
       res <- timeout 100000 (runExceptT (checkProperty eng g (snd (head (properties m)))))
       assert "spot helper terminates on timeout" (res == Nothing)
 
+-- A step and an observation cost what the rule writes, not what the state
+-- holds. This state has 12,000 nodes and the budget is 40, so walking it
+-- again after a transition, as the engine once did, stops here. A rule that
+-- copies the state still pays for the copy: otherwise doubling it at every
+-- step would build an exponential term for almost nothing.
+sparse :: IO ()
+sparse = do
+  m <- inline $ unlines
+    [ "init = [" ++ unwords (replicate 3000 "(idle z)") ++ "] 3 go."
+    , "(E::Es) s(N) go --> ((busy N)::Es) (N next) go. [tick]"
+    , "(E::Es) z go --> (Es Es) z go. [copy]"
+    , "N next = N."
+    , "Es N go ready = N none."
+    , "z none = true."
+    , "s(N) none = false." ]
+  withVM m $ \vm -> forM_ [("ref",reference),("vm",vm)] $ \(name,fn) -> do
+    let eng = Engine m fn defaults
+        tight = eng {limits=defaults {work=40}}
+    t <- ok (initialState eng)
+    edges <- ok (successors tight t)
+    assert (name ++ " sparse step") (map (label . fst) edges == ["tick"] &&
+      take 21 (concatMap (render . snd) edges) == "[(busy 2) (idle 0) (i")
+    assert (name ++ " sparse observation") . not =<< ok (observe tight t "ready")
+    let empty = case t of { Node "$seq" [es,_,go] -> Node "$seq" [es,atom "z",go]; other -> other }
+    reject (name ++ " copied state") limited (successors tight empty)
+    assert (name ++ " copy within budget") . (==1) . length =<< ok (successors eng empty)
+
+-- The reference matcher is the faster one, so it is what a command uses
+-- unless told otherwise.
+engineChoice :: IO ()
+engineChoice = forM_ ["run","trace","replay","check"] $ \cmd -> do
+  let chosen flags = either (const Nothing) (Just . useVM) (options cmd flags)
+  assert (cmd ++ " engine") (map chosen [[],["--engine","ref"],["--engine","vm"],["--engine","jit"]]
+    == [Just False,Just False,Just True,Nothing])
+
 -- The shape index may only skip rules that cannot match.
 index :: IO ()
 index = do
@@ -179,6 +217,8 @@ main = do
   frontend
   examples
   budgets
+  sparse
+  engineChoice
   index
   shop <- load "shop"
   retry <- load "retry"

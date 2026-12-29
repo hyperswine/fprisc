@@ -78,7 +78,7 @@ jobs:
         run: |
           test "$(./fpr srs run examples/srs/shop.srs)" = '12 done'
           trace=$(mktemp)
-          ./fpr srs trace examples/srs/retry.srs --seed 7 > "$trace"
+          ./fpr srs trace examples/srs/retry.srs --seed 7 --engine vm > "$trace"
           ./fpr srs replay examples/srs/retry.srs "$trace" --engine ref
           rc=0
           SRS_SPOT=/missing/srs-spot ./fpr srs check examples/srs/shop.srs > "$trace" 2>&1 || rc=$?

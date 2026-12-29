@@ -1,3 +1,9 @@
+-- Intent: the one driver behind every SRS command. 'initialState' normalizes
+-- the start term, 'successors' lists every enabled transition in source order
+-- and 'observe' answers a predicate. Each state they return is in normal form,
+-- and the last two expect one: they look again only at what a rule built.
+-- tests/SRSDifferential.hs compares this file with an engine written
+-- separately from the guide, so a shortcut taken here has a check there.
 module SRS.Engine where
 
 import Control.Monad.IO.Class (liftIO)
@@ -53,8 +59,21 @@ attempt eng r t
 -- An expansion can duplicate a very large subtree. Count visited nodes as
 -- well as successful reductions. Never treat a depleted budget as a leaf.
 normal :: Engine -> Term -> Action Term
-normal eng initial = evalStateT (go initial) (reductions lim,work lim)
+normal eng = normalize eng Nothing
+
+-- Normalize an instance of a template whose variables stand for terms that
+-- are already in normal form. Equations look only at the subterm they match,
+-- never at its surroundings, so a normal part stays normal wherever a rule
+-- puts it. The cost is the size of the template, not of the instance.
+normalAround :: Engine -> Term -> Term -> Action Term
+normalAround eng template = normalize eng (Just template)
+
+normalize :: Engine -> Maybe Term -> Term -> Action Term
+normalize eng shape initial = evalStateT whole (reductions lim,work lim)
   where
+    whole = case shape of
+      Nothing -> go initial
+      Just template -> fst <$> rebuilt S.empty template initial
     lim = limits eng
     visit :: StateT (Int,Int) Action ()
     visit = do
@@ -79,6 +98,7 @@ normal eng initial = evalStateT (go initial) (reductions lim,work lim)
     -- An equation whose left side is a bare variable binds the redex and is
     -- walked whole.
     rebuilt :: S.Set String -> Term -> Term -> StateT (Int,Int) Action (Term, S.Set String)
+    rebuilt seen (Var _) value@(Node _ []) = visit >> pure (value, seen) -- a copy of a leaf costs no more
     rebuilt seen (Var v) value
       | S.member v seen = chargeTree value >> pure (value, seen)
       | otherwise = visit >> pure (value, S.insert v seen)
@@ -107,17 +127,24 @@ initialState :: Engine -> Action Term
 initialState eng = normal eng (start (model eng))
 
 -- Keep each edge, even when multiple rules produce the same destination.
+-- The state is normal, so every part a rule bound is normal too: a step costs
+-- what its rule writes, however large the state around it is.
 successors :: Engine -> Term -> Action [(Rule,Term)]
 successors eng t = fmap concat $ forM (transitions (model eng)) $ \r -> do
   result <- liftIO (attempt eng r t)
   case result of
     Nothing -> pure []
-    Just u -> do next <- normal eng u; pure [(r,next)]
+    Just u -> do next <- normalAround eng (rhs r) u; pure [(r,next)]
 
+-- Only the appended name and the sequence around it are new.
 observe :: Engine -> Term -> String -> Action Bool
 observe eng state name = do
-  result <- normal eng (observeTerm state name)
+  result <- normalAround eng (holes whole) whole
   case result of
     Node "true" [] -> pure True
     Node "false" [] -> pure False
     _ -> throwError (Invalid ("observation " ++ name ++ " did not yield a Boolean at " ++ render state))
+  where
+    whole = observeTerm state name
+    holes (Node n fields) = Node n ([Var (show i) | i <- [2 .. length fields]] ++ [atom name])
+    holes v = v

@@ -1,4 +1,8 @@
-module SRS.Main (main, simulate, replayTrace) where
+-- Intent: the @fpr srs@ command. 'main' parses arguments, runs one command
+-- under its limits and maps the outcome to an exit status: 0 done, 1 a
+-- validated violation, 2 invalid input, 3 inconclusive. The reference matcher
+-- is the default engine and @--engine vm@ selects the Sol VM.
+module SRS.Main (main, simulate, replayTrace, Options(..), options) where
 
 import Control.Exception (IOException, catch, evaluate)
 import Control.Monad (forM, unless, when)
@@ -23,7 +27,7 @@ usage = unlines
   , "fpr srs trace MODEL.srs [--seed N]"
   , "fpr srs replay MODEL.srs TRACE"
   , "fpr srs check MODEL.srs"
-  , "Options: --engine vm|ref --reductions N --work N --timeout-ms N"
+  , "Options: --engine ref|vm (default ref) --reductions N --work N --timeout-ms N"
   , "         --steps N (run, trace, replay) or --states N (check)"
   , "Checking requires srs-spot. Set SRS_SPOT to select the helper."
   ]
@@ -31,7 +35,7 @@ usage = unlines
 data Options = Options { useVM :: Bool, seed :: Word64, bounds :: Limits }
 
 options :: String -> [String] -> Either String Options
-options cmd = parse (Options True 0 defaults)
+options cmd = parse (Options False 0 defaults)
   where
     parse o [] = Right o
     parse o ("--engine":"ref":rest) = parse o { useVM=False } rest
@@ -86,7 +90,10 @@ simulate eng sampling = do
                     Just s -> let (k,s') = draw s (length choices) in (k,Just s')
                   (r,u) = choices !! index
                   row = unwords [show (i+1),show (rid r),"[" ++ label r ++ "]",render u]
-              go (i+1) u next (if rng == Nothing then [] else row:rows)
+                  -- Only a trace keeps its rows. Settle that at every step:
+                  -- an open question would hold on to every state of a run.
+                  kept = if rng == Nothing then [] else row:rows
+              kept `seq` go (i+1) u next kept
 
 replayTrace :: Engine -> String -> Action ()
 replayTrace eng text = case lines text of
