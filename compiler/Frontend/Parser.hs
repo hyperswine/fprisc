@@ -568,7 +568,10 @@ caseE = do
     -- expression) so `_ = case ... of ... -> e;` never steals the outer ';'.
     -- Wrap an arm body in `(...)` to use bare Unit statements inside it.
     arm = do
+      at <- getOffset
       p <- patOrP
+      -- refused here, at the pattern, not after the whole case has been read
+      either (\why -> parseError (FancyError at (Set.singleton (ErrorFail why)))) (const (pure ())) (expandOrP p)
       mGuard <- optional (try whenKw *> expr)
       _ <- symbol "->"
       o <- getOffset
@@ -784,8 +787,16 @@ expandOrP = \case
     bs <- expandOrP b
     let va = sort (pPatVars a)
         vb = sort (pPatVars b)
+    -- The names that only one side binds, in words: this used to print the
+    -- two lists as Haskell shows them (`["a"] vs []`).
+    let lone = [v | v <- va, v `notElem` vb] ++ [v | v <- vb, v `notElem` va]
+        quoted = map (\v -> "`" ++ v ++ "`") lone
+        names = case quoted of
+          [v] -> v ++ " is"
+          _ -> intercalate ", " (init quoted) ++ " and " ++ last quoted ++ " are"
     if va /= vb
-      then Left ("or-pattern alternatives must bind the same variables: " ++ show va ++ " vs " ++ show vb)
+      then Left ("Every alternative of a `|` pattern must bind the same names, but " ++ names
+                   ++ " bound in only one of these. Write a separate arm or clause for each alternative.")
       else Right (as ++ bs)
 
 lowerNoAsP :: PPat -> Either String SPat
@@ -1592,12 +1603,14 @@ otherAlias = do
 bindingDecls :: P [STop]
 bindingDecls = do
   n <- pName
+  at <- getOffset
   pats <- many (patAtomP False)
   g <- option [] (pipeSep *> guardItem `sepBy1` symbol ",")
   eqSign
   body <- block
   expressionTerm
-  patCombos <- either fail pure (sequence <$> mapM expandOrP pats)
+  -- a refusal points at the clause's patterns, not past its end
+  patCombos <- either (\why -> parseError (FancyError at (Set.singleton (ErrorFail why)))) pure (sequence <$> mapM expandOrP pats)
   mapM
     ( \ps -> do
         sps <- either fail pure (mapM lowerNoAsP ps)
@@ -1633,9 +1646,9 @@ isBare _ = False
 
 armStatementMessage :: String
 armStatementMessage =
-  "a ';' after a case arm, an else branch or a fn body ends the whole case, if or fn, "
-    ++ "so this '|' has no case to belong to. For several actions in one arm write "
-    ++ "`(a; b)`, `a >> b` or `_ = a; b`"
+  "A `;` after a case arm, an `else` branch or a `fn` body ends the whole `case`, `if` or `fn`, "
+    ++ "so this `|` has no case to belong to. For several actions in one arm write "
+    ++ "`(a; b)`, `a >> b` or `_ = a; b`."
 
 -- Open-right-edge block (`else`, `case` arm, `fn ->`): allows binding
 -- statements only, so `x = if c then a else b;` never steals the outer ';'.

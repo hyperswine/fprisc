@@ -1,0 +1,3 @@
+# Two case arms with no `|` between them: the message says where the `|` goes.
+pick n = case n of 0 -> "zero" | 1 -> "one" _ -> "many".
+main = print (pick 2).

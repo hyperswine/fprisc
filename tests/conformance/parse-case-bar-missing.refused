@@ -1,0 +1,1 @@
+I expected `|` before this case arm. Every arm after the first starts with `|`. Add `|` here.

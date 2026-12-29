@@ -25,14 +25,14 @@ import qualified Diagnostic.Syntax as D
 import Source.Span (pointSpan, SourceOffset(..))
 import Frontend.Lexer (expressionPeriod)
 import Frontend.Parser (program)
-import Data.Char (isLetter)
+import Data.Char (isDigit, isLetter)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Set as Set
 import Data.Void (Void)
 import Text.Megaparsec (parse, ParseErrorBundle(..), ParseError(..), ErrorItem(..),
                         ErrorFancy(ErrorFail), errorBundlePretty, errorOffset, parseErrorTextPretty)
 import Core.Syntax ( Name )
-import Data.List ( dropWhileEnd, isPrefixOf, nub )
+import Data.List ( dropWhileEnd, isInfixOf, isPrefixOf, nub, sort )
 import Frontend.Syntax ( STop(TSig, TBind, TShape) )
 import qualified Data.Map.Strict as M
     ( fromList, Map )
@@ -116,6 +116,31 @@ parseDiagnostics path src bundle = (map fst (NE.toList items), errorBundlePretty
         NE.head found `elem` ".=",
         pos:_ <- [p | p <- stepEnds off, Right _ <- [parse program path (take p src ++ ";" ++ drop p src)]] =
           friendly pos D.MissingSemicolon "I expected a semicolon here. Every step of a body but the last ends with `;`. Add `;` at the end of this line."
+    -- Two case arms with no `|` between them. The parser reads the second
+    -- arm's pattern as more of the first arm's body and stops at its `->`, or
+    -- stops at the pattern when it cannot be an argument (`_`). Try a `|`
+    -- before each word of the line up to there: when exactly one place makes
+    -- the file parse, that is the place. With several (`f Some y ->` splits
+    -- two ways) the message says the rule and points where the parser stopped.
+    describe (TrivialError off _ expected)
+      | NE.length (bundleErrors bundle) == 1,
+        Set.member (Tokens (NE.fromList "|")) expected,
+        "->" `isInfixOf` takeWhile (/= '\n') (drop off src),
+        fits@(_:_) <- [p | p <- wordStarts off ++ [off], Right _ <- [parse program path (take p src ++ "| " ++ drop p src)]] =
+          let rule = "I expected `|` before this case arm. Every arm after the first starts with `|`."
+          in case fits of
+               [p] -> friendly p D.MissingCaseBar (rule ++ " Add `|` here.")
+               _ -> friendly off D.MissingCaseBar rule
+    -- A declaration with no period, found by a rule that reports in its own
+    -- words (a signature run on into the next line fails as "expected
+    -- uppercase identifier" at its `:`). The words are not inspected: the
+    -- period is tried at the end of the declaration, and suggested only when
+    -- the whole file then parses.
+    describe (FancyError off _)
+      | NE.length (bundleErrors bundle) == 1,
+        Just pos <- declarationEnd off,
+        Right _ <- parse program path (take pos src ++ "." ++ drop pos src) =
+          friendly pos D.MissingPeriod "I expected a period here. Add `.` to end this declaration before the next one starts."
     describe err =
       let off = errorOffset err
           at code msg = (D.diagnostic code Nothing msg)
@@ -137,10 +162,43 @@ parseDiagnostics path src bundle = (map fst (NE.toList items), errorBundlePretty
           atLeft l = case l of c:_ -> c /= ' ' && c /= '\t'; [] -> False
           trimmed l = length (dropWhileEnd (`elem` " \t\r") l)
       in [o + trimmed l | (o, l) <- body, trimmed l > 0]
+    -- where each word of the line that holds `off` starts, before `off`
+    wordStarts off =
+      let start = off - length (takeWhile (/= '\n') (reverse (take off src)))
+          line = take (off - start) (drop start src)
+      in [start + i | (i, c) <- zip [0 ..] line, c /= ' ', i == 0 || line !! (i - 1) == ' ']
+    -- The end of the declaration that holds `off`: after the last character
+    -- that is not a space, on the last line before the next one that begins
+    -- in column 0. Nothing when no declaration follows it.
+    declarationEnd off =
+      let rows = zip (scanl (\o l -> o + length l + 1) 0 (lines src)) (lines src)
+          atLeft l = case l of c:_ -> c /= ' ' && c /= '\t' && c /= '\r'; [] -> False
+          (before, after') = span (\(o, _) -> o <= off) rows
+          own = reverse (takeUntil (atLeft . snd) (reverse before))
+          more = takeWhile (not . atLeft . snd) after'
+          takeUntil _ [] = []
+          takeUntil stop (x:xs) = x : if stop x then [] else takeUntil stop xs
+          trimmed l = length (dropWhileEnd (`elem` " \t\r") l)
+      in case (reverse [o + trimmed l | (o, l) <- own ++ more, trimmed l > 0], drop (length more) after') of
+           (pos:_, _:_) -> Just pos
+           _ -> Nothing
     friendly pos code msg =
       ((D.diagnostic code Nothing msg) {D.diagnosticSpan = Just (pointSpan path (SourceOffset pos))},
        FancyError pos (Set.singleton (ErrorFail msg)))
     explain (TrivialError off found expected)
+      -- `__x`: the parser stops at a word no rule begins with
+      | take 2 rest == "__", c:_ <- dropWhile (== '_') rest, isLetter c || isDigit c =
+          let word = takeWhile (\ch -> isLetter ch || isDigit ch || ch `elem` "_'") rest
+          in Just (D.BadName, "A name starts with a letter, or with one `_` and then a letter or a digit. `" ++ word ++ "` starts with two `_`.")
+      | take 2 rest == "=>" && wants "->" =
+          Just (D.WrongArrow, "I expected `->` here, not `=>`. Write `->`.")
+      -- after a backslash in a string: the list is what the parser accepts here
+      | off > 0, src !! (off - 1) == '\\', wants "n", wants "\\", c:_ <- rest =
+          let known = sort [k | Tokens (k NE.:| []) <- Set.toList expected]
+              shown k = "`\\" ++ (if k == 'x' then "xHH" else [k]) ++ "`"
+          in Just (D.UnknownEscape, "I don't know the escape `\\" ++ [c] ++ "` in this string. After a `\\` a string takes one of " ++ unwords (map shown known) ++ ".")
+      | wants "]", take 1 rest == ";", Right _ <- parse program path (take off src ++ "]" ++ rest) =
+          Just (D.MissingClosingBracket, "I expected a closing bracket here. Add `]` to close the list.")
       | eofHere && Set.member expressionPeriod expected =
           let whereTo = case reverse (take off src) of
                 '"':_ -> "after the closing quote"

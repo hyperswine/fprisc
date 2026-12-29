@@ -1,0 +1,3 @@
+# An or-pattern whose alternatives bind different names is refused at the pattern.
+f x = case x of Some a | None -> a.
+main = print (f None).

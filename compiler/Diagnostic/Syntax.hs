@@ -14,6 +14,7 @@ data RemarkKind = FusionRemark | RegionRemark | InlineRemark | CallbackRemark | 
 data DiagnosticCode = InferenceError | TypeMismatch | UnboundName | CoverageError
   | ParseError | MissingPeriod | MissingElse | MissingThen | MissingClosingParen
   | MissingClosingBracket | MissingClosingBrace | MissingClosingQuote | MissingSemicolon
+  | MissingCaseBar | WrongArrow | UnknownEscape | BadName
   | SignatureGenerality | SafetyError | MeasureError | LinearityError | EffectError
   -- a definition under a name a later version gives a meaning (today: toString); a warning, never an error
   | ReservedName

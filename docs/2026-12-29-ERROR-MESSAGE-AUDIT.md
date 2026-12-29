@@ -714,6 +714,29 @@ below exists.
 4. **Raw parse families** (item 1) through `explain`, each repair verified
    by a reparse: missing `|`, `=>`, bad escape, `__x`, and the or-pattern
    that binds a name in one alternative.
+   **Done 29 December.** Codes `MissingCaseBar`, `WrongArrow`,
+   `UnknownEscape` and `BadName`:
+   - A missing `|`: ``I expected `|` before this case arm. Every arm
+     after the first starts with `|`. Add `|` here.`` The `|` is tried
+     before each word of the line; "Add `|` here" is said only when one
+     place makes the file parse, and the caret is then on that place.
+   - ``I expected `->` here, not `=>`. Write `->`.``
+   - A bad escape names itself and lists the escapes the parser takes
+     there, read from the parser's own expectations.
+   - `__x`: "A name starts with a letter, or with one `_` and then a
+     letter or a digit."
+   - `[1, 2, 3;` gets the closing bracket message, after a reparse.
+   - A signature with no period, which read "expected uppercase
+     identifier" at its `:`, gets a period message at the end of its line,
+     after a reparse and without reading the old words.
+   - The or-pattern names what one side binds and points at the pattern,
+     in a case arm and in a clause.
+   - The case-arm statement message of `efff5ff2` now follows the style
+     page.
+
+   Not done: the reader study was not rerun on these words, and the
+   identifier-case messages still name no found token where no period
+   repair applies.
 5. Mismatch direction for signatures (item 4) and the argument position
    (item 5).
 6. Suggestions for fields, constructors, effects, subcommands, options and

@@ -1,0 +1,4 @@
+# A signature with no period before the definition that follows it.
+add : Int -> Int -> Int
+add a b = a + b.
+main = print (add 1 2).

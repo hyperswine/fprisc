@@ -130,6 +130,22 @@ parserChecks = do
   _ <- refused D.MissingSemicolon "one = 1.\nmain =\n  x = one;\n\n  y = 2" "\n  print (x + y)."
   _ <- refused D.MissingPeriod quoted " # note\r\n\nnext : Int.\nnext = 1."
   _ <- refused D.ParseError "answer = 42\nmain " "= ."
+  -- The raw parse families of the 29 December audit. Each used to be
+  -- "unexpected X, expecting ..." with a list of tokens.
+  bar <- refused D.MissingCaseBar "f x = case x of 1 -> \"one\" " "_ -> \"many\".\nmain = print (f 1)."
+  check "a missing case bar says where it goes" ("Add `|` here." `isInfixOf` bar && not ("expecting " `isInfixOf` bar))
+  -- the pattern was read as an argument: the bar goes before it, not at the `->`
+  _ <- refused D.MissingCaseBar "f x = case x of Some a -> a " "None -> 0.\nmain = print (f None)."
+  -- two places fit, so none is suggested and the caret stays where the parser stopped
+  two <- refused D.MissingCaseBar "f x = case x of 1 -> g Some y " "-> y | _ -> 0.\nmain = print (f 1)."
+  check "an uncertain case bar is not placed" (not ("Add `|` here." `isInfixOf` two))
+  _ <- refused D.WrongArrow "main = print (List.map (fn x " "=> x + 1) [1])."
+  escape <- refused D.UnknownEscape "main = print \"a\\" "qb\"."
+  check "a bad escape lists the ones there are" ("`\\q`" `isInfixOf` escape && "`\\xHH`" `isInfixOf` escape)
+  _ <- refused D.BadName "" "__x = 1.\nmain = print __x."
+  _ <- refused D.MissingClosingBracket "main = xs = [1, 2, 3" "; print xs."
+  -- a signature with no period fails in the lexer's own words at its `:`
+  _ <- refused D.MissingPeriod "add : Int -> Int -> Int" "\nadd a b = a + b.\nmain = print (add 1 2)."
   _ <- refused D.ParseError "main = 1 + " "."
   pure ()
 
