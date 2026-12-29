@@ -106,6 +106,39 @@ checkChain root work =
   expected = "10\n4\n[1, 2]\n[10, 20, 30]\n[(1, 1), (2, 2), (3, 3)]\n[2, 4, 6]\n15\n6\n[2, 2, 3, 3]\n[2, 4, 3, 6]\n[3, 6, 6, 9]\n[3, 3, 4]\n140\n2\n3\n[11, 41, 91]\n[11, 22]\n[11, 22]\n[((1, 1), 10), ((2, 2), 20)]\n";
   if status == 0 and stdout == expected then Unit else error "chains runtime mismatch: {stdout}{stderr}".
 
+# The prelude's List.map and List.fold in a std/list pipeline. The pass knew std/list's
+# names only, so `L.range 1 n |> List.map f |> L.sum` built both lists (229 instructions a
+# step on RV64 where the all-std/list spelling took 23). Each function here must lose its
+# range worker, and the callback must still see the elements in order, each once.
+checkMixed root work =
+  src = "{work}/mixed.fpr";
+  _ = H.writeFile src (unwrap (Utf8.encode (
+    "L = use \"std/list\".\n" +
+    "logIt i = _ = print i; i.\n" +
+    "m_piped n = L.range 1 n |> List.map (fn v -> v + 1) |> L.sum.\n" +
+    "m_fold n = List.fold (fn a v -> a + v) 0 (L.map (fn v -> v * 2) (L.range 1 n)).\n" +
+    "m_both n = List.fold (fn a v -> a + v) 0 (List.map (fn v -> v * 2) (L.range 1 n)).\n" +
+    "m_alone n = List.map (fn v -> v + 1) (L.range 1 n).\n" +
+    "m_seen n = List.fold (fn a v -> a + v) 0 (List.map logIt (L.range 1 n)).\n" +
+    "main = _ = print (m_piped 100); _ = print (m_fold 100); _ = print (m_both 100);\n" +
+    "  _ = print (m_alone 3); _ = print (m_seen 3); print (List.map logIt [7, 8], List.fold (fn a v -> a - v) 0 [1, 2]).\n")));
+  env = [("FPR_HOME",root),("XDG_CACHE_HOME","{work}/cache")];
+  ProcessResult code out err = H.call ["{root}/fpr","compile","--system=posix",src,"{work}/mixed.s"]
+    (("FPR_TYPED_IR","dump") :: env) 120000;
+  dump = out + err;
+  _ = (if code != 0 then error "mixed: compile failed {dump}" else Unit);
+  fnBody name = (
+    at = String.indexOf "typed-ir: | fn {name} " dump;
+    _ = (if at < 0 then error "mixed: no {name} in dump" else Unit);
+    rest = String.slice dump (at + 16) (String.len dump);
+    next = String.indexOf "typed-ir: | fn " rest;
+    if next < 0 then rest else String.slice rest 0 next);
+  fused name = if String.contains "_rangeGo@" (fnBody name) then error "mixed: {name} still builds its range" else Unit;
+  _ = List.map fused ["m_piped", "m_fold", "m_both", "m_alone", "m_seen"];
+  ProcessResult status stdout stderr = H.call ["{root}/fpr","run",src] env 120000;
+  expected = "5150\n10100\n10100\n[2, 3, 4]\n1\n2\n3\n6\n7\n8\n([7, 8], -3)\n";
+  if status == 0 and stdout == expected then Unit else error "mixed runtime mismatch: {stdout}{stderr}".
+
 >! root = H.root Unit;
   work = tempDir "traversal-fusion";
   text = readPath "{root}/std/list.fpr";
@@ -119,4 +152,5 @@ checkChain root work =
   probe root work "equivalent" "copy" True >>
   probe root work "lookalike" "fake" False >>
   checkChain root work >>
-  print "forward range, takeWhile, concatMap, zipWith fusion and lookalike refusal PASS".
+  checkMixed root work >>
+  print "forward range, takeWhile, concatMap, zipWith, prelude map and fold fusion and lookalike refusal PASS".

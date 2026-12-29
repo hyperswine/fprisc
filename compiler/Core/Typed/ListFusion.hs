@@ -75,12 +75,15 @@ occurrences uid e=length (filter (==uid) (directUses e))+sum (map (occurrences u
 fuseListClosedAfterInline :: S.Set Target -> Bool -> Namespace -> TypeContext -> Catalog -> CodeLibrary -> ClosedFunction -> Either String (ClosedFunction,[FusionNote],Bool)
 fuseListClosedAfterInline reverses inlined (Namespace namespace) types@(TypeContext linears _) snapshot library input=do
   let source=mergeClosedLibrary library input
+      safety=Safety.planSafety (catalogTemplates snapshot)
       env=FusionEnv
         { feInlined=inlined, feReverses=reverses,
           feNamespace=namespace,
           feLinears=linears,
           feSnapshot=snapshot,
-          feSafety=Safety.planSafety (catalogTemplates snapshot),
+          feSafety=safety,
+          feStdMap=libraryTwin reverses snapshot safety "map" KMap,
+          feStdFold=libraryTwin reverses snapshot safety "fold" KFold,
           feOwner=functionName (closedRoot input),
           feAliases=F.aliasesOf input
         }
@@ -99,6 +102,11 @@ data FusionEnv = FusionEnv
     feLinears :: [String],
     feSnapshot :: Catalog,
     feSafety :: Safety.Safety,
+    -- std/list's map and fold when the program holds them: what the prelude's
+    -- List.map and List.fold stand for at a fusion site (preludeTwin). Lazy:
+    -- the catalog is searched only by a function that calls the prelude's.
+    feStdMap :: Maybe (String, Scheme),
+    feStdFold :: Maybe (String, Scheme),
     feOwner :: String,
     feAliases :: M.Map BinderId Expr
   }
@@ -170,7 +178,7 @@ floatProducer env counts e = mapChildrenM (floatProducer env counts) e >>= float
   where
     floatHere expr = case exprNode (unNote expr) of
       Let b rhs rest
-        | Just (Site _ kind _ _ _) <- matchSite (feSafety env) rhs, kind `elem` [KRange, KMap, KFilter, KTakeWhile, KConcatMap, KZipWith, KZip]
+        | Just (Site _ kind _ _ _) <- matchSite env rhs, kind `elem` [KRange, KMap, KFilter, KTakeWhile, KConcatMap, KZipWith, KZip]
         -- A binder's occurrences cannot leave its binding's scope; this
         -- function count includes ordinary uses and closure captures.
         , M.lookup (binderId b) counts == Just 1
@@ -258,21 +266,21 @@ underApplied snapshot name args
   | otherwise = False
 
 goFuse :: FusionEnv -> M.Map BinderId Binder -> Expr -> FusionM Expr
-goFuse env scope e = mapChildrenM (goFuse env scope) e >>= \e' -> case matchSite (feSafety env) e' of
+goFuse env scope e = mapChildrenM (goFuse env scope) e >>= \e' -> case matchSite env e' of
   Nothing -> pure e'
   Just s -> do
     rewritten <- fuseSite env scope s
     maybe (pure e') (goFuse env scope) rewritten
 
 goCross :: FusionEnv -> M.Map BinderId Binder -> Expr -> FusionM Expr
-goCross env scope e = mapChildrenM (goCross env scope) e >>= \e' -> case matchSite (feSafety env) e' of
+goCross env scope e = mapChildrenM (goCross env scope) e >>= \e' -> case matchSite env e' of
   Nothing -> pure e'
   Just s -> do
     rewritten <- fuseCross env scope s
     maybe (pure e') (goCross env scope) rewritten
 
 goRange :: FusionEnv -> M.Map BinderId Binder -> Expr -> FusionM Expr
-goRange env scope e = mapChildrenM (goRange env scope) e >>= \e' -> case matchSite (feSafety env) e' of
+goRange env scope e = mapChildrenM (goRange env scope) e >>= \e' -> case matchSite env e' of
   Nothing -> pure e'
   Just s -> do
     rewritten <- fuseRange env scope s
@@ -308,13 +316,14 @@ kindOf name = case baseName name of
   "foldZipWith" -> Just KFoldZipWith; "lengthZipWith" -> Just KLengthZipWith
   _ -> Nothing
 
-matchSite :: Safety.Safety -> Expr -> Maybe Site
-matchSite safety e = peel [] e
+matchSite :: FusionEnv -> Expr -> Maybe Site
+matchSite env e = peel [] e
   where
+    safety = feSafety env
     peel prefix old = case exprNode (unNote old) of
       Let b rhs rest | Safety.unsafeExpressionStrict safety rhs == Nothing -> peel (prefix ++ [(b, rhs)]) rest
       _ -> case applicationSpine old of
-        (head', args) | Var (Global name _) <- exprNode head' -> case (kindOf name, args) of
+        (written, args) | head' <- preludeTwin env written, Var (Global name _) <- exprNode head' -> case (kindOf name, args) of
           (Just KFold, [_, _, _]) -> Just (Site e KFold head' args prefix)
           (Just KMap, [_, _]) -> Just (Site e KMap head' args prefix)
           (Just KFilter, [_, _]) -> Just (Site e KFilter head' args prefix)
@@ -330,6 +339,65 @@ matchSite safety e = peel [] e
           (Just KZip, [_, _]) -> Just (Site e KZip head' args prefix)
           _ -> Nothing
         _ -> Nothing
+
+-- The prelude's List.map and List.fold (core/builtin.fpr, over listMap and
+-- _listFoldFrom) compute what std/list's map and fold compute, calling the
+-- function on the same elements in the same order. A pipeline that mixes the
+-- two spellings (`L.range 1 n |> List.map f |> L.sum`) used to build every
+-- list between its stages: the pass knew std/list's names only, and the
+-- composites it builds are std/list's own workers. So at a site the prelude's
+-- function is read as std/list's, when the program holds std/list and both
+-- definitions have the shapes checked here. Only the site's head changes: a
+-- call that fuses with nothing keeps the prelude's loop, which builds its
+-- list once where std/list's map builds and reverses it.
+preludeTwin :: FusionEnv -> Expr -> Expr
+preludeTwin env head' = case exprNode head' of
+  Var (Global name _) | Just (kind, twin) <- preludeKind name, preludeShape env name kind,
+                        Just (std, scheme) <- twin env ->
+    head' {exprNode = Var (Global std scheme)}
+  _ -> head'
+  where
+    preludeKind name = case name of
+      "List.map" -> Just (KMap, feStdMap)
+      "List.fold" -> Just (KFold, feStdFold)
+      _ -> Nothing
+
+-- A user's own `List` must not be read as the prelude's: the bodies are
+-- matched, as they are for std/list.
+--   List.map = fn f l -> listMap f l
+--   listMap f l = case l of Nil -> Nil | x :: r -> f x :: listMap f r
+--   List.fold = fn f z l -> _listFoldFrom f z l
+--   _listFoldFrom f z l = case l of Nil -> z | x :: r -> _listFoldFrom f (f z x) r
+preludeShape :: FusionEnv -> String -> Kind -> Bool
+preludeShape env name kind = case clauseOf name of
+  Just (ps, body) | (h, args) <- applicationSpine (stripSafe safety body), length ps == length args,
+                    and (zipWith isLocalOf ps args), Just (ws, worker) <- clauseOf (globalName h) -> case kind of
+    KFold -> baseName (globalName h) == "_listFoldFrom" && foldWorker safety (globalName h) ws worker
+    KMap | baseName (globalName h) == "listMap", [f, l] <- ws,
+           Just (scrut, nilExpr, x, r, consExpr) <- listCase safety worker,
+           isLocalOf l scrut, isNilExpr (stripSafe safety nilExpr),
+           Just (hd, tl) <- consArgs safety consExpr,
+           (fu, [vx]) <- applicationSpine (stripSafe safety hd), isLocalOf f fu, isLocalOf x vx,
+           (self, [vf, vr]) <- applicationSpine (stripSafe safety tl) ->
+      globalName self == globalName h && isLocalOf f vf && isLocalOf r vr
+    _ -> False
+  _ -> False
+  where
+    safety = feSafety env
+    clauseOf global = case M.lookup (RootTarget global) (catalogTemplates (feSnapshot env)) of
+      Just (Template [] params body _ EntryCode) -> functionClause safety params body
+      _ -> Nothing
+
+-- std/list's own `map` or `fold` among the program's functions: the one whose
+-- body has std/list's shape, with the scheme it is called at.
+libraryTwin :: S.Set Target -> Catalog -> Safety.Safety -> String -> Kind -> Maybe (String, Scheme)
+libraryTwin reverses snapshot safety base kind = case
+  [ (name, scheme)
+  | (RootTarget name, template) <- M.toList (catalogTemplates snapshot), baseName name == base,
+    not (null (moduleHash name)), checkCombinatorShape reverses snapshot safety name kind template,
+    Just scheme <- [M.lookup name (catalogSchemas snapshot)] ] of
+  [one] -> Just one
+  _ -> Nothing
 
 lookupTemplates :: FusionEnv -> FusionM (Target -> Maybe Template)
 lookupTemplates env = gets (\(Build _ added _ _ _) -> F.lookupTemplate (feSnapshot env) added)
@@ -374,7 +442,7 @@ fuseSite env scope (Site old kind head' args prefix) = case (kind, args) of
 -- +/* closure included) instead of synthesizing primitive callbacks.
 expandFold :: FusionEnv -> M.Map BinderId Binder -> Expr -> String -> Expr -> Expr -> [(Binder, Expr)] -> FusionM (Maybe Expr)
 expandFold env scope old which head' src prefix
-  | Just _ <- matchSite (feSafety env) src = do
+  | Just _ <- matchSite env src = do
       verifiedWrapper <- verifiedCombinator env (globalName head') (if which == "sum" then KSum else KProduct)
       if not verifiedWrapper then pure Nothing else do
         source <- lookupTemplate env (RootTarget (which ++ "@" ++ moduleHash (globalName head')))
@@ -397,7 +465,7 @@ expandZip env scope old head' xs ys prefix = do
   zipOk <- verifiedCombinator env (globalName head') KZip
   let zwName = "zipWith@" ++ moduleHash (globalName head')
   zwOk <- verifiedCombinator env zwName KZipWith
-  if not (zipOk && zwOk) then pure Nothing else case matchSite (feSafety env) xs of
+  if not (zipOk && zwOk) then pure Nothing else case matchSite env xs of
     Just (Site _ KMap mh [g, xs'] innerPrefix) -> do
       mapOk <- verifiedCombinator env (globalName mh) KMap
       if not mapOk then pure Nothing else do
@@ -407,7 +475,7 @@ expandZip env scope old head' xs ys prefix = do
         case checked of
           Nothing -> pure Nothing
           Just cbG -> Just <$> buildZipMap env old zwName True xs' ys cbG prefixes
-    _ -> case matchSite (feSafety env) ys of
+    _ -> case matchSite env ys of
       Just (Site _ KMap mh [h, ys'] innerPrefix) -> do
         mapOk <- verifiedCombinator env (globalName mh) KMap
         if not mapOk then pure Nothing else do
@@ -454,7 +522,7 @@ buildZipMap env old zwName isLeft xs ys b@(Callback _ _ bc _ _) prefixes = do
 foldWith :: FusionEnv -> M.Map BinderId Binder -> Expr -> Expr -> Expr -> Expr -> Expr -> [(Binder, Expr)] -> FusionM (Maybe Expr)
 foldWith env scope old head' f z src prefix = do
   foldOk <- verifiedCombinator env (globalName head') KFold
-  if not foldOk then pure Nothing else case matchSite (feSafety env) src of
+  if not foldOk then pure Nothing else case matchSite env src of
     Just (Site _ KRange rh [a, b] innerPrefix) -> do
       rangeOk <- verifiedCombinator env (globalName rh) KRange
       if not rangeOk then pure Nothing else do
@@ -514,7 +582,7 @@ foldWith env scope old head' f z src prefix = do
 lengthWith :: FusionEnv -> M.Map BinderId Binder -> Expr -> Expr -> Expr -> [(Binder, Expr)] -> FusionM (Maybe Expr)
 lengthWith env scope old head' src prefix = do
   lenOk <- verifiedCombinator env (globalName head') KLength
-  if not lenOk then pure Nothing else case matchSite (feSafety env) src of
+  if not lenOk then pure Nothing else case matchSite env src of
     Just (Site _ KRange rh [a, b] innerPrefix) -> do
       rangeOk <- verifiedCombinator env (globalName rh) KRange
       let lrName = "lengthRange@" ++ moduleHash (globalName rh)
@@ -613,7 +681,7 @@ lengthWith env scope old head' src prefix = do
     _ -> pure Nothing
 
 transformWith :: FusionEnv -> M.Map BinderId Binder -> Expr -> Kind -> Expr -> Expr -> Expr -> [(Binder, Expr)] -> FusionM (Maybe Expr)
-transformWith env scope old kind head' f src prefix = case matchSite (feSafety env) src of
+transformWith env scope old kind head' f src prefix = case matchSite env src of
   Just (Site _ KMap mh [g, src'] innerPrefix) | kind == KMap ->
     composeTwo env scope old KMap head' f Nothing mh g src' (prefix ++ innerPrefix) MapMap
   Just (Site _ KFilter ph [q, src'] innerPrefix) | kind == KFilter ->
@@ -639,7 +707,7 @@ transformWith env scope old kind head' f src prefix = case matchSite (feSafety e
 zipWithFuse :: FusionEnv -> M.Map BinderId Binder -> Expr -> Expr -> Expr -> Expr -> Expr -> [(Binder, Expr)] -> FusionM (Maybe Expr)
 zipWithFuse env scope old head' f xs ys prefix = do
   zwOk <- verifiedCombinator env (globalName head') KZipWith
-  if not zwOk then pure Nothing else case matchSite (feSafety env) xs of
+  if not zwOk then pure Nothing else case matchSite env xs of
     Just (Site _ KMap mh [g, xs'] innerPrefix) -> do
       mapOk <- verifiedCombinator env (globalName mh) KMap
       if not mapOk then pure Nothing else do
@@ -649,7 +717,7 @@ zipWithFuse env scope old head' f xs ys prefix = do
         case checked of
           Nothing -> pure Nothing
           Just (cbF, cbG) -> Just <$> buildZipWithMap env old head' True xs' ys cbF cbG prefixes
-    _ -> case matchSite (feSafety env) ys of
+    _ -> case matchSite env ys of
       Just (Site _ KMap mh [h, ys'] innerPrefix) -> do
         mapOk <- verifiedCombinator env (globalName mh) KMap
         if not mapOk then pure Nothing else do
@@ -663,7 +731,7 @@ zipWithFuse env scope old head' f xs ys prefix = do
 
 -- Cross-kind map/filter/takeWhile/concatMap composition on remaining list-producing chains.
 fuseCross :: FusionEnv -> M.Map BinderId Binder -> Site -> FusionM (Maybe Expr)
-fuseCross env scope (Site old kind head' [f, src] prefix) = case (kind, matchSite (feSafety env) src) of
+fuseCross env scope (Site old kind head' [f, src] prefix) = case (kind, matchSite env src) of
   (KMap, Just (Site _ KFilter ph [p, src'] innerPrefix)) -> do
     outerOk <- verifiedCombinator env (globalName head') KMap
     innerOk <- verifiedCombinator env (globalName ph) KFilter
@@ -763,7 +831,7 @@ fuseCross _ _ _ = pure Nothing
 
 -- Producer-only map over range (after consumer and cross-transformer passes).
 fuseRange :: FusionEnv -> M.Map BinderId Binder -> Site -> FusionM (Maybe Expr)
-fuseRange env scope (Site old KMap head' [f, src] prefix) = case matchSite (feSafety env) src of
+fuseRange env scope (Site old KMap head' [f, src] prefix) = case matchSite env src of
   Just (Site _ KRange rh [a, b] innerPrefix) -> do
     mapOk <- verifiedCombinator env (globalName head') KMap
     rangeOk <- verifiedCombinator env (globalName rh) KRange
@@ -797,7 +865,7 @@ fuseRange env scope (Site old KMap head' [f, src] prefix) = case matchSite (feSa
 fuseRange env scope (Site old kind head' args prefix)
   | kind `elem` [KFilter, KMapFilter, KFilterMapped]
   , not (null args)
-  , Just (Site _ KRange rh [a, b] innerPrefix) <- matchSite (feSafety env) (last args) = do
+  , Just (Site _ KRange rh [a, b] innerPrefix) <- matchSite env (last args) = do
       outerOk <- verifiedCombinator env (globalName head') kind
       rangeOk <- verifiedCombinator env (globalName rh) KRange
       let brName = "buildRange@" ++ moduleHash (globalName rh)
