@@ -3,7 +3,7 @@ File = use "std/file".
 Program = use "std/program".
 check yes = if yes then Unit else error "RV32 host check failed".
 must r = case r of Ok value -> value | Err why -> error why.
-main : Unit .
+main : unsafe Unit .
 main =
   _ = check (Program.envOr "unset" "TEST_UART" == "connected");
   _ = must (File.writeText "output.txt" "RV32 UART");

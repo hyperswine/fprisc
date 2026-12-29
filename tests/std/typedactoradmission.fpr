@@ -1,0 +1,21 @@
+# clause: semantics §10: only admitted requests have an unknown outcome on timeout
+# A full mailbox never admits the request. A second actor admits but
+# deliberately does not answer. Both use the same deadline.
+profile base.
+T = use "std/typedactor".
+A = use "std/actor".
+Q = Type (Hold | Ask (Reply Int)).
+main =
+  me = T.current Unit;
+  blocked = T.startWith (A.Static 2) (fn _ -> Sys.sleepUs 2000000);
+  silent = T.start (fn _ -> Sys.sleepUs 2000000);
+  _ = Sys.loop 0 (fn n -> if n > 128 then error "mailbox never full" else
+    case T.tell blocked Hold of
+        Ok _ -> (True,n + 1)
+      | Err why -> if why == "mailbox full" then (False,n) else error why);
+  first = T.callEachWithin 20 me [blocked] Ask;
+  both = T.callSome (A.nowMs Unit + 50) me Ask [silent,blocked];
+  _ = T.stop blocked;
+  _ = T.stop silent;
+  _ = print first;
+  print both.

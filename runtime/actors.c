@@ -333,6 +333,7 @@ typedef struct fpr_acb {
   uint32_t ending;         /* `why` is still open (0), being written by the one that stops it (1), or settled (2): stopped_for */
   struct pidpol *pol;      /* its process's confinement or ending, if any (Sys.confine, Sys.killPid);
                             * what it spawns into the same process inherits it */
+  uint8_t mailbox_claimed; /* one Self type for the lifetime of this actor */
   uint8_t budget_refused;  /* its last take was refused by that budget, not by the machine */
 #ifdef FPR_COST_PROBE
   uint64_t probe_shipped, probe_drained; /* cross-hart latency stamps (XHART.md) */

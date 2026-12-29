@@ -1,0 +1,8 @@
+# clause: semantics §10: spawned bodies already have a typed Self, including process roots started with Sys.spawnApp
+profile base.
+T = use "std/typedactor".
+main = T.withMailbox (fn self ->
+  a = spawn (fn box -> T.withMailbox (fn other -> Unit));
+  _ = print (T.takeFrom self a);
+  b = Sys.spawnApp (fn box -> T.withMailbox (fn other -> Unit));
+  print (T.takeFrom self b)).

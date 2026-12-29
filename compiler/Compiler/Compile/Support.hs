@@ -343,7 +343,7 @@ impureViewPrimitives = S.fromList
     "device", "reg8", "reg32",
     "send", "sendLinear", "sendFrozen", "receive", "receiveRes", "receiveNow",
     "receiveFrom", "receiveFromRes", "receiveFromNow", "receiveUntil", "receiveFromUntil",
-    "Handle.answer", "Handle.moved", "Handle.await", "Handle.dropLate",
+    "Handle.answer", "Handle.moved", "Handle.await", "Handle.dropLate", "Handle.claimMailbox",
     "spawn", "spawnCap", "spawnCapOn", "spawnOn", "spawnHeap",
     "myself", "myPid", "kill", "yield", "hartId",
     "Sys.sleepUs", "Sys.mtime", "Sys.uptimeMs", "Sys.nextId", "Sys.actorAccept", "Sys.actorAccepts", "Sys.actLive", "Sys.actInfo", "Sys.spawnApp", "Sys.poolReset",

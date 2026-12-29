@@ -46,7 +46,7 @@ import Infer.Handles (oldHandleNote)
 import Infer.State (IProf (..))
 import Frontend.Traverse (sFree, patVars)
 import Ownership.Shape (LShape, Owners (..), Uses)
-import Safety (Measure, measureCheck, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
+import Safety (Measure, measureCheck, checkActorSafety, actorProtocolPaths, safetyMeasures, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
 import Effects (EffectEnv (..), checkEffectsIn, effectDiagnostics, fileHasEffects, lowerCoeffects, usesEffectSurface)
 import qualified Resource.NativeBudget as Budget
 import qualified Resource.Analysis as Resource
@@ -290,7 +290,7 @@ compilePass opts0 accepted report = do
       validateHolesAndEvidence report holes inferred
       checkedLowering <- timed "typed-core" (either (\reason -> hPutStrLn stderr ("compiler typed Core: " ++ reason) >> exitFailure) evaluate (prepareChecked inferred))
       noteRuntimeHoles note holes
-      measures <- checkSafetyPhase report written anchoredDiagnostics diagnostic opts showTimings unitAnchors expandU preludeE units0L tops notes
+      measures <- checkSafetyPhase report written anchoredDiagnostics diagnostic opts showTimings inp unitAnchors expandU preludeE units0L tops notes
       unless (oBuiltin opts) (checkViewPurity report anchored unitAnchors foreignNames tops)
       -- One owned source product supplies the compatibility analyses and
       -- typed structure transformation. Units keep their checked projections;
@@ -999,6 +999,7 @@ checkSafetyPhase ::
   Options.DiagnosticOptions ->
   CompileArguments ->
   Bool ->
+  FilePath ->
   M.Map Name (FilePath, Int) ->
   ([STop] -> [STop]) ->
   [STop] ->
@@ -1006,7 +1007,7 @@ checkSafetyPhase ::
   [STop] ->
   [(Name, String)] ->
   IO (M.Map Name Measure)
-checkSafetyPhase report written anchoredDiagnostics diagnostic opts showTimings unitAnchors expandU preludeE units0L tops notes
+checkSafetyPhase report written anchoredDiagnostics diagnostic opts showTimings inp unitAnchors expandU preludeE units0L tops notes
   | oNoSafety opts || oBuiltin opts = pure (fst (measureCheck tops))
   | otherwise = phaseTime showTimings "safety" $ do
       -- FPR_SAFETY_NO_TRUST=1 audits the trust list itself: no library is
@@ -1014,14 +1015,19 @@ checkSafetyPhase report written anchoredDiagnostics diagnostic opts showTimings 
       -- other (tests/sol-checks/std-hidden-unsafe.sol; v1.0 goal amendment §1.6)
       noTrust <- (== Just "1") <$> lookupEnv "FPR_SAFETY_NO_TRUST"
       trustedPaths <- if noTrust then pure S.empty else trustedLibraryPaths
-      let trustedAnchors = filter (\(_, (p, _)) -> S.member p trustedPaths) (M.toList unitAnchors)
+      actorPaths <- actorProtocolPaths
+      actorRoot <- (`S.member` actorPaths) <$> canonicalPathOr inp
+      let protocol = S.fromList [n | TBind n _ _ _ <- preludeE] <>
+            S.fromList [n | (n, (path, _)) <- M.toList unitAnchors, S.member path actorPaths] <>
+            S.fromList [n | actorRoot, TBind n _ _ _ <- tops, '@' `notElem` n]
+          trustedAnchors = filter (\(_, (p, _)) -> S.member p trustedPaths) (M.toList unitAnchors)
           trustedHashes = S.fromList [drop 1 h | (n, _) <- trustedAnchors, let h = dropWhile (/= '@') n, not (null h)]
           trustedTops = preludeE ++ concat [expandU ts | (h, ts) <- units0L, S.member h trustedHashes]
           preludeNames = S.fromList [n | TBind n _ _ _ <- trustedTops]
           -- on the tops BEFORE precondition insertion (as Sol does): the
           -- inserted guards wrap call arguments, and a measure must read
           -- the user's arguments to verify the descent
-          safety = checkSafety (M.keysSet builtinEnv) preludeNames tops notes
+          safety = checkActorSafety protocol (M.keysSet builtinEnv) preludeNames tops notes
           serrs = written (safetyDiagnostics safety)
           ssug = safetySuggestions safety
       unless (null serrs) $ do

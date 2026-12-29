@@ -78,6 +78,7 @@ rv32-field-workers	240	tests/sol-checks/rv32-field-workers.sol	push
 rv32-buddy	120	tests/sol-checks/rv32-buddy.sol	push
 fpr-pkg	600	tests/sol-checks/fpr-pkg.sol	push
 project-describe	600	tests/sol-checks/project-describe.sol	push
+actor-safety	300	tests/sol-checks/actor-safety.sol	push
 sol-preconds	300	tests/sol-checks/sol-preconds.sol	push
 sol-session-functions	300	tests/sol-checks/sol-session-functions.sol	push
 game-view	300	tests/sol-checks/game-view.sol	push

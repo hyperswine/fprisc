@@ -19,6 +19,8 @@ import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Effects (fileHasEffects)
+import Safety (actorProtocolPaths)
+import System.Directory (canonicalizePath)
 import qualified Layers
 import Modules (GraphNode (..))
 import Sol.Cache (ImportStamp, sourceDigest)
@@ -118,6 +120,13 @@ expandUsesIn (selfHash, selfPath, selfSrc) report depth prefix isTrusted trustRe
       Left e -> Editor.problem report "import" e Nothing >> diagnostic e >> exitFailure >> pure ([], (mn, mn))
       Right (mpath, h, (pinned, pin), mtops0) -> do
         approved <- isTrusted mpath
+        -- The reserved prefix cannot name a source binding. It keeps this
+        -- narrow capability separate from general library trust in the cache.
+        when (takeExtension mpath == ".fpr") $ do
+          paths <- actorProtocolPaths
+          actual <- canonicalizePath mpath
+          when (S.member actual paths) $ modifyIORef trustRef (<> S.fromList
+            ["$actor:" ++ prefix ++ mn ++ "." ++ n | TBind n _ _ _ <- mtops0])
         msrc <- readIORef srcRef
         stamp <- sourceDigest msrc
         modifyIORef' stampsRef ((prefix ++ mn, mpath, stamp, approved) :)

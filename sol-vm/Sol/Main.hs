@@ -61,7 +61,7 @@ import Numeric (showHex)
 import Compiler.Compile.Support (impureViewPrimitives)
 import Effects (EffectEnv (..), EffectResult, checkEffectsIn, formatMutationReport, solPrimitiveClasses, effectDiagnostics, formatBlockRequirements, formatCapabilityReport, formatEffectsReport, formatPlanReport, formatRequirementsReport, fileHasEffects, lowerEffectsTraced)
 import Precond (PreInts (..), Tier (..), applyPreconds, expandRefined, plainName, preInts, preTable, refinedCtors, refinedErrors, refinedTable, refusals, shownName, validatePre, validatePreUses)
-import Safety (checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
+import Safety (checkActorSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
 import Sol.Bytecode
 import Sol.Cache (Prepared (..), cached, cachedPrelude, checkedLibraries, phase, phaseIO, recordCheckedLibraries)
 import Sol.Diagnostic (diagnostic, tryBufferedDiagnostics, verbose, withBufferedDiagnostics)
@@ -903,7 +903,9 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
           hPutStrLn stderr ("[sol repl-check] reused " ++ show reused ++ "/" ++ show total ++ " definitions; evals rechecked")
         (terrs, notes, holes, rewritten) <- phase "typecheck" $ pure (terrs0, notes0, holes0, map plainFloatOps rewritten0)
         let preludeNames = trusted <> S.fromList [n | TBind n _ _ _ <- ptopsExp]
-            safety = checkSafety (M.keysSet solBuiltins) preludeNames (map evalForSafety (ptopsExp ++ topsExp)) notes
+            protocol = S.fromList [n | TBind n _ _ _ <- ptopsExp] <>
+              S.fromList [n | key <- S.toList trusted, Just n <- [stripPrefix "$actor:" key]]
+            safety = checkActorSafety protocol (M.keysSet solBuiltins) preludeNames (map evalForSafety (ptopsExp ++ topsExp)) notes
             serrs = safetyDiagnostics safety
             ssug = safetySuggestions safety
             userNames = S.fromList [n | TBind n _ _ _ <- topsExp]

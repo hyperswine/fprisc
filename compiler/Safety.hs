@@ -33,7 +33,7 @@
 -- FPR_UNSAFE_SUGGEST=1 prints paste-ready signatures (with the
 -- INFERRED types) for every violation, so adopting the discipline is
 -- mechanical rather than archaeological.
-module Safety (SafetyResult, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, safetyCheck, trustedLibraryPaths, trustedLibraryChecker, Measure (..), MeasureKind (..), measureCheck, recursionChecks, entryFacts, linearMaximum) where
+module Safety (SafetyResult, checkSafety, checkActorSafety, actorProtocolPaths, safetyMeasures, safetyDiagnostics, safetySuggestions, safetyCheck, trustedLibraryPaths, trustedLibraryChecker, Measure (..), MeasureKind (..), measureCheck, recursionChecks, entryFacts, linearMaximum) where
 
 import Data.Functor.Const (Const (..))
 import Data.IORef (newIORef, readIORef, writeIORef)
@@ -161,12 +161,27 @@ safetyCheck builtins names tops notes = let result=checkSafety builtins names to
 -- the cast that claims a mailbox's message type for a bare Int, and the wait
 -- that claims the type of an answer: using one is a reason to be marked `unsafe`
 assertedInverses :: [Name]
-assertedInverses = ["Proc.runUndoable", "Handle.toActor", "Handle.await"]
+assertedInverses = "Proc.runUndoable" : rawHandles
+
+-- Intent: only the shipped actor protocol implements the typed wrappers.
+-- This exemption is limited to raw handle operations, never recursion,
+-- other unsafe calls or purity. Resolve the files, never an import alias.
+rawHandles :: [Name]
+rawHandles = ["Handle.toActor", "Handle.toSelf", "Handle.toReply", "Handle.await"]
+
+actorProtocolPaths :: IO (S.Set FilePath)
+actorProtocolPaths = do
+  roots <- homeRoots
+  shipped <- catMaybes <$> mapM (underRoots roots) ["std/actor.fpr", "std/typedactor.fpr"]
+  S.fromList <$> mapM canonicalizePath shipped
 
 -- `builtins`: the profile's primitives, which no top-level form defines.
 -- `preludeNames`: the functions the allow-list vouches for.
 checkSafety :: S.Set Name -> S.Set Name -> [STop] -> [(Name, String)] -> SafetyResult
-checkSafety builtins preludeNames tops notes = SafetyResult errs suggests measTable
+checkSafety = checkActorSafety S.empty
+
+checkActorSafety :: S.Set Name -> S.Set Name -> S.Set Name -> [STop] -> [(Name, String)] -> SafetyResult
+checkActorSafety protocol builtins preludeNames tops notes = SafetyResult errs suggests measTable
   where
     cg = callGraphOf builtins tops
     bindNames = cgBinds cg
@@ -195,7 +210,11 @@ checkSafety builtins preludeNames tops notes = SafetyResult errs suggests measTa
     blessed n = S.member n preludeNames
     -- the allow-list vouches for a library, not for what its caller asserts:
     -- a marked function that takes the caller's word taints through it
-    trusted g = blessed g && not (any (`elem` assertedInverses) (cgMentions cg g))
+    -- The prelude's ask creates a fresh id and supplies the request's
+    -- own Reply r. Its unsafe marker covers the wait loop, not a type
+    -- assertion by the caller. Only exempt the actual prelude binding.
+    trusted g = blessed g && ((g == "ask" && S.member g protocol)
+                            || not (any (`elem` assertedInverses) (cgMentions cg g)))
     recursive0 =
       S.fromList
         (concat [ns | CyclicSCC ns <- sccs]
@@ -218,9 +237,10 @@ checkSafety builtins preludeNames tops notes = SafetyResult errs suggests measTa
     -- Rule 1 has no library exemption: recursion in the prelude or an
     -- allow-listed module must be measured or marked like anyone's (the
     -- allow-list only stops the taint at its boundary, rule 2).
+    raw n = S.notMember n protocol && any (`elem` rawHandles) (cgMentions cg n)
     required =
       S.union
-        recursive
+        (recursive <> S.fromList [n | n <- bindNames, raw n])
         (S.fromList [n | n <- bindNames, (n /= "main" || importedTaint n), not (blessed n), taints n])
     violated = [n | n <- bindNames, S.member n required, not (S.member n marked)]
     why n
@@ -228,6 +248,7 @@ checkSafety builtins preludeNames tops notes = SafetyResult errs suggests measTa
           "its local function `" ++ l ++ "` is recursive" ++ (if shadows then ": in its body `" ++ l ++ "` is itself, not the `" ++ l ++ "` outside it" else "")
       | S.member n recursive, Just reason <- M.lookup n (prodRejectReasons prodRes) = "recursive (not proven productive: " ++ reason ++ ")"
       | S.member n recursive = "recursive"
+      | raw n = "asserts an unchecked actor or reply type"
       | otherwise = "calls an unsafe-marked function"
     errs =
       mErrs

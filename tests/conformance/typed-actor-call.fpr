@@ -32,6 +32,7 @@ show r = case r of Ok v -> "ok" | Err why -> why.
 slow : Self (Reply Int) -> Unit .
 slow self = r = T.take self; _ = Sys.sleepUs 60000; _ = T.reply r 7; _ = Sys.sleepUs 20000; Unit.
 
+main : unsafe Unit .
 main =
   me = T.current Unit;
   db = T.startWith (A.Dynamic 8) (fn self -> T.serveEach self step (State [] []));

@@ -11,13 +11,12 @@ T = use "../std/typedactor".
 echo parent me = case receiveRes me of
     Ok pair -> send parent (Ok pair)
   | Err why -> send parent (Err why).
-roundTrip : I64 -> String .
-roundTrip v = T.withMailbox (fn self ->
+roundTrip self v =
   child = spawn (echo (T.address self));
   _ = send child (Ok (v, [v, I64.neg v]));
   case receiveRes self of
     Ok (x, xs) -> "{x == v} {xs}"
-  | Err why -> why).
+  | Err why -> why.
 
 one = I64.truncN 1.
 min64 = I64.shl one 63.
@@ -41,7 +40,7 @@ expect name got want = error "FAIL {name}: [{got}] vs [{want}]".
 
 big = I64.parse "9223372036854775807" |> okOr one.
 
-main =
+main = T.withMailbox (fn self ->
   _ = expect "max" (I64.str max64) "9223372036854775807";
   _ = expect "min" (I64.str min64) "-9223372036854775808";
   _ = expect "wrap +" (I64.str (max64 + one)) "-9223372036854775808";
@@ -103,6 +102,6 @@ main =
   _ = expect "record field" "{rec.at}" "7";
   _ = expect "tuple ==" "{(one, max64) == (one, big)}" "True";
   _ = expect "vector" (Vector.Lin.fromList [one, max64, minus1] |> Vector.Lin.toList |> List.map I64.str |> strJoin ",") "1,9223372036854775807,-1";
-  _ = expect "send near 2^40" (roundTrip near40) "True [1099511631872, -1099511631872]";
-  _ = expect "send min" (roundTrip min64) "True [-9223372036854775808, -9223372036854775808]";
-  print "i64: all ok".
+  _ = expect "send near 2^40" (roundTrip self near40) "True [1099511631872, -1099511631872]";
+  _ = expect "send min" (roundTrip self min64) "True [-9223372036854775808, -9223372036854775808]";
+  print "i64: all ok").

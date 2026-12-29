@@ -331,6 +331,24 @@
    }
   }
  },
+ "Handle.claimMailbox": {
+  "sig": "Handle.claimMailbox : Unit -> Bool",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Claim the current actor’s untyped mailbox once. Use std/typedactor.withMailbox.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Handle.claimMailbox : Unit -> Bool",
+    "doc": "Claim the current actor’s untyped mailbox once. Use std/typedactor.withMailbox.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "Handle.claimMailbox : Unit -> Bool",
+    "doc": "Claim the current actor’s untyped mailbox once. Use std/typedactor.withMailbox.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
  "Handle.dropLate": {
   "sig": "Handle.dropLate : Int -> Unit",
   "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
@@ -8617,6 +8635,32 @@
    "sol": {
     "sig": "Packed.mm : Int -> Int -> Int -> Bytes -> Bytes -> Bytes",
     "doc": "Multiply two packed matrix buffers.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
+ "Packed.mmt": {
+  "sig": "Packed.mmt : Int -> Int -> Int -> Int -> Bytes -> Bytes -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Multiply packed matrices with one operand transposed (form 1 or 2).",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.mmt : Int -> Int -> Int -> Int -> Bytes -> Bytes -> Bytes",
+    "doc": "Multiply packed matrices with one operand transposed (form 1 or 2).",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
+ "Packed.adam": {
+  "sig": "Packed.adam : F32 -> F32 -> F32 -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "| Change | Effect at the largest network, per call |\n|---|---|\n| `Packed.adam`: one pass for weights and both moments, replacing 14 packed passes | 1.14 ms for 524,288 cells |\n| Transpose in 8 by 8 blocks | 1,024 × 256: 1.79 ms to 0.10 ms |\n| ReLU backward without a branch | 262,144 cells: 1.04 ms to 0.03 ms |\n| `M.transposeMatmul`, `M.matmulTranspose` | no transposed tensor returned to Sol |\n| `M.columnSums` sums columns directly | 0.04 ms, no transpose |\n| `sol_ml_unary`, `sol_ml_binary`, bias and activation: one loop per operation | simple cases vectorize |",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.adam : F32 -> F32 -> F32 -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes",
+    "doc": "| Change | Effect at the largest network, per call |\n|---|---|\n| `Packed.adam`: one pass for weights and both moments, replacing 14 packed passes | 1.14 ms for 524,288 cells |\n| Transpose in 8 by 8 blocks | 1,024 × 256: 1.79 ms to 0.10 ms |\n| ReLU backward without a branch | 262,144 cells: 1.04 ms to 0.03 ms |\n| `M.transposeMatmul`, `M.matmulTranspose` | no transposed tensor returned to Sol |\n| `M.columnSums` sums columns directly | 0.04 ms, no transpose |\n| `sol_ml_unary`, `sol_ml_binary`, bias and activation: one loop per operation | simple cases vectorize |",
     "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
    }
   }

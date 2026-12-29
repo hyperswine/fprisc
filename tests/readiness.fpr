@@ -11,8 +11,8 @@ Notice = Type (Finished | Held R.Ticket | Answer (Result Unit String) | Heard Ms
 check name yes = if yes then Unit else error "readiness: {name}".
 need result = case result of Ok x -> x | Err why -> error "readiness fixture: {why}".
 deadline ms = need (T.deadlineFrom (Sys.timeUs Unit) ms).
-emptyFrom p = case p of R.Poller service -> TA.withMailbox (fn stray -> case receiveFromNow stray service of
-  Err why -> why == "empty" | Ok m -> _ = drop m; False).
+emptyFrom self p = case p of R.Poller service -> case receiveFromNow self service of
+  Err why -> why == "empty" | Ok m -> _ = drop m; False.
 peer me listener self =
   (raw, _) = need (Tcp.accept listener);
   peerLoop me raw self.
@@ -40,12 +40,12 @@ ticketOf self sender = case get self sender of Held ticket -> ticket | _ -> erro
 answerOf self sender = case get self sender of Answer result -> result | _ -> error "readiness: no answer".
 callback self sender u = case receiveFromNow self sender of
   Err _ -> False | Ok m -> answer = case m of Heard Flag -> True | _ -> False; _ = drop m; answer.
-cycles p fd n = if n == 0 then Unit else
+cycles self p fd n = if n == 0 then Unit else
   ticket = need (R.register fd 1 (deadline 1000) p);
   _ = need (R.cancel ticket);
-  _ = check "cancel barrier drains completion" (emptyFrom p);
+  _ = check "cancel barrier drains completion" (emptyFrom self p);
   _ = need (R.awaitUntil fd 2 (deadline 1000) p);
-  cycles p fd (n - 1).
+  cycles self p fd (n - 1).
 main = TA.withMailbox (fn self ->
   me = TA.address self;
   listener = need (Tcp.listen "127.0.0.1" 0);
@@ -63,7 +63,7 @@ main = TA.withMailbox (fn self ->
   _ = check "kernel expiry on quiet read" (timed == Err "timed out" and elapsed >= 20000 and elapsed < 400000);
   _ = check "invalid direction refused" (R.register fd 0 (deadline 1000) p == Err "invalid readiness registration");
   _ = check "expired before registration" (R.register fd 1 0 p == Err "timed out");
-  _ = check "no stale timeout note" (emptyFrom p);
+  _ = check "no stale timeout note" (emptyFrom self p);
   first = spawn (waiter p fd 2000 me);
   ticket1 = ticketOf self first;
   second = spawn (waiter p fd 2000 me);
@@ -90,13 +90,13 @@ main = TA.withMailbox (fn self ->
   _ = check "other waiter still wakes" (result2 == Ok Unit);
   _ = check "read consumes readiness" (ST.read 1 raw == Ok "x");
   _ = need (R.cancel ticket2);
-  _ = check "cancel after completion has no stale note" (emptyFrom p);
-  _ = cycles p fd 40;
+  _ = check "cancel after completion has no stale note" (emptyFrom self p);
+  _ = cycles self p fd 40;
   # A queued readiness result followed by cancellation must be drained in order.
   readyTicket = need (R.register fd 2 (deadline 1000) p);
   _ = Sys.sleepUs 5000;
   _ = need (R.cancel readyTicket);
-  _ = check "cancel after readiness publication drains Done" (emptyFrom p);
+  _ = check "cancel after readiness publication drains Done" (emptyFrom self p);
   short = spawn (waiter p fd 20 me);
   _ = ticketOf self short;
   long = spawn (waiter p fd 1000 me);
@@ -112,7 +112,7 @@ main = TA.withMailbox (fn self ->
   checked = R.awaitChecking fd 1 (deadline 1000) (callback self signaller) p;
   _ = check "callback cancellation" (checked == Err "cancelled");
   _ = check "unrelated message preserved" (get self noise == Heard Noise);
-  _ = check "callback cancellation leaves no pending note" (emptyFrom p);
+  _ = check "callback cancellation leaves no pending note" (emptyFrom self p);
   # The transport passes its full absolute budget into the watcher backend.
   conn = need (T.adoptOn p 16384 raw);
   (quiet, c1) = T.readSome (need (T.forMs 20)) 1 conn;
@@ -145,7 +145,7 @@ main = TA.withMailbox (fn self ->
   _ = check "fallback expiry" (R.awaitUntil fallbackFd 1 (deadline 20) fallback == Err "timed out");
   ticket = need (R.register fallbackFd 1 (deadline 1000) fallback);
   _ = need (R.cancel ticket);
-  _ = check "fallback cancellation barrier" (emptyFrom fallback);
+  _ = check "fallback cancellation barrier" (emptyFrom self fallback);
   _ = R.stop fallback;
   _ = need (Tcp.stop fallbackListener);
   print "readiness: directions, deadlines, duplicate waiters, cancellation barriers, quiet parking, transport, stop and fallback PASS").

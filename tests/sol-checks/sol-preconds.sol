@@ -49,6 +49,14 @@ runs ctx text want = ProcessResult c o e = script ctx text;
   # a refined result is a postcondition (Int amendment A5)
   _ = refused ctx "Pos = Refine (n : Int | n > 0).\nz : Int -> Pos .\nz x = 0.\n> print (z 1).\n" "z: the result type ensures (result > 0), which is false at this return";
   _ = checked ctx "Pos = Refine (n : Int | n > 0).\nr : Int -> Pos .\nr x = x - 1.\n> print (r 1).\n" "postcondition violated: r ensures result > 0, got result=0";
+  _ = refused ctx "NonEmpty = Refine (s : String | len s > 0).\nBox = Type (Box NonEmpty).\n> print (Box \"\").\n" "Box requires (len s > 0";
+  _ = refused ctx "Items = Refine (xs : List Int | len xs > 0).\nBox = Type (Box Items).\n> print (Box []).\n" "Box requires (len xs > 0";
+  # A nested call may discharge the consumer only because the producer
+  # still checks its own promise, including inside a constructor.
+  producer = "{pos}r : Int -> Pos .\nr x = x - 1.\n";
+  _ = checked ctx "{producer}> print (dbl (r 1)).\n" "postcondition violated: r ensures result > 0";
+  _ = checked ctx "{producer}Box = Type (Box Pos).\n> print (Box (r 1)).\n" "postcondition violated: r ensures result > 0";
+  _ = runs ctx "{producer}> print (dbl (r 3)).\n" "4";
   _ = runs ctx "{pos}s : Int -> Pos .\ns x = if x > 0 then x else 1.\n> k = s 0; print (dbl k).\n" "2";
   # the REPL reports it and goes on
   ProcessResult rc ro re = unwrap (Proc.runNow (ProcessSpec ["{root}/fpr","sol","--repl"] work [("FPR_HOME",root),("SOL_CACHE_DIR","{work}/cache")] "> print 11.\n> print (12 / 0).\n> print 13.\n" 120000));

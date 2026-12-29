@@ -64,7 +64,8 @@ startHeap bytes f = spawnHeap bytes f.
 # the mailbox of an actor that was not started here, above all the main one.
 # Once per actor: a second call could give the same mailbox another type.
 withMailbox : (Self q -> a) -> a .
-withMailbox f = f (A.answers (myself Unit)).
+withMailbox f = if Handle.claimMailbox Unit then f (A.answers (myself Unit))
+  else error "withMailbox: this actor already has a typed mailbox".
 
 # ---- handles -----------------------------------------------------------------------------
 address : Self q -> Actor q .
@@ -79,13 +80,13 @@ anyMe : Me -> AnyActor .
 anyMe self = Handle.toAny (Handle.ofMe self).
 same : AnyActor -> AnyActor -> Bool .
 same a b = Handle.ofAny a == Handle.ofAny b.
-# its address, for what any actor takes: waiting for it to end, and `kill`
-untyped : AnyActor -> Actor p .
+# The caller asserts the address accepts p. Prefer check, stopAny or takeFromAny.
+untyped : unsafe AnyActor -> Actor p .
 untyped a = Handle.toActor (Handle.ofAny a).
 stop : Actor q -> Unit .
 stop a = kill a.
 stopAny : AnyActor -> Unit .
-stopAny a = kill (untyped a).
+stopAny a = kill (Handle.toActor (Handle.ofAny a)).
 
 # The bare word, for logging, tables and C. `unsafeFromInt` is your word that the
 # actor takes `q`; nothing checks it.
@@ -113,7 +114,7 @@ check : Mailbox q -> AnyActor -> Result (Actor q) String .
 check box who =
   have = Sys.actorAccepts (Handle.ofAny who);
   want = Handle.ofMailbox box;
-  if have == want then Ok (untyped who) else
+  if have == want then Ok (Handle.toActor (Handle.ofAny who)) else
   if have == "" then Err "unknown" else
   if _mailboxName have == _mailboxName want then Err "actor accepts another {_mailboxName have}: its constructors differ" else
   Err "actor accepts {_mailboxName have}, not {_mailboxName want}".
@@ -156,17 +157,20 @@ pause self = _ = yield self; Unit.
 # the same from code that has no mailbox at hand
 pauseHere : Unit -> Unit .
 pauseHere u = _ = yield (A.answers (myself Unit)); Unit.
+# Only the sender's identity is needed. The message type belongs to self.
+takeFromAny : Self p -> AnyActor -> Result p String .
+takeFromAny self who = receiveFromRes self (Handle.toActor (Handle.ofAny who)).
 # Is it still running? Only for an actor that sends this one nothing: a message
 # from it would be dropped.
 alive : Self q -> AnyActor -> Bool .
-alive self who = case receiveFromNow self (untyped who) of
+alive self who = case receiveFromNow self (Handle.toActor (Handle.ofAny who)) of
     Err why -> strIndexOf "dead actor" why != 0
   | Ok m -> _ = drop m; True.
 
 # Wait until an actor that sends this one nothing has ended, or the deadline:
 # True when it ended. A message from it would be dropped.
 awaitEnd : Int -> AnyActor -> Bool .
-awaitEnd deadline who = Sys.loop False (fn _ -> case receiveFromUntil (A.answers (myself Unit)) (untyped who) deadline of
+awaitEnd deadline who = Sys.loop False (fn _ -> case receiveFromUntil (A.answers (myself Unit)) (Handle.toActor (Handle.ofAny who)) deadline of
     Err why -> (False, why != "deadline")
   | Ok m -> _ = drop m; (True, False)).
 
@@ -280,12 +284,20 @@ callSome deadline self request actors =
   helpers = L.map (fn a ->
     id = _nextRequest Unit;
     helper = _relayFor deadline self a id;
-    # one that refuses the request has ended, or had no room until the
-    # deadline: the helper's wait says which
-    _ = A.sendSureUntil deadline self a (request (Handle.toReply (toInt helper, id, toInt a)));
-    helper) actors;
-  _ = L.map (fn helper -> send helper Unit) helpers;
-  L.map (fn helper -> _relayed self helper) helpers.
+    # A refused request has no answer. Keep the actual admission error
+    # in its input position and retire its helper before waiting.
+    case A.sendSureUntil deadline self a (request (Handle.toReply (toInt helper, id, toInt a))) of
+        Err why -> _ = kill helper; Err why
+      | Ok u -> Ok helper) actors;
+  # Release every admitted relay before collecting any result.
+  ready = L.map (fn result -> case result of
+      Err why -> Err why
+    | Ok helper -> (case send helper Unit of
+          Ok _ -> Ok helper
+        | Err why -> _ = kill helper; Err "relay unavailable (outcome unknown)")) helpers;
+  L.map (fn result -> case result of
+      Err why -> Err why
+    | Ok helper -> _relayed self helper) ready.
 _allOk : List (Result r String) -> Result (List r) String .
 _allOk answers = case L.fold (fn acc x -> case acc of
         Err why -> Err why
@@ -386,6 +398,12 @@ replySure self to r =
   (from, id) = _held to;
   A.untilRoom self (fn _ -> Handle.answer (Handle.toActor from) id r).
 
+# Inspect the sender without exposing an untyped way to rebuild the Reply.
+caller : Reply r -> (AnyActor, Reply r) .
+caller to =
+  (from, id, holder) = Handle.ofReply to;
+  (Handle.toAny from, Handle.toReply (from, id, holder)).
+
 _held : Reply r -> (Int, Int) .
 _held to =
   (from, id, holder) = Handle.ofReply to;
@@ -417,14 +435,16 @@ answerAside self to work =
 # collection. From here on the compiler does not count it, so answering it, once,
 # is the program's to get right: a forgotten one leaves its caller waiting, a
 # second answer is dropped by the caller.
-Later r = Type (Later Int Int Int).
+# The constructor is public. Its field must carry r even when a caller
+# pattern matches and rebuilds Later. Only the captured wire data is raw.
+Later r = Type (Later (Unit -> Reply r)).
 later : Reply r -> Later r .
 later to =
   (from, id, holder) = Handle.ofReply to;
-  Later from id holder.
+  Later (fn _ -> Handle.toReply (from, id, holder)).
 # the Reply back, to answer or pass on
 now : Later r -> Reply r .
-now kept = case kept of Later from id holder -> Handle.toReply (from, id, holder).
+now kept = case kept of Later restore -> restore Unit.
 
 # Give up a request, or just its Reply, without an answer, on purpose: the caller
 # waits until its deadline, or until this actor ends.

@@ -174,7 +174,9 @@ written :: FilePath -> Finding -> Finding -> IO [String]
 written out original small = do
   createDirectoryIfMissing True (takeDirectory path)
   writeFile path (unlines (map ("# " ++) (("Intent: " ++ headline) : account) ++ played ++ pretty (scenario small)))
-  pure ([headline] ++ map ("  " ++) account ++ ["  kept as " ++ path])
+  -- A default Sol check deletes its temporary directory. Preserve the
+  -- complete replay in the failure log too, even without FPR_ASSURANCE_OUT.
+  pure ([headline] ++ map ("  " ++) account ++ ["  kept as " ++ path] ++ played ++ pretty (scenario small))
   where
     path = out </> "regressions" </> filed original <.> "txt"
     headline = "found by the actor check (tests/assurance/Actors.hs), " ++ called original ++ " on " ++ title (who original)

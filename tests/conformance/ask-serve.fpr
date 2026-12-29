@@ -10,6 +10,7 @@ store st q = case q of
   | Get k to -> _ = T.reply to (find st k); st
   | Keys to -> _ = T.reply to (List.map (fn p -> case p of (k, _) -> k) st); st
   | Slow to -> _ = Sys.sleepUs 60000; _ = T.reply to 99; st.
+main : unsafe Unit .
 main =
   me = myself Unit;
   db = spawn (fn self -> serve self store Nil);

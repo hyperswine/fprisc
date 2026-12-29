@@ -91,7 +91,7 @@ stopAfter conn listener = _ = spawn (fn self -> _ = awaitEnd self conn; Tcp.stop
 # the connection's actor never messages its watcher, so the first receive
 # answers only when that actor has ended (the "dead actor" refusal)
 awaitEnd : Self Unit -> AnyActor -> Unit .
-awaitEnd self a = case receiveFromRes self (Handle.toActor (Handle.ofAny a)) of Ok _ -> Unit | Err _ -> Unit.
+awaitEnd self a = case T.takeFromAny self a of Ok _ -> Unit | Err _ -> Unit.
 
 # bounded concurrent work: a digest per line, at most `workers` at once
 digests workers body = case Task.mapBounded workers Digest.sha256 (String.lines body) of

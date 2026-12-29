@@ -94,7 +94,6 @@ data Deed
   = Apart            -- nothing
   | Takes Letter     -- there is room again in its own mailbox
   | Posts Int Letter -- a letter for that actor
-  | Offers Int Letter -- the same, where it may as well never have been sent
   | Answers Ticket
   | Entrusts Ticket  -- the caller is told who has its request now
   | Ends
@@ -189,9 +188,12 @@ moves rules me a w = case life a of
       Waits t limited ->
         [say Apart r rest (closed t w) | r <- awaited t w] ++ [say (shuts t) late rest (closed t w) | limited]
       Asks ms ((j, k) : more) way n ->
-        let go d v = skips d (Asks ms more way n : rest) v { calls = Map.insert (n, j) (Request (Cast k) [] Nothing (Helper me Watches)) (calls v) }
+        let go state d v = skips d (Asks ms more way n : rest) v { calls = Map.insert (n, j) (Request (Cast k) [] Nothing (Helper me state)) (calls v) }
             letter = R way me (n, j)
-        in go Apart w : [go (Offers k letter) v | ms > 0, ("", _, v) <- sends k letter w]
+        -- Only an admitted request has an uncertain outcome.
+        in go (Ended "Err deadline exceeded before admission") Apart w :
+           [if null why then go Watches (Posts k letter) v else go (Ended ("Err " ++ why)) d v
+           | ms > 0, (why, d, v) <- sends k letter w, why /= full]
       Asks _ [] _ _ -> [skips Apart rest w]
       Hears t -> [say Apart r rest w | Just r <- [told t]]
       Gathers n k -> [say Apart (together answers) rest w | Just answers <- [mapM (\j -> told (n, j)) [0 .. k - 1]]]
@@ -429,15 +431,10 @@ judge h limit scenario seen
       (AideOf _, _) -> Now
       (ActorOf _, Parts) -> ever (all agrees (Map.keys (cast w)))
       (ActorOf i, Posts k letter) -> if agrees i && orderly i k then arrives i k letter else Never
-      -- a request that nobody takes is one that was never sent, but for the room it takes
-      (ActorOf i, Offers k letter)
-        | agrees i && orderly i k && (any (tells letter) (left Map.! k) || fated k [killed, "stuck", failed letter] || k `Set.notMember` roomy rules) -> arrives i k letter
-        | otherwise -> Never
       (ActorOf i, _) -> ever (agrees i)
       where
         w = leads m
         ever yes = if yes then Now else Never
-        failed letter = case letter of { R _ _ (n, _) -> dead ("asked " ++ show n); _ -> "" }
         agrees i = case todo a of
           _ | Gone why <- life a -> null (left Map.! i) && fated i [dead why]
           Says s : _ -> maybe (fated i [killed]) (== s) said
@@ -463,14 +460,13 @@ judge h limit scenario seen
           Helper k (Told s) | asking t k w, s' : _ <- left Map.! k -> case todo (cast w Map.! k) of
             Hears _ : _ -> s == s'
             _ | "Ok [" `isPrefixOf` s' -> "Ok " `isPrefixOf` s
-            _ -> s' /= late || s `elem` [late, unheard]
+            _ -> snd t /= 0 || s' /= late || s `elem` [late, unheard]
           _ -> True
 
     -- the world after a move. A letter that its receiver never tells of is `N 0`: it can
     -- only take room, or be taken by an actor that is stopped before it says so.
     unread m left = case deed m of
       Posts k letter | plain k letter -> forget k letter
-      Offers k letter | plain k letter -> forget k letter
       _ -> leads m
       where
         plain k letter = not (any (tells letter) (left Map.! k)) && case letter of
@@ -516,7 +512,7 @@ judge h limit scenario seen
         sure k = case (todo (cast w Map.! k), left Map.! k) of
           (_, []) -> False
           (Hears _ : _, _) -> True
-          (_, s : _) -> s == late || "Ok [" `isPrefixOf` s
+          (_, s : _) -> "Ok [" `isPrefixOf` s
 
     -- Would somebody notice now how far this has come? Its caller asks a helper, and one
     -- that answers it hears when it has ended. Its caller may be stopped before it says

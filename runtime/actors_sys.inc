@@ -600,7 +600,7 @@ static V sched_spawn_cap(V hv, uw pinned, V modev, V nv, V f) {
   return spawn_on_pid_cap(hart, f, pinned ? 1 : 0, (uw)-1, cap_of(nv), UNTAG(modev) != 0);
 }
 static V sched_spawn_pid(V f, uw pid) {
-  return spawn_on_pid(fpr_hart()->id, f, 0, pid);
+  return spawn_on_pid_cap_heap(fpr_hart()->id, f, 0, pid, RING_CAP, 0, 0, 0, 0, 1);
 }
 static V sched_receive(V me) { return a_receive(me); }
 static V sched_receive_from(V me, V from) { return a_receive_from(me, from); }

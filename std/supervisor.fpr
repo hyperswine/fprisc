@@ -53,7 +53,7 @@ monitor : Actor q -> (String -> q) -> AnyActor -> Unit .
 monitor owner told a = _ = T.start (fn self -> _watch self owner told a); Unit.
 _watch : Self p -> Actor q -> (String -> q) -> AnyActor -> Unit .
 _watch self owner told a =
-  _ = Sys.loop Unit (fn _ -> case T.takeFrom self (T.untyped a) of
+  _ = Sys.loop Unit (fn _ -> case T.takeFromAny self a of
       Ok m -> _ = T.unanswered m; (True, Unit)
     | Err why -> _ = T.tellSure (T.me self) owner (told (_reasonOf why)); (False, Unit));
   Unit.

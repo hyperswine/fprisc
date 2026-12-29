@@ -26,8 +26,8 @@ relay : Actor Int -> Self Int -> Unit .
 relay hub self = Sys.loop Unit (fn _ -> _ = T.tell hub (T.take self); (True, Unit)).
 
 # what the hub takes when `x` says 10, a filler ends, and `x` says 20 and 30
-moved : (Self Int -> Actor Step -> Int) -> (Int, Int, Int) .
-moved next = T.withMailbox (fn self ->
+moved : Self Int -> (Self Int -> Actor Step -> Int) -> (Int, Int, Int) .
+moved self next =
   hub = T.address self;
   fillers = L.map (fn _ -> T.start (filler hub)) (L.range 1 7);
   _ = L.map (fn f -> T.takeFrom self f) fillers;
@@ -48,15 +48,15 @@ moved next = T.withMailbox (fn self ->
   _ = T.tell x Halt;
   _ = L.map (fn f -> T.stop f) fillers;
   _ = T.stop echo;
-  (a, b, c)).
+  (a, b, c).
 
 # forty senders that count to thirty and end, each number with its sender
 counter : Actor (Int, Int) -> Int -> Self Unit -> Unit .
 counter hub who self = L.fold (fn u n -> _ = T.tellSure (T.me self) hub (who, n); u) Unit (L.range 1 30).
 
 # how many numbers did not follow the one before from the same sender
-astray : Unit -> Int .
-astray u = T.withMailbox (fn self ->
+astray : Self (Int, Int) -> Int .
+astray self =
   hub = T.address self;
   _ = L.map (fn who -> T.start (counter hub who)) (L.range 1 40);
   (_, wrong) = L.fold (fn st _ ->
@@ -64,10 +64,13 @@ astray u = T.withMailbox (fn self ->
     (who, n) = T.take self;
     before = L.fold (fn got p -> (w, m) = p; if w == who then m else got) 0 last;
     ((who, n) :: L.filter (fn p -> (w, _) = p; w != who) last, (if n == before + 1 then bad else bad + 1))) ([], 0) (L.range 1 1200);
-  wrong).
+  wrong.
 
-main =
-  _ = print (moved (fn self x -> T.take self));
-  _ = print (moved (fn self x -> case T.takeFrom self x of Ok n -> n | Err why -> 0 - 1));
-  _ = print "{astray Unit} out of order";
-  0.
+main = T.withMailbox (fn self ->
+  _ = print (moved self (fn self x -> T.take self));
+  _ = print (moved self (fn self x -> case T.takeFrom self x of Ok n -> n | Err why -> 0 - 1));
+  # This scenario needs a different message type. Give it a fresh actor.
+  hub = T.address self;
+  worker = T.start (fn box -> T.tell hub (astray box));
+  _ = print "{T.take self} out of order";
+  0).

@@ -21,12 +21,12 @@ typedef struct {
   uw inbox_max_messages, inbox_max_bytes;
 } admission_t;
 static V spawn_on_pid_cap_heap(uw hart, V f, uw pin, uw pid, uint32_t cap, uint32_t dyn,
-                              fpr_slab_t *grant, uw heap_bytes, admission_t *admitted);
+                              fpr_slab_t *grant, uw heap_bytes, admission_t *admitted, int image_root);
 static V spawn_on_pid_cap(uw hart, V f, uw pin, uw pid, uint32_t cap, uint32_t dyn) {
-  return spawn_on_pid_cap_heap(hart, f, pin, pid, cap, dyn, 0, 0, 0);
+  return spawn_on_pid_cap_heap(hart, f, pin, pid, cap, dyn, 0, 0, 0, 0);
 }
 static V spawn_on_pid_cap_heap(uw hart, V f, uw pin, uw pid, uint32_t cap, uint32_t dyn,
-                              fpr_slab_t *grant, uw heap_bytes, admission_t *admitted) {
+                              fpr_slab_t *grant, uw heap_bytes, admission_t *admitted, int image_root) {
   fpr_spawns++;
   if (hart >= fpr_live_harts) fpr_trap("spawnOn: no such hart (Sys.harts is the live count)");
   if (ISINT(f) || TID(f) != T_PAP) fpr_trap("spawn: argument must be a function");
@@ -106,6 +106,9 @@ static V spawn_on_pid_cap_heap(uw hart, V f, uw pin, uw pid, uint32_t cap, uint3
   a->migrating_ready = 0;
   a->tr_i = 0;
   a->entry = f;
+  /* Every FP-RISC spawn, including Sys.spawnApp, supplies a typed Self.
+   * Only the loader enters a new image at main without one. */
+  a->mailbox_claimed = !image_root;
   a->next = 0;
   a->stack = stk;
   a->stack_sz = stk_sz;
@@ -230,7 +233,7 @@ static V a_spawn_heap(V bytesv, V f) {
   if (!ad.acb || ADMISSION_FAIL(6)) goto denied;
   /* From here initialization and shipping do not park or allocate. */
   fpr_actor_cleanup_clear(&ad);
-  V actor = spawn_on_pid_cap_heap(fpr_hart()->id, entry, 0, (uw)-1, RING_CAP, 0, ad.grant, bytes, &ad);
+  V actor = spawn_on_pid_cap_heap(fpr_hart()->id, entry, 0, (uw)-1, RING_CAP, 0, ad.grant, bytes, &ad, 0);
   r->tid = T_RESULT; r->var = 0;
   *(V *)((char *)r + 8) = actor;
   return (V)r;
@@ -273,7 +276,7 @@ static V a_spawn_inbox(V hv, V countv, V bytesv, V f) {
   fpr_actor_cleanup_clear(&ad);
   uw pin = UNTAG(hv) >= 0;
   uw hart = pin ? (uw)UNTAG(hv) : fpr_hart()->id;
-  V actor = spawn_on_pid_cap_heap(hart, entry, pin, (uw)-1, RING_CAP, 0, 0, 0, &ad);
+  V actor = spawn_on_pid_cap_heap(hart, entry, pin, (uw)-1, RING_CAP, 0, 0, 0, &ad, 0);
   r->tid = T_RESULT; r->var = 0; *(V *)((char *)r + 8) = actor;
   return (V)r;
 denied:
@@ -1500,6 +1503,17 @@ static V kill_native_actor(acb_t *a) {
   if (st == ST_BLOCKED) ship(a);
   return V_UNIT;
 }
+
+/* Only the running actor claims its own mailbox. A second claim could
+ * assign another message type even after the first callback returned. */
+static V a_claim_mailbox(V dummy) {
+  (void)dummy;
+  acb_t *a = fpr_hart()->current;
+  if (!a || a->mailbox_claimed) return V_FALSE;
+  a->mailbox_claimed = 1;
+  return V_TRUE;
+}
+FPR_FN(fpr_g_Handle_x2eclaimMailbox, a_claim_mailbox, 1);
 
 static V a_myself(V dummy) {
   (void)dummy;

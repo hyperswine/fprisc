@@ -103,7 +103,7 @@ pinOf out = case List.filter (fn l -> String.contains "use: Lib resolves to" l) 
   #    uses std/actor and std/list): nobody can pin the toolchain's file, so the
   #    stored copy is written with the pins, under the hash it already has
   w8 = tempDir "fpr-commit-std";
-  _ = H.writeFile "{w8}/h.fpr" (text "T = use \"std/typedactor\".\nshow : Me -> Int .\nshow me = T.toInt (T.untyped (T.anyMe me)).\n");
+  _ = H.writeFile "{w8}/h.fpr" (text "T = use \"std/typedactor\".\nshow : Me -> Int .\nshow me = Handle.ofAny (T.anyMe me).\n");
   (c17, o17) = fpr root w8 env ["pin","h.fpr","--deps"];
   (c18, o18) = fpr root w8 env ["commit","h.fpr"];
   _ = expect "a module over std/typedactor commits" (c17 == 0 and c18 == 0 and String.contains "committed h.v1.0" o18) (o17 + o18);

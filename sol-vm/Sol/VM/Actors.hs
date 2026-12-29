@@ -9,7 +9,7 @@ module Sol.VM.Actors where
 
 import Control.Concurrent (ThreadId, forkIO, killThread, myThreadId, threadDelay)
 import qualified Control.Concurrent
-import Control.Concurrent.MVar (MVar, modifyMVar, modifyMVar_, newEmptyMVar, newMVar, putMVar, takeMVar, tryPutMVar)
+import Control.Concurrent.MVar (MVar, modifyMVar, modifyMVar_, newEmptyMVar, newMVar, putMVar, readMVar, takeMVar, tryPutMVar)
 import Control.Exception (AsyncException (ThreadKilled), SomeException, finally, fromException, mask, try)
 import Control.Monad (forM, forM_)
 import Data.IORef
@@ -55,6 +55,7 @@ data ABox = ABox
   { abQ :: MVar [(Int, Value)],
     abSig :: MVar (),
     abTid :: IORef (Maybe ThreadId),
+    abClaimed :: IORef Bool,
     abDone :: MVar ()
   }
 
@@ -97,7 +98,8 @@ newBox actors = do
   s <- newEmptyMVar
   t <- newIORef Nothing
   done <- newEmptyMVar
-  let b = ABox q s t done
+  claimed <- newIORef False
+  let b = ABox q s t claimed done
   atomicModifyIORef' (arReg actors) (\m -> (IM.insert i b m, ()))
   pure (i, b)
 
@@ -135,7 +137,7 @@ shutdownActorRuntime actors = do
     mt <- readIORef (abTid b)
     pure [(tid, abDone b) | Just tid <- [mt], tid /= me]
   forM_ spawned (killThread . fst)
-  forM_ spawned (takeMVar . snd)
+  forM_ spawned (readMVar . snd)
   writeIORef (arReg actors) IM.empty
   writeIORef (arByTid actors) M.empty
 
@@ -260,7 +262,7 @@ actorNames =
       "Sys.poolReset", "Sys.mtime", "Sys.uptimeMs", "Sys.sleepUs", "Sys.logAt", "Sys.memStats", "Sys.memInfo", "Sys.loop"
     ]
     `S.union` handleCasts
-    `S.union` S.fromList ["Handle.answer", "Handle.moved", "Handle.await", "Handle.dropLate"]
+    `S.union` S.fromList ["Handle.answer", "Handle.moved", "Handle.await", "Handle.dropLate", "Handle.claimMailbox"]
 
 -- the typed handles' casts (std/typedactor): a change of type, not of value
 handleCasts :: S.Set Name
@@ -276,16 +278,26 @@ actorCallWith _ _ cast [value] | S.member cast handleCasts = pure value
 actorCallWith _ actors "myself" [_] = do
   pid <- actorSelf actors
   pure (VData 9005 0 [VInt (fromIntegral pid)])
+actorCallWith _ actors "Handle.claimMailbox" [_] = do
+  i <- actorSelf actors
+  boxes <- readIORef (arReg actors)
+  case IM.lookup i boxes of
+    Nothing -> pure (vBool False)
+    Just b -> vBool <$> atomicModifyIORef' (abClaimed b) (\old -> (True, not old))
 actorCallWith applyFn actors "spawn" [f] = do
   (i, b) <- newBox actors
+  -- A spawned body receives its typed Self as an argument.
+  writeIORef (abClaimed b) True
   mask $ \restore -> do
     start <- newEmptyMVar
     tid <- forkIO $ do
-      takeMVar start
       t <- myThreadId
-      atomicModifyIORef' (arByTid actors) (\mm -> (M.insert t i mm, ()))
-      restore
-        (do
+      -- Install cleanup before the first interruptible wait. A kill racing
+      -- startup must always release waiters on abDone, even before entry.
+      (do
+          takeMVar start
+          atomicModifyIORef' (arByTid actors) (\mm -> (M.insert t i mm, ()))
+          restore $ do
             r <- try (applyFn f (VInt (fromIntegral i)))
             case r of
               Left e
@@ -408,7 +420,7 @@ actorCallWith _ actors "kill" [VInt i] = do
       atomicModifyIORef' (arReg actors) (\m -> (IM.delete (fromIntegral i) m, ()))
       case mt of
         Nothing -> pure ()
-        Just tid -> killThread tid >> takeMVar (abDone b)
+        Just tid -> killThread tid >> readMVar (abDone b)
       pure vUnit
 actorCallWith _ _ "yield" [_] = Control.Concurrent.yield >> pure vUnit
 actorCallWith _ _ "drop" [_] = pure vUnit

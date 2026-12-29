@@ -57,6 +57,7 @@ typedHandles = M.fromList
     ("Handle.answer", scheme [0, 1] (TFn (actor 0) (TFn tInt (TFn (sv 1) (result tUnit))))),
     ("Handle.moved", scheme [0, 1] (TFn (actor 0) (TFn tInt (TFn (actor 1) (result tUnit))))),
     ("Handle.await", scheme [0, 1] (TFn (tcon "Me" []) (TFn (actor 0) (TFn tInt (TFn (tcon "Option" [tInt]) (result (TTupT [tInt, sv 1]))))))),
+    ("Handle.claimMailbox", mono (TFn tUnit tBool)),
     ("Handle.dropLate", mono (TFn tInt tUnit)),
     ("myself", mono (TFn tUnit (tcon "Me" []))),
     ("yield", scheme [0, 1] (TFn (self 0) (sv 1))),

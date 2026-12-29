@@ -1,0 +1,17 @@
+# Intent: found by the actor check (tests/assurance/Actors.hs), Endings 37 on sol
+# The contract does not allow this:
+#   actor 0, Part 0 [Stop 1,Tell 3 1,Work 300,Stop 1,Take (Within 20)]
+#     stuck
+#   actor 1, Part 4 [Take (Within 20)]
+#     dead actor: killed
+#   actor 2, Part 0 [Fail 2,End 1 20,Take (Within 20)]
+#     dead actor: failed 2
+#   actor 3, Part 5 [Stop 1,Stop 3]
+#     dead actor: killed
+played: sol 37 4 0
+Scenario
+  [ Part 0 [Stop 1,Tell 3 1,Work 300,Stop 1,Take (Within 20)]
+  , Part 4 [Take (Within 20)]
+  , Part 0 [Fail 2,End 1 20,Take (Within 20)]
+  , Part 5 [Stop 1,Stop 3]
+  ]

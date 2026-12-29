@@ -579,17 +579,25 @@ static void why_set(acb_t *a, const char *why) {
  * its watchers hear. */
 static void stopped_for(acb_t *a, const char *why) {
   uint32_t open = 0;
-  if (!__atomic_compare_exchange_n(&a->ending, &open, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
-  why_set(a, why);
-  __atomic_store_n(&a->ending, 2, __ATOMIC_RELEASE);
+  if (__atomic_compare_exchange_n(&a->ending, &open, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    why_set(a, why);
+    __atomic_store_n(&a->ending, 2, __ATOMIC_RELEASE);
+  } else {
+    /* A second stopper can publish DEAD first. It must acquire the
+     * winner's reason before waking anyone who will read it. */
+    while (__atomic_load_n(&a->ending, __ATOMIC_ACQUIRE) == 1) { /* writer */ }
+  }
 }
 /* `failure`: 0, it returned. Answers whether this is its end; not when it was stopped
  * before. The one that stops it may still be writing the reason, which is read once this
  * hart has let go: it waits for that. */
 static int ends_itself(acb_t *a, const char *failure) {
   uint32_t open = 0;
-  if (__atomic_compare_exchange_n(&a->ending, &open, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-    if (failure) why_set(a, failure);
+  if (__atomic_compare_exchange_n(&a->ending, &open, failure ? 1 : 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    if (failure) {
+      why_set(a, failure);
+      __atomic_store_n(&a->ending, 2, __ATOMIC_RELEASE);
+    }
     return 1;
   }
   while (__atomic_load_n(&a->ending, __ATOMIC_ACQUIRE) == 1) {}
@@ -865,6 +873,7 @@ void fpr_actors_init(void) { /* hart 0, before fpr_smp_go */
   main_acb.parent = 0;
   main_acb.pid = 0;
   main_acb.external_cleanup = 0; main_acb.external_arg = 0;
+  main_acb.mailbox_claimed = 0;
   main_acb.why[0] = 0; main_acb.ending = 0;
   main_acb.resources = 0;
   main_acb.scopes = 0;

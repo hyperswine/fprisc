@@ -65,6 +65,8 @@ byHand =
   , ("a call to one that ends", native, crew [[Call Plain 1 [] 1], []], [[["Err dead actor", end], [end]]])
   , ("a request that is dropped", native, crew [[Call Plain 1 [Drop] 1], [Take Forever]], [[["Err dead actor", end], ["dropped 1", end]]])
   , ("a request that is passed on", native, crew [[Call Plain 1 [Pass 2] 1], [Take Forever], [Take Forever]], [[["Ok 12", end], ["passed 1", end], ["asked 1: Ok ()", end]]])
+  , ("zero-time fanout admits nothing", native, crew [[CallAll 0 [1] [] 1], [Take Forever]],
+      [[["Err deadline exceeded before admission", end], ["stuck"]]])
   , ("a late answer is nobody's", native, crew [[Call (Until 2) 1 [] 1, Call Plain 1 [] 2], [Take Forever, Take Forever]],
       [ [["Ok 11", "Ok 21", end], ["asked 1: Ok ()", "asked 2: Ok ()", end]]
       , [["Err deadline exceeded (outcome unknown)", "Ok 21", end], ["asked 1: Ok ()", "asked 2: Ok ()", end]]
