@@ -15,13 +15,15 @@ zero-cost audit measured 0.74–1.00× hand-lowered on 26 Dec
 (`docs/2026-12-26-OPTIMIZATION-CHECK.md`), and the measured G2 shapes
 (record/newtype as loop state) were closed by `74b62fa` the same night
 (`FieldWorkers` now hoists non-atom siblings; `tests/OptRegression.hs:326-383`
-asserts zero `OMake` in the loop worker for those shapes — though the exact
-measured programs have not been re-run end-to-end in-tree). What remains is
-concentrated in five places:
+asserts zero `OMake` in the loop worker for those shapes; the cross-check
+below re-ran the measured programs end-to-end and found them at 1.00×
+hand-lowered). What remains is concentrated in five places:
 
 1. **Composition gaps between passes that each work alone** — a product
    returned by a non-inlined helper and fed into a loop/another helper still
-   boxes; `range |> map |> sum` still builds both lists.
+   boxes; the `piped` kernel's `range |> map |> sum` still builds both
+   lists, because it mixes prelude `List.map` into a `std/list` pipeline
+   (see #2 and the cross-check below).
 2. **Profile gates** — QosApp-64, Builtin and plain RV32 get width-0
    product/variant returns, no inline bump allocation, and (RV32) a
    runtime-call-bound scalar path.
@@ -66,25 +68,40 @@ specialization for the common capture types, dead generated-code dropping
 - **Effort/risk:** medium; evaluation-order and region-exit rules need
   re-checking at argument sites.
 - **Docs:** not acknowledged — the missed-optimizations audit treats the
-  passes separately. Also worth re-measuring the original G2 programs
-  end-to-end to close the caveat on `74b62fa`.
+  passes separately. The original G2 programs have now been re-measured
+  end-to-end (cross-check below): the in-place shapes are 1.00×. The
+  2.55–3.33× figure above was measured on those old in-place shapes; the
+  non-inlined-helper composition this item describes has not been
+  measured, so its impact here is an estimate.
 
-### 2. `range |> map |> sum` (and kin) still materialise
+### 2. Mixed prelude/`std/list` pipelines still materialise
 
 - **Where:** `tests/kernel_costs.tsv` row `piped`: 229 instructions/step and
-  64 heap bytes/step on RV64 vs `plain` 25/0. `std/list.fpr` has fusion
-  targets `foldRange` (fold∘range) and `mapRange` (producer-only), but
-  fold∘map∘range composes neither; `docs/2026-12-25-KERNEL-COSTS.md` says
-  plainly "`std/list`'s `range` does not fuse, so both lists are built".
-- **Impact:** ~9× the hand loop and 64 B/step allocation for the most
-  idiomatic pipeline spelling. `built` (cons recursion) is 153/step,
-  32 B/step — inherent, that's the data structure.
-- **Eliminate:** a fold∘map∘range rule in `Core/Typed/ListFusion.hs`
-  (compose callback into `foldRange`), or generalise the consumer rules
-  the way map/filter/fold over an existing list already fuse (0.74×).
+  64 heap bytes/step on RV64 vs `plain` 25/0. The kernel is written
+  `L.range 1 n |> List.map (fn v -> v + 1) |> L.sum`
+  (`tests/cases/kernel_costs.fpr`): `std/list` `range` and `sum`, but the
+  prelude `List.map` (`listMap`, `core/builtin.fpr:307-309`). Fusion
+  verifies `std/list` shapes only (`compiler/Core/Typed/ListFusion.hs:1253-1265`).
+- **Correction (cross-check, 2026-12-29):** the original reading here, and
+  `docs/2026-12-25-KERNEL-COSTS.md`'s "`std/list`'s `range` does not fuse,
+  so both lists are built", are wrong for an all-`std/list` pipeline.
+  Callgrind at n=10000, same answer `50015000`: mixed spelling 1,866,128
+  Ir; all `std/list` 432,332 Ir; hand loop 473,610 Ir. Remarks for the
+  all-`std/list` version show `$typed.listfusion` and `foldRange`; the
+  mixed version keeps `_rangeGo` and `List.map`. Isolated RV64 `piped`
+  measured 226 instructions/step and 64 B/step, matching the table.
+- **Impact:** ~9× the hand loop and 64 B/step allocation whenever a
+  pipeline mixes the prelude `List` functions with `std/list`. `built` (cons
+  recursion) is 153/step, 32 B/step (isolated: 151/step) — inherent, that's
+  the data structure.
+- **Eliminate:** teach fusion the prelude `List.map` (and kin), for example
+  by proving it equal to `std/list.map` and rewriting it before fusion; or
+  write the kernel entirely in `std/list`. A new fold∘map∘range rule is not
+  what this kernel needs.
 - **Effort/risk:** small–medium; trap-order semantics are already pinned
   for the existing targets and must be preserved.
-- **Docs:** acknowledged in kernel-costs, unfixed.
+- **Docs:** the kernel-costs note should be corrected to name the mixed
+  spelling as the cause.
 
 ### 3. Profile gates: product/variant returns and bump allocation off outside HostedBase
 
@@ -423,8 +440,9 @@ shape; all are contained extensions of patterns a sibling pass already has.
 
 ## Suggested order
 
-1. Re-measure G2 end-to-end; add the non-inlined-helper loop variant as a
-   regression probe (#1). Fold∘map∘range fusion (#2).
+1. Fix the `kernel-costs` mailbox panic so the table can be re-checked.
+   G2 is re-measured (1.00×); add the non-inlined-helper loop variant as a
+   regression probe and measure it (#1). Prelude `List.map` fusion (#2).
 2. Cheap admission widenings: float `cheap`, VariantReturns
    entries/sites, ProductReturns Var/PlannedUpdate leaves (#7).
 3. Runtime small/mechanical: bucket local remainder, sleeper deadline
@@ -435,3 +453,84 @@ shape; all are contained extensions of patterns a sibling pass already has.
    local, quadratic→linear.
 6. Design discussions before code: ARC lock pair, scheduler selection,
    unchecked proved-index read, raw-scalar workers.
+
+---
+
+## Cross-check, 2026-12-29
+
+A separate read-only check of the same tree (`e3dabbd`, `fpr 0.25.0-dev`,
+GHC 9.8.2, x86-64 Linux) measured with QEMU `-icount`, callgrind and
+emitted assembly. It corrects #2 above and adds the following.
+
+- **G2 re-measured end-to-end.** Callgrind medians of 3, instructions per
+  iteration after subtracting `empty`:
+
+  | Program | Ir/iter | vs hand-lowered |
+  |---|---:|---:|
+  | `a14` newtype loop state | 18.286 | 1.00 (`h14` 18.285) |
+  | `a14r` single-field record | 18.286 | 1.00 |
+  | `a19` F64 3-field record | 22.227 | 1.00 (`h19` 22.227) |
+  | `a19i` Int 3-field record | 26.448 | 1.00 (`h19i` 26.447) |
+  | `a16` `{s \| …}` update | 24.443 | 1.00 (`h16` 24.443) |
+
+  The only allocation left in the `a14` worker is the final `Meters` box
+  on return. List fusion still fires on the audit pipelines (`a08` 27.767
+  Ir/iter fused vs 99.921 with `FPR_NO_LIST_FUSE=1`), and helper-wrapped
+  `std/list` pipelines now fuse (`helper_pipe` 320,738 Ir vs `direct_pipe`
+  339,189).
+- **`kernel-costs` does not finish on this tree.** After the first kernel:
+
+  ```
+  plain 10000 252999 0
+  [ERR] withMailbox: this actor already has a typed mailbox
+  *** FPRISC PANIC [actor 0]: withMailbox: this actor already has a typed mailbox ***
+  ```
+
+  `tests/cases/kernel_costs.fpr` calls `T.withMailbox` once per kernel, and
+  `1ccf3f41` (the parent of `e3dabbd`) makes a second claim fail
+  (`std/typedactor.fpr:66-68`). The kernel figures in this audit are from
+  `tests/kernel_costs.tsv` and from runs with a one-time mailbox claim, not
+  from the official check.
+- **Isolated kernel costs** with a one-time mailbox claim (QEMU instructions,
+  heap bytes, n=10000):
+
+  ```
+  # RV64
+  plain 10000 252999 0
+  piped 10000 2262240 640224
+  built 10000 1514192 320224
+  word32 10000 542538 0
+  word64 10000 755592 196640
+  indexed 10000 1350581 0
+  scanned 10000 262594 0
+  # RV32
+  plain 10000 402954 0
+  piped 10000 2026845 640128
+  built 10000 1372736 320128
+  word32 10000 2545867 196608
+  ```
+
+  These agree with the figures above (`word32` 54/step RV64, 255/step RV32;
+  `word64` 76/step, ~20 B/step), except `indexed`, which measured 135/step
+  on RV64 rather than 141.
+- **`built` on RV32 rose** from 1,198,885 to about 1.37M instructions; the
+  27 Dec table update records 1,388,303. Likely from `74b62fa`'s RV32
+  codegen; not bisected.
+- **The 28 Dec heap regressions were a measurement effect.** Run in
+  sequence, cheaper RV32 pair/record loops left fewer recycled slots for
+  later kernels (sequential `word32` heap32 523,328; isolated 196,608).
+  `7118f94d` isolates each kernel in a fresh actor.
+- **Persistent `Vector.get` is a C call even on hosted RV64**
+  (`fpr_g_Vector_x2eget_call2` in the `indexed` loop). `Vector.Lin.get` has
+  a guarded inline read (`compiler/Codegen/VectorRead.hs`); giving the
+  persistent `Vector.get` the same read, and strength-reducing `i % 64`
+  when the length is known, is a separate win from the RV32 gates in #4.
+- **Hosted `I32`:** the `word32` loop on x86-64 calls `fpr_g_I32_+_call2`
+  twice and `fpr_g_I32_truncN_call1` once per iteration. Raw Builtin
+  already has inline wrapping adapters
+  (`compiler/Codegen/Target/RV/ScalarAdapters.hs`) that #5 could reuse.
+
+Not checked by the cross-check: the runtime scaling tails (#8), stdlib
+asymptotics (#9), Sol items (#10), and most of the trade-off list. Not run:
+native AArch64 or board runs, a stable actor-latency figure, QOS images,
+and a bisect of the `built` RV32 rise.
