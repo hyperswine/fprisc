@@ -1,0 +1,4 @@
+# A bare statement in a case arm ends the case at its ';'. The message says so.
+main = case 1 of
+    1 -> print "a"; print "b"
+  | _ -> print "c".

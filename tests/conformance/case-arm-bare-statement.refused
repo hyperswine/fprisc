@@ -1,0 +1,1 @@
+a ';' after a case arm, an else branch or a fn body ends the whole case

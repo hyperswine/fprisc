@@ -200,11 +200,15 @@ Precedence, loosest first:
   arms may take a `when` guard (Patterns Slice 1, `46c08cbf`;
   [patterns design](2026-12-02-PATTERNS-AND-ENUMS-DESIGN.md)). Guards also
   exist on clauses. A guarded arm or clause never counts as covering.
-- **[is] `fn x y -> block`.** Parameters are plain lowercase names or `_`.
+- **[is] `fn x y -> block`.** Parameters are lowercase names, `_`, or a
+  pattern that cannot fail: a tuple `(a, b)` (nested too) or a record
+  `{x, y}`.
   **Updated 8 December:** `fn _` is accepted (conformance
   `lambda-wildcard`). The 26 November `[decide]` that `fn` refuses `_` is
-  withdrawn as stale. `fn` still refuses patterns (`fn (a, b) ->` is a
-  parse error), unless a later slice lands before the freeze.
+  withdrawn as stale. **Updated 29 December:** the statement that `fn`
+  refuses patterns was stale too. `fn (a, b) -> a + b` and `fn {x, y} -> x`
+  run on native and Sol (conformance `pattern-fn-tuple`); a list pattern
+  such as `fn [a, b] ->`, which can fail, is a parse error.
 - **[is] A block** is `stmt; stmt; expr`. A statement binds: `name = e;`,
   `name params = e;` (a local function, §6), or `pattern = e;`. A bare `e;` is
   a statement when `e` is `Unit` (since 2 December 2026); discard any other

@@ -1616,8 +1616,26 @@ guardItem =
 block :: P SExpr
 block = do
   (stmts, e) <- blockItems
+  -- Nothing may follow a delimited block with '|'. When it holds a bare
+  -- statement, the writer almost always meant that statement for a case arm:
+  -- `A -> f; g | B -> h` ends the whole case at the ';'. Say so, in place of
+  -- "unexpected '|'" at the next arm.
+  stray <- if any isBare stmts then optional (lookAhead pipeSep) else pure Nothing
+  case stray of
+    Just _ -> fail armStatementMessage
+    Nothing -> pure ()
   grouped <- either fail pure (localClauses stmts)
   pure $ if null grouped then e else SBlock grouped e
+
+isBare :: Either a SStmt -> Bool
+isBare (Right (SUnit _)) = True
+isBare _ = False
+
+armStatementMessage :: String
+armStatementMessage =
+  "a ';' after a case arm, an else branch or a fn body ends the whole case, if or fn, "
+    ++ "so this '|' has no case to belong to. For several actions in one arm write "
+    ++ "`(a; b)`, `a >> b` or `_ = a; b`"
 
 -- Open-right-edge block (`else`, `case` arm, `fn ->`): allows binding
 -- statements only, so `x = if c then a else b;` never steals the outer ';'.
