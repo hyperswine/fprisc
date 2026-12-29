@@ -165,11 +165,18 @@ main = (recorded 10000 {total = 0, seen = 1}).total.
   Instructions for 10,000 elements: mixed 2,287,491 with 640,224 heap bytes
   on RV64 and 2,049,374 on RV32; all `std/list` 234,459 and 382,952 with no
   heap growth. That is 9.8 times on RV64 and 5.4 times on RV32, and the
-  fused pipeline is slightly cheaper than the hand loop. 79 of the 302
-  `.fpr` files in this repository that import `std/list` also call the
-  prelude's `List.map`, `List.filter` or `List.fold`, among them
-  `examples/inventory.fpr` (50 calls), `examples/pos1.fpr` (21) and
-  `examples/printers.fpr` (19). This is the first item to do.
+  fused pipeline is slightly cheaper than the hand loop.
+- **Few programs are affected.** Most files that call `List.map` have bound
+  the name `List` to `std/list` itself, and those already fuse. 13 files
+  import `std/list` under another name and call the prelude's `List.map`
+  or `List.fold`; 10 of them are tests, and the two spellings meet in one
+  pipeline only in tests. `examples/pos1.fpr`, `printers.fpr` and
+  `inventory.fpr` compile to the same code with the fix. The fix is small
+  (at a fusion site the pass reads the prelude's two functions as
+  `std/list`'s, after matching their bodies), so it is worth having for
+  whoever writes the prelude's spelling next, but it is not first. An
+  earlier version of this note counted 79 files by the name `List` alone
+  and ranked the item first; that count was wrong.
 
 ### 3. Private returns and inline allocation have separate gates
 
@@ -702,7 +709,8 @@ This order replaces the one written before the measured review. The
 earlier P1 listed six changes of equal standing; three of them (hosted I32,
 Sol buffers and JIT admission, guarded persistent reads) measured small or
 without users, and two costly shapes (remainder by a constant, callback
-captures) were not on it.
+captures) were not on it. Mixed list pipelines measured large but occur
+almost only in tests, so they moved to the small items.
 
 ### P0 — Restore the benchmark: done in pull request 246
 
@@ -714,7 +722,6 @@ remains unverified" no longer holds.
 
 | Work | Measured now | Possible | Evidence required before enabling |
 |---|---|---|---|
-| Prelude `List.map` and kin in `std/list` pipelines (#2) | 229 a step | 23 | Compare mixed, all-library and hand loops. Check results, callback order, traps and heap growth. |
 | Remainder and division by a constant (#6) | 77 for `% 64` | about 3 | Negative and large Ints against `Int.mod`, both widths. |
 | Callbacks that capture a List, a constructor or a word (#7) | 203–260 an element | 39–52 | The ownership argument for each capture kind; compare with the hand loop. |
 | Product returns feeding field workers, with the literal-order line and the "answers its parameter" leaf (#1, #7) | 229, 95 and 187 a step | 115, 40 and 50 | Compare the probes and a scalar loop. Test region exits and evaluation order. |
@@ -722,7 +729,9 @@ remains unverified" no longer holds.
 
 ### P2 — Small, each on its own
 
-String `==` eight bytes at a time; the one compare-and-swap in
+The prelude's `List.map` and `List.fold` in `std/list` pipelines (#2:
+229 against 23 instructions a step, but only tests write it today);
+string `==` eight bytes at a time; the one compare-and-swap in
 `bucket_take`; `String - suffix` through `String.sub`; a size test in
 `Map.equal`; `sortBy` with keys made once; `String.mapCodes`,
 `String.repeat` and `String.indexFrom` in the Sol preamble; the Sol
