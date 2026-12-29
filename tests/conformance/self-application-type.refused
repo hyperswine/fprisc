@@ -1,0 +1,1 @@
+Passing `f` to itself would require its type to contain itself.

@@ -72,7 +72,7 @@ import Home (beyondImporter, fprHome, underHome)
 import Diagnostic.Suggest (closestModule)
 import StdDeprecations
 import System.Directory (canonicalizePath, doesFileExist)
-import System.FilePath (takeDirectory, (</>))
+import System.FilePath (makeRelative, takeDirectory, (</>))
 import System.IO (hPutStrLn, stderr)
 import Text.Megaparsec (parse)
 import Frontend.Diagnostics (renderParseFailure)
@@ -364,7 +364,10 @@ loadObserved watch cache stack path0 = do
     else do
       path <- canonicalizePath path0
       if path `elem` stack
-        then pure (Left ("use: module cycle through " ++ path))
+        then do
+          let loop = path : reverse (takeWhile (/= path) stack) ++ [path]
+              names = map (makeRelative (takeDirectory path)) loop
+          pure (Left ("I can't load `" ++ head names ++ "` because its imports form a cycle: " ++ intercalate " → " names))
         else do
           c <- readIORef cache
           case M.lookup path c of

@@ -1,0 +1,2 @@
+f x = case x of None | Some a -> a.
+main = print 0.

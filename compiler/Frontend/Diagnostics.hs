@@ -33,7 +33,7 @@ import Text.Megaparsec (parse, ParseErrorBundle(..), ParseError(..), ErrorItem(.
                         ErrorFancy(ErrorFail), errorBundlePretty, errorOffset, parseErrorTextPretty)
 import Core.Syntax ( Name )
 import Data.List ( dropWhileEnd, isInfixOf, isPrefixOf, nub, sort )
-import Frontend.Syntax ( STop(TSig, TBind, TShape) )
+import Frontend.Syntax ( STop(TSig, TBind, TShape, TStruct) )
 import qualified Data.Map.Strict as M
     ( fromList, Map )
 
@@ -43,7 +43,7 @@ bindAnchors :: FilePath -> String -> [STop] -> Anchors
 bindAnchors file src tops =
   M.fromList [(n, (file, ln)) | n <- names, Just ln <- [findLn (baseName n)]]
   where
-    names = nub ([n | TBind n _ _ _ <- tops] ++ [n | TSig n _ _ <- tops] ++ [n | TShape n _ <- tops])
+    names = nub ([n | TBind n _ _ _ <- tops] ++ [n | TSig n _ _ <- tops] ++ [n | TShape n _ <- tops] ++ [n | TStruct n _ _ <- tops])
     baseName = takeWhile (/= '@')
     srcLines = zip [1 :: Int ..] (lines src)
     findLn tok =

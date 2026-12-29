@@ -102,7 +102,7 @@ unify = unifyWith Diag.ConflictingTypes
 -- Intent: one call site as the argument and arity messages need it. `callHere`
 -- counts the arguments up to and including the one being checked; `callTotal`
 -- counts every argument the whole written call gives.
-data Call = Call {callContext :: String, callHead :: Maybe Name, callHere :: Int, callTotal :: Int}
+data Call = Call {callContext :: String, callHead :: Maybe Name, callHere :: Int, callTotal :: Int, callSelf :: Bool}
 
 unifyApplication :: Call -> Type -> Type -> Type -> I ()
 unifyApplication call tf tx result = do
@@ -115,6 +115,12 @@ unifyApplication call tf tx result = do
           "I expected `" ++ expected ++ "` for argument " ++ show (callHere call) ++ " of " ++ target
             ++ ", but it has type `" ++ found ++ "`." )
       unify ctx ret result
+    TV v | callSelf call, Just name <- callHead call -> do
+      arg <- zonk tx
+      if occursT v arg
+        then report ("I can't infer a type for `" ++ name ++ "`. Passing `" ++ name
+                     ++ "` to itself would require its type to contain itself.")
+        else unify ctx tf (TFn tx result)
     TV _ -> unify ctx tf (TFn tx result)
     -- A known type that is not a function can never unify with one. Say what
     -- is wrong with the call, where the general message would print two types

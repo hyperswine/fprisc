@@ -1,0 +1,2 @@
+Start = use "module-cycle/first".
+main = print Start.value.

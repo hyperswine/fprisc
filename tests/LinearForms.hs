@@ -116,7 +116,7 @@ main = do
       Left e -> error e
 
   -- T 1 where T has no linear form
-  let refused src = either (\e -> "has no linear form" `isInfixOf` e) (const False) (resolved src)
+  let refused src = either (\e -> "asks for the linear form" `isInfixOf` e) (const False) (resolved src)
   check "T 1 on a persistent-only type is refused" $ refused "P = Type (Mk Int).\nf : P 1 -> Int.\nf p = 0.\n"
   check "T 1 on a builtin type is refused" $ refused "f : Int 1 -> Int.\nf p = 0.\n"
   check "T 1 inside a constructor field is resolved too" $ refused "P = Type (Mk Int).\nQ = Type (Mq (P 1)).\n"

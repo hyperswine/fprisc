@@ -73,6 +73,7 @@ import Text.Megaparsec
       (<?>),
       anySingle,
       getOffset,
+      match,
       oneOf,
       registerParseError,
       parseError,
@@ -568,10 +569,7 @@ caseE = do
     -- expression) so `_ = case ... of ... -> e;` never steals the outer ';'.
     -- Wrap an arm body in `(...)` to use bare Unit statements inside it.
     arm = do
-      at <- getOffset
       p <- patOrP
-      -- refused here, at the pattern, not after the whole case has been read
-      either (\why -> parseError (FancyError at (Set.singleton (ErrorFail why)))) (const (pure ())) (expandOrP p)
       mGuard <- optional (try whenKw *> expr)
       _ <- symbol "->"
       o <- getOffset
@@ -699,8 +697,27 @@ patEnd =
 
 patOrP :: P PPat
 patOrP = do
-  p <- patAsP
-  option p (try pipeSep *> (POrP p <$> patOrP))
+  leftAt <- getOffset
+  (leftText, left) <- match patAsP
+  option left $ do
+    _ <- try pipeSep
+    rightAt <- getOffset
+    (rightText, right) <- match patOrP
+    let leftNames = sort (pPatVars left)
+        rightNames = sort (pPatVars right)
+        quote text = "`" ++ unwords (words text) ++ "`"
+        missing from to = filter (`notElem` to) from
+        blame name bound absent at =
+          parseError (FancyError at (Set.singleton (ErrorFail
+            (quote bound ++ " binds " ++ quote name ++ ", but " ++ quote absent
+             ++ " doesn't. Write a separate arm or clause for each alternative."))))
+    case (missing leftNames rightNames, missing rightNames leftNames) of
+      (name : _, _) -> blame name leftText rightText rightAt
+      (_, name : _) -> blame name rightText leftText leftAt
+      _ | leftNames /= rightNames ->
+            parseError (FancyError rightAt (Set.singleton (ErrorFail
+              ("Each alternative must bind each name the same number of times."))))
+        | otherwise -> pure (POrP left right)
 
 patAsP :: P PPat
 patAsP = patConsP >>= go
@@ -785,19 +802,7 @@ expandOrP = \case
   POrP a b -> do
     as <- expandOrP a
     bs <- expandOrP b
-    let va = sort (pPatVars a)
-        vb = sort (pPatVars b)
-    -- The names that only one side binds, in words: this used to print the
-    -- two lists as Haskell shows them (`["a"] vs []`).
-    let lone = [v | v <- va, v `notElem` vb] ++ [v | v <- vb, v `notElem` va]
-        quoted = map (\v -> "`" ++ v ++ "`") lone
-        names = case quoted of
-          [v] -> v ++ " is"
-          _ -> intercalate ", " (init quoted) ++ " and " ++ last quoted ++ " are"
-    if va /= vb
-      then Left ("Every alternative of a `|` pattern must bind the same names, but " ++ names
-                   ++ " bound in only one of these. Write a separate arm or clause for each alternative.")
-      else Right (as ++ bs)
+    Right (as ++ bs)
 
 lowerNoAsP :: PPat -> Either String SPat
 lowerNoAsP = \case

@@ -38,6 +38,7 @@ module Struct
     structTable,
     genericTable,
     expandStructs,
+    structDiagnostics,
     specName,
     structureArguments,
     specialize,
@@ -50,6 +51,7 @@ import Data.Maybe (isJust)
 import Data.List (foldl', intercalate, (\\))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+import qualified Diagnostic.Syntax as D
 import Core.Syntax (Name)
 import Frontend.Syntax
 import Frontend.Traverse (transformE,patVars,scopedChildren)
@@ -83,34 +85,41 @@ genericTable tops =
 -- ---- struct expansion + declared-conformance check --------------------------
 
 -- a struct's fields must cover every declared sig's row
-conformErrs :: Sigs -> Name -> [Name] -> [Name] -> [String]
+conformErrs :: Sigs -> Name -> [Name] -> [Name] -> [D.Diagnostic]
 conformErrs sigs sname declared fields = concatMap one declared
   where
     one sg = case M.lookup sg sigs of
-      Nothing -> ["I can't find a sig `" ++ sg ++ "` for the struct `" ++ sname ++ "`." ++ didYouMean (closest sg (M.keys sigs))]
+      Nothing ->
+        let guess = closest sg (M.keys sigs)
+            msg = "I can't find a sig `" ++ sg ++ "` for the struct `" ++ sname ++ "`." ++ didYouMean guess
+         in [D.aboutDefinition sname ((D.diagnostic D.UnboundName Nothing msg) {D.diagnosticFact = Just (D.UnknownName sg guess)})]
       Just row0 -> let row = map fst row0 in case row \\ fields of
         [] -> []
         missing ->
-          [ "struct " ++ sname ++ " does not satisfy sig " ++ sg
+          [ D.aboutDefinition sname $ D.diagnostic D.InferenceError Nothing $ "struct " ++ sname ++ " does not satisfy sig " ++ sg
               ++ ": missing " ++ intercalate ", " missing
           ]
 
--- expand `struct N : ... = {f = e, ...}` into:
---   N.f = e.          (an n-ary function if e is a lambda, else a CAF)
---   N   = {f = N.f, ...}   (the first-class record — the fallback path)
-expandStructs :: Sigs -> [STop] -> ([String], [STop])
-expandStructs sigs tops = (errs, concatMap one tops)
-  where
-    errs =
+-- Validate the merged declarations once so imported and local structs use the same sig table.
+structDiagnostics :: Sigs -> [STop] -> [D.Diagnostic]
+structDiagnostics sigs tops =
       concat [conformErrs sigs n ss (map fst fs) | TStruct n ss fs <- tops]
         ++ dups
+  where
     dups =
-      [ "duplicate struct/sig name: " ++ n
+      [ D.diagnostic D.InferenceError Nothing ("duplicate struct/sig name: " ++ n)
         | n <- M.keys (M.filter (> (1 :: Int)) counts)
       ]
     counts =
       foldl' (\m n -> M.insertWith (+) n 1 m) M.empty $
         [n | TSigDef n _ <- tops] ++ [n | TStruct n _ _ <- tops]
+
+-- expand `struct N : ... = {f = e, ...}` into:
+--   N.f = e.          (an n-ary function if e is a lambda, else a CAF)
+--   N   = {f = N.f, ...}   (the first-class record — the fallback path)
+expandStructs :: Sigs -> [STop] -> ([String], [STop])
+expandStructs sigs tops = (map D.diagnosticMessage (structDiagnostics sigs tops), concatMap one tops)
+  where
     one = \case
       TStruct n _ fs ->
         [fieldBind (qual n f) e | (f, e) <- fs]

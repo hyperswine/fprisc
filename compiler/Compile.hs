@@ -54,7 +54,7 @@ import qualified Resource.Analysis as Resource
 import qualified Resource.Traps as Traps
 import Resource.Operands (labelOperands)
 import Manifest (Manifest (..), readManifest)
-import Struct (Sigs, Structs, expandStructs, sigTable, structTable)
+import Struct (Sigs, Structs, expandStructs, structDiagnostics, sigTable, structTable)
 import qualified Infer.Builtins as Builtins
 import Modules (GraphNode (..), LoadResult (..), ModExport (..), Watch (..), coreNames, hashAST, loadProgramReporting, solUnits)
 import Precond (PreInts (..), PreNote (..), PreStatus (..), PreTable, Tier (..), applyPreconds, checkedName, divisionRefusal, entryNeeded, expandRefined, preInts, refinedCtors, refinedIntFields, preTable, refinedErrors, refinedTable, refusals, renderNote, shownName, validatePre, validatePreUses)
@@ -259,7 +259,7 @@ compilePass opts0 accepted report = do
       let (tops0, asNotes) = (\(ts, ns) -> (etaPrimitiveValues ts, ns)) (aritySpill tops0R)
       mapM_ note asNotes
       (sigs, structs, expandU, preludeE, root0E, units0E, tops0E) <-
-        expandStructsAndRefined report anchored preludeTops root0 units0 tops0
+        expandStructsAndRefined report anchored (anchoredDiagnostics . written) preludeTops root0 units0 tops0
       let foreignNames = S.fromList [n | TSig n _ _ <- foreignTops]
       (preludeEC, root', units, tops) <-
         checkAndLowerEffects report written anchoredDiagnostics opts inp foreignNames unitAnchors solUnitHashes preludeE root0E units0E tops0E
@@ -811,12 +811,13 @@ checkPrivilegedBuiltins report anchored inp unitAnchors root0 units0 = do
 expandStructsAndRefined ::
   Editor.Report ->
   ([String] -> [String]) ->
+  ([Diagnostic] -> [String]) ->
   [STop] ->
   [STop] ->
   [(String, [STop])] ->
   [STop] ->
   IO (Sigs, Structs, [STop] -> [STop], [STop], [STop], [(String, [STop])], [STop])
-expandStructsAndRefined report anchored preludeTops root0 units0 tops0 = do
+expandStructsAndRefined report anchored renderStruct preludeTops root0 units0 tops0 = do
   let sigs = sigTable tops0
       structs = structTable tops0
       -- refined aliases expand into parameter contracts in every list
@@ -825,7 +826,7 @@ expandStructsAndRefined report anchored preludeTops root0 units0 tops0 = do
       ctorRefs = refinedCtors refined tops0
       refinedErrs = refinedErrors refined tops0
       expandU uts = expandRefined refined ctorRefs (snd (expandStructs sigs uts))
-      preludeExpErrs = fst (expandStructs sigs preludeTops)
+      structErrs = renderStruct (structDiagnostics sigs tops0)
       preludeE = expandU preludeTops
       -- the arity spilling done to tops0 (compileWithReport) reaches the ASTs
       -- codegen actually consumes: root codegen reads finalTops (derived from
@@ -838,9 +839,9 @@ expandStructsAndRefined report anchored preludeTops root0 units0 tops0 = do
   unless (null refinedErrs) $ do
     Editor.legacy report "precondition" refinedErrs
     Editor.refusal report "PRECONDITION: ERRORS" (anchored refinedErrs)
-  unless (null preludeExpErrs) $ do
-    Editor.legacy report "sig-struct" preludeExpErrs
-    Editor.refusal report "SIG/STRUCT: ERRORS" (anchored preludeExpErrs)
+  unless (null structErrs) $ do
+    Editor.legacy report "sig-struct" structErrs
+    Editor.refusal report "SIG/STRUCT: ERRORS" structErrs
   pure (sigs, structs, expandU, preludeE, root0E, units0E, tops0E)
 
 -- ---- effects & coeffects (checking + hidden context-arg lowering) ----
