@@ -30,8 +30,8 @@ metadata id version runner system machine named names =
     "  \"host\": \{","    \"system\": {quote system},","    \"machine\": {quote machine}","  },",
     "  \"libraries\": [","    \"core\",","    \"std\",","    \"sol\"","  ],",
     "  \"dependencies\": \"See docs/archive/2026-10-29-SOL-INSTALLATION.md\"","}",""];
-  _ = unwrap (perform Ops.FileWrite.writeText "{bundle}/source/bundle-source.json" source);
-  unwrap (perform Ops.FileWrite.writeText "{bundle}/manifest.json" manifest).
+  unwrap (perform Ops.FileWrite.writeText "{bundle}/source/bundle-source.json" source
+    |>? (fn _ -> perform Ops.FileWrite.writeText "{bundle}/manifest.json" manifest)).
 # Sort hex-encoded UTF-8 keys in the C locale. The space delimiter sorts
 # before every hex digit, so a path prefix sorts before its extensions.
 row pair = (name,digest) = pair; Hex.encode (unwrap (Utf8.encode name)) + " " + digest.

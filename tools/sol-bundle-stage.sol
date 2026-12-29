@@ -14,15 +14,15 @@ verifyLink bundle pair =
 
 verifyBundle : String -> String -> Unit | effect Ops.Process, IO.
 verifyBundle bundle staged =
-  _ = Ops.runCommand ["cmp","-s","{bundle}/manifest.json","{staged}/manifest.json"];
-  _ = List.map (verifyLink bundle) links;
+  Ops.runCommand ["cmp","-s","{bundle}/manifest.json","{staged}/manifest.json"] >>
+  List.map (verifyLink bundle) links >>
   Unit.
 
 stageFiles : String -> String -> String -> String -> Unit.
 stageFiles root binary bundle inventory =
   source = "{bundle}/source";
-  _ = unwrap (Unix.mkdirParents source);
-  _ = unwrap (Unix.copyPreserving binary "{bundle}/fpr");
+  _ = unwrap (Unix.mkdirParents source
+    |>? (fn _ -> Unix.copyPreserving binary "{bundle}/fpr"));
   _ = List.map (fn pair -> (name,target) = pair; unwrap (Unix.symlink target "{bundle}/{name}")) links;
   env = [("COPYFILE_DISABLE","1")];
   create = ProcessSpec ["tar","-cf","-","--null","-T",inventory] root env "" 0;

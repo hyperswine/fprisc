@@ -67,5 +67,5 @@ optionC root work env =
   failed = List.append failed (indexed root work e);
   failed = List.append failed (warned root work e);
   failed = List.append failed (optionC root work e);
-  _ = print "arc-removal: {List.len failed} failures";
+  print "arc-removal: {List.len failed} failures" >>
   H.settle "arc-removal" root failed.

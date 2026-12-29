@@ -21,7 +21,12 @@ verifySources : unsafe String -> J.Json -> List String -> Unit .
 verifySources root hashes remaining = case remaining of
     [] -> Unit
   | name :: rest ->
-    expected = unwrap (J.get name hashes |>? J.text);
-    _ = if String.len expected != 64 or not (List.all (fn c -> String.find c "0123456789abcdef" >= 0) (String.codes expected)) then error "invalid audited source hash: {name}" else Unit;
-    _ = if unwrap (D.sha256File (F.canonical "{root}/{name}")) != expected then error "audited runtime/heap contract changed: {name}" else Unit;
+    unwrap (J.get name hashes |>? J.text |>? verifyHash root name) >>
     verifySources root hashes rest.
+
+verifyHash : String -> String -> String -> Result Unit String .
+verifyHash root name expected =
+  if String.len expected != 64 or not (List.all (fn c -> String.find c "0123456789abcdef" >= 0) (String.codes expected))
+  then Err "invalid audited source hash: {name}"
+  else D.sha256File (F.canonical "{root}/{name}") |>? (fn actual ->
+    if actual == expected then Ok Unit else Err "audited runtime/heap contract changed: {name}").

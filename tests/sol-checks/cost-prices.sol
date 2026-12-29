@@ -25,13 +25,13 @@ row l = case String.words l of
 | _ -> [].
 >! root = H.root Unit; work = tempDir "fpr-cost-prices"; exe = "{work}/prices";
   ProcessResult c o e = H.call ["{root}/fpr","build","--cost","{root}/tests/cases/cost_prices.fpr","-o",exe] [("FPR_HOME",root),("XDG_CACHE_HOME","{work}/cache")] 240000;
-  _ = must "each price fits its declared bound (exit {c})" (c == 0) (o + e);
+  must "each price fits its declared bound (exit {c})" (c == 0) (o + e);
   lines = List.map squash (String.lines o);
   _ = List.map (fn want -> must "no report line: {want}" (List.has want lines) o) report;
   ProcessResult rc out err = H.call [exe] [] 60000;
   rows = List.concat (List.map row (List.filter (fn l -> not (String.startsWith "(" l)) (String.lines out)));
-  _ = must "62 measurements, exit 0" (rc == 0 and List.len rows == 62) (out + err);
-  _ = List.map (fn (name, n, took, most) -> must "{name} of {n} took {took} bytes, over its price of {most}" (took <= most) out) rows;
-  _ = List.map (fn (name, n, took, most) -> must "{name} of {n} took {took} bytes, not the {most} its price says" (took == most or not (List.has name exact)) out) rows;
+  must "62 measurements, exit 0" (rc == 0 and List.len rows == 62) (out + err);
+  _ = List.map (fn (name, n, took, most) -> must "{name} of {n} took {took} bytes, over its price of {most}" (took <= most) out) rows >>
+      List.map (fn (name, n, took, most) -> must "{name} of {n} took {took} bytes, not the {most} its price says" (took == most or not (List.has name exact)) out) rows;
   na = List.len report; nb = List.len exact;
   print "cost-prices: {na} report lines; 62 measurements within their prices, {nb} operations to the byte: PASS".

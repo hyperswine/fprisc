@@ -18,7 +18,7 @@ stage root prefix =
   unpack = ProcessSpec ["tar","-xpf","-"] sdk env "" 0;
   _ = (case Proc.pipeline (PipelineSpec [pack,unpack] (PipeBytes (unwrap (Utf8.encode input))) PipeDiscard PipeOutputInherit 0 PipeFail) of
       Ok (PipelineResult 0 _ _ _) -> Unit | failed -> error "toolchain source staging failed: {failed}");
-  _ = B.command ["mkdir","{prefix}/bin"];
-  _ = List.map (fn name -> B.command ["ln","-s","../libexec/fprisc/fpr","{prefix}/bin/{name}"]) ["fpr","sol"];
+  B.command ["mkdir","{prefix}/bin"];
+  List.map (fn name -> B.command ["ln","-s","../libexec/fprisc/fpr","{prefix}/bin/{name}"]) ["fpr","sol"] >>
   Unit.
 >! case args Unit of [root,prefix] -> stage root prefix | _ -> error "expected SOURCE_ROOT STAGED_PREFIX".

@@ -44,8 +44,8 @@ untilM quitting p seconds m port = untilAt quitting p (S.nowUs Unit + seconds * 
 # ---- BLE and Wi-Fi in the same window ---------------------------------------------------------
 pingJob ip = Proc.start (PipelineSpec [ProcessSpec ["ping", "-c", "25", "-i", "0.5", "-W", "1000", S.dotted ip] "" [] "" 0]
   (PipeBytes (Bytes.empty Unit)) PipeDiscard PipeDiscard 0 PipeLast).
-stopJob job = _ = Proc.cancel job; Unit.
-stopWith job result = _ = Proc.cancel job; result.
+stopJob job = Proc.cancel job >> Unit.
+stopWith job result = Proc.cancel job >> result.
 # Ok status when the job ends by the deadline, else Err (and the job is stopped)
 waitJob : unsafe Int -> ProcessJob -> Result Int String .
 waitJob deadline job = (r, j2) = Proc.poll job;
@@ -54,7 +54,7 @@ waitJob deadline job = (r, j2) = Proc.poll job;
     | Ok True -> (case Proc.wait j2 of Ok (PipelineResult status statuses out errs) -> Ok status | Err e -> Err (str e))
     | Ok False -> if S.nowUs Unit >= deadline then stopWith j2 (Err "ping did not finish within 15 seconds")
                   else waitJob deadline (pause j2).
-pause job = _ = Sys.sleepUs 50000; job.
+pause job = Sys.sleepUs 50000 >> job.
 echoGo : unsafe Int -> Int -> Metrics -> Serial -> (Metrics, Serial) .
 echoGo baseline deadline m port = if m.echo > baseline then (m, port)
   else if S.nowUs Unit >= deadline then S.quitFail port "The C3 did not count a new ICMP reply"
@@ -108,7 +108,7 @@ endurance ip observer seconds m port =
 
 reconnectCheck : unsafe List Int -> String -> Metrics -> Serial -> (Metrics, Serial) .
 reconnectCheck ip observer m port =
-  _ = print "Restart the test AP and reconnect this Mac to it.";
+  print "Restart the test AP and reconnect this Mac to it.";
   (e, m1, p1) = untilM S.onQuit (S.pattern "FPR WIFI LINK ENDED") 120 m port;
   (c, m2, p2) = untilM S.onQuit S.connected 120 m1 p1;
   if S.groupInt 1 c != 2 then S.quitFail p2 "Unexpected Wi-Fi reassociation generation" else

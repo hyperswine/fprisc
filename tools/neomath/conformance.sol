@@ -131,10 +131,10 @@ save path text = unwrap (case Stream.openWrite path 65536 of
 commandLine here fpr =
   folder = tempDir "neomath";
   run = command fpr here;
-  _ = save "{folder}/bold.md" "<!-- neomath: vectors=bold -->\n# Using boldface vectors and matrices\n```neomath\nvec(v)=mat(A)*vec(p_1)\n```\n";
-  _ = save "{folder}/bad.md" "```neomath\n1.\n```\n\n```neomath\n2 x\n```";
-  _ = save "{folder}/good.md" "```neomath\n1 = 2\nunknown(x)\n```";
-  _ = save "{folder}/odd.md" "<!-- neomath: vectors=wavy -->\n";
+  save "{folder}/bold.md" "<!-- neomath: vectors=bold -->\n# Using boldface vectors and matrices\n```neomath\nvec(v)=mat(A)*vec(p_1)\n```\n";
+  save "{folder}/bad.md" "```neomath\n1.\n```\n\n```neomath\n2 x\n```";
+  save "{folder}/good.md" "```neomath\n1 = 2\nunknown(x)\n```";
+  save "{folder}/odd.md" "<!-- neomath: vectors=wavy -->\n";
   (boldCode, boldOut, _) = run ["render","{folder}/bold.md"];
   (arrowCode, arrowOut, _) = run ["render","{folder}/bold.md","--vector-style","arrow"];
   (badCode, _, badErr) = run ["check","{folder}/bad.md"];

@@ -47,16 +47,16 @@ smokeSteps = String.join " && " [
   packages = LinuxCache.packages home (CLI.valueOr "" "cache" parsed);
   cache = CLI.valueOr "{home}/.cache/fprisc-linux/{arch}" "cache" parsed;
   _ = (if given == "" then error "expected --out DIRECTORY [--platform linux/amd64|linux/arm64] [--rev REV] [--cache DIR]" else Unit);
-  _ = B.command ["mkdir","-p",given];
+  B.command ["mkdir","-p",given];
   out = B.query ["realpath",given];
   common = B.query ["git","-C",root,"rev-parse","--path-format=absolute","--git-common-dir"];
   source = String.slice common 0 (String.len common - 5);
-  _ = B.command ["mkdir","-p","{cache}/build","{cache}/cabal",packages];
-  _ = print "linux-fprmeta: image for {platform}";
-  _ = B.command ["docker","build","-q","--platform",platform,"-t","fprisc-linux-build","{root}/packaging/linux"];
-  _ = print "linux-fprmeta: building and packaging {rev}";
+  B.command ["mkdir","-p","{cache}/build","{cache}/cabal",packages];
+  print "linux-fprmeta: image for {platform}";
+  B.command ["docker","build","-q","--platform",platform,"-t","fprisc-linux-build","{root}/packaging/linux"];
+  print "linux-fprmeta: building and packaging {rev}";
   _ = B.command (["docker","run","--rm","--platform",platform,"-e","REV={rev}","-v","{source}:/src:ro","-v","{out}:/out",
                  "-v","{cache}/build:/build","-v","{cache}/cabal:/root/.cabal","-v",LinuxCache.mount packages,"fprisc-linux-build"] + LinuxCache.locked buildSteps);
-  _ = print "linux-fprmeta: clean smoke test";
-  _ = B.command ["docker","run","--rm","--platform",platform,"-v","{out}:/out:ro","debian:bookworm-slim","sh","-c",smokeSteps];
+  print "linux-fprmeta: clean smoke test" >>
+  B.command ["docker","run","--rm","--platform",platform,"-v","{out}:/out:ro","debian:bookworm-slim","sh","-c",smokeSteps] >>
   print "linux-fprmeta: passed ({out}/fprmeta)".

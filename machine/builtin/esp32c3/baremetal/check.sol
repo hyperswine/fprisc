@@ -15,7 +15,7 @@ setting name fallback = case unwrap (Env.get name) of
     EnvText value -> if value == "" then fallback else value
   | EnvMissing -> fallback.
 bytesOf text = unwrap (Utf8.encode text).
-closeFail port message = _ = Serial.close port; error message.
+closeFail port message = Serial.close port >> error message.
 hexDigit d = String.sub "0123456789abcdef" d 1.
 # Python's repr of a bytes value
 reprByte quote b = if b == 92 then "\\\\" else if b == quote then "\\{String.fromCode quote}"
@@ -70,13 +70,13 @@ checkButton port =
   (t3, p5) = level t2 ("1", "GPIO9 high again.", 60) p4;
   (done, p6) = receive (String.len "FPR DONE\n") 10 p5;
   if done != bytesOf "FPR DONE\n" then closeFail p6 "Missing return from FP-RISC main" else
-  _ = print "BOOT press/release PASS";
+  print "BOOT press/release PASS" >>
   p6.
 
 selftestMarker = "C3 BARE METAL integer self-check: 827204 [PASS]\nFPR DONE\n".
 selftestGo : unsafe Int -> Bytes -> Serial -> Serial .
 selftestGo deadline output port =
-  if Bytes.contains (bytesOf selftestMarker) output then _ = print (String.trim (Utf8.decodeReplace output)); port
+  if Bytes.contains (bytesOf selftestMarker) output then print (String.trim (Utf8.decodeReplace output)) >> port
   else if nowUs Unit >= deadline then closeFail port "Missing self-check result. Received {bytesRepr (firstBytes 1800 output)}"
   else (r, p2) = Serial.read 256 200 port;
     case r of Ok more -> selftestGo deadline (Bytes.concat [output, more]) p2 | Err e -> closeFail p2 e.
@@ -89,7 +89,7 @@ openRetry : unsafe String -> Int -> Serial .
 openRetry path deadline = case Serial.open path 115200 of
     Ok port -> port
   | Err e -> if nowUs Unit >= deadline then error e else openRetry path (pausedFor 100 deadline).
-pausedFor ms value = _ = sleepMs ms; value.
+pausedFor ms value = sleepMs ms >> value.
 
 checkFlash : unsafe String -> Bool -> Unit .
 checkFlash path button =
@@ -104,7 +104,7 @@ checkFlash path button =
       Err e -> (pending, p3) = Serial.read 1048576 0 p2;
         closeFail p3 "Missing flash startup marker: {bytesRepr (lastBytes 1024 (case pending of Ok b -> b | Err x -> Bytes.empty Unit))}"
     | Ok seen ->
-        _ = print (String.trim marker);
+        print (String.trim marker) >>
         Serial.close (if button then checkButton p2 else checkSelftest p2).
 
 checkRam : unsafe String -> String -> Bool -> Unit .

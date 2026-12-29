@@ -46,6 +46,6 @@ main u = root = H.root Unit; work = tempDir "fpr-refusal-streams"; dir = "{root}
   cases = List.concat [suite, more, commands, [std]];
   results = H.parallel (H.cpus Unit) (List.map (fn c -> (job, _) = c; job) cases);
   failed = List.concat (List.map judge (List.zip cases results));
-  _ = print "refusal-streams: {List.len cases} refusals, {List.len failed} failed";
+  print "refusal-streams: {List.len cases} refusals, {List.len failed} failed" >>
   H.settle "refusal-streams" root failed.
 >! main Unit.

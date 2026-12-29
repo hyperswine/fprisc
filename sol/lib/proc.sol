@@ -40,26 +40,22 @@ succeeded result = case result of
 # channel. A completed child returns its actual exit code, including nonzero.
 captureBytesNow : Int -> ProcessSpec String -> Result (Int, Bytes, Bytes) String.
 captureBytesNow limit (ProcessSpec argv dir env stdin timeoutMs) =
-  case Utf8.encode stdin of
-    Err why -> Err why
-  | Ok input ->
+  Utf8.encode stdin |>? (fn input ->
       stage = ProcessSpec argv dir env "" 0;
       sink = PipeCapture limit;
       case Proc.pipeline (PipelineSpec [stage] (PipeBytes input) sink sink timeoutMs PipeFail) of
         Err why -> Err (str why)
-      | Ok (PipelineResult code _ out errs) -> Ok (code, out, Bytes.concat errs).
+      | Ok (PipelineResult code _ out errs) -> Ok (code, out, Bytes.concat errs)).
 
 # POSIX descriptor setup lives in one place. exec replaces the adapter so the
 # command stays in the owned job group. Paths and command arguments stay data.
 loggedJob setup paths (ProcessSpec argv dir env stdin timeoutMs) =
   case argv of
     [] -> Err "expected a command"
-  | _ -> case Utf8.encode stdin of
-      Err why -> Err why
-    | Ok input ->
+  | _ -> Utf8.encode stdin |>? (fn input ->
         stage = ProcessSpec (["/bin/sh","-c",setup,"sol-logged"] + paths + argv) dir env "" 0;
         pipe = PipelineSpec [stage] (PipeBytes input) (PipeCapture 4096) (PipeCapture 32768) timeoutMs PipeFail;
-        mapErr (fn why -> str why) (Proc.start pipe).
+        mapErr (fn why -> str why) (Proc.start pipe)).
 # Truncate the log at startup. stdout and stderr share one live file offset.
 startLogged log spec = loggedJob "exec > \"$1\" 2>&1; shift; exec \"$@\"" [log] spec.
 # The child owns fd 3 for its lifetime so transient writers can disconnect.

@@ -44,19 +44,19 @@ pinOf out = case List.filter (fn l -> String.contains "use: Lib resolves to" l) 
   (c9, o9) = fpr root w4 env ["commit","c.fpr"];
   _ = expect "the lint refuses the current file, naming it" (c9 != 0 and String.contains "commit refused: c.fpr does not pass the checker" o9) o9;
   old = pinOf o9;
-  _ = inDir w4 ["mkdir","-p",".fpr/store"];
-  _ = inDir w4 ["cp","c.fpr",".fpr/store/b3-{String.slice old 3 35}.fpr"];
-  _ = H.writeFile "{w4}/.fpr/versions.db" (text "c v1.0 {old}\n");
-  _ = replace "{w4}/c.fpr" ("h : unsafe Int -> Int .\nh n = if n <= 0 then 0 else h (n - 1).\nk : Int -> Int .\nk x = x.\n");
+  _ = inDir w4 ["mkdir","-p",".fpr/store"] >>
+      inDir w4 ["cp","c.fpr",".fpr/store/b3-{String.slice old 3 35}.fpr"] >>
+      H.writeFile "{w4}/.fpr/versions.db" (text "c v1.0 {old}\n") >>
+      replace "{w4}/c.fpr" ("h : unsafe Int -> Int .\nh n = if n <= 0 then 0 else h (n - 1).\nk : Int -> Int .\nk x = x.\n");
   (c10, o10) = fpr root w4 env ["commit","c.fpr"];
   _ = expect "patch over a lint-flagged prior" (c10 == 0 and String.contains "committed c.v1.1" o10) o10;
   # 5. a prior blob that cannot reload (an unpinned use from before the closure
   #    rule) is refused with the reason, and --major mints past it
   w5 = tempDir "fpr-commit-stale";
-  _ = inDir w5 ["mkdir","-p",".fpr/store"];
-  _ = H.writeFile "{w5}/.fpr/store/b3-00000000000000000000000000000001.fpr" (text "Z = use \"zzz-missing\".\nz x = x.\n");
-  _ = H.writeFile "{w5}/.fpr/versions.db" (text "d v1.0 b3:00000000000000000000000000000001\n");
-  _ = H.writeFile "{w5}/d.fpr" (text "z : Int -> Int .\nz x = x.\n");
+  _ = inDir w5 ["mkdir","-p",".fpr/store"] >>
+      H.writeFile "{w5}/.fpr/store/b3-00000000000000000000000000000001.fpr" (text "Z = use \"zzz-missing\".\nz x = x.\n") >>
+      H.writeFile "{w5}/.fpr/versions.db" (text "d v1.0 b3:00000000000000000000000000000001\n") >>
+      H.writeFile "{w5}/d.fpr" (text "z : Int -> Int .\nz x = x.\n");
   (c11, o11) = fpr root w5 env ["commit","d.fpr"];
   _ = expect "unreproducible prior refused" (c11 != 0 and String.contains "cannot be re-checked" o11 and String.contains "--major" o11) o11;
   (c12, o12) = fpr root w5 env ["commit","d.fpr","--major"];
@@ -66,8 +66,8 @@ pinOf out = case List.filter (fn l -> String.contains "use: Lib resolves to" l) 
   w6 = tempDir "fpr-commit-renamed";
   _ = H.writeFile "{w6}/e.fpr" (text "share : Int -> Int -> Result Unit String .\nshare a x = sendArc a x.\n");
   (c13, o13) = fpr root w6 env ["commit","e.fpr"];
-  _ = expect "a removed builtin alias is refused, naming the new one" (c13 != 0 and String.contains "unbound name: sendArc" o13 and String.contains "write sendFrozen" o13) o13;
-  _ = replace "{w6}/e.fpr" "share : Actor Int -> Int -> Result Unit String .\nshare a x = sendFrozen a x.\n";
+  _ = expect "a removed builtin alias is refused, naming the new one" (c13 != 0 and String.contains "unbound name: sendArc" o13 and String.contains "write sendFrozen" o13) o13 >>
+      replace "{w6}/e.fpr" "share : Actor Int -> Int -> Result Unit String .\nshare a x = sendFrozen a x.\n";
   (c14, o14) = fpr root w6 env ["commit","e.fpr"];
   _ = expect "the new name commits" (c14 == 0 and String.contains "first version" o14) o14;
   # 6b. a debug-only builtin (Debug.arcLive, ARC amendment A4) reports

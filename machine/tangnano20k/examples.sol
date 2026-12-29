@@ -108,7 +108,7 @@ solCommand u = case unwrap (Env.get "SOL") of
 
 # ---- the report: written now, so a failure leaves passed=false behind -------
 save out rep = writeStreamed "{out}/results.json" (J.pretty rep + "\n").
-fail out rep message = _ = save out (J.set "error" (J.JStr message) rep); error message.
+fail out rep message = save out (J.set "error" (J.JStr message) rep) >> error message.
 addCase rep c = J.set "cases" (J.JArr (List.append (unwrap (J.items (field "cases" rep))) [c])) rep.
 setLastCase rep c = items = unwrap (J.items (field "cases" rep));
   J.set "cases" (J.JArr (List.append (List.take (List.len items - 1) items) [c])) rep.
@@ -192,16 +192,16 @@ checkCase out rep name output files =
   if name != "wc" or wc == wantWc then Unit else fail out rep "wc result mismatch: {wc}".
 
 buildImage o out rep prog dir =
-  _ = B.command ["mkdir","-p",dir];
-  _ = must out rep (runLogged o.env (List.append o.sol ["machine/tangnano20k/build.sol",prog,dir]) "{dir}/build.log" 900);
+  B.command ["mkdir","-p",dir] >>
+  must out rep (runLogged o.env (List.append o.sol ["machine/tangnano20k/build.sol",prog,dir]) "{dir}/build.log" 900) >>
   unwrap (J.parse (readPath "{dir}/build-manifest.json")).
 
 runCase o out rep name =
   dir = "{out}/{name}";
   started = seconds Unit;
   rep1 = addCase rep (J.JObj [("name",J.JStr name),("passed",J.JBool False)]);
-  _ = save out rep1;
-  _ = print "{name}: building/running ({o.target}, {o.preset})";
+  _ = save out rep1 >>
+      print "{name}: building/running ({o.target}, {o.preset})";
   detail = if name == "classifier" then classifier o out rep1 dir else
     build = buildImage o out rep1 (source name) dir;
     files = "{dir}/files";
@@ -214,8 +214,8 @@ runCase o out rep name =
     [("build",build)];
   rep2 = setLastCase rep1 (J.JObj (List.concat [[("name",J.JStr name),("passed",J.JBool True)],detail,
     [("wall_seconds",num (seconds Unit - started))]]));
-  _ = save out rep2;
-  _ = print "{name}: PASS";
+  save out rep2 >>
+  print "{name}: PASS" >>
   rep2.
 
 # ---- the decision-tree classifier ---------------------------------------------
@@ -239,8 +239,8 @@ fixture root = text = readPath "tests/tangnano20k_dtree.fpr";
 sampleOk limit s = List.all (fn k -> case J.get k s of Ok (J.JNum n) -> n >= 0 | _ -> False) ["live","peak","regions","reclaimed"]
   and (case (J.get "live" s, J.get "peak" s) of (Ok (J.JNum live), Ok (J.JNum peak)) -> live <= peak and peak <= limit | _ -> False).
 classifier o out rep dir =
-  _ = B.command ["mkdir","-p",dir];
-  _ = writeStreamed "{dir}/program.fpr" (fixture o.root);
+  _ = B.command ["mkdir","-p",dir] >>
+      writeStreamed "{dir}/program.fpr" (fixture o.root);
   build = buildImage o out rep "{dir}/program.fpr" dir;
   budget = heapBudget dir;
   limit = unwrap (J.num (field "usable_heap_block_bytes" (J.JObj budget)));
@@ -330,8 +330,8 @@ main u =
        helper = helper, sol = sol, env = env, root = root};
   loader = CLI.valueOr "{B.setting "HOME" "~"}/Documents/Libs/oss-cad-suite/bin/openFPGALoader" "loader" parsed;
   rep3 = if bitstream == "" then rep2 else
-    _ = print "programming FPGA SRAM: {bitstream}";
-    _ = must out2 rep2 (runLogged [] (List.concat [[loader,"-b",loaderBoard board],ftdiSerial o.port,[bitstream]]) "{out2}/program-fpga.log" 120);
+    _ = print "programming FPGA SRAM: {bitstream}" >>
+        must out2 rep2 (runLogged [] (List.concat [[loader,"-b",loaderBoard board],ftdiSerial o.port,[bitstream]]) "{out2}/program-fpga.log" 120);
     J.set "fpga_programmed_sram" (J.JBool True) rep2;
   _ = save out2 rep3;
   if programPath != "" then
@@ -345,8 +345,8 @@ main u =
     rep5 = addCase rep4 (J.JObj [("name",J.JStr "program"),("passed",J.JBool False)]);
     build = buildImage o out2 rep5 programPath dir;
     output = executeGuest o out2 rep5 dir files guestArgs guestInputs guestEnv;
-    _ = checkCase out2 rep5 "program" output files;
-    _ = print output;
+    _ = checkCase out2 rep5 "program" output files >>
+        print output;
     rep6 = J.set "passed" (J.JBool True) (setLastCase rep5 (J.JObj [("name",J.JStr "program"),("passed",J.JBool True),
       ("build",build),("wall_seconds",num (seconds Unit - started))]));
     _ = save out2 rep6;

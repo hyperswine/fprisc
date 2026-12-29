@@ -52,14 +52,14 @@ main u = root = H.root Unit; work = tempDir "fpr-txn-durable";
   jobs = (n = H.cpus Unit / 2; if n < 1 then 1 else n);
   sh argv = (ProcessResult code out err = H.call argv [] 60000; _ = must (code == 0) "{argv}: {err}"; out);
   lines path = List.filter (fn l -> l != "") (String.lines (sh ["cat", path]));
-  _ = H.writeFile "{work}/outside" (unwrap (Utf8.encode outside));
-  _ = sh ["chmod", "+x", "{work}/outside"];
+  _ = H.writeFile "{work}/outside" (unwrap (Utf8.encode outside)) >>
+      sh ["chmod", "+x", "{work}/outside"];
   ProcessResult built _ why = H.call ["{root}/fpr","build","{root}/examples/bookings.fpr","-o","{work}/bookings"] [("FPR_HOME",root)] 280000;
   _ = must (built == 0) "the example does not build:\n{why}";
   # ann buys, and the program is killed at each of its three calls
   first = List.map (fn (i, stop) -> ("{work}/a{i}", stop)) (List.zip (List.range 0 6) ("" :: stops 0 3));
-  _ = sh (List.append ["mkdir"] (List.map (fn (dir, _) -> dir) first));
-  _ = sh (List.append ["mkdir"] (List.map (fn (dir, _) -> "{dir}/seat-14C") first));
+  _ = sh (List.append ["mkdir"] (List.map (fn (dir, _) -> dir) first)) >>
+      sh (List.append ["mkdir"] (List.map (fn (dir, _) -> "{dir}/seat-14C") first));
   bought = List.map (fn ((dir, stop), (_, code, out, err)) ->
       (_ = must ((code == 0) == (stop == "")) "{dir} [{stop}]: exit {code}\n{out}{err}"; (dir, String.contains "booked 12A for ann" out)))
     (List.zip first (H.parallel jobs (List.map (run work ["book","12A","ann"]) first)));
@@ -88,6 +88,6 @@ main u = root = H.root Unit; work = tempDir "fpr-txn-durable";
       anns)) (List.zip all (List.zip owners bobs));
   killed = List.len (List.filter (fn k -> k) cleaned);
   yes = List.len (List.filter (fn k -> k) ends);
-  _ = must (killed > 0 and yes > 0 and yes < List.len ends) "nothing was tried: {killed} killed while cleaning up, {yes} of {List.len ends} sold";
+  must (killed > 0 and yes > 0 and yes < List.len ends) "nothing was tried: {killed} killed while cleaning up, {yes} of {List.len ends} sold" >>
   print "txn-durable: killed at each of 6 moments of a sale, and at {killed} of the clean-up: {yes} sales kept, {List.len ends - yes} taken back PASS".
 >! main Unit.

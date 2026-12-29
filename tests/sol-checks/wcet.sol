@@ -41,7 +41,7 @@ expect what ok out = if ok then Unit else error "wcet: {what}:\n{out}".
   (code, out) = wcet root work [manifest,"--json={work}/report.json","--at=thirds:n=9",prog];
   _ = expect "the report runs, and exits 4 for its unbounded functions" (code == 4) out;
   report = unwrap (J.parse (readPath "{work}/report.json"));
-  got = unwrap (J.items (unwrap (J.get "functions" report)));
+  got = unwrap (J.get "functions" report |>? J.items);
   wrong = List.filter (fn e -> case e of (name, _, _, _) ->
     (case List.filter (fn f -> word "name" f == name) got of [f] -> not (same f e) | _ -> True)) expected;
   _ = expect "verdicts of {List.map (fn e -> case e of (name, _, _, _) -> name) wrong}" (wrong == [] and L.length got == L.length expected) out;
@@ -56,8 +56,8 @@ expect what ok out = if ok then Unit else error "wcet: {what}:\n{out}".
   (a2, b2) = wcet root work [manifest,"--at=collatz:n=3",prog];
   _ = expect "no number for an unbounded function" (a2 == 1 and String.contains "has no bound" b2) b2;
   (a3, b3) = wcet root work [prog];
-  _ = expect "a missing manifest" (a3 == 1 and String.contains "--target-manifest" b3) b3;
-  _ = H.writeFile "{work}/cheap.json" (unwrap (Utf8.encode (String.replace "\"aligned_32\": 11," "\"aligned_32\": 10," (readPath good))));
+  _ = expect "a missing manifest" (a3 == 1 and String.contains "--target-manifest" b3) b3 >>
+      H.writeFile "{work}/cheap.json" (unwrap (Utf8.encode (String.replace "\"aligned_32\": 11," "\"aligned_32\": 10," (readPath good))));
   (a4, b4) = wcet root work ["--target-manifest={work}/cheap.json",prog];
-  _ = expect "a manifest that contradicts itself" (a4 == 1 and String.contains "where the cycle model gives" b4) b4;
+  expect "a manifest that contradicts itself" (a4 == 1 and String.contains "where the cycle model gives" b4) b4 >>
   print "wcet: {L.length expected} verdicts, exit statuses and refusals: PASS".

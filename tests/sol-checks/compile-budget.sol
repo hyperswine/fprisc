@@ -53,7 +53,7 @@ main u = root = H.root Unit; work = tempDir "fpr-compile-budget";
   judged = List.map (judge root work budget key) results;
   missing = List.concat (List.map (fn r -> (m, o) = r; m) judged);
   failures = List.concat (List.map (fn r -> (m, o) = r; o) judged);
-  _ = noBaseline key missing;
+  noBaseline key missing;
   if failures == [] then print "compile budget: {key} within budget"
-  else _ = List.map print failures; error "compile budget FAILED".
+  else List.map print failures >> error "compile budget FAILED".
 >! main Unit.

@@ -54,9 +54,8 @@ sessionDrop sidOf sid xs = W.sessionDrop sidOf sid xs.
 # an HTTP request as a command: the reply (or why there was none) becomes a
 # message. sol/lib/http.sol's limits hold: 30 s, and 1 MiB of answer
 http req toMsg = Run (fn u -> toMsg (request req)).
-request req = case Utf8.encode req.body of
-    Err why -> Err why
-  | Ok body -> (case Http.request Ht.defaultOptions (HttpRequest req.method req.url req.headers body) of
+request req = Utf8.encode req.body |>? (fn body ->
+  case Http.request Ht.defaultOptions (HttpRequest req.method req.url req.headers body) of
         Err (HttpError _ _ why) -> Err why
       | Ok (HttpResponse status headers bytes) -> (case Utf8.decode bytes of
             Ok text -> Ok { status = status, headers = headers, body = text }
@@ -346,12 +345,10 @@ evOf codec v = W.replayed Msg Joined Left Refused codec v.
 # file: no commands are performed, nothing is written
 replay app path = if not (exists path) then Ok app.init else case Try.readPath path of
     Err why -> Err "{path}: {why}"
-  | Ok text -> (case records path text of
-        Err why -> Err why
-      | Ok recs ->
-          decode = fn index v -> (case evOf app.codec v of Ok ev -> Ok ev | Err why -> Err "event {index}: {why}");
-          Core.replayRecords decode app.update app.init
-            (L.concatMap (fn rec -> (_, key, v) = rec; if key == "$event" then [v] else []) recs)).
+  | Ok text -> records path text |>? (fn recs ->
+      decode = fn index v -> mapErr (fn why -> "event {index}: {why}") (evOf app.codec v);
+      Core.replayRecords decode app.update app.init
+        (L.concatMap (fn rec -> (_, key, v) = rec; if key == "$event" then [v] else []) recs)).
 
 # ---- one turn, for the driver and for tests (std/live's `turn`) -----------------------
 # `seen` the event, `update`, then the in-turn commands in order, each reply
@@ -385,11 +382,9 @@ replaceFile path text =
     | Ok _ -> (case Fs.renameNow beside path True of
           Ok _ -> Ok Unit
         | Err (FsError _ _ _ why) -> Err "{path}: {why}").
-written path text = case Utf8.encode text of
-    Err why -> Err why
-  | Ok bytes -> (case Stream.openWrite path 65536 of
-        Err why -> Err why
-      | Ok w ->
-          (wrote, w2) = Stream.writeChunk bytes w;
-          closed = Stream.closeWrite w2;
-          (case wrote of Err why -> Err why | Ok _ -> closed)).
+written path text = Utf8.encode text |>? (fn bytes ->
+  Stream.openWrite path 65536 |>? (fn w ->
+    (wrote, w2) = Stream.writeChunk bytes w;
+    # Close even on failure. The write error takes precedence.
+    closed = Stream.closeWrite w2;
+    wrote |>? (fn _ -> closed))).

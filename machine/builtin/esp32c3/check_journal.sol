@@ -12,11 +12,11 @@ CB = use "./check_board".
 
 # RAM-load the image and wait for the mounted journal's ACK
 boot port image =
-  _ = CB.loadRam port image;
+  CB.loadRam port image;
   s = (case Serial.open port 115200 of Ok p -> p | Err why -> CB.die 1 "{port}: {why}");
   (r1, s1) = CB.until "FPR READY free_heap=" s;
   (heap, s2) = CB.until "\n" s1;
-  _ = print "Entry heap {String.trim (Utf8.decodeReplace heap)}";
+  print "Entry heap {String.trim (Utf8.decodeReplace heap)}";
   (r2, s3) = CB.until (String.fromCode 6) s2;
   s3.
 
@@ -57,11 +57,11 @@ check port image =
   s5 = (if after != expected then CB.fail s4 "Replay mismatch" else s4);
   # an incomplete frame, then the reset of the second boot
   s6 = CB.sendB (Bytes.concat [CB.bytesOf "A", CB.bytesFrom [64], CB.bytesOf "incomplete"]) s5;
-  _ = Serial.close s6;
+  Serial.close s6;
   t = boot port image;
   (again, t2) = replay t;
   t3 = (if again != expected then CB.fail t2 "Replay mismatch after reset" else t2);
-  _ = Serial.close t3;
+  Serial.close t3 >>
   print "PASS: acknowledged records survived reset during an incomplete serial frame".
 
 usage = "usage: fpr sol check_journal.sol [-h] port image".

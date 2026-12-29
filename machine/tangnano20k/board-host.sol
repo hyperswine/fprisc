@@ -31,7 +31,7 @@ maxPayload = 1048576.
 die code message = _ = eprint "board-host: {message}"; _ = Script.exit code; error message.
 eprint message =
   (r, w) = Stream.writeChunk (unwrap (Utf8.encode "{message}\n")) (unwrap (Stream.stderr 4096));
-  _ = Stream.closeWrite w;
+  Stream.closeWrite w >>
   Unit.
 nowUs u = Sys.mtime Unit / 10.
 
@@ -46,12 +46,10 @@ lastIndexOf c s = List.fold (fn acc i -> if String.at s i == c then i else acc) 
 pow16 k = List.fold (fn a i -> a * 16) 1 (upto k).
 padHex w n = strJoin "" (List.map (fn i -> String.sub "0123456789abcdef" ((n / pow16 (w - 1 - i)) % 16) 1) (upto w)).
 # a whole file's bytes, now
-readFileBytes path = case Stream.openRead path 65536 of
-    Err why -> Err why
-  | Ok reader ->
-      (result, next) = Stream.foldChunks (fn acc b -> b :: acc) [] reader;
-      _ = Stream.closeRead next;
-      (case result of Ok parts -> Ok (Bytes.concat (List.rev parts)) | Err why -> Err why).
+readFileBytes path = Stream.openRead path 65536 |>? (fn reader ->
+  (result, next) = Stream.foldChunks (fn acc b -> b :: acc) [] reader;
+  _ = Stream.closeRead next;
+  mapOk (fn parts -> Bytes.concat (List.rev parts)) result).
 
 # ---- options shared by board and qemu ------------------------------------------
 Opts = Record { image : String, port : String, root : String, isa : String, buildId : String,
@@ -219,7 +217,7 @@ linkRead n ms l = case l of
 
 # A failure ends the run, and the link goes with it: a board gets ^C first
 # (it stops a running guest and returns the ROM to its prompt), QEMU is ended.
-fail l code message = _ = closeLink True l; die code message.
+fail l code message = closeLink True l >> die code message.
 closeLink abort l = case l of
     OnBoard s -> (if abort then (r, s2) = Serial.write (bytesOf (String.fromCode 3)) s; _ = Sys.sleepUs 200000; Serial.close s2 else Serial.close s)
   | InQemu c -> Child.kill c.
@@ -259,8 +257,8 @@ answering board deadline st l =
       _ = print line;
       answering board deadline { st | pending = rest, exits = st.exits + (if line == "FPR EXIT 0" then 1 else 0) } l)
   else if board and String.endsWith "DONE" st.pending then
-    _ = print st.pending;
-    _ = closeLink (st.exits == 0) l;
+    _ = print st.pending >>
+        closeLink (st.exits == 0) l;
     (if st.exits == 0 then _ = eprint "board-host: CPU halted without a successful runtime exit"; (1, None) else (0, None))
   else if String.len st.pending > 2 * maxPayload + 128 then fail l 1 "oversized guest frame"
   else if nowUs Unit >= deadline then
@@ -376,7 +374,7 @@ cmdBoard argv =
         start = (case first of Ok b -> textOf b | Err why -> "");
         l6 = (if String.startsWith "ERR NOIMG" start then fail l5 1 "ROM refused guarded execution ('G'): ERR NOIMG" else l5);
         (code, rest) = answering True (nowUs Unit + o.timeout * 1000000) { pending = start, sequence = 0, served = 0, exits = 0 } l6;
-        case rest of None -> code | Some l -> _ = closeLink False l; code
+        case rest of None -> code | Some l -> closeLink False l >> code
       }.
 
 cmdQemu : unsafe List String -> Int .
@@ -396,7 +394,7 @@ cmdQemu argv =
               Err why -> die 1 "QEMU did not exit: {why}"
             | Ok 0 -> (if code == 0 then 0 else _ = eprint "board-host: no successful runtime exit"; 1)
             | Ok status -> _ = eprint "board-host: QEMU exit status {status}"; 1)
-        | Some l -> _ = closeLink True l; code
+        | Some l -> closeLink True l >> code
       }.
 
 # ---- classifier reference ------------------------------------------------------------
@@ -554,6 +552,6 @@ main u = case args Unit of
     "board" :: rest -> cmdBoard rest
   | "qemu" :: rest -> cmdQemu rest
   | "dtree" :: rest -> cmdDtree rest
-  | _ -> _ = eprint "usage: board-host board IMAGE --port P --mhz M [...] | qemu ELF [...] | dtree ..."; 2.
+  | _ -> eprint "usage: board-host board IMAGE --port P --mhz M [...] | qemu ELF [...] | dtree ..." >> 2.
 
 >! Script.exit (main Unit).

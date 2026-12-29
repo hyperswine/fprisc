@@ -39,8 +39,8 @@ sources = ["machine/tangnano20k/crt0.S","machine/tangnano20k/base.c","machine/ta
 compileBase : Unit -> Unit | coeffect BuildEnv | effect Ops.Process.
 compileBase Unit =
   cfg = get BuildEnv;
-  _ = Ops.runCommand ["mkdir","-p",cfg.out];
-  _ = Ops.runCommand ["rm","-f","{cfg.out}/build-manifest.json"];
+  Ops.runCommand ["mkdir","-p",cfg.out] >>
+  Ops.runCommand ["rm","-f","{cfg.out}/build-manifest.json"] >>
   Ops.runCommandEnv [("FPR_NO_F64_INLINE","1")] ["./fpr","compile","--system=bare-metal","--profile=base","--target=rv{cfg.width}","--prelude=core/prelude.fpr",cfg.prog,"{cfg.out}/base.s"].
 
 linkBase : Unit -> Unit | coeffect BuildEnv | effect Ops.Process, IO.
@@ -62,9 +62,9 @@ packageBase : Unit -> Unit | coeffect BuildEnv | effect Ops.Process, IO.
 packageBase Unit =
   cfg = get BuildEnv;
   elf = "{cfg.out}/base.elf";
-  _ = ISA.check elf cfg.width (cfg.rvc == "1");
-  _ = Ops.runCommand ["riscv64-unknown-elf-objcopy","-O","binary",elf,"{cfg.out}/base.bin"];
-  _ = Ops.runCommand ["riscv64-unknown-elf-size",elf];
+  ISA.check elf cfg.width (cfg.rvc == "1") >>
+  Ops.runCommand ["riscv64-unknown-elf-objcopy","-O","binary",elf,"{cfg.out}/base.bin"] >>
+  Ops.runCommand ["riscv64-unknown-elf-size",elf] >>
   Artifact.manifest (B.query ["pwd","-P"]) cfg.prog cfg.out cfg.width cfg.rvc cfg.clock cfg.soft.
 
 # Each stage is its own statement, so `sol --resume` skips the ones that

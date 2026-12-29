@@ -85,21 +85,21 @@ checkChain root work =
     b = fnBody name;
     if not (String.contains "$typed.mono.{name}.3" b) then error "{name} should have refused unsafe fusion: {b}" else Unit
   );
-  _ = checkSingle "f_fold_tw";
-  _ = checkSingle "f_len_tw";
-  _ = checkSingle "f_tw_tw";
-  _ = checkSingle "f_map_tw";
-  _ = checkSingle "f_tw_map_safe";
-  _ = checkTwo "f_tw_map_unsafe";
-  _ = checkSingle "f_fold_cm";
-  _ = checkSingle "f_len_cm";
-  _ = checkSingle "f_cm_map";
-  _ = checkSingle "f_cm_filt";
-  _ = checkSingle "f_fold_zw";
-  _ = checkSingle "f_map_zw";
-  _ = checkSingle "f_zw_mapl_safe";
-  _ = checkSingle "f_zw_mapr_safe";
-  _ = checkSingle "f_zip_map_safe";
+  checkSingle "f_fold_tw";
+  checkSingle "f_len_tw";
+  checkSingle "f_tw_tw";
+  checkSingle "f_map_tw";
+  checkSingle "f_tw_map_safe";
+  checkTwo "f_tw_map_unsafe";
+  checkSingle "f_fold_cm";
+  checkSingle "f_len_cm";
+  checkSingle "f_cm_map";
+  checkSingle "f_cm_filt";
+  checkSingle "f_fold_zw";
+  checkSingle "f_map_zw";
+  checkSingle "f_zw_mapl_safe";
+  checkSingle "f_zw_mapr_safe";
+  checkSingle "f_zip_map_safe";
   _ = (if not (String.contains "_lengthZipWithGo@" (fnBody "f_len_zw_safe")) then error "f_len_zw_safe did not fuse" else Unit);
   _ = (if not (String.contains "_lengthZipWithGo@" (fnBody "f_len_zip")) then error "f_len_zip did not fuse" else Unit);
   ProcessResult status stdout stderr = H.call ["{root}/fpr","run",src] env 120000;
@@ -113,10 +113,10 @@ checkChain root work =
   source = String.replace " = use \"" " = use \"std/" prefix;
   fake = String.replace "f i :: acc" "f (i + 1) :: acc" source;
   _ = (if source == fake then error "missing forward worker" else Unit);
-  _ = H.writeFile "{work}/copy.fpr" (unwrap (Utf8.encode source));
-  _ = H.writeFile "{work}/fake.fpr" (unwrap (Utf8.encode fake));
-  _ = probe root work "forward" "std/list" True;
-  _ = probe root work "equivalent" "copy" True;
-  _ = probe root work "lookalike" "fake" False;
-  _ = checkChain root work;
+  H.writeFile "{work}/copy.fpr" (unwrap (Utf8.encode source)) >>
+  H.writeFile "{work}/fake.fpr" (unwrap (Utf8.encode fake)) >>
+  probe root work "forward" "std/list" True >>
+  probe root work "equivalent" "copy" True >>
+  probe root work "lookalike" "fake" False >>
+  checkChain root work >>
   print "forward range, takeWhile, concatMap, zipWith fusion and lookalike refusal PASS".

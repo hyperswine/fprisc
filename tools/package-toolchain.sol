@@ -41,9 +41,9 @@ verify : unsafe String -> String -> String -> String -> J.Json -> String .
 verify root prefix core notices meta =
   sdk = "{prefix}/libexec/fprisc";
   revision = B.query ["git","-C",root,"rev-parse","HEAD"];
-  _ = insist (B.query ["git","-C",root,"status","--porcelain"] == "") "commit FP-RISC changes before packaging a release";
-  _ = insist (field meta "sourceDirty" == J.JBool False and textField meta "sourceRevision" == revision) "stage the toolchain from this clean commit";
-  _ = insist (textField meta "version" == "fpr {core}") "staged compiler version differs from requested release";
+  _ = insist (B.query ["git","-C",root,"status","--porcelain"] == "") "commit FP-RISC changes before packaging a release" >>
+      insist (field meta "sourceDirty" == J.JBool False and textField meta "sourceRevision" == revision) "stage the toolchain from this clean commit" >>
+      insist (textField meta "version" == "fpr {core}") "staged compiler version differs from requested release";
   host = field meta "host";
   _ = platform meta;
   recorded = field meta "files";
@@ -54,30 +54,30 @@ verify root prefix core notices meta =
     (name,value) = pair; J.get name recorded == Ok value) entries and unwrap (D.sha256File "{sdk}/fpr") == textField meta "compilerSha256")
     "staged toolchain inventory mismatch";
   _ = (if textField host "system" == "Darwin" then insist ((String.split 46 (textField meta "minimumMacOS") ! 0) == "27") "review the formula macOS requirement before packaging" else Unit);
-  _ = releaseFiles sdk;
-  _ = insist (B.testPath "-f" "{sdk}/LICENSE") "the stage must include the FP-RISC license";
-  _ = List.map (libraryNotices sdk) (unwrap (J.items (field meta "bundledLibraries")));
+  _ = releaseFiles sdk >>
+      insist (B.testPath "-f" "{sdk}/LICENSE") "the stage must include the FP-RISC license" >>
+      List.map (libraryNotices sdk) (unwrap (J.items (field meta "bundledLibraries")));
   plan = field meta "cabalPlan";
   _ = insist (field plan "recorded" == J.JBool True) "the stage has no Cabal plan for its compiler";
   compiler = textField plan "compiler";
-  _ = Freeze.verify "{sdk}/toolchain.json" "{root}/cabal.project.freeze";
-  _ = Notices.verify notices compiler;
+  Freeze.verify "{sdk}/toolchain.json" "{root}/cabal.project.freeze" >>
+  Notices.verify notices compiler >>
   compiler.
 package : unsafe String -> String -> String -> String -> String -> Unit .
 package root prefix version notices output =
   core = versionCore version;
   meta = unwrap (J.parse (F.readText "{prefix}/libexec/fprisc/toolchain.json"));
   compiler = verify root prefix core notices meta;
-  _ = B.command ["mkdir","-p",M.parent output];
-  _ = B.command ["mkdir",output];
+  _ = B.command ["mkdir","-p",M.parent output] >>
+      B.command ["mkdir",output];
   work = tempDir "fprisc-release";
   bundle = "{work}/fprisc-{version}-{platform meta}";
-  _ = B.command ["cp","-RpP",prefix,bundle];
-  _ = B.command ["find",bundle,"!","-type","l","-exec","chmod","u+w","\{}","+"];
+  _ = B.command ["cp","-RpP",prefix,bundle] >>
+      B.command ["find",bundle,"!","-type","l","-exec","chmod","u+w","\{}","+"];
   sdk = "{bundle}/libexec/fprisc";
   _ = (if platform meta == "macos-arm64" then Link.verify bundle "{sdk}/fpr" else Elf.verify bundle "{sdk}/fpr");
-  _ = B.command ["mkdir","{sdk}/licenses"];
-  _ = B.command ["cp","-RpL",notices + "/.","{sdk}/licenses"];
+  _ = B.command ["mkdir","{sdk}/licenses"] >>
+      B.command ["cp","-RpL",notices + "/.","{sdk}/licenses"];
   withCompiler = J.set "compilerNotices" (J.JStr compiler) (J.set "release" (J.JStr version) meta);
   qualified = J.set "qualification" (J.JStr "release candidate: installed runtime qualification required; archived Python harness retired") withCompiler;
   manifest = J.set "files" (I.inventory bundle) qualified;

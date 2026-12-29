@@ -73,6 +73,39 @@ count xs = case xs of [] -> 0 | x :: rest -> 1 + count rest.
 - Defining a prelude name (`run`, `write`, `close`, `print`, ...) is an error or
   a confusing type error: pick another name.
 
+## Prefer Result pipelines for sequencing
+
+- **Prefer `|>?` for fallible steps** that pass the same error type through.
+  It evaluates the left side once. `Ok x` calls the next function with
+  `x`, while `Err e` skips the rest and returns that error. Prefer a named
+  function when it fits, or `|>? (fn _ -> nextStep ...)` to discard success.
+- Return the chain from helpers. If failure must stop the script, use one
+  `unwrap` around the whole chain at the boundary. Replace repeated
+  `_ = unwrap ...` and nested `Err e -> Err e` cases this way.
+- For validation, return `Ok Unit` or `Err message` and chain the guards.
+  Keep later tests inside callbacks so a failed check skips their work.
+  Use a plain conditional for a single optional action.
+- Use `>>` for ordered, unconditional actions that return `Unit`, such as
+  `print "starting" >> print "ready"`. It discards the first result even
+  on `Err`. Keep `|>` for ordinary value transformations. Avoid artificial
+  `Ok` wrappers for printing, cleanup or other infallible work.
+- In a delimited block, a standalone Unit action can precede a binding
+  as `action;`. Keep a binding where a bare statement would end a case
+  arm, an else branch or a lambda body early. Parenthesize mixed chains
+  because `>>`, `|>` and `|>?` share precedence and associate left.
+- Keep explicit branches for recovery or different error policies. Close
+  streams and release linear resources on every required path, including
+  errors. Preserve `>` and `>!` boundaries. An `Err` value alone does
+  not abort a transaction.
+
+```sol
+J = use "std/jsondoc".
+title text = J.parse text |>? J.get "title" |>? J.text.
+
+positive n = if n > 0 then Ok Unit else Err "expected a positive count".
+copies n text = positive n |>? (fn _ -> title text).
+```
+
 ## Transactions and effects
 
 - `>`: reads are snapshots validated at commit; writes (`writePath`,

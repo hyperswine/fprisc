@@ -211,6 +211,15 @@ streamProcess spec =
     Ok code -> Ok (ProcessResult code "" "")
   | Err e -> Err (str e).
 
+# A failing command stays a Result so callers can clean up before aborting.
+tryCommand : ProcessSpec String -> Result Unit String | effect Process.
+tryCommand spec =
+  ProcessSpec argv _ _ _ _ = spec;
+  if argv == [] then Err "expected a command" else
+  perform Process.run spec |>? (fn result -> case result of
+      ProcessResult 0 _ _ -> Ok Unit
+    | ProcessResult code _ err -> Err "{argv ! 0} exited {code}: {err}").
+
 # Perform `Ops.Process.run` for an argv command with optional env; error on non-zero exit.
 runCommandEnv : List (String, String) -> List String -> Unit | effect Process.
 runCommandEnv env argv =

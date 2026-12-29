@@ -26,8 +26,8 @@ check root work mode =
     [("FPR_HOME",root),("FPR_TYPED_IR","regions")] 60000;
   _ = if rc == 0 and String.contains "region-cost $loop.in.turn " (out + err)
       then Unit else error "missing loop cost report {out}{err}";
-  _ = check root work "1";
-  _ = check root work "0";
+  check root work "1";
+  check root work "0";
   bin = "{work}/feedback";
   ProcessResult code msg why = H.call ["{root}/fpr","build","{root}/tests/base/regionfeedback.fpr","-o",bin]
     [("FPR_HOME",root),("FPR_REGION_PROFILE","1"),("FPR_COMPACT_CELLS","1")] 180000;

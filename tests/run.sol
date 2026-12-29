@@ -42,7 +42,7 @@ execute count nightly only =
   _ = (if status == 0 then Unit else error "build exited {status}");
   bad = List.sum (pool env count chosen [] []);
   total = List.len chosen;
-  _ = print "sol checks: {total} run, {bad} unexpected outcomes";
+  print "sol checks: {total} run, {bad} unexpected outcomes";
   if bad == 0 then Unit else Script.exit 1.
 opts : unsafe Int -> Bool -> String -> List String -> Unit.
 opts count nightly only argv = case argv of

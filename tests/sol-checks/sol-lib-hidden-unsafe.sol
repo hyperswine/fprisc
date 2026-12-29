@@ -67,5 +67,5 @@ check root work e name =
   _ = checkPrelude root work e;
   names = List.filter (fn n -> String.endsWith ".sol" n) (ls "{root}/sol/lib");
   failed = List.concat (List.map (check root work e) names);
-  _ = print "sol/lib hidden unsafety: {List.len names} modules, {List.len failed} findings";
+  print "sol/lib hidden unsafety: {List.len names} modules, {List.len failed} findings" >>
   H.settle "sol-lib-hidden-unsafe" root failed.

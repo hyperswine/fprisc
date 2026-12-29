@@ -55,5 +55,5 @@ describe (n, k, d, e, s) = print "DRIFT {k} {n}: declared <= {d}, derived {e} ({
   nb = List.len seen; nm = List.len mods; nd = List.len bad; ni = List.len (List.filter conditional seen);
   _ = print "std contracts: {nb} declared bounds in {nm} modules, {nd} drifted, {ni} while Ints stay small, {slack} with slack";
   if bad != [] then error "std contracts drifted"
-  else if code != 0 then _ = print report; error "std contracts: build failed (exit {code}) without a contract drift"
+  else if code != 0 then print report >> error "std contracts: build failed (exit {code}) without a contract drift"
   else Unit.

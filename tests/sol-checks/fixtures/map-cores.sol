@@ -16,5 +16,5 @@ check ok = if ok then Unit else error "map-cores mismatch".
   c = Vector.Lin.toList (Vector.Lin.map (scale 5) (Vector.Lin.fromList xs));
   d = Vector.Lin.toList (Vector.Lin.map fraction (Vector.Lin.fromList xs));
   e = List.map wide xs;
-  _ = check (a == b and c == List.map (scale 5) xs);
+  check (a == b and c == List.map (scale 5) xs);
   if args Unit == ["zero"] then print (List.map divide xs) else print (a,c,List.map F64.str d,e).

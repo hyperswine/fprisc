@@ -8,6 +8,6 @@ refused root work name via =
   want = "Game.app view cannot perform side effects (reaches impure primitive 'print' via '{via}')";
   if code != 0 and String.contains want "{out}{err}" then Unit else error "game-view: {name} exit {code}, want {want}\n{out}{err}".
 >! root = H.root Unit; work = tempDir "fpr-game-view";
-  _ = refused root work "game_impure_view" "view";
-  _ = refused root work "game_impure_view_local" "view";
+  refused root work "game_impure_view" "view" >>
+  refused root work "game_impure_view_local" "view" >>
   print "game view: PASS".

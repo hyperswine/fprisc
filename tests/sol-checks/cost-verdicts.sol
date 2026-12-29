@@ -75,15 +75,15 @@ check u = root = H.root Unit; work = tempDir "fpr-cost-verdicts"; fpr = "{root}/
   got name = (case List.filter (fn (n, _, _, _) -> n == name) runs of (_, c, o, e) :: _ -> (c, o, e) | [] -> error name);
 
   (c, o, e) = got "holds"; _ = must "every bound that holds is accepted" (c == 0) (o + e);
-  _ = has o ["grow: declared work <= 6·max(0, n) + 6 ", small "grow *, grow -"];
-  _ = has o ["grow: declared alloc <= 0 derived 0 {small "grow *, grow -"}"];
+  has o ["grow: declared work <= 6·max(0, n) + 6 ", small "grow *, grow -"];
+  has o ["grow: declared alloc <= 0 derived 0 {small "grow *, grow -"}"];
   _ = List.map (fn l -> has o ["{l} PROVEN"]) ["area: declared work <= 1 derived 1", "area: declared alloc <= 0 derived 0", "fixed: declared work <= 2 derived 2",
     "fixed: declared alloc <= 0 derived 0", "wide: declared work <= 1 derived 1", "same: declared work <= len a + 1 derived len a + 1", "pairs: declared work <= 3 derived 3"];
   # a refined field is small when it is read back; a plain Int field may not be
   _ = has o ["spread: declared alloc <= 0 derived 0 PROVEN"]; _ = has o ["spread: declared work <= 6 derived 6 PROVEN"];
-  _ = has o ["loose: declared alloc <= 0 derived 0 {small "loose +"}"];
+  has o ["loose: declared alloc <= 0 derived 0 {small "loose +"}"];
   # an I64 past the tagged range needs a big Int, so only its allocation assumes
-  _ = has o ["wide: declared alloc <= 0 derived 0 {small "wide I64.toInt"}"];
+  has o ["wide: declared alloc <= 0 derived 0 {small "wide I64.toInt"}"];
   _ = must "a note where a function computes on any Int, and only there" (String.contains "while every Int stays small (unbounded Int in work: grow *, grow -; alloc: grow *, grow -)" (under "grow" o)
     and not (String.contains "every Int" (under "area" o)) and not (String.contains "every Int" (under "fixed" o))) o;
 
@@ -91,19 +91,19 @@ check u = root = H.root Unit; work = tempDir "fpr-cost-verdicts"; fpr = "{root}/
 
   (c, o, e) = got "stops"; _ = must "a report is no refusal" (c == 0) (o + e);
   stopped name = under name o;
-  _ = must "stop reaches its own error and quot's division" (String.contains "not for a run that stops itself (quot (/), stop error)" (stopped "stop")) o;
-  _ = must "an unproved argument stands under its caller" (String.contains "not for a run that stops itself (calls safe)" (stopped "calls")) o;
-  _ = must "an index can miss" (String.contains "(pick (!))" (stopped "pick")) o;
-  _ = must "a stated divisor and a float division cannot stop" (not (String.contains "stops itself" (stopped "safe")) and not (String.contains "stops itself" (stopped "half"))) o;
+  must "stop reaches its own error and quot's division" (String.contains "not for a run that stops itself (quot (/), stop error)" (stopped "stop")) o;
+  must "an unproved argument stands under its caller" (String.contains "not for a run that stops itself (calls safe)" (stopped "calls")) o;
+  must "an index can miss" (String.contains "(pick (!))" (stopped "pick")) o;
+  must "a stated divisor and a float division cannot stop" (not (String.contains "stops itself" (stopped "safe")) and not (String.contains "stops itself" (stopped "half"))) o;
 
   (c, o, e) = got "within"; _ = must "a budget on a function that cannot stop" (c == 0) (o + e);
-  _ = has o ["target probe:", "1.0 ns/op, a placeholder: times are estimates"];
-  _ = has o ["safe work 1 ops → 1 ns ESTIMATE (placeholder ns_per_op) within budget 5 µs, while every Int stays small (unbounded Int: safe /)"];
-  _ = must "no time from one price is PROVEN" (not (String.contains "PROVEN within budget" o)) o;
+  has o ["target probe:", "1.0 ns/op, a placeholder: times are estimates"];
+  has o ["safe work 1 ops → 1 ns ESTIMATE (placeholder ns_per_op) within budget 5 µs, while every Int stays small (unbounded Int: safe /)"];
+  must "no time from one price is PROVEN" (not (String.contains "PROVEN within budget" o)) o;
   (c, o, e) = got "budget";
-  _ = must "a budget over an unproved divisor is refused" (c != 0 and String.contains "stops.fpr:2: in quot: (/) requires (divisor != 0), which is not proved here (stop has a time budget: guard the divisor, or state it as a precondition of quot)" e) (o + e);
+  must "a budget over an unproved divisor is refused" (c != 0 and String.contains "stops.fpr:2: in quot: (/) requires (divisor != 0), which is not proved here (stop has a time budget: guard the divisor, or state it as a precondition of quot)" e) (o + e);
   (c, o, e) = got "board"; _ = must "the board's manifest loads" (c == 0) (o + e);
-  _ = has o ["target fprisc-48:", "1000.0 ns/op, a placeholder: times are estimates"];
+  has o ["target fprisc-48:", "1000.0 ns/op, a placeholder: times are estimates"];
 
   _ = List.map (fn n -> (c, o, e) = got n; must "{n}: a bound Sol does not check is named, not refused" (c == 0 and String.contains "bounds not checked by Sol: inc (work)" (o + e)) (o + e)) ["sol", "check-sol"];
   (c, o, e) = got "check-fpr"; _ = must "the native check refuses it" (c != 0 and String.contains "inc: declared work <= 1   derived 2   OVER" (o + e)) (o + e);

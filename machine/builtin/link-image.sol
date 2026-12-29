@@ -19,7 +19,7 @@ link image binary directory board cross manifest target entries assembly flags =
   result = commands ([["{cross}gcc"] + inputs + ["-o",elf],
     check + ["--image",elf,"--manifest",manifest,"--target",target,"--report",report]]
     + reloc + [["mv",report,"{image}.admission.json"],["mv",elf,image]]);
-  _ = B.command ["rm","-rf",scratch];
+  B.command ["rm","-rf",scratch];
   case result of Ok u -> u | Err why -> error why.
 main : unsafe Unit -> Unit .
 >! case args Unit of image :: binary :: directory :: board :: cross :: manifest :: target :: entries :: assembly :: flags ->

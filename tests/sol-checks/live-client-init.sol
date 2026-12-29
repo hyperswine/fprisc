@@ -16,9 +16,9 @@ main u =
   binInit = "{dir}/clientinit";
   binInv = "{dir}/inventory";
   binLive = "{dir}/clientlive";
-  _ = buildBin root "tests/clientinit.fpr" binInit;
-  _ = buildBin root "examples/inventory.fpr" binInv;
-  _ = buildBin root "tests/clientlive.fpr" binLive;
+  buildBin root "tests/clientinit.fpr" binInit;
+  buildBin root "examples/inventory.fpr" binInv;
+  buildBin root "tests/clientlive.fpr" binLive;
   hasWs = case Proc.runNow (ProcessSpec ["node","-e","process.stdout.write(typeof WebSocket)"] "" [] "" 10000) of
       Ok (ProcessResult nc no _) -> nc == 0 and no == "function"
     | Err _ -> False;

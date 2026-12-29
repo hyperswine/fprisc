@@ -22,7 +22,7 @@ seconds3 us = fixed 3 ((us + 500) / 1000).
 millis1 us = fixed 1 ((us + 50) / 100).
 bytesOf text = unwrap (Utf8.encode text).
 # close the port, then fail
-closeFail port message = _ = Serial.close port; error message.
+closeFail port message = Serial.close port >> error message.
 # send Q (stop the test), close the port, then fail: Python's `finally: write(b"Q")`
 quitFail port message = (w, p2) = Serial.write (bytesOf "Q") port; _ = Serial.close p2; error message.
 sendText text port = (w, p2) = Serial.write (bytesOf text) port;
@@ -165,7 +165,7 @@ checkEcho ip generation port =
   if ping ["ping", "-c", "3", "-W", "1000", dotted ip] 12000 != 0 then quitFail p1 "The Mac received no IPv4 echo reply" else
   (count, p2) = until onQuit echo 10 p1;
   if groupInt 1 count < 1 then quitFail p2 "The C3 did not count an IPv4 echo reply" else
-  _ = print "IPv4 echo verified on association {generation}";
+  print "IPv4 echo verified on association {generation}" >>
   p2.
 
 afterRestart : unsafe List Int -> Serial -> Serial .

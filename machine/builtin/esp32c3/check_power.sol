@@ -37,7 +37,7 @@ randomHex u = case Proc.runNow (ProcessSpec ["od","-An","-N8","-tx1","/dev/urand
 
 note path line = appendNow path "{line}\n".
 
-lost s = _ = Serial.close s; print "Serial connection lost. Reconnect power and run verify.".
+lost s = Serial.close s >> print "Serial connection lost. Reconnect power and run verify.".
 
 # Wait out the incomplete frame until the port fails.
 waitForLoss s =
@@ -53,7 +53,7 @@ armGo path runId maxRecords index s =
     (w, s2) = Serial.write (Bytes.concat [CB.bytesOf "A", CB.bytesFrom [64], CB.bytesOf "partial"]) s;
     (case w of
       Err why -> CB.fail s2 "serial port: {why}"
-    | Ok u -> _ = print "Append limit reached. Remove C3 power during the incomplete frame."; waitForLoss s2)
+    | Ok u -> print "Append limit reached. Remove C3 power during the incomplete frame." >> waitForLoss s2)
   else
     item = sample runId index;
     _ = note path "send {index}";
@@ -65,7 +65,7 @@ armGo path runId maxRecords index s =
         if status != CB.bytesFrom [6] then CB.fail s3 "Missing ACK for {index}, response {CB.reprBytes status}" else
           _ = note path "ack {index}";
           _ = (if index == 0 then print "First ACK recorded. Remove C3 power while appends continue." else Unit);
-          _ = Sys.sleepUs 100000;
+          Sys.sleepUs 100000 >>
           armGo path runId maxRecords (index + 1) s3.
 
 arm port path maxRecords =
@@ -78,21 +78,20 @@ arm port path maxRecords =
   | Ok u -> armGo path runId maxRecords 0 s2.
 
 # The witness events in order: Ok (sent, acked) or Err.
-witnessCounts events = List.fold (fn acc entry -> case acc of
-    Err e -> Err e
-  | Ok (sent, acked) ->
+witnessCounts events = List.fold (fn acc entry -> acc |>? (fn counts ->
+      (sent, acked) = counts;
       if entry == "send {sent}" and sent == acked then Ok (sent + 1, acked)
       else if entry == "ack {acked}" and sent == acked + 1 then Ok (sent, acked + 1)
-      else Err "Inconsistent host witness") (Ok (0, 0)) events.
+      else Err "Inconsistent host witness")) (Ok (0, 0)) events.
 
 # The witness file's text: Ok (count, fingerprint, run id hex, sent, acked)
 parseWitness text = case String.lines text of
     [] -> Err "Empty host witness"
   | first :: events -> (case J.parse first of
       Ok (J.JArr [J.JNum count, J.JStr fingerprint, J.JStr runIdHex]) ->
-        (case witnessCounts events of
-          Err e -> Err e
-        | Ok (sent, acked) -> if acked == 0 then Err "No acknowledged test record" else Ok (count, fingerprint, runIdHex, sent, acked))
+        witnessCounts events |>? (fn counts ->
+          (sent, acked) = counts;
+          if acked == 0 then Err "No acknowledged test record" else Ok (count, fingerprint, runIdHex, sent, acked))
     | _ -> Err "Malformed host witness header").
 
 # The decision on the replayed journal: Ok (appended count) or Err; the
@@ -123,7 +122,7 @@ verify port path =
               (if ack != CB.bytesFrom [6] then CB.fail s4 "Damaged-tail recovery failed" else
                  (again, t) = CJ.replay s4;
                  if again != records then CB.fail t "Damaged-tail recovery failed" else t));
-      _ = Serial.close s5;
+      Serial.close s5 >>
       print (passLine count acked n healthy).
 
 usage = "usage: fpr sol check_power.sol [-h] [--max-records MAX_RECORDS] \{arm,verify} port witness".

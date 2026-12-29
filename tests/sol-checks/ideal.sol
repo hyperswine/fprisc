@@ -10,7 +10,7 @@ must what ok detail = if ok then Unit else error "{what}\n{detail}".
 judged out = String.join "\n" (List.filter (fn l -> not (String.contains "no result-size lemma; annotation is not used" l)) (String.lines out)).
 buildJob root work env name = (name, ["{root}/fpr","build","{root}/examples/ideal/{name}.fpr","-o","{work}/ideal-{name}","--cost"], root, env, 600000).
 checkBuild r = (name, code, out, err) = r;
-  _ = must "ideal {name}: build exit {code}" (code == 0) (out + err);
+  must "ideal {name}: build exit {code}" (code == 0) (out + err);
   if List.has name ["measure","pipeline","todo","transitions"] then
     # proved outright, or while every Int stays small: most of them take Ints of any size
     must "ideal {name}: bounds do not all hold" ((String.contains "   PROVEN" (judged out) or String.contains "CONDITIONAL" (judged out)) and not (String.contains "UNPROVED" (judged out))) out
@@ -21,7 +21,7 @@ refusedBuild root work env spec = (name, text, needle) = spec;
   src = writeSrc work name text;
   (name, ["{root}/fpr","build",src,"-o","{work}/{name}"], root, env, 600000).
 mutated root module old new = source = readPath "{root}/examples/ideal/{module}.fpr";
-  _ = must "examples/ideal/{module}.fpr no longer contains {old}" (String.contains old source) "";
+  must "examples/ideal/{module}.fpr no longer contains {old}" (String.contains old source) "" >>
   String.replace old new source.
 harness root ideal module expr = "profile extbase.\nM = use \"{ideal}/{module}.fpr\".\nmain = {expr}.\n".
 # z is 0, but not a literal: the precondition stays unproved (v1.0 semantics §7
@@ -32,7 +32,7 @@ expectRefused specs r = (name, code, out, err) = r;
   must "{name}: want a failed build mentioning '{needle}', got exit {code}" (code != 0 and List.all (fn n -> String.contains n (out + err)) (String.split 124 needle)) (out + err).
 expectPanic : String -> String -> List (String, String) -> (String, Int, String, String) -> Unit.
 expectPanic root work env r = (name, code, out, err) = r;
-  _ = must "{name}: build exit {code}" (code == 0) (out + err);
+  must "{name}: build exit {code}" (code == 0) (out + err);
   ProcessResult rc ro re = H.call ["{work}/{name}"] env 60000;
   want = if name == "bad-transition" then "precondition violated: addAmount" else "precondition violated:";
   must "{name}: want a panic with '{want}', got exit {rc}" (rc != 0 and String.contains want (ro + re)) (ro + re).
@@ -48,7 +48,7 @@ main u = root = H.root Unit; work = tempDir "fpr-ideal"; ideal = "{root}/example
   _ = List.map checkBuild builds;
   _ = print "eight ideal programs build; their declared bounds hold";
   ProcessResult tc to te = H.call ["{work}/ideal-transitions"] env 60000;
-  _ = must "transitions output" (tc == 0 and to == "transitions: amount=75,7 hist=5 avg=30,0\n") (to + te);
+  must "transitions output" (tc == 0 and to == "transitions: amount=75,7 hist=5 avg=30,0\n") (to + te);
   # Each buffer probe must consume the owner on the success path so the
   # compiler reaches the precondition under test before main returns.
   panics = [("negative-count", opaque root ideal "buffer" "M.finish (M.build (z - 1))"),
@@ -73,8 +73,8 @@ main u = root = H.root Unit; work = tempDir "fpr-ideal"; ideal = "{root}/example
     ("bad-measure", mutated root "measure" "factGo (n - 1)" "factGo n", "measure does not decrease")];
   panicResults = H.parallel slots panicJobs;
   refusedResults = H.parallel slots (List.map (refusedBuild root work env) refusals);
-  _ = List.map (expectPanic root work env) panicResults;
-  _ = List.map (expectRefused refusals) refusedResults;
-  _ = print "literal contract violations, linear reuse/aliasing, broken buffer contracts, nondecreasing replay/build and insufficient replay bounds are refused";
+  _ = List.map (expectPanic root work env) panicResults >>
+      List.map (expectRefused refusals) refusedResults;
+  print "literal contract violations, linear reuse/aliasing, broken buffer contracts, nondecreasing replay/build and insufficient replay bounds are refused";
   print "ideal examples: nine violated preconditions panic; insufficient work and nondecreasing recursion are refused".
 >! main Unit.

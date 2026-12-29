@@ -79,6 +79,6 @@ answer argv = case CLI.parse options argv of
     | _ -> refused usage).
 
 >! Answer status out err = answer (args Unit);
-   _ = unwrap (IO.stdoutText out);
-   _ = unwrap (IO.stderrText err);
+   unwrap (IO.stdoutText out
+     |>? (fn _ -> IO.stderrText err)) >>
    Script.exit status.

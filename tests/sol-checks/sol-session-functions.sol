@@ -63,10 +63,10 @@ sol root work name argv input = unwrap (Proc.runNow (ProcessSpec (List.append ["
 same name result = ProcessResult code out err = result;
   if code == 0 and String.trim out == want then print "PASS {name}" else error "sol-session-functions: {name} exit {code}\n--- want\n{want}\n--- got\n{out}{err}".
 >! root = H.root Unit; work = tempDir "fpr-sol-session";
-  _ = H.writeFile "{work}/script.sol" (unwrap (Utf8.encode program));
-  _ = H.writeFile "{work}/untyped.sol" (unwrap (Utf8.encode "# sol:notypes\n{program}"));
-  _ = same "script" (sol root work "script" ["script.sol"] "");
-  _ = same "untyped" (sol root work "untyped" ["untyped.sol"] "");
-  _ = same "session" (sol root work "session" ["--repl"] program);
-  _ = refuses 9 (sol root work "linear" ["--repl"] linear);
+  H.writeFile "{work}/script.sol" (unwrap (Utf8.encode program)) >>
+  H.writeFile "{work}/untyped.sol" (unwrap (Utf8.encode "# sol:notypes\n{program}")) >>
+  same "script" (sol root work "script" ["script.sol"] "") >>
+  same "untyped" (sol root work "untyped" ["untyped.sol"] "") >>
+  same "session" (sol root work "session" ["--repl"] program) >>
+  refuses 9 (sol root work "linear" ["--repl"] linear) >>
   print "sol session functions: PASS".

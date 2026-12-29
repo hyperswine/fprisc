@@ -94,7 +94,7 @@ lines tool port steps = argv = List.concat [tool, [port], steps];
   | Err why -> Err "{strJoin " " argv}: {why}".
 # esptool's HardReset: RTS (EN low) for 0.1 s with DTR off, so GPIO35 stays high
 hardResetSteps = ["lines=01", "ms=100", "rts=0"].
-hardReset tool port = _ = print "Hard resetting via RTS pin..."; lines tool port hardResetSteps.
+hardReset tool port = print "Hard resetting via RTS pin..." >> lines tool port hardResetSteps.
 # after opening: both lines off, the state esptool's reset sequences leave
 idleSteps = ["lines=00"].
 
@@ -102,8 +102,8 @@ idleSteps = ["lines=00"].
 Board = Record { path : String, tool : List String }.
 
 # Python's `finally: chip.hard_reset(); chip._port.close()`, then the failure
-resetBoard board = case hardReset board.tool board.path of Ok u -> Unit | Err why -> _ = IO.stderrText "{why}\n"; Unit.
-resetFail board message = _ = resetBoard board; die 1 message.
+resetBoard board = case hardReset board.tool board.path of Ok u -> Unit | Err why -> IO.stderrText "{why}\n" >> Unit.
+resetFail board message = resetBoard board >> die 1 message.
 closeFail board s message = _ = resetBoard board; _ = Serial.close s; die 1 message.
 
 pass1 = "P4 BARE METAL integer self-check: 827204 [PASS]\n".

@@ -11,14 +11,14 @@ main = T.withMailbox (fn self ->
   me = T.address self;
   target = spawn waiter;
   t0 = Sys.uptimeMs Unit;
-  _ = print (receiveFromUntil self target (t0 + 30));
-  _ = print (Sys.uptimeMs Unit - t0 >= 29);
-  _ = print (receiveUntil self 0);
-  _ = send me 9;
-  _ = print (receiveUntil self 0);
+  _ = print (receiveFromUntil self target (t0 + 30)) >>
+      print (Sys.uptimeMs Unit - t0 >= 29) >>
+      print (receiveUntil self 0) >>
+      send me 9 >>
+      print (receiveUntil self 0);
   l = spawn later;
-  _ = send l (me, 10, 7);
-  _ = print (receiveFromUntil self l (Sys.uptimeMs Unit + 5000));
-  _ = print (AC.callWithin 10 (T.me self) target 7);
-  _ = kill target;
+  send l (me, 10, 7) >>
+  print (receiveFromUntil self l (Sys.uptimeMs Unit + 5000)) >>
+  print (AC.callWithin 10 (T.me self) target 7) >>
+  kill target >>
   print (receiveFromUntil self target (Sys.uptimeMs Unit + 5000))).

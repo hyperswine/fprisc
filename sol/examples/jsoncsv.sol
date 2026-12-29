@@ -33,10 +33,10 @@ customers = "\{
 \}".
 
 > doc = unwrap (J.parse customers);
-  _ = expect "path into nested objects" (J.path ["customers"] doc |>? J.at 1 |>? J.get "name" |>? J.text) (Ok "Bo \"the\" Bold");
-  _ = expect "numbers ride Numeric"     (J.path ["customers"] doc |>? J.at 0 |>? J.get "credit" |>? number |> mapOk F64.str) (Ok "120.5");
-  _ = expect "null is a value"          (J.path ["customers"] doc |>? J.at 0 |>? J.path ["address", "zip"]) (Ok JNull);
-  _ = expect "a missing key derails"    (J.path ["customers", "nope"] doc) (Err "json: not an object");
+  expect "path into nested objects" (J.path ["customers"] doc |>? J.at 1 |>? J.get "name" |>? J.text) (Ok "Bo \"the\" Bold");
+  expect "numbers ride Numeric"     (J.path ["customers"] doc |>? J.at 0 |>? J.get "credit" |>? number |> mapOk F64.str) (Ok "120.5") >>
+  expect "null is a value"          (J.path ["customers"] doc |>? J.at 0 |>? J.path ["address", "zip"]) (Ok JNull) >>
+  expect "a missing key derails"    (J.path ["customers", "nope"] doc) (Err "json: not an object") >>
   expect "index out of range"       (J.path ["customers"] doc |>? J.at 9) (Err "json: index 9 out of range").
 
 # ---- 2. reshape: filter, compute, rename, drop -- then JSON out ---------------
@@ -86,12 +86,12 @@ amount rec = C.col "amount" rec |>? Try.parseF64.
 
 > rows = orderRows;
   recs = List.map trim (C.records rows);
-  _ = expect "cleanup drops the blank record" (List.len recs) 5;
+  expect "cleanup drops the blank record" (List.len recs) 5;
   _ = expect "quoted comma and doubled quotes"
     (List.map (fn r -> okOr "" (C.col "note" r)) recs) ["first, with comma", "", "bad amount", "say \"hi\"", ""];
   good = List.filter (fn r -> isOk (amount r)) recs;
   bad = List.filter (fn r -> not (isOk (amount r))) recs;
-  _ = expect "one row fails to clean" (List.map (fn r -> okOr "" (C.col "order" r)) bad) ["1003"];
+  expect "one row fails to clean" (List.map (fn r -> okOr "" (C.col "order" r)) bad) ["1003"];
   totals = List.groupby (fn r -> unwrap (C.col "customer" r)) good
     |> List.map (fn g -> (cust, rs) = g; (cust, List.fold (fn a r -> a + unwrap (amount r)) 0.0 rs));
   # floats compare by their text: == does not reach a float inside a structure
@@ -118,7 +118,7 @@ amount rec = C.col "amount" rec |>? Try.parseF64.
   hdr = (case rows of h :: _ -> h | [] -> []);
   back = J.parse (J.render asJson) |>? J.items
     |> mapOk (List.map (fn o -> List.map (fn p -> (k, v) = p; (k, unwrap (J.text v))) (unwrap (J.fields o))));
-  _ = expect "records -> JSON -> records" back (Ok recs);
+  expect "records -> JSON -> records" back (Ok recs);
   expect "and back to the same CSV text" (mapOk (fn rs -> C.render (C.table hdr rs)) back)
     (Ok (C.render (List.map (fn r -> List.map String.trim r) rows))).
 

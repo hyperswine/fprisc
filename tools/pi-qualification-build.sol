@@ -25,8 +25,8 @@ writeFixture path source =
   bytes = unwrap (Utf8.encode source);
   writer = unwrap (Stream.openWrite path (Bytes.len bytes + 1));
   (result,next) = Stream.writeChunk bytes writer;
-  _ = unwrap (Stream.closeWrite next);
-  unwrap result.
+  unwrap (Stream.closeWrite next
+    |>? (fn _ -> result)).
 compileFixture root out cross driver fixture = case fixture of
   J.JArr [J.JStr name,J.JStr source,J.JObj switches,J.JStr probe,J.JStr hal,J.JArr checks] ->
     env = List.map (fn entry -> (k,v) = entry; (k,unwrap (J.text v))) switches;
@@ -55,8 +55,8 @@ buildBundle input output =
   out = unwrap (J.text (field plan "out"));
   cross = unwrap (J.text (field plan "mode"));
   runner = unwrap (J.text (field (field plan "files") "runner_source_sha256"));
-  _ = Hart.checkRegisters compiler "{root}/tools/pi-hart-registers.c" out;
-  _ = Hart.runTool [compiler,"-O2","-Wall","-Wextra",runner,"-o","{out}/runner"];
+  _ = Hart.checkRegisters compiler "{root}/tools/pi-hart-registers.c" out >>
+      Hart.runTool [compiler,"-O2","-Wall","-Wextra",runner,"-o","{out}/runner"];
   built = List.map (compileFixture root out cross compiler) (schedulerJobs + jobs);
   names = List.map (fn item -> (name,_) = item; name) built;
   symbols = List.map (fn item -> (name,workers) = item; (name,J.JArr (List.map J.JStr workers)))

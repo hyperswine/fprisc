@@ -16,8 +16,8 @@ entry u =
   build = tempDir "fpr-c3-tasks-";
   package = A.setting "C3_RADIO_SYS" "";
   extra = (if package == "" then [] else
-    _ = A.verifyPackage root package;
-    _ = writeNow "{build}/wifi_config.h" (G.header (G.bindingsOf package) + "\n");
+    _ = A.verifyPackage root package >>
+        writeNow "{build}/wifi_config.h" (G.header (G.bindingsOf package) + "\n");
     ["-DC3_TEST_WIFI", "-DC3_RADIO_QUEUE_BYTES=2048", "-I{build}", "{root}/wifi_services.c", "{root}/wifi_irq.c",
      "{root}/coex.c", "{root}/radio_phy.c", "{root}/os_timer.c", "{root}/alloc.c"]);
   compile = List.concat [

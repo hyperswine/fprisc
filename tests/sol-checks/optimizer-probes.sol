@@ -23,9 +23,9 @@ run compiler env src exe =
   env = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")];
   src = "{root}/tests/rv32/optimizer_probes.fpr";
   rv = compile compiler env src work "rv32";
-  _ = check rv "branch";
-  _ = check rv "dict";
-  _ = check rv "nested";
+  check rv "branch";
+  check rv "dict";
+  check rv "nested";
   constants = body rv "constants";
   _ = (if String.contains "fpr_fn_enabledFlag" constants or String.contains "fpr_fn_factor" constants or String.contains "fpr_fn_greeting" constants then error "constant call survived" else Unit);
   _ = (if String.contains "vspec_pipeline" (body rv "guarded") then error "division may trap before the fold" else Unit);
@@ -37,6 +37,6 @@ run compiler env src exe =
   arm = compile compiler env src work "a64mac";
   _ = (if String.contains "bl _fpr_fn__x24worker_x2eret2_x2e_x24variant_x2emaybeFloat" arm then Unit else error "missing private variant worker");
   _ = (if String.contains "vspec_pipeline" arm then Unit else error "missing captured map/fold pipeline");
-  _ = run compiler env src "{work}/on";
-  _ = run compiler off src "{control}/off";
+  run compiler env src "{work}/on" >>
+  run compiler off src "{control}/off" >>
   print "optimizer probes PASS".

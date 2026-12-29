@@ -20,7 +20,7 @@ expect env writer reader want =
   env = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")];
   delay = build root work env "delay"; drip = build root work env "drip";
   iowait = build root work env "iowait"; iokill = build root work env "iokill"; ioloop = build root work env "ioloop";
-  _ = expect env delay iowait "iowait: first 1 then 1006\n";
-  _ = expect env delay iokill "iokill: 1006\n";
-  _ = expect env drip ioloop "ioloop: 1001742\n";
+  expect env delay iowait "iowait: first 1 then 1006\n" >>
+  expect env delay iokill "iokill: 1006\n" >>
+  expect env drip ioloop "ioloop: 1001742\n" >>
   print "reactor: a parked read leaves its hart to the other actors: PASS".

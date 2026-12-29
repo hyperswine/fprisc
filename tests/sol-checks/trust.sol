@@ -152,8 +152,8 @@ unique xs = List.rev (List.fold (fn acc x -> if List.has x acc then acc else x :
     (if marked (through "list") < markedCeiling then ["markedCeiling to {marked (through "list")}"] else []),
     (if contracts (through "list") < contractsCeiling then ["contractsCeiling to {contracts (through "list")}"] else [])];
   _ = List.map (fn s -> print "trust list: it vouches for less than the ceiling says: lower {s} in this check") under;
-  _ = print "Trust list: {List.len entries} entries ({List.len listedStd} std, {List.len listedSol} sol/lib), which vouch for {marked (through "list")} marked functions and {contracts (through "list")} trusted pure contracts";
-  _ = print "Prelude, always trusted: {marked (through "prelude")} marked functions in {List.len (through "prelude")} files. Marked, but on the caller's word: {marked (through "caller")}";
+  print "Trust list: {List.len entries} entries ({List.len listedStd} std, {List.len listedSol} sol/lib), which vouch for {marked (through "list")} marked functions and {contracts (through "list")} trusted pure contracts";
+  print "Prelude, always trusted: {marked (through "prelude")} marked functions in {List.len (through "prelude")} files. Marked, but on the caller's word: {marked (through "caller")}";
   pathsOf rs = List.map (fn r -> (_, p, _, _, _) = r; p) rs;
   findings = unique (List.concat [missing, stale, noInverses, List.map (fn f -> (p, _) = f; p) uncounted, pathsOf empty, pathsOf twice,
     pathsOf wrongDoor, List.map (fn f -> (p, _) = f; p) blanket, over, under]);

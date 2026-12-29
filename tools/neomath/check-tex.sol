@@ -32,12 +32,12 @@ compile Unit =
   expressions = fixtureExpressions;
   _ = save "{folder}/smoke.tex" (document blocks expressions);
   case Proc.runNow (ProcessSpec ["pdflatex","-no-shell-escape","-halt-on-error","-interaction=nonstopmode","smoke.tex"] folder [] "" 120000) of
-      Err _ -> _ = print "Not executed: pdflatex is unavailable."; 2
+      Err _ -> print "Not executed: pdflatex is unavailable." >> 2
     | Ok (ProcessResult code out err) ->
-        if code != 0 then _ = print "{out}{err}"; 1
+        if code != 0 then print "{out}{err}" >> 1
         else
-          _ = print "Compiled {3 * List.len blocks} specification blocks + {3 * List.len expressions} LaTeX fixture expressions with pdflatex across 3 profiles.";
-          _ = print "TeX layout warnings: {S.count "Overfull" out} overfull, {S.count "Underfull" out} underfull (not a visual layout test).";
+          _ = print "Compiled {3 * List.len blocks} specification blocks + {3 * List.len expressions} LaTeX fixture expressions with pdflatex across 3 profiles." >>
+              print "TeX layout warnings: {S.count "Overfull" out} overfull, {S.count "Underfull" out} underfull (not a visual layout test).";
           0.
 
 >! Script.exit (compile Unit).

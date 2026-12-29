@@ -40,11 +40,11 @@ stdCases root = files = ls "{root}/tests/std"; stems = List.concat (List.map exp
 programs cs = List.fold (fn acc c -> (l, n, a, w, e) = c; if List.has n acc then acc else List.append acc [n]) [] cs.
 buildJob root work name = (name, ["{root}/fpr","build","{root}/tests/std/{name}.fpr","-o","{work}/bin/{name}"], root,
   [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")], 1800000).
-mkdir path = _ = unwrap (Proc.runNow (ProcessSpec ["mkdir","-p",path] "" [] "" 10000)); path.
+mkdir path = unwrap (Proc.runNow (ProcessSpec ["mkdir","-p",path] "" [] "" 10000)) >> path.
 # The posix program walks a small tree in its working directory.
 posixTree dir = _ = mkdir "{dir}/tree/sub/deep";
-  _ = H.writeFile "{dir}/tree/a.txt" (unwrap (Utf8.encode "hello\n"));
-  _ = H.writeFile "{dir}/tree/sub/b.fpr" (unwrap (Utf8.encode "fn main\n"));
+  _ = H.writeFile "{dir}/tree/a.txt" (unwrap (Utf8.encode "hello\n")) >>
+      H.writeFile "{dir}/tree/sub/b.fpr" (unwrap (Utf8.encode "fn main\n"));
   _ = H.writeFile "{dir}/tree/sub/deep/c d.fpr" (unwrap (Utf8.encode "x\n")); Unit.
 tail n s = if String.len s > n then String.slice s (String.len s - n) (String.len s) else s.
 verdict label ok code out err = if ok then _ = print "PASS {label}"; []
@@ -75,9 +75,9 @@ main u = root = H.root Unit; work = tempDir "fpr-std-golden"; _ = mkdir "{work}/
   known = knownItems root;
   unexpected = List.filter (fn l -> not (List.has l known)) failed;
   fixed = List.filter (fn k -> not (List.has k failed) and List.has k (List.map (fn c -> (l, n, a, w, e) = c; l) cs)) known;
-  _ = List.map (fn l -> print "KNOWN FAIL std-golden:{l}") (List.filter (fn l -> List.has l known) failed);
-  _ = List.map (fn l -> print "NOW PASSES std-golden:{l}: remove it from tests/sol-checks-known-failures.tsv") fixed;
+  _ = List.map (fn l -> print "KNOWN FAIL std-golden:{l}") (List.filter (fn l -> List.has l known) failed) >>
+      List.map (fn l -> print "NOW PASSES std-golden:{l}: remove it from tests/sol-checks-known-failures.tsv") fixed;
   nc = List.len cs; nf = List.len failed;
-  _ = print "std golden: {nc} cases, {nf} failed ({List.len unexpected} unexpected), {List.len fixed} known failures now passing";
+  print "std golden: {nc} cases, {nf} failed ({List.len unexpected} unexpected), {List.len fixed} known failures now passing";
   if unexpected == [] and fixed == [] then Unit else error "std golden failed".
 >! main Unit.

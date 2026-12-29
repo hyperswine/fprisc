@@ -45,7 +45,7 @@ mustContain : String -> String -> String -> List String -> String -> String .
 mustContain prefix tmp cwd argv needle =
   ProcessResult status out err = mustRun prefix tmp cwd argv;
   text = out + err;
-  _ = insist (String.contains needle text) "expected {needle} in output of {argv}:\n{text}";
+  insist (String.contains needle text) "expected {needle} in output of {argv}:\n{text}" >>
   text.
 forbidden line = String.contains "/opt/homebrew" line or String.contains "/home/linuxbrew" line
   or String.contains "/usr/local" line.
@@ -71,8 +71,8 @@ checkLinkage system prefix =
   extra = if B.testPath "-d" lib
           then List.filter (fn p -> not (String.contains "/licenses/" p)) (listFiles lib)
           else [];
-  _ = inspectImage system True "{sdk}/fpr";
-  _ = List.map (inspectImage system False) extra;
+  inspectImage system True "{sdk}/fpr" >>
+  List.map (inspectImage system False) extra >>
   Unit.
 incDirs = ["runtime","machine/posix","machine/unix","core","std","sol/lib",".fpr"].
 listInc : String -> List String .
@@ -88,11 +88,11 @@ listInc root =
 requireIncludes : String -> String -> Unit .
 requireIncludes root sdk =
   incs = listInc root;
-  _ = insist (incs != []) "expected at least one .inc under the staged source directories";
-  _ = insist (B.testPath "-f" "{sdk}/LICENSE") "staged toolchain is missing LICENSE";
+  _ = insist (incs != []) "expected at least one .inc under the staged source directories" >>
+      insist (B.testPath "-f" "{sdk}/LICENSE") "staged toolchain is missing LICENSE";
   _ = insist (B.testPath "-f" "{sdk}/runtime/bigint.inc")
         "staged toolchain is missing runtime/bigint.inc (the 0.15.0 packaging hole)";
-  _ = List.map (fn rel -> insist (B.testPath "-f" "{sdk}/{rel}") "staged toolchain is missing {rel}") incs;
+  List.map (fn rel -> insist (B.testPath "-f" "{sdk}/{rel}") "staged toolchain is missing {rel}") incs >>
   Unit.
 # writePath is deferred until commit; the next Proc.runNow must see the file.
 writeFile : String -> String -> Unit .
@@ -113,41 +113,41 @@ smoke root binary work version =
   prefix = "{extractParent}/{name}";
   tmp = "{work}/tmp";
   project = "{work}/project";
-  _ = print "archive-smoke: staging {name}";
-  _ = B.command ["mkdir","-p",bundleParent,tmp,project];
+  _ = print "archive-smoke: staging {name}" >>
+      B.command ["mkdir","-p",bundleParent,tmp,project];
   _ = B.command [binary,"sol","{root}/tools/stage-toolchain.sol","--root",root,
                  "--binary",binary,"--output",staged];
   sdk = "{prefix}/libexec/fprisc";
-  _ = print "archive-smoke: packing {archive}";
-  _ = B.runWith [("COPYFILE_DISABLE","1")] ["tar","-czf",archive,"-C",bundleParent,name];
-  _ = insist (B.testPath "-f" archive) "archive was not created: {archive}";
-  _ = print "archive-smoke: extracting to {extractParent}";
-  _ = B.command ["mkdir","-p",extractParent];
-  _ = B.runWith [("COPYFILE_DISABLE","1")] ["tar","-xzf",archive,"-C",extractParent];
-  _ = insist (B.testPath "-x" "{prefix}/bin/fpr") "extracted archive is missing bin/fpr";
-  _ = insist (B.testPath "-x" "{prefix}/bin/sol") "extracted archive is missing bin/sol";
-  _ = requireIncludes root sdk;
-  _ = print "archive-smoke: fpr --version / sol --version";
-  _ = mustContain prefix tmp project ["fpr","--version"] "fpr ";
-  _ = mustContain prefix tmp project ["sol","--version"] "Sol ";
-  _ = print "archive-smoke: fpr new hello";
-  _ = mustRun prefix tmp project ["fpr","new","hello"];
+  _ = print "archive-smoke: packing {archive}" >>
+      B.runWith [("COPYFILE_DISABLE","1")] ["tar","-czf",archive,"-C",bundleParent,name] >>
+      insist (B.testPath "-f" archive) "archive was not created: {archive}" >>
+      print "archive-smoke: extracting to {extractParent}" >>
+      B.command ["mkdir","-p",extractParent] >>
+      B.runWith [("COPYFILE_DISABLE","1")] ["tar","-xzf",archive,"-C",extractParent] >>
+      insist (B.testPath "-x" "{prefix}/bin/fpr") "extracted archive is missing bin/fpr" >>
+      insist (B.testPath "-x" "{prefix}/bin/sol") "extracted archive is missing bin/sol" >>
+      requireIncludes root sdk >>
+      print "archive-smoke: fpr --version / sol --version" >>
+      mustContain prefix tmp project ["fpr","--version"] "fpr " >>
+      mustContain prefix tmp project ["sol","--version"] "Sol " >>
+      print "archive-smoke: fpr new hello" >>
+      mustRun prefix tmp project ["fpr","new","hello"];
   hello = "{project}/hello";
-  _ = print "archive-smoke: fpr check";
-  _ = mustRun prefix tmp hello ["fpr","check"];
-  _ = print "archive-smoke: fpr test (native)";
-  _ = mustRun prefix tmp hello ["fpr","test"];
-  _ = print "archive-smoke: fpr run -- Ada";
-  _ = mustContain prefix tmp hello ["fpr","run","--","Ada"] "hello, Ada";
-  _ = print "archive-smoke: fpr build (native)";
-  _ = mustRun prefix tmp hello ["fpr","build"];
-  _ = print "archive-smoke: Sol script using std/order";
+  _ = print "archive-smoke: fpr check" >>
+      mustRun prefix tmp hello ["fpr","check"] >>
+      print "archive-smoke: fpr test (native)" >>
+      mustRun prefix tmp hello ["fpr","test"] >>
+      print "archive-smoke: fpr run -- Ada" >>
+      mustContain prefix tmp hello ["fpr","run","--","Ada"] "hello, Ada" >>
+      print "archive-smoke: fpr build (native)" >>
+      mustRun prefix tmp hello ["fpr","build"] >>
+      print "archive-smoke: Sol script using std/order";
   _ = writeFile "{project}/order.sol"
         ("Order = use \"std/order\".\n" +
          "> print (if Order.isLess (Order.int 2 3) then \"order: less\" else \"order: other\").");
-  _ = mustContain prefix tmp project ["sol","order.sol"] "order: less";
-  _ = print "archive-smoke: linkage (no Homebrew or /usr/local)";
-  _ = checkLinkage system prefix;
+  mustContain prefix tmp project ["sol","order.sol"] "order: less" >>
+  print "archive-smoke: linkage (no Homebrew or /usr/local)" >>
+  checkLinkage system prefix >>
   print "archive-smoke: passed ({archive})".
 main : unsafe Unit -> Unit .
 main Unit =
@@ -159,8 +159,8 @@ main Unit =
     binary = CLI.valueOr "{root}/fpr" "binary" parsed;
     explicitWork = CLI.valueOr "" "work" parsed;
     work = if explicitWork == "" then tempDir "fprisc-archive-smoke" else absolute explicitWork;
-    _ = insist (B.testPath "-x" binary) "compiler is not executable: {binary}";
-    _ = B.command ["mkdir","-p",work];
+    _ = insist (B.testPath "-x" binary) "compiler is not executable: {binary}" >>
+        B.command ["mkdir","-p",work];
     version = compilerVersion (B.query [binary,"--version"]);
     smoke root (absolute binary) work version.
 >! main Unit.

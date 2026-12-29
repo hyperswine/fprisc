@@ -12,6 +12,6 @@ step state i =
   M.adam 0.1f w grad opt.
 > w = M.fromList [2,2] [0f,0f,0f,0f];
   (trained,opt) = List.fold step (w,M.adamInit w) (List.range 1 40);
-  _ = print (F32.str (loss w));
+  print (F32.str (loss w));
   after = loss trained;
   if after < 0.02f then print (F32.str after) else error "classifier failed to converge".

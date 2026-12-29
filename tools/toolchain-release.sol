@@ -13,7 +13,7 @@ release root parent version platform output =
   file = "{name}.tar.gz";
   archive = "{output}/{file}";
   meta = unwrap (J.parse (F.readText "{parent}/{name}/libexec/fprisc/toolchain.json"));
-  _ = B.runWith [("COPYFILE_DISABLE","1")] ["tar","-czf",archive,"-C",parent,name];
+  B.runWith [("COPYFILE_DISABLE","1")] ["tar","-czf",archive,"-C",parent,name];
   digest = unwrap (D.sha256File archive);
   sums = "{digest}  {file}\n";
   record = J.set "sha256" (J.JStr digest) (J.set "archive" (J.JStr file) meta);
@@ -21,11 +21,11 @@ release root parent version platform output =
   compiler = (String.split 45 version) ! 0;
   formula = substitute template [("__COMPILER_VERSION__",compiler),("__VERSION__",version),
                                  ("__ARCHIVE__",file),("__SHA256__",digest)];
-  _ = writePath "{output}/SHA256SUMS" sums;
-  _ = writePath "{output}/release.json" (J.pretty record + "\n");
+  writePath "{output}/SHA256SUMS" sums;
+  writePath "{output}/release.json" (J.pretty record + "\n");
   # the Homebrew formula is macOS-only
   _ = (if platform == "macos-arm64" then writePath "{output}/fprisc.rb" formula else Unit);
-  _ = print archive;
+  print archive >>
   print "SHA256 {digest}".
 main : Unit -> Unit .
 >! case args Unit of [root,parent,version,platform,output] -> release root parent version platform output

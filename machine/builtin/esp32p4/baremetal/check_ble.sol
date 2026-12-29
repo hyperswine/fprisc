@@ -98,7 +98,7 @@ enduranceGo board observer seconds started e s =
 
 endurance board observer seconds s =
   (e, s2) = enduranceGo board observer seconds (C.nowUs Unit) { first = 0 - 1, last = 0, live = 0, peak = 0, discoveries = 0, span = 0 } s;
-  _ = print "BLE endurance PASS {C.seconds3 e.span} s, {e.discoveries} Mac discoveries, live heap {e.live} bytes, peak {e.peak} bytes";
+  print "BLE endurance PASS {C.seconds3 e.span} s, {e.discoveries} Mac discoveries, live heap {e.live} bytes, peak {e.peak} bytes" >>
   s2.
 
 # ---- the check ---------------------------------------------------------------------

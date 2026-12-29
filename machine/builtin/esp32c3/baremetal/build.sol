@@ -65,18 +65,18 @@ isRadio example = List.has example ["ble","wifi","wifi-sta","coex"].
 # the BLE controller configuration, ROM scripts and PHY data in the build directory
 bleConfig c reference =
   (rom, header) = BT.generate (A.radioDir c.root) c.radio reference;
-  _ = writeNow "{c.build}/ble_rom.ld" rom;
-  _ = writeNow "{c.build}/ble_config.h" (header + "\n");
-  _ = writeNow "{c.build}/phy_data.c" phyData;
+  writeNow "{c.build}/ble_rom.ld" rom >>
+  writeNow "{c.build}/ble_config.h" (header + "\n") >>
+  writeNow "{c.build}/phy_data.c" phyData >>
   compileWith c "{c.build}/phy_data.c" "phy_data.o" [].
 
 # (linker script, objects and libraries after guest.o) for each kind of example
 journalLink c example first =
-  _ = compileWith c "{c.here}/flash.c" "flash.o" (if example == "journal-cut" then ["-DC3_TEST_CUT"] else []);
-  _ = compileWith c "{c.here}/flash_region.c" "flash_region.o" [];
-  _ = compileWith c "{c.here}/file_unavailable.c" "file_unavailable.o" [];
-  _ = compileWith c "{c.here}/../main/log.c" "log.o" [];
-  _ = compileWith c "{c.here}/../main/flash_log.c" "flash_log.o" ["-DFPR_C3_BAREMETAL", "-DFPR_RAW_JOURNAL"];
+  _ = compileWith c "{c.here}/flash.c" "flash.o" (if example == "journal-cut" then ["-DC3_TEST_CUT"] else []) >>
+      compileWith c "{c.here}/flash_region.c" "flash_region.o" [] >>
+      compileWith c "{c.here}/file_unavailable.c" "file_unavailable.o" [] >>
+      compileWith c "{c.here}/../main/log.c" "log.o" [] >>
+      compileWith c "{c.here}/../main/flash_log.c" "flash_log.o" ["-DFPR_C3_BAREMETAL", "-DFPR_RAW_JOURNAL"];
   ("{c.here}/ram.ld", List.append first ["flash.o","flash_region.o","file_unavailable.o","log.o","flash_log.o","-T","{c.here}/flash_rom.ld"]).
 bleLink c reference first =
   _ = bleConfig c reference;
@@ -88,17 +88,17 @@ wifiFlags example dir = if example == "coex" then ["-I{dir}","-DC3_WIFI_STATION"
   else if example == "wifi-sta" then ["-I{dir}","-DC3_WIFI_STATION"] else ["-I{dir}"].
 wifiLink : unsafe Config -> String -> String -> List String -> (String, List String) .
 wifiLink c example reference first =
-  _ = bleConfig c reference;
-  _ = writeNow "{c.build}/wifi_ftm.c" (FTM.ftm reference + "\n");
-  _ = compileWith c "{c.build}/wifi_ftm.c" "wifi_ftm.o" [];
-  _ = A.verifyPackage (A.radioDir c.root) c.radio;
-  _ = writeNow "{c.build}/wifi_config.h" (WIFI.header (WIFI.bindingsOf c.radio) + "\n");
+  _ = bleConfig c reference >>
+      writeNow "{c.build}/wifi_ftm.c" (FTM.ftm reference + "\n") >>
+      compileWith c "{c.build}/wifi_ftm.c" "wifi_ftm.o" [] >>
+      A.verifyPackage (A.radioDir c.root) c.radio >>
+      writeNow "{c.build}/wifi_config.h" (WIFI.header (WIFI.bindingsOf c.radio) + "\n");
   core = radioObjects c ["wifi_hw","radio_phy","wifi_single","wifi_services","wifi_irq","wifi_lib","station_lib","lib_support","task","os_queue","task_clock","btdm_services","event_group","os_timer"] ["-I{c.build}","-DC3_RADIO_QUEUE_BYTES=2048"];
   station = (if example == "wifi" then [] else radioObjects c ["net_probe","wifi_probe","station_config"] ["-I{c.build}"]);
   coex = (if example == "coex" then radioObjects c ["ble","ble_hw","hci","btdm_irq","coex"] ["-I{c.build}","-DC3_COEX"] else []);
-  _ = compileWith c "{c.here}/radio/wifi.c" "wifi.o" (wifiFlags example c.build);
-  _ = compileWith c "{c.here}/radio/alloc.c" "alloc.o" ["-DC3_RADIO_ARENA_BYTES=65536"];
-  _ = compileWith c "{c.here}/radio/task_switch.S" "task_switch.o" [];
+  _ = compileWith c "{c.here}/radio/wifi.c" "wifi.o" (wifiFlags example c.build) >>
+      compileWith c "{c.here}/radio/alloc.c" "alloc.o" ["-DC3_RADIO_ARENA_BYTES=65536"] >>
+      compileWith c "{c.here}/radio/task_switch.S" "task_switch.o" [];
   ("{c.here}/radio/wifi.ld", List.concat [first, core, station, coex, ["wifi.o","alloc.o","phy_data.o","wifi_ftm.o","task_switch.o","-T","ble_rom.ld","-Wl,--start-group"],
     libraries c ["core","espnow","mesh","net80211","pp","wpa_supplicant","phy","coexist","printf","regulatory"],
     (if example == "coex" then libraries c ["btdm_app","btbb"] else []), ["-lm","-lc","-lnosys","-Wl,--end-group"]]).
@@ -130,8 +130,8 @@ build buildArg example mode sourceArg =
   _ = inBuild dir ["cmake", "-Dfpr={root}/fpr", "-Dsource={source}", "-Dcc={cc}", "-Dguest={dir}/guest.o",
                    "-P", "{root}/machine/builtin/esp32c3/main/compile.cmake"];
   boot = bootFlags c example mode;
-  _ = compileWith c "{here}/start.S" "start.o" boot;
-  _ = compileWith c "{here}/console.c" "console.o" boot;
+  _ = compileWith c "{here}/start.S" "start.o" boot >>
+      compileWith c "{here}/console.c" "console.o" boot;
   (layout, link) = exampleLink c example reference (if mode == "flash" then ["flash_boot.o"] else []);
   _ = List.map (fn job -> (src, obj, extra) = job; compileWith c src obj extra) [
         ("{here}/gpio.c", "gpio.o", []), ("{root}/machine/builtin/esp32/ledc.c", "ledc.o", []),

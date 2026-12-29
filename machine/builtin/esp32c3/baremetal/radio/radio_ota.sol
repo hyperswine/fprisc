@@ -173,10 +173,10 @@ checkLayout o baseline revision image expected work =
        then error "Expected the original 4 MiB flash backup with the journal layout" else Unit);
   _ = (if Bytes.len image == 0 or Bytes.len image > journal - app1 or unwrap (imageSize image revision) != Bytes.len image
        then error "Temporary image does not fit the verified C3 slot" else Unit);
-  _ = unwrap (imageSize (slice app0 app1 baseline) revision);
-  _ = unwrap (imageSize (slice app1 journal baseline) revision);
+  _ = unwrap (imageSize (slice app0 app1 baseline) revision
+    |>? (fn _ -> imageSize (slice app1 journal baseline) revision));
   regions = List.append (protectedRegions baseline) [(app1, slice app1 journal baseline), (ota, slice ota app0 baseline)];
-  _ = requireVerified [0, app0, journalEnd, app1, ota] (verifyRegions o.port "no_reset" regions);
+  requireVerified [0, app0, journalEnd, app1, ota] (verifyRegions o.port "no_reset" regions);
   (active, seq, index) = unwrap (selection (slice ota app0 baseline));
   if active != 1 then error "Expected the backup to select slot 1" else Unit.
 
@@ -196,18 +196,18 @@ checker root o =
 restore root o baseline length work journalFile =
   revision = identity o.port o.mac;
   failed = verifyRegions o.port "no_reset" (List.append (protectedRegions baseline) [(journal, unwrap (readBytes journalFile))]);
-  _ = requireVerified [0, app0, journalEnd] failed;
+  requireVerified [0, app0, journalEnd] failed;
   _ = (if List.has journal failed then IO.stderrText "Journal changed during the radio test\n" else Ok Unit);
   _ = (if streamed (otaSlot root o ["select", "0"]) != 0 then error "Could not select the original slot 0" else Unit);
   last = app1 + (length + sector - 1) / sector * sector;
-  _ = program o.port app1 (slice app1 last baseline);
-  _ = requireVerified [app1] (verifyRegions o.port "no_reset" [(app1, slice app1 journal baseline)]);
+  program o.port app1 (slice app1 last baseline);
+  requireVerified [app1] (verifyRegions o.port "no_reset" [(app1, slice app1 journal baseline)]);
   # Restore the sector that booted the original slot 1 first. The preceding
   # selector still points at the verified slot 0 until then.
   (active, seq, index) = unwrap (selection (slice ota app0 baseline));
   _ = List.map (fn s -> start = ota + s * sector; program o.port start (slice start (start + sector) baseline)) [index, 1 - index];
   final = verifyRegions o.port "hard_reset" (List.concat [[(ota, slice ota app0 baseline)], protectedRegions baseline, [(journal, unwrap (readBytes journalFile))]]);
-  _ = requireVerified [ota, 0, app0, journalEnd] final;
+  requireVerified [ota, 0, app0, journalEnd] final;
   if List.has journal final then error "Radio test changed the journal. Its live bytes were preserved."
   else print "Restored original firmware and OTA selection. Journal digest matches.".
 
@@ -224,16 +224,16 @@ runOta o =
   _ = (if not (sameBytes project (S.bytesOf "fprisc-c3-{o.profile}")) then error "Image project name does not match the radio test profile" else Unit);
   work = tempDir "fpr-c3-ota-";
   backup = "{work}/slot1.bin";
-  _ = saveBytes backup (slice app1 journal baseline);
+  saveBytes backup (slice app1 journal baseline);
   expected = partitionTable root work;
   revision = identity o.port o.mac;
-  _ = checkLayout o baseline revision image expected work;
+  checkLayout o baseline revision image expected work;
   journalFile = "{work}/journal.bin";
-  _ = mustRun (esptool o.port "no_reset" ["read_flash", "0x{hex journal}", "0x{hex (journalEnd - journal)}", journalFile]);
+  mustRun (esptool o.port "no_reset" ["read_flash", "0x{hex journal}", "0x{hex (journalEnd - journal)}", journalFile]);
   # from here on the original firmware is restored whatever happens
   staged = stage root o backup;
   checked = (if staged == 0 then streamed (checker root o) else 0 - 1);
-  _ = restore root o baseline (Bytes.len image) work journalFile;
+  restore root o baseline (Bytes.len image) work journalFile;
   if staged != 0 then S.die 1 "Staging the radio image failed (exit {staged}); the original firmware was restored."
   else if checked != 0 then S.die 1 "The {o.profile} check failed (exit {checked}); the original firmware was restored."
   else Unit.
@@ -249,7 +249,7 @@ checkScan path ssid =
   (seen, p4) = (if ssid == "" then (True, p3) else targetSeen p3);
   (count, p5) = S.until S.onClose (S.pattern "FPR WIFI SCAN APs=(\\d+)") 25 p4;
   (done, p6) = S.until S.onClose (S.pattern "FPR DONE") 15 p5;
-  _ = Serial.close p6;
+  Serial.close p6;
   if S.groupInt 1 count == 0 then error "Wi-Fi scan completed without seeing an access point"
   else if not seen then error "The passive scan missed the requested test AP"
   else print "Wi-Fi passive scan PASS: {S.groupInt 1 count} APs and clean shutdown".
@@ -267,6 +267,23 @@ specs = [CLI.Option "help" "h" CLI.Switch, CLI.Option "mac" "" CLI.One, CLI.Opti
 isHex c = (c >= 48 and c <= 57) or (c >= 97 and c <= 102).
 isFile path = ProcessResult code _ _ = unwrap (Proc.runNow (ProcessSpec ["test", "-f", path] "" [] "" 0)); code == 0.
 
+validatedObserver profile mac arg =
+  if String.len mac != 12 or not (List.all isHex (String.codes mac)) then usageError "Expected a 12-digit MAC"
+  else if (profile == "ble" or profile == "coex") and arg == "" then usageError "--observer is required for BLE and coex"
+  else if arg == "" then "" else S.resolvePath arg.
+
+validateNetwork profile observer ssid address =
+  if observer != "" and not (isFile observer) then usageError "--observer must be a file"
+  else if (profile == "wifi-sta" or profile == "coex") and (ssid == "" or address == "") then usageError "--ssid and --address are required for station and coex"
+  else if Bytes.len (S.bytesOf ssid) > 32 or String.contains (String.fromCode 0) ssid then usageError "The SSID must have at most 32 bytes with no NUL"
+  else Unit.
+
+validateTiming restarts bleSeconds seconds =
+  if restarts < 0 then usageError "--restarts must be nonnegative"
+  else if bleSeconds < 0 then usageError "--ble-seconds must be nonnegative"
+  else if seconds <= 0 then usageError "--seconds must be positive"
+  else Unit.
+
 options parsed port profile image =
   mac = String.lower (CLI.valueOr "" "mac" parsed);
   reference = CLI.valueOr "" "reference" parsed;
@@ -280,15 +297,9 @@ options parsed port profile image =
   bleSeconds = S.intOption usageError "ble-seconds" 0 parsed;
   ssid = CLI.valueOr "" "ssid" parsed;
   observerArg = CLI.valueOr "" "observer" parsed;
-  _ = (if String.len mac != 12 or not (List.all isHex (String.codes mac)) then usageError "Expected a 12-digit MAC" else Unit);
-  _ = (if (profile == "ble" or profile == "coex") and observerArg == "" then usageError "--observer is required for BLE and coex" else Unit);
-  observer = (if observerArg == "" then "" else S.resolvePath observerArg);
-  _ = (if observer != "" and not (isFile observer) then usageError "--observer must be a file" else Unit);
-  _ = (if (profile == "wifi-sta" or profile == "coex") and (ssid == "" or address == "") then usageError "--ssid and --address are required for station and coex" else Unit);
-  _ = (if Bytes.len (S.bytesOf ssid) > 32 or String.contains (String.fromCode 0) ssid then usageError "The SSID must have at most 32 bytes with no NUL" else Unit);
-  _ = (if restarts < 0 then usageError "--restarts must be nonnegative" else Unit);
-  _ = (if bleSeconds < 0 then usageError "--ble-seconds must be nonnegative" else Unit);
-  _ = (if seconds <= 0 then usageError "--seconds must be positive" else Unit);
+  observer = validatedObserver profile mac observerArg;
+  validateNetwork profile observer ssid address >>
+  validateTiming restarts bleSeconds seconds >>
   { port = port, profile = profile, image = image, mac = mac, reference = reference, observer = observer,
     restarts = restarts, ssid = ssid, address = address, openNetwork = CLI.flag "open" parsed,
     reconnect = CLI.flag "reconnect" parsed, seconds = seconds, bleSeconds = bleSeconds }.

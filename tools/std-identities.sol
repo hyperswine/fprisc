@@ -59,7 +59,7 @@ addRows root version =
   fresh = List.filter (fn t -> ((m, l), h) = t; lastFor rows h != [(m, l)]) (thisTree root);
   old = readPath (identityFile root);
   text = (if String.endsWith "\n" old then old else old + "\n") + String.join "" (List.map (fn t -> ((m, l), h) = t; "b3:{h}\t{m}\t{l}\t{version}\n") fresh);
-  _ = writePath (identityFile root) text;
+  writePath (identityFile root) text >>
   print "std/layer-identities.tsv: {List.len fresh} rows added as {version}, {List.len rows + List.len fresh} in all".
 moduleOf fields = case fields of _ :: m :: _ -> m | _ -> "".
 checkRows root release =
@@ -76,7 +76,7 @@ checkRows root release =
   missing = if release then List.filter (fn t -> ((m, l), h) = t; lastFor good h == []) tree else [];
   _ = List.map (fn t -> ((m, l), h) = t; print "{m} (b3:{h}) has no row: a release writes one with `write VERSION`") missing;
   problems = List.len malformed + List.len clashes + List.len disagree + List.len missing;
-  _ = print "std/layer-identities.tsv: {List.len rows} rows, {List.len listed} hashes, {List.len tree} std modules, {problems} problems";
+  print "std/layer-identities.tsv: {List.len rows} rows, {List.len listed} hashes, {List.len tree} std modules, {problems} problems";
   if problems == 0 then Unit else error "std-identities: {problems} problems".
 >! root = here Unit;
   case args Unit of

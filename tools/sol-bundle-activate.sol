@@ -6,14 +6,8 @@ Ops = use "../sol/lib/ops".
 activateIn : String -> String -> String -> Result Unit String | coeffect Ops.Workspace | effect Ops.Process.
 activateIn bin id renameFlag =
   link = Ops.workspacePath "sol";
-  case perform Ops.Process.run (ProcessSpec ["ln","-s","../libexec/sol/{id}/launch-sol",link] "" [] "" 0) of
-    Ok (ProcessResult 0 _ _) ->
-      (case perform Ops.Process.run (ProcessSpec ["mv","-f",renameFlag,link,"{bin}/sol"] "" [] "" 0) of
-        Ok (ProcessResult 0 _ _) -> Ok Unit
-      | Ok (ProcessResult code _ err) -> Err "mv exited {code}: {err}"
-      | Err msg -> Err msg)
-  | Ok (ProcessResult code _ err) -> Err "ln exited {code}: {err}"
-  | Err msg -> Err msg.
+  Ops.tryCommand (ProcessSpec ["ln","-s","../libexec/sol/{id}/launch-sol",link] "" [] "" 0)
+  |>? (fn _ -> Ops.tryCommand (ProcessSpec ["mv","-f",renameFlag,link,"{bin}/sol"] "" [] "" 0)).
 
 activate : String -> String -> Unit | effect Ops.Process, IO.
 activate bin id =

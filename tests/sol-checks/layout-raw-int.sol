@@ -134,8 +134,8 @@ expected = [(0, 3, 0, 3), (1, 1, 0, 1), (4, 3, 0, 3), (5, 13, 0, 13), (6, 14, 0,
 check : unsafe Unit -> Unit.
 check u = root = H.root Unit; work = tempDir "fpr-layout-raw-int";
   src = "{work}/main.fpr";
-  _ = H.writeFile "{work}/types.fpr" (unwrap (Utf8.encode types));
-  _ = H.writeFile src (unwrap (Utf8.encode prog));
+  _ = H.writeFile "{work}/types.fpr" (unwrap (Utf8.encode types)) >>
+      H.writeFile src (unwrap (Utf8.encode prog));
   env = fn mode -> [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache-{mode}"),("GHCRTS","")];
   modes = [("plain", []), ("checked", [("FPR_ASSUME_CHECK","1")])];
   asm = "{work}/main.s";

@@ -67,6 +67,6 @@ main u = root = H.root Unit; work = tempDir "fpr-type-literals"; fpr = "{root}/f
         [_, "", "", "not analysed", "", "end"] -> []
       | _ -> _ = print "FAIL Sol derives no cost, and says {row}"; ["sol"]) solSaid),
     List.concat (List.map refused (List.zip refusals (List.drop 5 ran)))];
-  _ = print "type-literals: {List.len rows} costs as reported, {List.len refusals} refusals, {List.len failed} failed";
+  print "type-literals: {List.len rows} costs as reported, {List.len refusals} refusals, {List.len failed} failed" >>
   H.settle "type-literals" root failed.
 >! main Unit.

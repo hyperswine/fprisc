@@ -19,7 +19,7 @@ Release = Effect {
 # Build, then publish. The result of the upload is opaque here.
 release : String -> Deferred (Result Unit String) | effect Release, IO.
 release name =
-  _ = print "built {name}";
+  print "built {name}";
   perform Release.uploadLater name.
 
 send : String -> Result Unit String.

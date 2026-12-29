@@ -23,8 +23,8 @@ observe observer =
       Ok (ProcessResult code out err) ->
         if code != 0 or not (String.contains "BLE PASS {uuid}" out) then Err "The Mac did not discover the C3 service UUID" else
         elapsed = S.nowUs Unit - started;
-        _ = print (String.trim out);
-        _ = print "Mac discovery took {S.seconds3 elapsed} s";
+        _ = print (String.trim out) >>
+            print "Mac discovery took {S.seconds3 elapsed} s";
         Ok elapsed
     | Err e -> Err "The Mac did not discover the C3 service UUID ({e})".
 observeOr port observer = case observe observer of Ok t -> (t, port) | Err e -> S.quitFail port e.
@@ -91,7 +91,7 @@ check path observer restarts seconds =
   live = S.groupInt 1 h; peak = S.groupInt 2 h;
   if live != 0 or peak > arenaBytes then S.closeFail p8 "BLE heap occupancy changed at shutdown" else
   (d, p9) = S.until S.onClose (S.pattern "FPR DONE") 5 p8;
-  _ = Serial.close p9;
+  Serial.close p9 >>
   print "BLE PASS: {restarts} restarts, {restarts + 1} Mac observations, peak {peak} bytes".
 
 # ---- command line ----------------------------------------------------------------------------

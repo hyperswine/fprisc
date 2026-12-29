@@ -94,5 +94,5 @@ sweep trainPts testPts x testX task =
   testPts = grid 20;
   x = inputs 16 trainPts;
   testX = inputs 20 testPts;
-  _ = List.map (sweep trainPts testPts x testX) ["xor","circle","product"];
+  List.map (sweep trainPts testPts x testX) ["xor","circle","product"] >>
   Unit.

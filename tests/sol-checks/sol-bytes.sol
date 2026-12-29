@@ -29,6 +29,6 @@ main u = root = H.root Unit; work = tempDir "fpr-sol-bytes";
     (cc == 0 and co == "(got:hello\n, second\n)\nOk 7\nErr Child.wait: still running after 300 ms; terminated\nErr Child.read: the process closed its output\nOk 0\nChild.open no-such-program-xyz: does not exist (No such file or directory)\n") "{co}{ce}";
   _ = H.writeFile "{work}/child2.sol" (unwrap (Utf8.encode "> print (isOk (Child.open [\"true\"])).\n"));
   ProcessResult c2 o2 e2 = inDir root work "{work}/child2.sol";
-  _ = must "Child in a transactional statement is refused" (c2 != 0 and String.contains "reaches immediate operation(s) Child.open" e2) e2;
+  must "Child in a transactional statement is refused" (c2 != 0 and String.contains "reaches immediate operation(s) Child.open" e2) e2 >>
   print "sol-bytes: integer codecs, set/patch, CRC-32, transactional binary files, serial and child refusals, child processes PASS".
 >! main Unit.

@@ -45,7 +45,7 @@ hashBundle bundle paths digests =
 
 snapshotAndStage _ =
   cfg = get BundleEnv;
-  _ = Ops.runCommand (tool "snapshot" [cfg.root,"{cfg.work}/paths"]);
+  Ops.runCommand (tool "snapshot" [cfg.root,"{cfg.work}/paths"]) >>
   Ops.runCommand (tool "stage" [cfg.root,cfg.binary,"{cfg.work}/bundle","{cfg.work}/paths"]).
 
 hashAndIdentify version =
@@ -53,15 +53,15 @@ hashAndIdentify version =
   bundle = "{cfg.work}/bundle";
   paths = "{cfg.work}/paths";
   digests = "{cfg.work}/digests";
-  _ = hashBundle bundle paths digests;
+  hashBundle bundle paths digests >>
   Ops.queryCommand (tool "identity" [bundle,version,Ops.queryCommand ["uname","-s"],Ops.queryCommand ["uname","-m"],paths,digests]).
 
 publishBundle result =
   cfg = get BundleEnv;
   case String.split 10 result of
     [id,digest] ->
-      _ = Ops.runCommand ["mv","{cfg.work}/bundle","{cfg.work}/{id}"];
-      _ = publish id;
+      _ = Ops.runCommand ["mv","{cfg.work}/bundle","{cfg.work}/{id}"] >>
+          publish id;
       print result
   | _ -> error "invalid bundle identity result".
 

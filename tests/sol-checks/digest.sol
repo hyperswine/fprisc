@@ -10,5 +10,5 @@ verify exe fixture env expected harts =
   ProcessResult code out err = H.call ["{root}/fpr","build","tests/sol-checks/digest.fpr","--harts","4","-o",exe] env 180000;
   _ = (if code == 0 then Unit else error "digest build: {out}{err}");
   expected = readPath "tests/sol-checks/digest.expected";
-  _ = List.map (verify exe fixture env expected) ["1","4"];
+  List.map (verify exe fixture env expected) ["1","4"] >>
   print "digest: SHA-256/SHA-1 binary padding/block boundaries, incremental and 64KiB streaming against hashlib on 1/4 harts PASS".

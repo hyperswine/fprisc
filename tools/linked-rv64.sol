@@ -49,7 +49,7 @@ symbolName bytes pos end acc =
   octets = Bytes.toList (unwrap (Bytes.slice pos (end - pos) bytes));
   (found,rev) = List.fold (fn state c -> (done,xs) = state; if done then state else if c == 0 then (True,xs) else (False,c::xs)) (False,acc) octets;
   _ = insist found "unterminated symbol name";
-  unwrap (Utf8.decode (unwrap (Bytes.fromList (List.rev rev)))).
+  unwrap (Bytes.fromList (List.rev rev) |>? Utf8.decode).
 need key map = case M.get key map of O.Some v -> v | O.None -> error "missing analysis entry".
 symbol img name = case M.get name img.symbols of
     O.Some (address,1) -> address

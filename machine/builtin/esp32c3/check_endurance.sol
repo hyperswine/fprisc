@@ -75,7 +75,7 @@ measure seconds index start baseline s =
             CB.fail s2 "Residency changed from ({baseline ! 0}, {baseline ! 1}, {baseline ! 2})" else s2);
     elapsed = now - start2;
     _ = print "checkpoint={group} elapsed_s={secondsText elapsed}";
-    if elapsed >= seconds * 1000 then _ = Serial.close s3; print "PASS: {group + 1} checkpoints"
+    if elapsed >= seconds * 1000 then Serial.close s3 >> print "PASS: {group + 1} checkpoints"
     else measure seconds (index + 1) start2 baseline2 s3.
 
 check port image seconds =
@@ -83,7 +83,7 @@ check port image seconds =
   s = (case Serial.open port 115200 of Ok p -> p | Err why -> CB.die 1 "{port}: {why}");
   (r1, s1) = CB.until "FPR READY free_heap=" s;
   (heap, s2) = CB.until "\n" s1;
-  _ = print "Entry heap {String.trim (Utf8.decodeReplace heap)}";
+  print "Entry heap {String.trim (Utf8.decodeReplace heap)}" >>
   measure seconds 0 (0 - 1) [] s2.
 
 usage = "usage: fpr sol check_endurance.sol [-h] [--seconds SECONDS] port image".

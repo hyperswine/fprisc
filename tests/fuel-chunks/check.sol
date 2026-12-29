@@ -29,5 +29,5 @@ bench exe cost =
   ProcessResult code out err = H.call ["{root}/fpr","build","tests/fuel-chunks/turn.fpr","--with","tests/fuel-chunks/probe.c","-o",exe] [("FPR_HOME",root)] 180000;
   _ = if code == 0 then Unit else error "{out}{err}";
   _ = List.map (fn w -> List.map (fn n -> List.map (pair exe w n) [0,1,w,w + 1,31 * w,32 * w,33 * w]) [0,1,31,32,33,240007]) [1,17];
-  _ = print "84 matched pairs";
+  print "84 matched pairs";
   _ = List.map (bench exe) [1,17]; Unit.

@@ -22,9 +22,9 @@ play = "w=$0; game=$1; secs=$2; flag=$3; pace=$4; shift 4; cd \"$w\" || exit 1; 
       work = "{here}/bin";
       game = B.query ["/bin/sh","-c","cd \"$0\" && pwd -P",checkout];
       flag = (if B.query ["uname","-s"] == "Darwin" then "-l" else "-v");
-      _ = B.command ["mkdir","-p",work];
-      _ = B.command ["cc","-O2","-Wall","-Wextra","-o","{work}/gamedrive","gamedrive.c"];
-      _ = B.inDirectory game [] ["qos","build"];
-      _ = print "== {name}, {seconds} s of scripted play";
+      _ = B.command ["mkdir","-p",work] >>
+          B.command ["cc","-O2","-Wall","-Wextra","-o","{work}/gamedrive","gamedrive.c"] >>
+          B.inDirectory game [] ["qos","build"] >>
+          print "== {name}, {seconds} s of scripted play";
       B.command (List.append ["sh","-c",play,work,game,seconds,flag,pace name] keys)
   | _ -> error "usage: sol game.sol dungeon|terra-ii GAME_CHECKOUT [SECONDS]".

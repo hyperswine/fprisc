@@ -179,12 +179,12 @@ writeFixtures work =
   ];
   refTypeSrc = "bad : Int -> Int.\nbad x = \"nope\".\n> bad 1.\n";
   refSafetySrc = "loop n = loop (n + 1).\n> loop 0.\n";
-  _ = H.writeFile "{fdir}/effect-order.sol" (unwrap (Utf8.encode effSrc));
-  _ = H.writeFile "{fdir}/effect-order-swapped.sol" (unwrap (Utf8.encode effBadOrderSrc));
-  _ = H.writeFile "{fdir}/file-output.sol" (unwrap (Utf8.encode fileOutSrc));
-  _ = H.writeFile "{fdir}/file-output-mutated.sol" (unwrap (Utf8.encode fileOutMutatedSrc));
-  _ = H.writeFile "{fdir}/refusal-type.sol" (unwrap (Utf8.encode refTypeSrc));
-  _ = H.writeFile "{fdir}/refusal-safety.sol" (unwrap (Utf8.encode refSafetySrc));
+  H.writeFile "{fdir}/effect-order.sol" (unwrap (Utf8.encode effSrc)) >>
+  H.writeFile "{fdir}/effect-order-swapped.sol" (unwrap (Utf8.encode effBadOrderSrc)) >>
+  H.writeFile "{fdir}/file-output.sol" (unwrap (Utf8.encode fileOutSrc)) >>
+  H.writeFile "{fdir}/file-output-mutated.sol" (unwrap (Utf8.encode fileOutMutatedSrc)) >>
+  H.writeFile "{fdir}/refusal-type.sol" (unwrap (Utf8.encode refTypeSrc)) >>
+  H.writeFile "{fdir}/refusal-safety.sol" (unwrap (Utf8.encode refSafetySrc)) >>
   fdir.
 
 # Negative self-checks: a deliberately changed output, refusal category, and
@@ -223,6 +223,6 @@ main u = root = H.root Unit; work = tempDir "fpr-sol-diff";
   ];
   failed = List.concat [exFailed, fixFailed, negFailed];
   total = List.len (exampleCorpus Unit) + 4;
-  _ = print "sol-lowering-differential: {total} fixtures + 3 negative self-checks, {List.len failed} failed";
+  print "sol-lowering-differential: {total} fixtures + 3 negative self-checks, {List.len failed} failed" >>
   H.settle "sol-lowering-differential" root failed.
 >! main Unit.

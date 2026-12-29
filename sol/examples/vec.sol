@@ -46,5 +46,5 @@ fill v i lim = fill (Vector.Lin.push (mkStudent i) v) (i + 1) lim.
   (s, d2) = Vector.Lin.fold plus 0 doubled;
   u = print "sum doubled 1..1000: {s}";
   (first, d3) = Vector.Lin.get 0 d2;
-  _ = Vector.Lin.free d3;
+  Vector.Lin.free d3 >>
   first.

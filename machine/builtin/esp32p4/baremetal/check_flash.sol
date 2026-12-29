@@ -32,7 +32,7 @@ matches pat line = case pat of
 
 # ---- the console -----------------------------------------------------------------
 Console = Record { path : String, tool : List String }.
-fail s message = _ = Serial.close s; C.die 1 message.
+fail s message = Serial.close s >> C.die 1 message.
 writeText text s = (w, s2) = Serial.write (C.bytesOf text) s;
   case w of Ok u -> s2 | Err why -> fail s2 "serial port: {why}".
 setLines con steps s = case C.lines con.tool con.path steps of Ok u -> s | Err why -> fail s why.
@@ -127,7 +127,7 @@ checkEndurance con seconds s =
   s6 = resetAndCheck con s5;
   (replayed, s7) = records s6;
   s8 = (if replayed != expected then fail s7 "Journal endurance records did not replay after reset" else s7);
-  _ = print "Journal endurance PASS {C.seconds3 elapsed} s, {seen} verified appends";
+  print "Journal endurance PASS {C.seconds3 elapsed} s, {seen} verified appends" >>
   s8.
 
 armPowerCut con s =
@@ -149,7 +149,7 @@ seconds2 us = h = (us + 5000) / 10000; frac = str (h % 100); "{h / 100}.{String.
 usbGo path deadline detached s =
   if C.nowUs Unit >= deadline then fail s "No P4 USB disconnect and reconnect observed" else
   if not (present path) then
-    (if detached < 0 then _ = print "P4 USB-UART detached"; usbGo path deadline (C.nowUs Unit) (pause s)
+    (if detached < 0 then print "P4 USB-UART detached" >> usbGo path deadline (C.nowUs Unit) (pause s)
      else usbGo path deadline detached (pause s))
   else if detached >= 0 then
     elapsed = C.nowUs Unit - detached;
@@ -157,9 +157,9 @@ usbGo path deadline detached s =
     _ = print "P4 USB-UART reattached after {seconds2 elapsed} s";
     s
   else usbGo path deadline detached (pause s).
-pause s = _ = Sys.sleepUs 100000; s.
+pause s = Sys.sleepUs 100000 >> s.
 waitForUsbCycle path s =
-  _ = print "Disconnect all power from the P4 for at least two seconds, then reconnect.";
+  print "Disconnect all power from the P4 for at least two seconds, then reconnect." >>
   usbGo path (C.nowUs Unit + 1800000000) (0 - 1) s.
 
 verifyRecovery s =
@@ -168,7 +168,7 @@ verifyRecovery s =
   (a, s3) = sendLetter "3" (exact "FPR P4 APPEND {ok}") s2;
   (both, s4) = records s3;
   s5 = (if both != [1, 3] then fail s4 "The journal did not resume after the torn append" else s4);
-  _ = print "Journal power-cut recovery PASS";
+  print "Journal power-cut recovery PASS" >>
   s5.
 
 check path phase seconds =

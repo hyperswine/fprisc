@@ -24,7 +24,7 @@ fpr root work args =
 stdCompiles root work =
   uses = List.map (fn m -> (name, layer) = m; "M_{String.replace "/" "_" name} = use \"std/{name}\".\n") (modules root);
   src = "{work}/all.fpr";
-  _ = writeSource src "profile extbase.\n{String.join "" uses}main = print \"std\".\n";
+  writeSource src "profile extbase.\n{String.join "" uses}main = print \"std\".\n";
   (code, out, err) = fpr root work ["build",src,"-o","{work}/all"];
   if code == 0 then List.len uses else error "typed-handles: std does not compile\n{out}{err}".
 
@@ -50,7 +50,7 @@ refused = [
 isRefused root work c =
   (name, text, want) = c;
   src = "{work}/{name}.fpr";
-  _ = writeSource src text;
+  writeSource src text;
   (code, out, err) = fpr root work ["check",src];
   if code != 0 and String.contains want "{out}{err}" then name else error "typed-handles: {name} was not refused: exit {code}\n{out}{err}".
 
@@ -77,17 +77,17 @@ solIsRefused root work c =
 # three modules declare a Query: here and there the same, and one with another field
 witness root work =
   decl = fn field -> "profile base.\nInner = Type (Leaf | Node Inner {field} Inner).\nQuery = Type (Get Inner (Reply Int) | Stop).\n";
-  _ = writeSource "{work}/here.fpr" (decl "Int");
-  _ = writeSource "{work}/there.fpr" (decl "Int");
-  _ = writeSource "{work}/other.fpr" (decl "String");
+  writeSource "{work}/here.fpr" (decl "Int");
+  writeSource "{work}/there.fpr" (decl "Int");
+  writeSource "{work}/other.fpr" (decl "String");
   text = "Here = use \"here\".\nThere = use \"there\".\nOther = use \"other\".\nT = use \"std/typedactor\".\nsay r = case r of Ok _ -> \"ok\" | Err why -> why.\nmain = a = T.start (fn self -> case T.take self of Here.Get _ to -> T.reply to 1 | Here.Stop -> Ok Unit); w = T.register @Here.Query.mailbox a; _ = print (say (T.check @There.Query.mailbox w)); print (say (T.check @Other.Query.mailbox w)).\n";
   want = "ok\nactor accepts another Query: its constructors differ\n";
-  _ = writeSource "{work}/witness.fpr" text;
+  writeSource "{work}/witness.fpr" text;
   (code, out, err) = fpr root work ["build","{work}/witness.fpr","-o","{work}/witness"];
   _ = (if code == 0 then Unit else error "typed-handles: witness\n{out}{err}");
   ProcessResult rc ro re = H.call ["{work}/witness"] [("FPR_HOME",root)] 120000;
   _ = (if rc == 0 and ro == want then Unit else error "typed-handles: witness exit {rc}\n{ro}{re}");
-  _ = writeSource "{work}/witness.sol" "{String.replace "main = a" "f u = a" text}> f 0.\n";
+  writeSource "{work}/witness.sol" "{String.replace "main = a" "f u = a" text}> f 0.\n";
   (sc, so, se) = fpr root work ["sol","{work}/witness.sol"];
   if sc == 0 and String.contains want so then Unit else error "typed-handles: witness.sol exit {sc}\n{so}{se}".
 
@@ -107,12 +107,12 @@ boundaries root work =
 
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-typed-handles";
-  _ = boundaries root work;
+  boundaries root work;
   n = stdCompiles root work;
   same = List.map (printsExpected root work) ["typedactor","store","storewire","durable"];
-  _ = witness root work;
+  witness root work;
   no = List.map (isRefused root work) refused;
-  _ = ownNames root work;
+  ownNames root work;
   noSol = List.map (solIsRefused root work) solRefused;
   print "typed handles: {n} std modules compile; expected output {String.join ", " same}; refused {String.join ", " no}; by Sol {String.join ", " noSol} PASS".
 >! main Unit.

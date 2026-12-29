@@ -86,5 +86,5 @@ builtinCore root work =
     storeAdmitted root work "bare-metal" [] "a blob whose hash has no row" "pinned-unlisted" "vendor/k#b3:c0c749ac… resolved from .fpr store",
     storeAdmitted root work "bare-metal" [("FPR_LAYER_GATE","report")] "report mode names it" "pinned-unlisted" "std/layer-identities.tsv has no row for its hash: its layer is not known",
     solAdmitted root work [("FPR_LAYER_GATE","report")] "Sol report mode prints and goes on" "sol-upward" "lib/low.fpr:1: Builtin module lib/low cannot import Base module lib/high\n  Imports between layered modules only go down"];
-  _ = print "layer-gate: {List.len failed} failures";
+  print "layer-gate: {List.len failed} failures" >>
   H.settle "layer-gate" root failed.

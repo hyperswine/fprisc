@@ -77,5 +77,5 @@ killed = String.join "\n" [begun, "kill -KILL $pid", "wait $pid", "echo killed"]
   _ = replace "{work}/view.fpr" (view "v5");
   (c9, o9) = sh killed;
   (c10, o10) = run work env [fpr,"publish","view.fpr"];
-  _ = expect "the publication after a killed publisher" (c9 == 0 and String.contains "killed" o9 and c10 == 0 and String.contains "published view.v1.4" o10) (o9 + o10);
+  expect "the publication after a killed publisher" (c9 == 0 and String.contains "killed" o9 and c10 == 0 and String.contains "published view.v1.4" o10) (o9 + o10) >>
   print "publish-reload: PASS".

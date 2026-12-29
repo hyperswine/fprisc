@@ -18,6 +18,6 @@ runWidth n =
     ticks = Sys.mtime Unit - start;
     digest = Hex.encode (Sha256.bytes (Packed.floats (M.toList out)));
     print "WIDE,{n},{i},{ticks},{digest}";
-  _ = List.map trial (List.range 0 7);
+  List.map trial (List.range 0 7) >>
   Unit.
 >! _ = List.map runWidth [32,64,128,256,512]; Unit.

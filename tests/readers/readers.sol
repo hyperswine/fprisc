@@ -156,7 +156,7 @@ run out = dir = "{H.root Unit}/tests/readers";
   _ = if key == "" then error "readers: set DEEPSEEK_API_KEY in the environment (it is read, never printed or written)" else Unit;
   _ = if H.isFile "{out}/manifest.txt" then Unit else error "readers: run `prepare {out}` first";
   todo = List.filter (fn k -> not (H.isFile "{out}/answers/{keyName k}.txt")) (keys dir);
-  _ = print "readers: {List.len todo} requests to {endpoint Unit} as {model Unit}, at most {maxTokens} tokens of answer each";
+  print "readers: {List.len todo} requests to {endpoint Unit} as {model Unit}, at most {maxTokens} tokens of answer each";
   failed = List.concat (List.map (fn k -> name = keyName k;
       case request key (readPath "{out}/prompts/{name}.txt") of
         Ok (raw, answer) -> _ = write "{out}/raw/{name}.json" raw; _ = write "{out}/answers/{name}.txt" answer; []
@@ -177,7 +177,7 @@ score out = root = H.root Unit; dir = "{root}/tests/readers"; work = tempDir "fp
       (List.map (fn r -> (k, m) = r; (c, v, x) = k; (name, family, split, _, _, _) = c; (a, b, cc, d, e, f) = m; "{name}\t{family}\t{split}\t{v}\t{x}\t{a}\t{b}\t{cc}\t{d}\t{e}\t{f}") marked)) + "\n");
   families = uniq (List.map (fn c -> (_, family, _, _, _, _) = c; family) (cases dir));
   pick family v x = List.concat (List.map (fn r -> (k, m) = r; (c, kv, kx) = k; (_, f, _, _, _, _) = c; if (family == "all" or f == family) and kv == v and kx == x then [m] else []) marked);
-  _ = print "group\tanswers\tparsed\tline\tcause\taccepted\trepaired\texact";
+  print "group\tanswers\tparsed\tline\tcause\taccepted\trepaired\texact";
   _ = List.map (fn family -> List.map (fn x -> List.map (fn v -> print (line "{family} {x} {if v == "S" then "source only" else "with message"}" (pick family v x))) variants) contexts) (List.append families ["all"]);
   # the same case and context, with and without the message
   pairs = List.concat (List.map (fn r -> (k, m) = r; (c, v, x) = k;

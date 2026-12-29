@@ -43,7 +43,7 @@ repeatRuns n lang name arg acc = if n <= 0 then acc else repeatRuns (n - 1) lang
 measure runs (name, arg) lang =
   warm = once lang name arg;
   rs = repeatRuns runs lang name arg [];
-  _ = print "{name} {lang} {List.map first4 rs}";
+  print "{name} {lang} {List.map first4 rs}";
   (name, lang, median (List.map first4 rs), median (List.map second4 rs), (sorted (List.map third4 rs)) ! 0, List.all fourth4 rs).
 rName (n, _, _, _, _, _) = n.
 rLang (_, l, _, _, _, _) = l.
@@ -106,7 +106,7 @@ report rows langs chosen stamp runs =
   rows = List.concat (List.map (fn p -> List.map (measure runs p) langs) chosen);
   stamp = "{B.query ["date","+%Y-%m-%d-%H%M"]}-{B.query ["hostname","-s"]}";
   text = report rows langs chosen stamp runs;
-  _ = B.command ["mkdir","-p","results"];
-  _ = writePath "results/{stamp}.md" text;
-  _ = writePath "results/{stamp}.tsv" (String.join "\n" (List.append ["program\tlang\twall_us\trss_bytes\tinstructions\toutput"] (List.map tsvRow rows)));
+  B.command ["mkdir","-p","results"] >>
+  writePath "results/{stamp}.md" text >>
+  writePath "results/{stamp}.tsv" (String.join "\n" (List.append ["program\tlang\twall_us\trss_bytes\tinstructions\toutput"] (List.map tsvRow rows))) >>
   print text.

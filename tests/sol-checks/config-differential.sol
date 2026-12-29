@@ -51,6 +51,6 @@ main u = root = H.root Unit; work = tempDir "fpr-configs";
   bad = List.append (List.concat (List.map buildFailure builds)) (List.concat (List.map (runFailure root) runs));
   _ = List.map print bad;
   np = List.len progs; nc = List.len configs; nb = List.len bad;
-  _ = print "config differential: {np} programs x {nc} configurations, {nb} mismatches";
+  print "config differential: {np} programs x {nc} configurations, {nb} mismatches";
   if bad == [] then Unit else error "config differential failed".
 >! main Unit.

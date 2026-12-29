@@ -40,23 +40,23 @@ floorIn u = onFixture "$ORIGIN/../lib" [] (fn v -> Elf.glibcFloorOn "/fx").
 >! root = H.root Unit; work = tempDir "fpr-effects-scripts";
   # 1. the decoder is checked pure
   ProcessResult c1 o1 e1 = runIn root root [] ["{root}/fpr", "sol", "--requirements", "tools/riscv-compressed.sol"];
-  _ = must "riscv-compressed: expand is checked pure" (c1 == 0 and String.contains "expand | pure" o1) "exit {c1}\n{o1}{e1}";
+  must "riscv-compressed: expand is checked pure" (c1 == 0 and String.contains "expand | pure" o1) "exit {c1}\n{o1}{e1}";
   # 2. the ESP32-P4 build as a dry run: every command, nothing run
   ProcessResult c2 o2 e2 = runIn root root [] ["{root}/fpr", "sol", "machine/builtin/esp32p4/baremetal/build.sol", "--dry-run", "{work}/p4"];
   lines2 = String.lines (String.trim o2);
-  _ = must "esp32p4 dry run: 19 commands" (c2 == 0 and List.len lines2 == 19) "exit {c2}\n{o2}{e2}";
-  _ = must "esp32p4 dry run: mkdir first, esptool last" (String.startsWith "() mkdir -p" (lines2 ! 0) and String.contains "elf2image" (lines2 ! 18)) o2;
-  _ = must "esp32p4 dry run: nothing created" (not (exists "{work}/p4")) "{work}/p4 exists";
+  must "esp32p4 dry run: 19 commands" (c2 == 0 and List.len lines2 == 19) "exit {c2}\n{o2}{e2}";
+  must "esp32p4 dry run: mkdir first, esptool last" (String.startsWith "() mkdir -p" (lines2 ! 0) and String.contains "elf2image" (lines2 ! 18)) o2;
+  must "esp32p4 dry run: nothing created" (not (exists "{work}/p4")) "{work}/p4 exists";
   ProcessResult c3 o3 e3 = runIn root root [("P4_FLASH_CHECK","1")] ["{root}/fpr", "sol", "machine/builtin/esp32p4/baremetal/build.sol", "--dry-run", "{work}/p4"];
-  _ = must "esp32p4 flash dry run: 23 commands" (c3 == 0 and List.len (String.lines (String.trim o3)) == 23) "exit {c3}\n{o3}{e3}";
+  must "esp32p4 flash dry run: 23 commands" (c3 == 0 and List.len (String.lines (String.trim o3)) == 23) "exit {c3}\n{o3}{e3}";
   # 3. toolchain-elf on a fixture tree
   good = issuesIn "$ORIGIN/../lib" [];
-  _ = must "toolchain-elf: a self-contained tree has no issues" (good == []) (String.join "\n" good);
+  must "toolchain-elf: a self-contained tree has no issues" (good == []) (String.join "\n" good);
   bad = issuesIn "/opt/brew/lib" ["libfoo.so.1"];
   _ = must "toolchain-elf: an outside runpath and a missing library are found"
     (bad == ["bin/fpr: runpath /opt/brew/lib is outside the toolchain",
              "bin/fpr loads libgmp.so.10: not a system library and not inside the toolchain",
              "bin/fpr loads libfoo.so.1: not a system library and not inside the toolchain"]) (String.join "\n" bad);
   floor = floorIn Unit;
-  _ = must "toolchain-elf: glibc floor is the newest version needed" (floor == "2.34") floor;
+  must "toolchain-elf: glibc floor is the newest version needed" (floor == "2.34") floor >>
   print "effects_scripts: pure decoder, esp32p4 dry run, toolchain-elf on a fixture: PASS".

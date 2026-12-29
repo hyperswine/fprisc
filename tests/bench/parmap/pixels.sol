@@ -16,7 +16,7 @@ trial n =
   out = Pixel.tint 6491253 127 input;
   elapsed = Sys.mtime Unit - t;
   (final, consumed) = Vector.Lin.get (n - 1) out;
-  _ = Vector.Lin.free consumed;
+  Vector.Lin.free consumed;
   if final == reference 6491253 127 (n - 1) then print "{n} {elapsed}" else error "last pixel mismatch".
 pack (r :: g :: b :: a :: rest) = (a * 16777216 + r * 65536 + g * 256 + b) :: pack rest.
 pack Nil = Nil.
@@ -30,12 +30,12 @@ imageTrial path =
   if Vector.Lin.toList out == L.map (reference 6491253 127) xs then print "verified {L.length xs} art pixels, {elapsed} ticks"
   else error "art pixel mismatch".
 main =
-  _ = verify 0;
-  _ = verify 1;
-  _ = verify 127;
-  _ = verify 254;
-  _ = verify 255;
+  verify 0;
+  verify 1;
+  verify 127;
+  verify 254;
+  verify 255;
   _ = if Vector.Lin.toList (Pixel.tint 0 0 (Vector.Lin.fromList [])) == [] then Unit else error "empty pixels";
-  _ = L.map imageTrial (args Unit);
-  _ = L.map trial [5152,329728,1048576,4194304,5152,329728,1048576,4194304,5152,329728,1048576,4194304];
+  L.map imageTrial (args Unit) >>
+  L.map trial [5152,329728,1048576,4194304,5152,329728,1048576,4194304,5152,329728,1048576,4194304] >>
   Unit.

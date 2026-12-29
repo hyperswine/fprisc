@@ -178,7 +178,7 @@ entry : unsafe Unit -> Unit .
 entry u = parsed = (case CLI.parse [CLI.Option "help" "h" CLI.Switch] (args Unit) of Ok p -> p | Err e -> usageError e);
   if CLI.flag "help" parsed then print help else
   case CLI.operands parsed of
-      [package] -> _ = A.verifyPackage (A.radioDir (A.findRoot Unit)) package; print (header (bindingsOf package))
+      [package] -> A.verifyPackage (A.radioDir (A.findRoot Unit)) package >> print (header (bindingsOf package))
     | [] -> usageError "the following arguments are required: package"
     | more -> usageError "unrecognized arguments: {String.join " " (List.drop 1 more)}".
 

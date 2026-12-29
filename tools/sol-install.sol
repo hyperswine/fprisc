@@ -26,7 +26,7 @@ preparePrefix : String -> String | effect Ops.Process.
 preparePrefix prefix =
   versions = "{prefix}/libexec/sol";
   target = "{prefix}/bin/sol";
-  _ = Ops.runCommand ["mkdir","-p",versions,"{prefix}/bin"];
+  Ops.runCommand ["mkdir","-p",versions,"{prefix}/bin"];
   _ = (if Ops.testPath "-L" target then
     resolved = Ops.queryCommand ["realpath",target];
     owner = Ops.queryCommand ["dirname",Ops.queryCommand ["dirname",resolved]];

@@ -36,8 +36,8 @@ signature rows export =
   row = get rows export;
   params = List.map (fn item -> unwrap (J.text item)) (unwrap (J.items (get row "parameters")));
   result = text row "result";
-  _ = insist (List.len params <= 64) "static activation supports at most 64 parameters";
-  _ = List.map kind (result::params);
+  _ = insist (List.len params <= 64) "static activation supports at most 64 parameters" >>
+      List.map kind (result::params);
   (params,result).
 declaration export params result =
   resultC = if result == "KUnit" then "void" else kind result;
@@ -52,8 +52,8 @@ single rows arguments =
 parseSequence doc =
   _ = insist (Contract.fieldsEqual doc ["schema","steps"] and get doc "schema" == J.JStr "static-builtin-sequence-v1") "invalid static sequence schema";
   steps = unwrap (J.items (get doc "steps"));
-  _ = insist (steps != []) "a static sequence needs at least one step";
-  _ = List.map (fn i -> step = steps ! i;
+  _ = insist (steps != []) "a static sequence needs at least one step" >>
+      List.map (fn i -> step = steps ! i;
     _ = insist (Contract.fieldsEqual step ["entry","arguments"] and validName (text step "entry")) "invalid static sequence step";
     arguments = unwrap (J.items (get step "arguments"));
     List.map (fn a -> case a of
@@ -99,7 +99,7 @@ writeStreamed path content =
   (result,next) = Stream.writeChunk bytes h; _ = unwrap (Stream.closeWrite next); unwrap result.
 queryTool root env argv =
   ProcessResult code out err = unwrap (Proc.runNow (ProcessSpec argv root env "" 250000));
-  _ = insist (code == 0) "controlled link/proof failed: {out}{err}";
+  insist (code == 0) "controlled link/proof failed: {out}{err}" >>
   out.
 placement img heap stack =
   region = fn name -> fn size ->
@@ -115,8 +115,8 @@ placement img heap stack =
       _ = insist (not (M.member sec.address m)) "allocated sections overlap";
       M.insert sec.address (sec.address + sec.size) m) M.ints img.sections);
   _ = List.fold (fn end pair -> (start,next) = pair; _ = insist (start >= end) "allocated sections overlap"; next) 0 spans;
-  _ = insist (RV.symbol img "fpr_static_bss_end" <= num h "lower_guard_start") "heap overlaps static state";
-  _ = insist (img.header.entry == RV.symbol img "_start") "ELF entry differs from controlled startup";
+  insist (RV.symbol img "fpr_static_bss_end" <= num h "lower_guard_start") "heap overlaps static state" >>
+  insist (img.header.entry == RV.symbol img "_start") "ELF entry differs from controlled startup" >>
   J.JObj [("heap",h),("stack",s)].
 options = List.map (fn name -> CLI.Option name "" CLI.One) ["root","entry","sequence","arguments","heap-bytes","stack-bytes","callback-instructions","image"] + [CLI.Option "execute" "" CLI.Switch].
 build : unsafe Unit -> Unit .
@@ -128,11 +128,11 @@ build _ =
   imageName = getOpt "image";
   imagePath = if B.testPath "-e" imageName then F.canonical imageName else F.canonical (B.query ["dirname",imageName]) + "/" + B.query ["basename",imageName];
   heapBytes = String.parse (getOpt "heap-bytes"); stackBytes = String.parse (getOpt "stack-bytes");
-  _ = insist (heapBytes == 0 or (heapBytes >= 112 and heapBytes < 2^64 and heapBytes `remainder` 16 == 0)) "heap bytes must be zero or a 16-byte multiple of at least 112";
-  _ = insist (stackBytes > 0 and stackBytes < 2^64 and stackBytes `remainder` 16 == 0) "stack bytes must be positive 16-byte multiple";
+  _ = insist (heapBytes == 0 or (heapBytes >= 112 and heapBytes < 2^64 and heapBytes `remainder` 16 == 0)) "heap bytes must be zero or a 16-byte multiple of at least 112" >>
+      insist (stackBytes > 0 and stackBytes < 2^64 and stackBytes `remainder` 16 == 0) "stack bytes must be positive 16-byte multiple";
   isSequence = getOpt "sequence" != "";
-  _ = insist ((getOpt "entry" != "") != isSequence) "choose a sequence or a single entry";
-  _ = insist (not isSequence or getOpt "arguments" == "") "--arguments belongs to a single entry";
+  _ = insist ((getOpt "entry" != "") != isSequence) "choose a sequence or a single entry" >>
+      insist (not isSequence or getOpt "arguments" == "") "--arguments belongs to a single entry";
   sequenceText = if isSequence then F.readText (getOpt "sequence") else "null";
   sequence = unwrap (J.parse sequenceText);
   steps = if isSequence then parseSequence sequence else [];
@@ -143,8 +143,8 @@ build _ =
   names = if isSequence then List.fold (fn xs step -> name = text step "entry"; if List.has name xs then xs else xs+[name]) [] steps else [entry];
   symbols = List.map (fn i -> (names ! i,if isSequence then "fpr_static_callback_{i}" else "fpr_static_callback")) (Target.indices (List.len names));
   outputs = [imagePath,"{imagePath}.admission.json"];
-  _ = insist (not (List.has source outputs) and (not isSequence or not (List.has (F.canonical (getOpt "sequence")) outputs))) "output would replace source/sequence";
-  _ = insist (not (B.testPath "-e" imagePath) or B.testPath "-f" imagePath) "output image is not a file";
+  _ = insist (not (List.has source outputs) and (not isSequence or not (List.has (F.canonical (getOpt "sequence")) outputs))) "output would replace source/sequence" >>
+      insist (not (B.testPath "-e" imagePath) or B.testPath "-f" imagePath) "output image is not a file";
   contractPath = "{root}/machine/builtin/contracts/rv64-c-heap-v1.json";
   contract = Contract.verify root contractPath;
   sourceHash = hash source; compilerHash = hash "{root}/fpr";
@@ -175,14 +175,14 @@ build _ =
       ("requested_bytes",J.JNum (List.fold (fn n step -> n + num (get proofs (text step "entry")) "requested_bytes") 0 steps)),("per_entry",proofs)]
     else J.set "reserved_bytes" (J.JNum heapBytes) (get proofs entry);
   body = String.replace "HEAP_SETUP" setup (String.replace "INVOCATION" calls (String.replace "DECLARATION" decl (F.readText "{root}/tools/static-arena/caller.c.in")));
-  _ = writeStreamed "{out}/caller.c" body;
-  _ = writeStreamed "{out}/start.S" (F.readText "{root}/tools/static-arena/start.S.in");
-  _ = writeStreamed "{out}/link.ld" (String.replace "STACK_BYTES" "{stackBytes}" (String.replace "HEAP_BYTES" "{heapBytes}" (F.readText "{root}/tools/static-arena/link.ld.in")));
+  _ = writeStreamed "{out}/caller.c" body >>
+      writeStreamed "{out}/start.S" (F.readText "{root}/tools/static-arena/start.S.in") >>
+      writeStreamed "{out}/link.ld" (String.replace "STACK_BYTES" "{stackBytes}" (String.replace "HEAP_BYTES" "{heapBytes}" (F.readText "{root}/tools/static-arena/link.ld.in")));
   linked = runTool "static-arena-link.sol" [if isSequence then "sequence" else "single"];
   assemblyHash = text compiled "assembly_sha256";
   _ = insist (List.all (fn pair -> (path,digest) = pair; J.get path (get linked "inputs") == Ok digest) (unwrap (J.fields (get compiled "inputs")))) "compiler outputs changed before link";
-  _ = insist (Contract.verify root contractPath == contract) "runtime contract changed during admission";
-  _ = insist (hash source == sourceHash and hash "{root}/fpr" == compilerHash) "source/compiler changed during admission";
+  _ = insist (Contract.verify root contractPath == contract) "runtime contract changed during admission" >>
+      insist (hash source == sourceHash and hash "{root}/fpr" == compilerHash) "source/compiler changed during admission";
   bytes = F.readFileBytes "{out}/image.elf";
   physical = Target.admit bytes manifest target;
   img = RV.image bytes;
@@ -215,9 +215,9 @@ build _ =
     line = case values of [one] -> one | _ -> error "execution did not return guarded activation result";
     J.set "execution" (J.JObj [("status",J.JStr "RV64-QEMU-PASS"),("result_bits",J.JNum (String.parse (String.sub line 25 (String.len line - 25)))),("output",J.JStr output)]) bounded
     else bounded;
-  _ = insist (F.readFileBytes "{out}/image.elf" == bytes) "linked image changed during admission";
-  _ = writeStreamed "{out}/receipt.json" (J.pretty executed+"\n");
-  _ = need (Fs.copyPublishNow "{out}/receipt.json" "{imagePath}.admission.json" 65536 True);
-  _ = need (Fs.copyPublishNow "{out}/image.elf" imagePath 65536 True);
+  insist (F.readFileBytes "{out}/image.elf" == bytes) "linked image changed during admission" >>
+  writeStreamed "{out}/receipt.json" (J.pretty executed+"\n") >>
+  need (Fs.copyPublishNow "{out}/receipt.json" "{imagePath}.admission.json" 65536 True) >>
+  need (Fs.copyPublishNow "{out}/image.elf" imagePath 65536 True) >>
   print "static arena admitted: {imagePath}".
 >! build Unit.

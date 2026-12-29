@@ -34,7 +34,7 @@ costProbe err = case List.filter (fn l -> String.contains "[fpr cost] " l) (Stri
 # Returns the failed item "allocation-counters" when the probe counters differ.
 execute root work name exe probe expected = List.concat (List.map (fn h ->
   ProcessResult code out err = H.call [exe] (("FPR_HARTS",h) :: envFor root work probe) 30000;
-  _ = must "{name} on {h} harts: exit {code}, stdout {out}" (code == 0 and out == expected) err;
+  must "{name} on {h} harts: exit {code}, stdout {out}" (code == 0 and out == expected) err >>
   counters probe name h err) ["1","4"]).
 counters probe name h err = if not probe then [] else
   (r, b) = costProbe err;
@@ -54,23 +54,23 @@ main u = root = H.root Unit; work = tempDir "fpr-result-sizes";
       _ = must "{label}: build exit {code}" (code == 0) (out + err);
       lines = List.map squash (String.lines out);
       # each `make n` is a substring: no longer than n, nor than the 8 bytes it reads
-      _ = must "{label}: combine alloc <= 80 not PROVEN from the substrings" (List.any (fn l -> String.contains "combine: declared alloc <= 80 derived 2·min(8, max(0, n)) + 64 PROVEN" l) lines) out;
-      _ = must "{label}: make size <= {size} not verified size <= 8" (List.any (fn l -> String.contains "make: declared size <= {size} verified size <= 8" l) lines) out;
+      _ = must "{label}: combine alloc <= 80 not PROVEN from the substrings" (List.any (fn l -> String.contains "combine: declared alloc <= 80 derived 2·min(8, max(0, n)) + 64 PROVEN" l) lines) out >>
+          must "{label}: make size <= {size} not verified size <= 8" (List.any (fn l -> String.contains "make: declared size <= {size} verified size <= 8" l) lines) out;
       execute root work label exe True "16\n") [("false-annotation", 0), ("correct-annotation", 8)]);
   _ = print "Actual substring upper bounds compose independently of annotation text on 1/4 harts{if failed == [] then " PASS" else " (allocation counters differ)"}";
   (lc, lout, lerr, lexe) = build root work "library" library False;
   _ = must "library build exit {lc}" (lc == 0) (lout + lerr);
   missing = List.filter (fn n -> not (sizeProven lout n)) ["range","repeat","reverse","append","map","indexedMap","filter","filterMap","take","drop","zip","zipWith","unique","sortWith","sortBy"];
-  _ = must "std/list size lemmas not PROVEN: {missing}" (missing == []) lout;
-  _ = execute root work "library" lexe False "0\n0\n1\n3\n2\n3\n5\n";
-  _ = print "Standard list size proofs, including unique and sorting, and signed endpoints PASS";
+  _ = must "std/list size lemmas not PROVEN: {missing}" (missing == []) lout >>
+      execute root work "library" lexe False "0\n0\n1\n3\n2\n3\n5\n" >>
+      print "Standard list size proofs, including unique and sorting, and signed endpoints PASS";
   (bc, bout, berr, bexe) = build root work "byte-string" byteString False;
-  _ = must "byte-string build exit {bc}" (bc == 0) (bout + berr);
-  _ = execute root work "byte-string" bexe False "10\n";
-  _ = print "UTF-8 and raw byte payload lengths preserve native outputs PASS";
+  _ = must "byte-string build exit {bc}" (bc == 0) (bout + berr) >>
+      execute root work "byte-string" bexe False "10\n" >>
+      print "UTF-8 and raw byte payload lengths preserve native outputs PASS";
   (tc, tout, terr, texe) = build root work "minimum-trap" minTrap False;
-  _ = must "minimum-trap build exit {tc}" (tc == 0) (tout + terr);
-  _ = List.map (fn h -> ProcessResult rc ro re = H.call [texe] (("FPR_HARTS",h) :: envFor root work False) 30000;
+  _ = must "minimum-trap build exit {tc}" (tc == 0) (tout + terr) >>
+      List.map (fn h -> ProcessResult rc ro re = H.call [texe] (("FPR_HARTS",h) :: envFor root work False) 30000;
       must "minimum-trap on {h} harts: want exit 0 and stdout 'before' then the exact length 1, got exit {rc}" (rc == 0 and ro == "before\n1\n") (ro + re)) ["1","4"];
   _ = print "Size lemmas at the Int endpoint keep the exact answer and its effect prefix PASS";
   # A 2 GiB heap cap turns a path blow-up into a failed build, not a stuck
@@ -78,8 +78,8 @@ main u = root = H.root Unit; work = tempDir "fpr-result-sizes";
   src = "{work}/branchy.fpr"; bexe2 = "{work}/branchy";
   _ = H.writeFile src (unwrap (Utf8.encode branchy));
   ProcessResult pc pout perr = H.call ["{root}/fpr","build","--cost",src,"--harts","4","-o",bexe2] (("GHCRTS","-M2g") :: envFor root work False) 120000;
-  _ = must "branchy: build exit {pc} (want 0 within a 2 GiB heap)" (pc == 0) (pout + perr);
-  _ = execute root work "branchy" bexe2 False "branchy: HOLDS\n";
-  _ = print "A body with 2^40 paths gets no size lemma and compiles in bounded memory PASS";
+  _ = must "branchy: build exit {pc} (want 0 within a 2 GiB heap)" (pc == 0) (pout + perr) >>
+      execute root work "branchy" bexe2 False "branchy: HOLDS\n" >>
+      print "A body with 2^40 paths gets no size lemma and compiles in bounded memory PASS";
   H.settle "result-sizes" root (List.fold (fn acc i -> if List.has i acc then acc else List.append acc [i]) [] failed).
 >! main Unit.

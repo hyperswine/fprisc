@@ -10,23 +10,23 @@ probe ctx mode name src want =
   else error "{name} {mode} expected '{want}', exit {c}\n{o}{e}".
 lib = "T = use \"std/typedactor\".\n".
 both ctx name src want =
-  _ = probe ctx "check" name "{lib}{src}\nmain = Unit." want;
+  probe ctx "check" name "{lib}{src}\nmain = Unit." want >>
   probe ctx "sol" name "{lib}{src}\n> print 1." want.
 mail ctx name body =
   why = "already has a typed mailbox";
-  _ = probe ctx "run" name "{lib}main = {body}." why;
+  probe ctx "run" name "{lib}main = {body}." why >>
   probe ctx "sol" name "{lib}>! {body}." why.
 >! ctx = (H.root Unit,tempDir "actor-safety");
-  _ = both ctx "actor" "bad n = Handle.toActor n." "bad is unsafe";
-  _ = both ctx "self" "bad n = Handle.toSelf n." "bad is unsafe";
-  _ = both ctx "reply" "bad n = Handle.toReply (n,n,n)." "bad is unsafe";
-  _ = both ctx "await" "bad me = Handle.await me." "bad is unsafe";
-  _ = both ctx "untyped" "bad who = T.untyped who." "bad is unsafe";
-  _ = both ctx "ask" "Query = Type (Read (Reply Int)).\nreadValue : Actor Query -> Int .\nreadValue a = ask (T.current Unit) a Read." "";
-  _ = both ctx "alias" "bad = T.untyped." "bad is unsafe";
+  _ = both ctx "actor" "bad n = Handle.toActor n." "bad is unsafe" >>
+      both ctx "self" "bad n = Handle.toSelf n." "bad is unsafe" >>
+      both ctx "reply" "bad n = Handle.toReply (n,n,n)." "bad is unsafe" >>
+      both ctx "await" "bad me = Handle.await me." "bad is unsafe" >>
+      both ctx "untyped" "bad who = T.untyped who." "bad is unsafe" >>
+      both ctx "ask" "Query = Type (Read (Reply Int)).\nreadValue : Actor Query -> Int .\nreadValue a = ask (T.current Unit) a Read." "" >>
+      both ctx "alias" "bad = T.untyped." "bad is unsafe";
   _ = both ctx "caller" "bad : Reply Int -> Result Unit String .\nbad r = (who,to) = T.caller r; T.reply to \"wrong\"." "do not match";
-  _ = both ctx "explicit" "cast : unsafe AnyActor -> Actor Int .\ncast who = T.untyped who." "";
-  _ = both ctx "restore" "bad : Reply Int -> Result Unit String .\nbad r = case T.later r of T.Later f -> T.reply (T.now (T.Later f)) \"wrong\"." "do not match";
-  _ = mail ctx "nested" "T.withMailbox (fn _ -> T.withMailbox (fn _ -> print 2))";
+  _ = both ctx "explicit" "cast : unsafe AnyActor -> Actor Int .\ncast who = T.untyped who." "" >>
+      both ctx "restore" "bad : Reply Int -> Result Unit String .\nbad r = case T.later r of T.Later f -> T.reply (T.now (T.Later f)) \"wrong\"." "do not match" >>
+      mail ctx "nested" "T.withMailbox (fn _ -> T.withMailbox (fn _ -> print 2))";
   _ = mail ctx "again" "_ = T.withMailbox (fn _ -> print 1); T.withMailbox (fn _ -> print 2)";
   print "actor safety: PASS".

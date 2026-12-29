@@ -490,9 +490,9 @@ ensureMeta work component version platform fetchMissing assets =
   if hasReleaseFiles work component platform then Unit
   else if not fetchMissing then error "no {manifestOf platform}/SHA256SUMS for {component} {version} under {assets}"
   else
-    _ = ensureDir work;
-    _ = unwrap (downloadFile (assetUrl component version (checksumFile component platform)) "{work}/{checksumFile component platform}" True);
-    _ = unwrap (downloadFile (assetUrl component version (manifestOf platform)) "{work}/{manifestOf platform}" True);
+    fetch = fn name -> downloadFile (assetUrl component version name) "{work}/{name}" True;
+    ensureDir work >>
+    unwrap (fetch (checksumFile component platform) |>? (fn _ -> fetch (manifestOf platform))) >>
     Unit.
 
 ensureArchive : String -> String -> String -> Bool -> Unit .
@@ -504,8 +504,7 @@ ensureArchive path url sha fetchMissing =
     if not present then error "missing archive {path}"
     else error "{path} SHA-256 {current} does not match SHA256SUMS {sha}"
   else
-    _ = unwrap (downloadFile url path True);
-    again = String.lower (unwrap (sha256Of path));
+    again = String.lower (unwrap (downloadFile url path True |>? (fn _ -> sha256Of path)));
     if again == String.lower sha then Unit else error "{path} SHA-256 {again} does not match SHA256SUMS {sha}".
 
 buildEntry : unsafe String -> String -> String -> String -> String -> Bool -> Bool -> Result (String, String, String, String, String, Int, String, List String, Bool) String .
@@ -586,10 +585,9 @@ requireExistingSig pub allowUnsigned indexPath sigPath =
 
 writeSignedIndex : String -> String -> String -> String -> String -> Unit .
 writeSignedIndex key pub indexPath sigPath body =
-  _ = if key == "" then error "need --key PATH to sign" else Unit;
-  _ = writeText indexPath body;
-  _ = unwrap (signIndex key pub indexPath sigPath);
-  _ = unwrap (verifyIndex pub indexPath sigPath);
+  if key == "" then error "need --key PATH to sign" else
+  writeText indexPath body >>
+  unwrap (signIndex key pub indexPath sigPath |>? (fn _ -> verifyIndex pub indexPath sigPath)) >>
   print "signed {indexPath}".
 
 updateIndex : unsafe String -> String -> String -> Bool -> Bool -> String -> List (String, String, String, String, String, Int, String, List String, Bool) -> List String .
@@ -602,7 +600,7 @@ updateIndex tap pub key allowUnsigned dryRun component items =
   _ = requireExistingSig pub allowUnsigned indexPath sigPath;
   current = unwrap (readJson indexPath);
   _ = checkIndexHeader indexPath component current;
-  existing = unwrap (J.items (unwrap (J.get "entries" current)));
+  existing = unwrap (J.get "entries" current |>? J.items);
   added = List.map fromFields items;
   (next, replaced) = unwrap (insertEntries existing added);
   versions = String.join ", " (List.map versionOf items);
@@ -619,6 +617,14 @@ writeEntry dest fields dryRun =
   text = entryText fields;
   _ = if dryRun then print (String.trim text) else writeText dest text;
   announce fields dest dryRun.
+
+# Check arguments in order before doing any filesystem work for the release.
+checkDestination : Bool -> Bool -> String -> String -> Result Unit String .
+checkDestination entryOnly dryRun tap key =
+  if not entryOnly and tap == "" then Err "need --tap DIR (or $FPR_TAP, or a sibling homebrew-tap checkout)"
+  else if not entryOnly and not dryRun and key == "" then Err "need --key PATH to sign (the fpr-release private key stays on this machine)"
+  else if key != "" and not (existsFile key) then Err "private key not found: {key}"
+  else Ok Unit.
 
 run : unsafe CLI.Parsed -> Unit .
 run parsed =
@@ -637,9 +643,7 @@ run parsed =
       cache = CLI.valueOr (defaultCache Unit) "cache" parsed;
       entriesDir = CLI.valueOr (defaultEntries Unit) "entries-dir" parsed;
       fetchMissing = assets == "";
-      _ = if (not entryOnly) and tap == "" then error "need --tap DIR (or $FPR_TAP, or a sibling homebrew-tap checkout)" else Unit;
-      _ = if (not entryOnly) and (not dryRun) and key == "" then error "need --key PATH to sign (the fpr-release private key stays on this machine)" else Unit;
-      _ = if key != "" and not (existsFile key) then error "private key not found: {key}" else Unit;
+      _ = unwrap (checkDestination entryOnly dryRun tap key);
       pub = CLI.valueOr (if tap == "" then "" else "{tap}/toolchains/release.pub") "pub" parsed;
       parsedSpecs = List.map (fn token -> unwrap (parseSpec token)) specs;
       _ = ensureDir cache;

@@ -28,14 +28,14 @@ trial label f n i =
   output = Vector.Lin.map (f a) input;
   ticks = Sys.mtime Unit - start;
   (last, v) = Vector.Lin.get (n - 1) output;
-  _ = Vector.Lin.free v;
+  Vector.Lin.free v;
   if last == f a (n - 1) then print "{label} {n} {i} {ticks} {last}" else error "wrong map".
-sweep label f n = _ = List.map (trial label f n) (List.range 1 25); Unit.
+sweep label f n = List.map (trial label f n) (List.range 1 25) >> Unit.
 sizes label f =
   ns = if args Unit == ["holdout"] then [8192,32768,98304,196608,393216,786432] else [4096,16384,65536,131072,262144,524288,1048576];
   _ = List.map (sweep label f) ns; Unit.
 main =
-  _ = sizes "affine" affine;
-  _ = sizes "scale" scale;
-  _ = sizes "mix" mix;
+  sizes "affine" affine >>
+  sizes "scale" scale >>
+  sizes "mix" mix >>
   sizes "dense" dense.

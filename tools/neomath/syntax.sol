@@ -200,7 +200,7 @@ lexLines : List SourceLine -> Result (List Token, List Token) Diagnostic .
 lexLines lines = lexGo (Lexer [] [] [0] [] False (Span 1 1 1 1)) lines.
 lexGo : Lexer -> (lines : List SourceLine | measure lines) -> Result (List Token, List Token) Diagnostic .
 lexGo state lines = case lines of
-    src :: rest -> (case lexLine state src of Ok next -> lexGo next rest | Err why -> Err why)
+    src :: rest -> lexLine state src |>? (fn next -> lexGo next rest)
   | [] -> (case state of Lexer tokens comments indents delimiters _ end -> (case delimiters of
         Token kind _ span :: _ ->
           Err (Diagnostic "NM001" span "I found an unclosed '{kind}'." "Add a matching '{closerOf kind}'.")
@@ -254,11 +254,10 @@ scan src text i rem state = case state of
       else if c == 35 then Ok (endLine (Lexer tokens (commentAt src text i :: comments) indents delimiters False end))
       else if c == 61 and codeAt text (i + 1) == 62 then
         Err (Diagnostic "NM001" (spanIn src i (i + 2)) "NeoMath has no anonymous functions." "Define a named function on a separate line.")
-      else (case tokenAt src text i of
-          Err why -> Err why
-        | Ok (token, next) -> (case delimit token delimiters of
-              Err why -> Err why
-            | Ok open -> scan src text next (rem - 1) (Lexer (token :: tokens) comments indents open False end))).
+      else tokenAt src text i |>? (fn pair ->
+        (token, next) = pair;
+        delimit token delimiters |>? (fn open ->
+          scan src text next (rem - 1) (Lexer (token :: tokens) comments indents open False end))).
 
 # A line ends its statement unless a delimiter is open or its last token continues.
 # `scan` is reached only for a line with a token on it, so the first token is this line's.

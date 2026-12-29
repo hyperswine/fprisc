@@ -16,11 +16,11 @@ unsafe program.
 # ---- shared helpers -------------------------------------------------------------
 eprint message =
   (r, w) = Stream.writeChunk (unwrap (Utf8.encode "{message}\n")) (unwrap (Stream.stderr 4096));
-  _ = Stream.closeWrite w;
+  Stream.closeWrite w >>
   Unit.
 # ends the run with the message on stderr
 die code message = _ = eprint message; _ = Script.exit code; error message.
-usageError usage script message = _ = eprint usage; die 2 "{script}: error: {message}".
+usageError usage script message = eprint usage >> die 2 "{script}: error: {message}".
 # prints help and ends the run successfully
 helpExit text = _ = print text; _ = Script.exit 0; error "help".
 
@@ -44,19 +44,16 @@ reprBytes b =
 
 sha256Hex b = Hex.encode (Sha256.bytes b).
 # a whole file's bytes, now (an immediate read: esptool writes the files read here)
-readFileBytes path = case Stream.openRead path 65536 of
-    Err why -> Err why
-  | Ok reader ->
-      (result, next) = Stream.foldChunks (fn acc b -> b :: acc) [] reader;
-      _ = Stream.closeRead next;
-      (case result of Ok parts -> Ok (Bytes.concat (List.rev parts)) | Err why -> Err why).
+readFileBytes path = Stream.openRead path 65536 |>? (fn reader ->
+  (result, next) = Stream.foldChunks (fn acc b -> b :: acc) [] reader;
+  _ = Stream.closeRead next;
+  mapOk (fn parts -> Bytes.concat (List.rev parts)) result).
 # a new file with these bytes, now; refuses an existing file (Python's "x" mode)
-createFileNow path bytes = case Stream.openWrite path (Numeric.max 1 (Bytes.len bytes)) of
-    Err why -> Err why
-  | Ok writer ->
-      (result, next) = Stream.writeChunk bytes writer;
-      closed = Stream.closeWrite next;
-      (case result of Err why -> Err why | Ok u -> closed).
+createFileNow path bytes =
+  Stream.openWrite path (Numeric.max 1 (Bytes.len bytes)) |>? (fn writer ->
+    (result, next) = Stream.writeChunk bytes writer;
+    closed = Stream.closeWrite next;
+    result |>? (fn _ -> closed)).
 
 # the esptool command: ESPTOOL split on spaces, or esptool.py
 esptoolCommand u = case Env.get "ESPTOOL" of
@@ -89,7 +86,7 @@ scriptDirFromCommand name =
   | [] -> die 1 "cannot find {name} on the command line; set FPR_C3_BOARD to its directory".
 
 # A failure closes the port first.
-fail s message = _ = Serial.close s; die 1 message.
+fail s message = Serial.close s >> die 1 message.
 
 # everything up to and including the marker within 12 s; bytes after it stay
 # for the next read
@@ -147,7 +144,7 @@ attachRead port =
   s2 = quiet 12000 "Logger console did not become quiet" s;
   payload = payloadBytes Unit;
   s3 = readFile payload s2;
-  _ = Serial.close s3;
+  Serial.close s3 >>
   passLine "attached read" payload.
 
 echoChunks payload start s =

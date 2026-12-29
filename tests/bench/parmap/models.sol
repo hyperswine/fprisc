@@ -50,7 +50,7 @@ trial label showValue model n i =
   ticks = Sys.mtime Unit - start;
   ix = (i * 104729) % n;
   (got, rest) = Vector.Lin.get ix predictions;
-  _ = Vector.Lin.free rest;
+  Vector.Lin.free rest;
   sample = showValue got;
   if sample == showValue (model (lo + ix)) then print "{label} {n} {i} {ticks} {sample}"
   else error "prediction mismatch in {label}".
@@ -62,11 +62,11 @@ sweep label showValue model reps n =
     (weight 64) (weight 192) (weight 320) (weight 448);
   score = fn i -> if (classifier ((2 * i + 1) * 1024) > 0) == positive (2 * i + 1) then 1 else 0;
   correct = List.sum (List.map score (List.range (0 - 256) 255));
-  _ = print "fit linear {w} {bias} quadratic {a} {b} {c} rbf {correct}/512";
+  print "fit linear {w} {bias} quadratic {a} {b} {c} rbf {correct}/512";
   smoke = args Unit == ["smoke"];
   sizes = if smoke then [1033] else [1024,4096,32768,131072,524288,1048576];
   reps = if smoke then 3 else if args Unit == ["sustained"] then 120 else 25;
-  _ = List.map (sweep "linear" str (linear w bias) reps) sizes;
-  _ = List.map (sweep "quadratic" F64.str (quadratic a b c) reps) sizes;
-  _ = List.map (sweep "rbf" str classifier reps) sizes;
+  List.map (sweep "linear" str (linear w bias) reps) sizes >>
+  List.map (sweep "quadratic" F64.str (quadratic a b c) reps) sizes >>
+  List.map (sweep "rbf" str classifier reps) sizes >>
   Unit.

@@ -26,7 +26,7 @@ people = [
 keyFile work (name, hex) =
   seed = unwrap (E.fromHex hex); public = E.hex (Ed.publicKey seed);
   secret = E.base64 (unwrap (E.fromHex "302e020100300506032b657004220420") + seed);
-  _ = writeNow "{work}/{name}.json" "\{\"v\":1,\"algorithm\":\"Ed25519\",\"name\":\"{name}\",\"public\":\"{public}\",\"private\":\"{secret}\"\}\n";
+  writeNow "{work}/{name}.json" "\{\"v\":1,\"algorithm\":\"Ed25519\",\"name\":\"{name}\",\"public\":\"{public}\",\"private\":\"{secret}\"\}\n";
   "{name}={public}".
 keyFiles work = List.map (fn (name, _) -> "{work}/{name}.json") people.
 
@@ -34,14 +34,14 @@ keyFiles work = List.map (fn (name, _) -> "{work}/{name}.json") people.
 started : List String -> (Int, Child).
 started argv = (line, child) = Child.expect "\n" 60000 (unwrap (Child.open argv)); text = String.trim (H.text (unwrap line));
   if String.startsWith "ready " text then (parseInt (String.slice text 6 (String.len text)), child)
-  else _ = Child.kill child; error "api: {argv} said {text}, not its port".
+  else Child.kill child >> error "api: {argv} said {text}, not its port".
 get port path = ProcessResult code out err = H.call ["curl","-s","-i","--max-time","10","http://127.0.0.1:{port}{path}"] [] 15000;
   _ = must (code == 0) "GET {path}: {err}"; out.
 bodyOf answer = at = strIndexOf "\r\n\r\n" answer; String.slice answer (at + 4) (String.len answer).
 
 # one run of the calls: `host` is the start of its command
 calls root work host mode port at = ("{mode}, {String.join " " host}", List.concat [host, [mode, "http://127.0.0.1:{port}", "{at}"], keyFiles work], "", [("FPR_HOME",root)], 100000).
-said (name, code, out, err) = _ = must (code == 0) "{name}: exit {code}\n{out}{err}"; out.
+said (name, code, out, err) = must (code == 0) "{name}: exit {code}\n{out}{err}" >> out.
 golden root name (label, code, out, err) = want = readPath "{root}/tests/api/{name}.expected";
   must (code == 0 and out == want) "{label}: exit {code}, it said\n{out}{err}\nwant\n{want}".
 
@@ -51,13 +51,13 @@ round (root, work, server, names) (side, before, after) =
   serve = List.append [server, "0", "{work}/{side}.kvlog"] names;
   (port, child) = started serve;
   client = bodyOf (get port "/api/v1/client.fpr");
-  _ = must (client == readPath "{root}/tests/api/notes.fpr") "the client the API makes is not tests/api/notes.fpr:\n{client}";
+  must (client == readPath "{root}/tests/api/notes.fpr") "the client the API makes is not tests/api/notes.fpr:\n{client}";
   # a signed request is good for five minutes
   at = timeNow Unit;
   _ = List.map (golden root "first") (H.parallel 1 [calls root work before "first" port at]);
   page = get port "/";
-  _ = must (String.contains "Notes (6)" page and String.contains "bob" page) "the page does not show what the API changed: {page}";
-  _ = Child.kill child;
+  must (String.contains "Notes (6)" page and String.contains "bob" page) "the page does not show what the API changed: {page}";
+  Child.kill child;
   (port2, child2) = started serve;
   _ = List.map (golden root "again") (H.parallel 1 [calls root work after "again" port2 at]);
   _ = Child.kill child2; Unit.
@@ -73,23 +73,23 @@ trouble (root, work, server, names) native =
   store = "{work}/trouble.kvlog"; serve = List.append [server, "0", store] names; at = timeNow Unit;
   (port, child) = started serve;
   same = List.map said (H.parallel 8 (List.map (fn i -> calls root work native "race" port at) (List.range 1 8)));
-  _ = must (List.map (fn out -> out == "one of many: 1 from all of us by cy, red\n") same == List.map (fn _ -> True) same) "eight at once: {same}";
-  _ = must (String.contains "\"total\":1" (get port "/api/v1/notes")) "eight at once made more than one note";
+  must (List.map (fn out -> out == "one of many: 1 from all of us by cy, red\n") same == List.map (fn _ -> True) same) "eight at once: {same}";
+  must (String.contains "\"total\":1" (get port "/api/v1/notes")) "eight at once made more than one note";
   run = fn argv -> (ProcessResult code _ err = H.call argv [] 5000; must (code == 0) "{argv}: {err}");
   unsaved = fn u -> String.trim (String.join "" (List.map said (H.parallel 1 [calls root work native "unsaved" port at])));
   refusal = "unsaved: failed, the store cannot be written: the change, if there was one, is not saved yet (503)";
   _ = run ["mv", store, "{store}.away"]; _ = run ["mkdir", store];
   first = unsaved Unit; second = unsaved Unit;
-  _ = must (first == refusal and second == refusal) "with no store: {first}, then {second}";
+  must (first == refusal and second == refusal) "with no store: {first}, then {second}";
   _ = run ["rmdir", store]; _ = run ["mv", "{store}.away", store];
   # it is tried again every second, with nobody asking
-  _ = must (holds 60 "kept?" store) "the store came back, and half a minute later the change is not in it";
-  _ = Child.kill child;
+  must (holds 60 "kept?" store) "the store came back, and half a minute later the change is not in it";
+  Child.kill child;
   (port2, child2) = started serve;
   notes = get port2 "/api/v1/notes?order=Oldest";
-  _ = must (String.contains "\"total\":2" notes and String.contains "kept?" notes) "the change made with no store was lost: {notes}";
+  must (String.contains "\"total\":2" notes and String.contains "kept?" notes) "the change made with no store was lost: {notes}";
   after = String.trim (String.join "" (List.map said (H.parallel 1 [calls root work native "unsaved" port2 at])));
-  _ = must (after == "unsaved: 2 kept? by cy, red") "asked again once it is saved: {after}";
+  must (after == "unsaved: 2 kept? by cy, red") "asked again once it is saved: {after}";
   _ = Child.kill child2; Unit.
 
 main : unsafe Unit -> Unit.
@@ -99,8 +99,8 @@ main u = root = H.root Unit; work = tempDir "fpr-api"; fpr = "{root}/fpr";
   names = List.take 3 (List.map (keyFile work) people);
   native = ["{work}/calls"]; sol = [fpr,"sol","{root}/tests/api/calls.fpr"];
   all = (root, work, "{work}/notes", names);
-  _ = round all ("native", native, sol);
-  _ = round all ("sol", sol, native);
-  _ = trouble all native;
+  round all ("native", native, sol) >>
+  round all ("sol", sol, native) >>
+  trouble all native >>
   print "api: a generated client, native and in Sol: the same answers, once each, over a crash, a race and a missing store PASS".
 >! main Unit.

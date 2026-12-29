@@ -39,7 +39,7 @@ run argv dir = case Proc.runNow (ProcessSpec argv dir [] "" 0) of
   | Ok (ProcessResult code out err) -> error "exit {code}: {argv}\n{out}{err}"
   | Err why -> error "{argv}: {why}".
 say : String -> String -> Unit .
-say path s = _ = run ["rm","-f",path] ""; unwrap (H.writeFile path (unwrap (Utf8.encode s))).
+say path s = run ["rm","-f",path] "" >> unwrap (H.writeFile path (unwrap (Utf8.encode s))).
 
 larger a b = if a > b then a else b.
 smaller a b = if a < b then a else b.
@@ -52,17 +52,17 @@ model root hdl build mhz =
   dir = "{build}/{pin}-{mhz}"; sim = "{dir}/sim";
   if H.isFile sim then sim else
     (_ = print "building the {mhz} MHz board model";
-     _ = run ["mkdir","-p",dir] "";
-     _ = say "{dir}/boot.S" boot;
-     _ = run ["{cross}gcc","-march=rv32im","-mabi=ilp32","-nostdlib","-Wl,-Ttext=0","boot.S","-o","boot.elf"] dir;
-     _ = run ["{cross}objcopy","-O","binary","boot.elf","boot.bin"] dir;
+     _ = run ["mkdir","-p",dir] "" >>
+         say "{dir}/boot.S" boot >>
+         run ["{cross}gcc","-march=rv32im","-mabi=ilp32","-nostdlib","-Wl,-Ttext=0","boot.S","-o","boot.elf"] dir >>
+         run ["{cross}objcopy","-O","binary","boot.elf","boot.bin"] dir;
      fpr = H.envOr "HDL_FPR" "fpr"; system = (if mhz == 54 then "system" else "system27");
-     _ = say "{dir}/core.il" (run [fpr,"run","{hdl}/components/rv32imac/core.fpr"] dir);
-     _ = say "{dir}/board.il" (run [fpr,"run","{hdl}/boards/tangnano20k/rv32imac/{system}.fpr"] dir);
+     _ = say "{dir}/core.il" (run [fpr,"run","{hdl}/components/rv32imac/core.fpr"] dir) >>
+         say "{dir}/board.il" (run [fpr,"run","{hdl}/boards/tangnano20k/rv32imac/{system}.fpr"] dir);
      _ = run [H.envOr "YOSYS" "yosys","-Q","-q","-p","read_rtlil core.il; read_rtlil board.il; hierarchy -check -top system; check -assert; write_cxxrtl system.cc"] dir;
      data = String.trim (run [H.envOr "YOSYS_CONFIG" "yosys-config","--datdir"] dir);
-     _ = run [H.envOr "CXX" "c++","-O2","-std=c++17","-DCLOCK_MHZ={mhz}","-I{data}/include/backends/cxxrtl/runtime","-I.","-I{hdl}/tests/rv32imac","{hdl}/tests/rv32imac/wcet_sim.cc","-o","sim.new"] dir;
-     _ = run ["mv","sim.new","sim"] dir;
+     _ = run [H.envOr "CXX" "c++","-O2","-std=c++17","-DCLOCK_MHZ={mhz}","-I{data}/include/backends/cxxrtl/runtime","-I.","-I{hdl}/tests/rv32imac","{hdl}/tests/rv32imac/wcet_sim.cc","-o","sim.new"] dir >>
+         run ["mv","sim.new","sim"] dir;
      sim).
 
 # ---- the measuring program -------------------------------------------------
@@ -82,7 +82,7 @@ window i c = case c of (name, args, _) ->
 # ---- bounds ----------------------------------------------------------------
 
 number : List String -> J.Json -> Int .
-number ks j = unwrap (J.num (unwrap (J.path ks j))).
+number ks j = unwrap (J.path ks j |>? J.num).
 # the one entry of a list of objects whose key k is this text
 entry k want xs = case List.filter (fn x -> J.get k x == Ok (J.JStr want)) (unwrap (J.items xs)) of
     x :: _ -> x | [] -> error "no {k} {want}".
@@ -112,9 +112,9 @@ undercount : J.Json -> J.Json .
 undercount m =
   less n = case n of J.JNum k -> J.JNum (k - 1) | other -> other;
   cut row = L.fold (fn r k -> J.set k (less (unwrap (J.get k r))) r) row ["compressed","aligned_32","unaligned_32"];
-  class c = J.set "cycles" (J.JArr (List.map cut (unwrap (J.items (unwrap (J.get "cycles" c)))))) c;
+  class c = J.set "cycles" (J.JArr (List.map cut (unwrap (J.get "cycles" c |>? J.items)))) c;
   model = unwrap (J.get "cycle_model" m);
-  J.set "cycle_model" (J.set "retire" (J.JNum 0) model) (J.set "instruction_classes" (J.JArr (List.map class (unwrap (J.items (unwrap (J.get "instruction_classes" m)))))) m).
+  J.set "cycle_model" (J.set "retire" (J.JNum 0) model) (J.set "instruction_classes" (J.JArr (List.map class (unwrap (J.get "instruction_classes" m |>? J.items)))) m).
 
 # `fpr wcet`, whose status 3 says some bounds are conditional (the runs here
 # keep to small Ints and no traps)
@@ -158,7 +158,7 @@ check root hdl build work mhz march =
   _ = (if J.get "image_blake3" short == J.get "image_blake3" report then Unit else error "the two analyses are of different images");
   caught = over False wrong short seen;
   _ = (if caught > 0 then Unit else error "wcet-board: a manifest one clock short per instruction passed at {mhz} MHz, {march}");
-  _ = print "  one clock short per instruction: {caught} of {L.length cases} over, as it must be";
+  print "  one clock short per instruction: {caught} of {L.length cases} over, as it must be" >>
   L.length cases.
 
 >! root = H.root Unit; work = tempDir "fpr-wcet-board"; build = H.envOr "WCET_BUILD" "{root}/build/wcet";

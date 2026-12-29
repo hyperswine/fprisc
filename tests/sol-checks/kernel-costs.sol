@@ -95,7 +95,7 @@ main u = root = H.root Unit; work = tempDir "fpr-kernel-costs"; path = "{root}/t
   _ = (if dear == [] then Unit else error "kernel-costs:\n{String.join "\n" dear}");
   if H.envOr "FPR_KERNEL_RECORD" "0" == "1" then
     notes = List.filter (fn l -> String.startsWith "#" l) (String.lines (readPath path));
-    _ = writeNow path (String.join "\n" (notes + [header] + List.map row now + List.map row adds) + "\n");
+    writeNow path (String.join "\n" (notes + [header] + List.map row now + List.map row adds) + "\n");
     print "kernel-costs: wrote {path}"
   else
     base = table path;

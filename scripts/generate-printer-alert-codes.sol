@@ -59,8 +59,8 @@ generate root dir =
       provenance = J.JObj [("schema",J.JNum 1),("sources",J.JArr (List.rev sources)),("category_counts",J.JObj counts),
         ("ambiguous_codes_omitted",J.JNum multiple),("meaning",J.JStr "Exact-code categories, not diagnoses. Unknown/ambiguous codes retain raw identifiers and official help links."),
         ("protocol_source",J.JStr "https://github.com/bambulab/BambuStudio/blob/master/src/slic3r/GUI/DeviceCore/DevHMS.cpp")];
-      _ = writePath "{root}/examples/printer-dashboard/printeralertcodes.fpr" body;
-      _ = writePath "{root}/docs/printer-alert-catalog.json" (J.pretty provenance + "\n");
+      _ = writePath "{root}/examples/printer-dashboard/printeralertcodes.fpr" body >>
+          writePath "{root}/docs/printer-alert-catalog.json" (J.pretty provenance + "\n");
       total = List.fold (fn n pair -> (_,items) = pair; n + List.len items) 0 selected;
       print "Generated {total} exact code categories".
 main : Unit -> Unit .

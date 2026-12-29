@@ -60,5 +60,5 @@ expectAdvice root work env label file wanted =
   # no deprecated copy is left in std/
   left = List.filter (fn m -> isOk (readBytes "{root}/std/{m}.fpr")) moved;
   failed = List.append failed (if left == [] then _ = print "PASS no deprecated copies in std"; [] else _ = print "FAIL deprecated copies left: {left}"; left);
-  _ = print "std-deprecations: {List.len failed} failures";
+  print "std-deprecations: {List.len failed} failures" >>
   H.settle "std-deprecations" root failed.

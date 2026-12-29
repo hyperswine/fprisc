@@ -50,8 +50,8 @@ rowOf line = case String.split 9 line of n :: l :: _ -> [(n, l)] | _ -> [].
   _ = List.map (fn r -> (n, l) = r; print "{n}: unknown layer {l}") badLayer;
   upward = List.concat (List.map (importFindings root table) (List.filter (fn m -> List.has m names) modules));
   ProcessResult icode iout ierr = H.call ["{root}/fpr","sol","{root}/tools/std-identities.sol","check"] [("FPR_HOME",root),("FPR_PATH",root)] 600000;
-  _ = print (String.trim (iout + ierr));
+  print (String.trim (iout + ierr));
   identity = if icode == 0 then [] else ["std-layers:identities"];
   findings = List.concat [List.map (fn m -> "std-layers:{m}") unrowed, List.map (fn n -> "std-layers:{n}") stale, List.map (fn r -> (n, l) = r; "std-layers:{n}") badLayer, upward, identity];
-  _ = print "std layers: {List.len modules} modules, {List.len table} rows, {List.len findings} findings";
+  print "std layers: {List.len modules} modules, {List.len table} rows, {List.len findings} findings" >>
   H.settle "std-layers" root findings.

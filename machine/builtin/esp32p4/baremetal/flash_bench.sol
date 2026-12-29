@@ -103,10 +103,10 @@ readFileText path = case Utf8.decode (readFileBytes path) of Ok t -> t | Err why
 
 backupImage path digestPath =
   data = readFileBytes path;
-  _ = (if Bytes.len data != flashBytes then fail "Expected the original 32 MiB flash backup" else Unit);
-  _ = (if Hex.encode (Sha256.bytes data) != String.trim (readFileText digestPath) then fail "Backup SHA-256 mismatch" else Unit);
-  _ = (if C.sliceB slot (testEnd - slot) data != ffBytes (testEnd - slot) then fail "The proposed test allocation is occupied" else Unit);
-  data.
+  if Bytes.len data != flashBytes then fail "Expected the original 32 MiB flash backup"
+  else if Hex.encode (Sha256.bytes data) != String.trim (readFileText digestPath) then fail "Backup SHA-256 mismatch"
+  else if C.sliceB slot (testEnd - slot) data != ffBytes (testEnd - slot) then fail "The proposed test allocation is occupied"
+  else data.
 
 # label.rstrip(b"\0")
 stripNul b = n = Bytes.len b; if n > 0 and u8At (n - 1) b == 0 then stripNul (C.sliceB 0 (n - 1) b) else b.
@@ -161,10 +161,10 @@ appBad = "Expected a verified P4 Builtin flash bench image".
 checkedApp path =
   data = readFileBytes path;
   len = Bytes.len data;
-  _ = (if len < 8 then fail "unpack requires a buffer of 8 bytes" else Unit);
-  _ = (if u8At 0 data != 233 then fail "Invalid firmware image magic=0x{C.hexOf (u8At 0 data)}" else Unit);
-  _ = (if len < 24 then fail "unpack requires a buffer of 16 bytes" else Unit);
-  chipId = u16At 12 data;
+  chipId = if len < 8 then fail "unpack requires a buffer of 8 bytes"
+    else if u8At 0 data != 233 then fail "Invalid firmware image magic=0x{C.hexOf (u8At 0 data)}"
+    else if len < 24 then fail "unpack requires a buffer of 16 bytes"
+    else u16At 12 data;
   _ = (if chipId != 18 then print "Unexpected chip id in image. Expected 18 but value was {chipId}. Is this image for a different chip model?" else Unit);
   appendDigest = u8At 23 data;
   _ = (if appendDigest != 0 and appendDigest != 1 then fail "('Invalid value for append_digest field (0x%02x). Should be 0 or 1.', {appendDigest})" else Unit);
@@ -230,7 +230,7 @@ verifyBatch ses pairs =
   List.map (fn p -> (o, f) = p;
       case List.filter (fn v -> (vf, ok) = v; vf == f) found of
         (vf, ok) :: rest -> ok
-      | [] -> _ = print (chomp out); fail "esptool verify_flash exited {code}") pairs.
+      | [] -> print (chomp out) >> fail "esptool verify_flash exited {code}") pairs.
 verifyFiles ses pairs = if pairs == [] then [] else
   List.append (verifyBatch ses (List.take 100 pairs)) (verifyFiles ses (List.drop 100 pairs)).
 
@@ -270,17 +270,17 @@ install ses backup old bench app =
   _ = assertReadback ses [(table, old), (0, C.sliceB 0 table backup), (65536, C.sliceB 65536 4194304 backup), (slot, C.sliceB slot (testEnd - slot) backup)];
   before = outsideTest ses backup;
   # Publish the selector and the table only after the app passes readback.
-  _ = program ses slot app;
-  _ = program ses selector otaSelector;
-  _ = program ses table bench;
-  _ = outsideUnchanged ses before;
+  program ses slot app >>
+  program ses selector otaSelector >>
+  program ses table bench >>
+  outsideUnchanged ses before >>
   print "Verified temporary P4 flash bench layout and test app.".
 
 replaceApp ses backup bench previous app =
   end = slot + (Bytes.len previous + sector - 1) / sector * sector;
   _ = assertReadback ses [(table, bench), (65536, C.sliceB 65536 4194304 backup), (selector, otaSelector), (slot, previous),
         (end, cut end (slot + slotSize) backup)];
-  _ = program ses slot app;
+  program ses slot app >>
   print "Verified replacement P4 test app. Partition table and selector retained.".
 
 restore ses backup old bench =
@@ -290,9 +290,9 @@ restore ses backup old bench =
   before = outsideTest ses backup;
   _ = (if live != old then program ses table old else Unit);
   # The test allocation was completely erased before staging.
-  _ = espMust ses ["erase_region", C.hex0x slot, C.hex0x (testEnd - slot)];
-  _ = assertReadback ses [(slot, C.sliceB slot (testEnd - slot) backup)];
-  _ = outsideUnchanged ses before;
+  espMust ses ["erase_region", C.hex0x slot, C.hex0x (testEnd - slot)] >>
+  assertReadback ses [(slot, C.sliceB slot (testEnd - slot) backup)] >>
+  outsideUnchanged ses before >>
   print "Verified original partition table, erased bench space and factory boot selection.".
 
 bootGo marker deadline output s =
@@ -300,7 +300,7 @@ bootGo marker deadline output s =
   (r, s2) = Serial.read 512 200 s;
   case r of
     Ok more -> bootGo marker deadline (Bytes.concat [output, more]) s2
-  | Err why -> _ = Serial.close s2; fail "serial port: {why}".
+  | Err why -> Serial.close s2 >> fail "serial port: {why}".
 verifyFactoryBoot port tool =
   s = (case Serial.open port 115200 of Ok p -> p | Err why -> fail "{port}: {why}");
   _ = print "Hard resetting via RTS pin...";
@@ -333,7 +333,7 @@ operate command port mac backup old bench app previous =
   _ = (if String.len device != 4 or String.slice device 2 4 != "19" then fail "Expected 32 MiB flash" else Unit);
   if command == "install" then install ses backup old bench app
   else if command == "replace" then replaceApp ses backup bench previous app
-  else _ = restore ses backup old bench; verifyFactoryBoot port tool.
+  else restore ses backup old bench >> verifyFactoryBoot port tool.
   # After install, the flash checker opens the console before it resets.
 
 # ---- command line ---------------------------------------------------------------------
@@ -350,8 +350,8 @@ main2 parsed command backupPath digestPath =
   imagePath = CLI.valueOr "" "image" parsed;
   app = (if imagePath == "" then Bytes.empty Unit else checkedApp imagePath);
   if command == "plan" then
-    _ = print "Verified backup, original table, and erased test allocation.";
-    _ = print "OTA slot {C.hex0x slot}, selector {C.hex0x selector}, journal {C.hex0x journal}, scratch {C.hex0x scratch}.";
+    _ = print "Verified backup, original table, and erased test allocation." >>
+        print "OTA slot {C.hex0x slot}, selector {C.hex0x selector}, journal {C.hex0x journal}, scratch {C.hex0x scratch}.";
     (if imagePath != "" then print "Verified {Bytes.len app}-byte P4 flash image." else Unit)
   else
   port = CLI.valueOr "" "port" parsed;

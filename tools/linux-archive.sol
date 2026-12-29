@@ -60,7 +60,7 @@ smokeSteps archive = String.join " && " [
 buildImage : Unit -> Unit | coeffect ArchiveEnv | effect Ops.Process, Ops.Warning.
 buildImage Unit =
   cfg = get ArchiveEnv;
-  _ = Ops.runCommand ["mkdir","-p",cfg.out,"{cfg.cache}/build","{cfg.cache}/cabal",cfg.packages];
+  Ops.runCommand ["mkdir","-p",cfg.out,"{cfg.cache}/build","{cfg.cache}/cabal",cfg.packages];
   _ = perform Ops.Warning.report "image for {cfg.platform}";
   Ops.runCommand ["docker","build","-q","--platform",cfg.platform,"-t","fprisc-linux-build","{cfg.root}/packaging/linux"].
 
@@ -81,7 +81,7 @@ smokeTestArchive Unit =
   cfg = get ArchiveEnv;
   _ = perform Ops.Warning.report "clean smoke test";
   archive = if cfg.version == "" then "/out/fprisc-*.tar.gz" else "/out/release/fprisc-*.tar.gz";
-  _ = Ops.runCommand ["docker","run","--rm","--platform",cfg.platform,"-v","{cfg.out}:/out:ro","debian:bookworm-slim","sh","-c",smokeSteps archive];
+  Ops.runCommand ["docker","run","--rm","--platform",cfg.platform,"-v","{cfg.out}:/out:ro","debian:bookworm-slim","sh","-c",smokeSteps archive];
   perform Ops.Warning.report "passed ({cfg.out})".
 
 resolveConfig : List String -> ArchiveConfig | effect Ops.Process, IO.

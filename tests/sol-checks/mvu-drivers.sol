@@ -31,10 +31,10 @@ served root work name argv =
   check (labels == [1,2,2,2]) "Live, {name}: unexpected timer journal {events}".
 >! root = H.root Unit;
   work = tempDir "fpr-mvu";
-  _ = List.map (build root work) ["terminal","game","live"];
-  _ = terminal work;
+  _ = List.map (build root work) ["terminal","game","live"] >>
+      terminal work;
   game = runIn work ["{work}/game"];
-  _ = check (String.contains "game over [mvu:" game and String.contains "1 statics builds" game) game;
-  _ = served root work "compiled" ["{work}/live"];
-  _ = served root work "Sol" ["{root}/fpr","sol","{root}/tests/mvu/live.fpr"];
+  check (String.contains "game over [mvu:" game and String.contains "1 statics builds" game) game >>
+  served root work "compiled" ["{work}/live"] >>
+  served root work "Sol" ["{root}/fpr","sol","{root}/tests/mvu/live.fpr"] >>
   print "MVU counter: play, terminal, game, and Live compiled and in Sol, passed".

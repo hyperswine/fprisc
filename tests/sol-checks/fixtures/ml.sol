@@ -8,27 +8,27 @@ probe : F32 -> F32 .
 probe x = (x + 1f) - x.
 > xs = List.map (fn i -> F32.ofInt (16777216 + i * 4)) (List.range 0 4096);
   ys = Vector.Lin.toList (Vector.Lin.map probe (Vector.Lin.fromList xs));
-  _ = assert (ys ! 2000 == 0f and probe 16777216f == 0f) "F32 intermediate";
-  _ = assert ((16777216.0 + 1.0) - 16777216.0 == 1.0) "F64 changed";
-  _ = assert (M.bits (M.bfloat 1.00390625f) == 16256) "even tie";
-  _ = assert (M.bits (M.bfloat 1.01171875f) == 16258) "odd tie";
-  _ = assert (M.widen (M.bfloat -2.5f) == -2.5f) "negative BF16";
+  assert (ys ! 2000 == 0f and probe 16777216f == 0f) "F32 intermediate";
+  assert ((16777216.0 + 1.0) - 16777216.0 == 1.0) "F64 changed";
+  assert (M.bits (M.bfloat 1.00390625f) == 16256) "even tie";
+  assert (M.bits (M.bfloat 1.01171875f) == 16258) "odd tie";
+  assert (M.widen (M.bfloat -2.5f) == -2.5f) "negative BF16";
   a = M.fromList [2,3] [1f,2f,3f,4f,5f,6f];
   b = M.transpose a;
-  _ = assert (M.bytes a == 24 and M.lowBytes (M.toBF16 a) == 12) "storage";
-  _ = assert (same (M.toList (M.matmul a b)) [14f,32f,32f,77f]) "matmul";
-  _ = assert (same (M.toList (M.mixed (M.toBF16 a) (M.toBF16 b))) [14f,32f,32f,77f]) "mixed";
-  _ = assert (same (M.toList (M.dense b (M.vector [1f,2f]) a)) [15f,34f,33f,79f]) "bias";
-  _ = assert (same (M.toList (M.rowSums a)) [6f,15f] and same (M.toList (M.columnSums a)) [5f,7f,9f]) "reductions";
-  _ = assert (M.sum (M.matmul (M.fill [2,0] 1f) (M.fill [0,3] 1f)) == 0f) "zero inner";
+  assert (M.bytes a == 24 and M.lowBytes (M.toBF16 a) == 12) "storage";
+  assert (same (M.toList (M.matmul a b)) [14f,32f,32f,77f]) "matmul";
+  assert (same (M.toList (M.mixed (M.toBF16 a) (M.toBF16 b))) [14f,32f,32f,77f]) "mixed";
+  assert (same (M.toList (M.dense b (M.vector [1f,2f]) a)) [15f,34f,33f,79f]) "bias";
+  assert (same (M.toList (M.rowSums a)) [6f,15f] and same (M.toList (M.columnSums a)) [5f,7f,9f]) "reductions";
+  assert (M.sum (M.matmul (M.fill [2,0] 1f) (M.fill [0,3] 1f)) == 0f) "zero inner";
   big = M.sum (M.fill [4000000] 0.1f);
-  _ = assert (big > 399996f and big < 400004f) "sum precision";
-  _ = assert (same (M.toList (M.relu (M.vector [-2f,3f]))) [0f,3f]) "relu";
+  assert (big > 399996f and big < 400004f) "sum precision";
+  assert (same (M.toList (M.relu (M.vector [-2f,3f]))) [0f,3f]) "relu";
   z = M.fromList [1,2] [10000f,10000f];
   y = M.fromList [1,2] [0f,1f];
-  _ = assert (near (M.crossEntropy z y) 0.6931472f) "logsumexp";
-  _ = assert (same (M.toList (M.crossEntropyGrad z y)) [0.5f,-0.5f]) "gradient";
-  _ = assert (M.mse y (M.sgd 1f z z) == 0.5f) "sgd";
+  assert (near (M.crossEntropy z y) 0.6931472f) "logsumexp";
+  assert (same (M.toList (M.crossEntropyGrad z y)) [0.5f,-0.5f]) "gradient";
+  assert (M.mse y (M.sgd 1f z z) == 0.5f) "sgd";
   (w,opt) = M.adam 0.1f y y (M.adamInit y);
   # A 2x3 input, 2 hidden units and one output. Exercise same-size
   # parameter replacement and repeated reuse on the device.
@@ -36,17 +36,17 @@ probe x = (x + 1f) - x.
   bias2 = M.vector [1f];
   v = M.fromList [2,1] [2f,-1f];
   infer = fn weights -> M.mlp 1 b bias1 weights bias2 a;
-  _ = assert (same (M.toList (infer v)) [-1f,-22f]) "resident relu";
-  _ = assert (same (M.toList (infer v)) [-1f,-22f]) "resident reuse";
-  _ = assert (same (M.toList (infer (M.fill [2,1] 1f))) [3f,60f]) "changed weights";
-  _ = assert (same (M.toList (M.mlp 1 b bias1 v (M.vector [2f]) a)) [0f,-21f]) "changed bias";
+  assert (same (M.toList (infer v)) [-1f,-22f]) "resident relu";
+  assert (same (M.toList (infer v)) [-1f,-22f]) "resident reuse";
+  assert (same (M.toList (infer (M.fill [2,1] 1f))) [3f,60f]) "changed weights";
+  assert (same (M.toList (M.mlp 1 b bias1 v (M.vector [2f]) a)) [0f,-21f]) "changed bias";
   hid = M.denseAct 2 b bias1 a;
-  _ = assert (same (M.toList hid) (M.toList (M.tanh (M.bias (M.matmul a b) bias1)))) "fused tanh";
-  _ = assert (same (M.toList (M.mlp 2 b bias1 v bias2 a)) (M.toList (M.dense v bias2 hid))) "resident tanh";
-  _ = assert (same (M.toList (M.denseAct 1 (M.fill [0,2] 0f) (M.vector [-1f,3f]) (M.fill [1,0] 0f))) [0f,3f]) "empty inner";
-  _ = assert (near (M.sum w) 0.9f) "adam";
-  _ = assert (same (M.toList (M.transposeMatmul b b)) [14f,32f,32f,77f] and same (M.toList (M.matmulTranspose a a)) [14f,32f,32f,77f]) "transposed products";
-  _ = assert (same (M.toList (M.columnSums (M.fill [0,3] 1f))) [0f,0f,0f]) "empty column sums";
+  assert (same (M.toList hid) (M.toList (M.tanh (M.bias (M.matmul a b) bias1)))) "fused tanh";
+  assert (same (M.toList (M.mlp 2 b bias1 v bias2 a)) (M.toList (M.dense v bias2 hid))) "resident tanh";
+  assert (same (M.toList (M.denseAct 1 (M.fill [0,2] 0f) (M.vector [-1f,3f]) (M.fill [1,0] 0f))) [0f,3f]) "empty inner";
+  assert (near (M.sum w) 0.9f) "adam";
+  assert (same (M.toList (M.transposeMatmul b b)) [14f,32f,32f,77f] and same (M.toList (M.matmulTranspose a a)) [14f,32f,32f,77f]) "transposed products";
+  assert (same (M.toList (M.columnSums (M.fill [0,3] 1f))) [0f,0f,0f]) "empty column sums";
   t = L.transpose 0 1 (L.fromList [2,3] [1f,2f,3f,4f,5f,6f]);
-  _ = assert (same (L.toList (L.unpackF32 (L.packF32 t))) (M.toList b)) "strides";
+  assert (same (L.toList (L.unpackF32 (L.packF32 t))) (M.toList b)) "strides" >>
   print "ml PASS".

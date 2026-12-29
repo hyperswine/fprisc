@@ -15,13 +15,13 @@ same path expected = cat path == cat expected.
 
 hasKeygen u = C.existsFile "/usr/bin/ssh-keygen" or C.existsFile "/usr/local/bin/ssh-keygen".
 
-entriesOf path = must (J.items (must (J.get "entries" (must (C.readJson path))))).
+entriesOf path = must (C.readJson path |>? J.get "entries" |>? J.items).
 
 signChecks : unsafe String -> String -> List T.Outcome .
 signChecks work fixtures =
   if hasKeygen Unit then
-    _ = B.command ["cp", "-a", "{fixtures}/tap", "{work}/tap"];
-    _ = B.command [C.sshKeygen Unit, "-q", "-t", "ed25519", "-f", "{work}/key", "-N", "", "-C", "fpr-release"];
+    _ = B.command ["cp", "-a", "{fixtures}/tap", "{work}/tap"] >>
+        B.command [C.sshKeygen Unit, "-q", "-t", "ed25519", "-f", "{work}/key", "-N", "", "-C", "fpr-release"];
     _ = C.cli [
       "--tap", "{work}/tap",
       "--key", "{work}/key",
@@ -54,7 +54,7 @@ main u =
   root = String.trim (B.query ["git", "rev-parse", "--show-toplevel"]);
   fixtures = "{root}/tests/fixtures/release-index";
   work = String.trim (B.query ["mktemp", "-d"]);
-  _ = B.command ["mkdir", "-p", "{work}/entries"];
+  B.command ["mkdir", "-p", "{work}/entries"];
   _ = C.cli [
     "--entry-only",
     "--assets", "{fixtures}/assets",

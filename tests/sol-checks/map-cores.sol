@@ -11,5 +11,5 @@ checkMode root expected mode =
 >! root = H.root Unit;
   ProcessResult code out err = trial root "0" "1" [];
   _ = if code == 0 then Unit else error err;
-  _ = List.map (checkMode root out) ["1","4","auto"];
+  List.map (checkMode root out) ["1","4","auto"] >>
   print "map-cores: PASS".

@@ -20,7 +20,7 @@ startsDoctype bytes = case Utf8.decode bytes of
 check base (path, want, page) =
   (got, bytes) = statusOf "{base}{path}";
   ok = got == want and (not page or startsDoctype bytes);
-  _ = print "{if ok then "PASS" else "FAIL"} {path}: {got} (want {want}{if page then ", an HTML page" else ""})";
+  print "{if ok then "PASS" else "FAIL"} {path}: {got} (want {want}{if page then ", an HTML page" else ""})" >>
   ok.
 
 checks = [("/", 200, True), ("/api/status", 401, False)].

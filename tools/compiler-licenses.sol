@@ -17,7 +17,7 @@ documentNotices docs label = List.concat (List.map (docGroup docs label) (childr
 # bsdtar selects notice members and streams them into a newc archive. Reading
 # its length-delimited records retains tar order and repeated basenames without
 # extracting paths or interpreting file contents as text.
-ascii bytes start count = unwrap (Utf8.decode (unwrap (Bytes.slice start count bytes))).
+ascii bytes start count = unwrap (Bytes.slice start count bytes |>? Utf8.decode).
 hexField data offset = List.fold (fn n byte -> n * 256 + byte) 0 (Bytes.toList (unwrap (Hex.decode (ascii data offset 8)))).
 align4 n = (n + 3) / 4 * 4.
 members : unsafe Bytes -> Int -> List (String,Bytes) .
@@ -38,15 +38,15 @@ archiveNotices source =
     filtered = "{work}/notices.cpio";
     patterns = ["[Ll][Ii][Cc][Ee][Nn][Ss][Ee]*","[Cc][Oo][Pp][Yy][Ii][Nn][Gg]*"];
     options = List.concat (List.map (fn p -> ["--include",p,"--include","*/" + p]) patterns);
-    _ = B.command (List.concat [["bsdtar","-cf",filtered,"--format=newc"],options,["@" + source]]);
+    B.command (List.concat [["bsdtar","-cf",filtered,"--format=newc"],options,["@" + source]]) >>
     members (F.readFileBytes filtered) 0.
 writeNotice output label index pair =
   (filename,bytes) = pair;
   relative = "{label}/{index}-{filename}";
   writer = unwrap (Stream.openWrite "{output}/{relative}" 65536);
   (result,next) = Stream.writeChunk bytes writer;
-  _ = unwrap (Stream.closeWrite next);
-  _ = unwrap result;
+  _ = unwrap (Stream.closeWrite next
+    |>? (fn _ -> result));
   (relative,J.JStr (Hex.encode (Sha256.bytes bytes))).
 collectPackage : unsafe String -> String -> String -> String -> String -> List (String,J.Json) .
 collectPackage docs cache output ghc key =
@@ -71,12 +71,12 @@ collectNotices planPath output =
   if not (safeComponent ghc and String.contains ghc libdir) then error "selected GHC differs from the compiler plan" else
     docs = M.parent (M.parent (M.parent libdir)) + "/share/doc";
     cache = B.query ["cabal","path","--cache-home"];
-    _ = B.command ["mkdir","-p",M.parent output];
-    _ = B.command ["mkdir",output];
+    _ = B.command ["mkdir","-p",M.parent output] >>
+        B.command ["mkdir",output];
     keys = List.map packageKey (unwrap (J.get "install-plan" plan |>? J.items));
     packages = F.ordered (List.fold (fn acc k -> if String.startsWith "fp-risc/" k or List.has k acc then acc else k :: acc) [] keys);
     entries = List.concat (List.map (collectPackage docs cache output ghc) packages);
-    _ = writePath "{output}/manifest.json" (J.pretty (J.JObj [("compiler",J.JStr compiler),("notices",J.JObj entries)]) + "\n");
+    writePath "{output}/manifest.json" (J.pretty (J.JObj [("compiler",J.JStr compiler),("notices",J.JObj entries)]) + "\n") >>
     print "Collected notices for {List.len packages} packages in {output}".
 main : Unit -> Unit .
 >! parsed = unwrap (CLI.parse [CLI.Option "plan" "" CLI.One,CLI.Option "output" "" CLI.One] (args Unit));

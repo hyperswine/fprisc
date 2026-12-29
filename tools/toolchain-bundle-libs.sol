@@ -32,9 +32,9 @@ collectDependency sdk image state dep = case state of State queue aliases librar
             dir = "lib/licenses/{pkg}-{version}";
             _ = B.command ["mkdir","-p","{sdk}/{dir}"];
             copy = "{sdk}/lib/{name}";
-            _ = B.command ["cp","-p",real,copy];
-            _ = B.command ["chmod","755",copy];
-            _ = List.map (fn n -> _ = B.command ["cp","-pL","{keg}/{n}","{sdk}/{dir}/{n}"];
+            _ = B.command ["cp","-p",real,copy] >>
+                B.command ["chmod","755",copy] >>
+                List.map (fn n -> _ = B.command ["cp","-pL","{keg}/{n}","{sdk}/{dir}/{n}"];
                                  B.command ["chmod","644","{sdk}/{dir}/{n}"]) sources;
             lib = Library dep real name pkg version (List.map (fn n -> "{dir}/{n}") sources);
             State (copy :: queue) ((dep,name) :: aliases) (lib :: libraries).
@@ -55,13 +55,13 @@ rewrite exe aliases image =
              else ["-add_rpath",want];
   options = List.concat [idArgs,changes,pathArgs];
   if options == [] then Unit else
-    _ = B.command (List.append ("install_name_tool" :: options) [image]);
+    B.command (List.append ("install_name_tool" :: options) [image]) >>
     B.command ["codesign","--force","--sign","-",image].
 bundle : unsafe String -> String -> J.Json .
 bundle sdk exe =
   State _ aliases reversed = closure sdk (State [exe] [] []);
   libraries = List.rev reversed;
-  _ = List.map (rewrite exe aliases) (exe :: List.map (fn lib -> "{sdk}/lib/" + libName lib) libraries);
+  List.map (rewrite exe aliases) (exe :: List.map (fn lib -> "{sdk}/lib/" + libName lib) libraries) >>
   J.JArr (List.map metadata libraries).
 main : Unit -> Unit .
 >! case args Unit of [sdk,exe] -> print (J.render (bundle sdk exe)) | _ -> error "expected SDK_DIRECTORY EXECUTABLE".

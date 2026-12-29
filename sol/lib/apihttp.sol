@@ -20,9 +20,8 @@ client url keyFile =
 over url seed = { url = url, seed = seed, once = "",
   now = fn u -> timeNow Unit * 1000000 + Sys.uptimeMs Unit % 1000 * 1000, send = send }.
 
-send q = case Utf8.encode q.body of
-    Err why -> Err why
-  | Ok body -> (case Http.request Ht.defaultOptions (HttpRequest q.method q.url q.headers body) of
+send q = Utf8.encode q.body |>? (fn body ->
+  case Http.request Ht.defaultOptions (HttpRequest q.method q.url q.headers body) of
         Err (HttpError _ _ why) -> Err why
       | Ok (HttpResponse status headers bytes) -> (case Utf8.decode bytes of
             Err why -> Err "an answer that is not UTF-8: {why}"

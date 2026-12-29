@@ -31,11 +31,11 @@ check root work e modName =
   safety = List.filter (fn l -> String.startsWith "  * " l and (String.contains " is unsafe " l or String.contains " is declared unsafe " l)) said;
   (if code == 0 then _ = print "PASS std/{modName}"; []
    else if safety == [] then _ = print "FAIL std/{modName}: exit {code}\n{out}{err}"; ["{modName}:compile"]
-   else _ = print "FAIL std/{modName}:\n{String.join "\n" safety}"; List.map (finding root) safety).
+   else print "FAIL std/{modName}:\n{String.join "\n" safety}" >> List.map (finding root) safety).
 modulesIn root dir prefix = List.map (fn n -> "{prefix}{String.slice n 0 (String.len n - 4)}")
   (List.filter (fn n -> String.endsWith ".fpr" n) (ls "{root}/{dir}")).
 >! root = H.root Unit; work = tempDir "fpr-std-hidden-unsafe"; e = env root work;
   modules = List.append (modulesIn root "std" "") (modulesIn root "std/tangnano20k" "tangnano20k/");
   failed = List.concat (List.map (check root work e) modules);
-  _ = print "std hidden unsafety: {List.len modules} modules, {List.len failed} findings";
+  print "std hidden unsafety: {List.len modules} modules, {List.len failed} findings" >>
   H.settle "std-hidden-unsafe" root failed.

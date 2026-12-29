@@ -19,8 +19,8 @@ main u =
          else error "run from the FP-RISC repository root (missing tests/posix_embed/main.fpr)");
     work = tempDir "fpr-posix-embed";
     cache = B.setting "XDG_CACHE_HOME" "{work}/cache";
-    _ = B.command ["mkdir", "-p", cache];
-    _ = B.command ["cp", "{fixtures}/main.fpr", "{fixtures}/resources.c", "{fixtures}/host.c", work];
+    _ = B.command ["mkdir", "-p", cache] >>
+        B.command ["cp", "{fixtures}/main.fpr", "{fixtures}/resources.c", "{fixtures}/host.c", work];
     env = [("XDG_CACHE_HOME", cache), ("FPR_HOME", root)];
     _ = mustRun [fpr, "build", "{work}/main.fpr", "--embed", "--with", "{work}/resources.c",
                  "--link", "-Wl,-exported_symbol,_embedded_resources_reaped",

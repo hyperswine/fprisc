@@ -46,8 +46,8 @@ checkIndexed root work env arch =
 check u = root = H.root Unit; work = tempDir "fpr-bare-metal";
   sol = H.envOr "FPR_CHECK_SOL" "sol";
   env = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")];
-  _ = checkIndexed root work env "rv32";
-  _ = checkIndexed root work env "rv64";
+  checkIndexed root work env "rv32";
+  checkIndexed root work env "rv64";
   _ = List.map (fn n -> ok "machine/tangnano20k/{n}.sol loads" (H.call [sol,"--check","{root}/machine/tangnano20k/{n}.sol"] env 60000)) ["board-host","examples"];
   raw = "{work}/raw_i32.s";
   _ = ok "raw I32 unit" (H.call ["{root}/fpr","compile","--system=bare-metal","--profile=builtin","--raw","--lib",
@@ -55,8 +55,8 @@ check u = root = H.root Unit; work = tempDir "fpr-bare-metal";
   adapters = List.filter (fn s -> String.contains "x24arc" s) (List.concat (List.map called (String.lines (readPath raw))));
   extra = List.filter (fn s -> not (List.any (fn n -> String.endsWith ("x2e" + n) s) outOfLine)) adapters;
   _ = (if adapters != [] and extra == [] then Unit else error "raw I32 unit: adapter calls {extra} are not inline (of {adapters})");
-  _ = refuses root work env "toIntU" "f : I64 -> Int .\nf x = I32.toIntU (I32.truncNI64 x).\n" "I32.toIntU";
-  _ = refuses root work env "toF64" "f : I64 -> F64 .\nf x = I32.toF64 (I32.truncNI64 x).\n" "F32/F64";
+  refuses root work env "toIntU" "f : I64 -> Int .\nf x = I32.toIntU (I32.truncNI64 x).\n" "I32.toIntU";
+  refuses root work env "toF64" "f : I64 -> F64 .\nf x = I32.toF64 (I32.truncNI64 x).\n" "F32/F64";
   timed ms target prog tag more = H.call (["make","-C",root,target,"FPRC={root}/fpr","SOL={sol}","HARTS=2","PROG={prog}","BUILD={work}/{tag}","IMAGE={work}/{tag}.elf"] + more) env ms;
   make target prog tag more = timed 600000 target prog tag more;
   hello = ok "make bare-metal-run" (make "bare-metal-run" "tests/baremetal/hello.fpr" "hello" []);

@@ -21,9 +21,9 @@ pairs argv = case argv of
   here = B.query ["pwd","-P"];
   work = "{here}/bin";
   flag = (if B.query ["uname","-s"] == "Darwin" then "-l" else "-v");
-  _ = B.command ["mkdir","-p",work];
-  _ = B.command ["cc","-O2","-Wall","-Wextra","-o","{work}/posdrive","posdrive.c"];
-  _ = B.inDirectory "{here}/../../.." [] [compiler,"build","examples/pos1.fpr","-o","{work}/pos1"];
+  _ = B.command ["mkdir","-p",work] >>
+      B.command ["cc","-O2","-Wall","-Wextra","-o","{work}/posdrive","posdrive.c"] >>
+      B.inDirectory "{here}/../../.." [] [compiler,"build","examples/pos1.fpr","-o","{work}/pos1"];
   _ = List.map (fn pair -> case pair of (sessions, sales) ->
         _ = print "== {sessions} cashier(s), {sales} sales each";
         B.runWith [("SHOP",shop)] ["sh","-c",script,work,port,sessions,sales,flag]) chosen;

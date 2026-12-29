@@ -25,6 +25,6 @@ small root work env = src = "{work}/small.fpr"; exe = "{work}/small";
   if c0 == 0 and o0 == "reserved\nSome 2\n" then print "PASS small capacity" else error "small capacity: exit {c0}, stdout={o0}, stderr={e0}".
 >! root = H.root Unit; work = tempDir "fpr-capacity-overflow";
   env = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache"),("FPR_DIAG_STDOUT","")];
-  _ = small root work env;
+  small root work env;
   failed = List.concat (List.map (probe root work env) impossible);
   if failed == [] then print "capacity_overflow: impossible capacities panic cleanly: PASS" else error "capacity overflow: {failed}".

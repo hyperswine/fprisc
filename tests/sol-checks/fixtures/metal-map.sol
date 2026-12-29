@@ -11,13 +11,13 @@ check f xs =
   got = Vector.Lin.toList (Vector.Lin.map f (Vector.Lin.fromList xs));
   if got == List.map f xs then Unit else error "incorrect integer map".
 > xs = List.range (0 - 513) 519;
-  _ = check (divide 7) xs;
-  _ = check (divide (0 - 3)) xs;
-  _ = check (divide 1) (List.range 2147483500 2147483647);
-  _ = check (divide (0 - 1)) (List.range (0 - 2147483648) (0 - 2147483500));
-  _ = check (divide 3) (List.range 2147483600 2147483800);
-  _ = check (divide 2147483648) xs;
-  _ = check square (List.range 46290 46500);
-  _ = check branch xs;
-  _ = check wide xs;
+  check (divide 7) xs >>
+  check (divide (0 - 3)) xs >>
+  check (divide 1) (List.range 2147483500 2147483647) >>
+  check (divide (0 - 1)) (List.range (0 - 2147483648) (0 - 2147483500)) >>
+  check (divide 3) (List.range 2147483600 2147483800) >>
+  check (divide 2147483648) xs >>
+  check square (List.range 46290 46500) >>
+  check branch xs >>
+  check wide xs >>
   print "metal-map: PASS".

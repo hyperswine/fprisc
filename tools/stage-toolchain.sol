@@ -21,7 +21,7 @@ version binary =
     B.query (List.concat [["env"],remove,[binary,"--version"]]).
 darwinInfo : unsafe String -> String -> J.Json -> List (String,J.Json) .
 darwinInfo prefix exe bundled =
-  _ = Link.verify prefix exe;
+  Link.verify prefix exe;
   lines = String.lines (B.query ["vtool","-show-build",exe]);
   values = List.concat (List.map (fn line -> case String.words (String.trim line) of
     ["minos",v] -> [v] | _ -> []) lines);
@@ -29,21 +29,21 @@ darwinInfo prefix exe bundled =
   deps = List.drop 1 (String.lines (B.query ["otool","-L",exe]));
   [("minimumMacOS",J.JStr minimum),("nativeLibraries",J.JArr (List.map J.JStr deps)),("bundledLibraries",bundled)].
 linuxInfo prefix exe bundled =
-  _ = Elf.verify prefix exe;
+  Elf.verify prefix exe;
   deps = List.map (fn e -> (n, p) = e; J.JStr "{n} => {p}") (Elf.resolvedClosure exe);
   [("minimumGlibc",J.JStr (Elf.glibcFloor prefix)),("nativeLibraries",J.JArr deps),("bundledLibraries",bundled)].
 stage : unsafe String -> String -> String -> String -> Unit .
 stage root binary output plan =
   source = F.canonical binary;
-  _ = B.command ["mkdir","-p",M.parent output];
-  _ = B.command ["mkdir",output];
+  B.command ["mkdir","-p",M.parent output];
+  B.command ["mkdir",output];
   sdk = "{output}/libexec/fprisc";
   exe = "{sdk}/fpr";
-  _ = B.command ["mkdir","-p",sdk];
-  _ = B.command ["cp","-p",source,exe];
+  B.command ["mkdir","-p",sdk];
+  B.command ["cp","-p",source,exe];
   system = B.query ["uname","-s"];
   bundled = (if system == "Darwin" then Lib.bundle sdk exe else if system == "Linux" then Elf.bundle sdk exe else J.JArr []);
-  _ = S.stage root output;
+  S.stage root output;
   digest = unwrap (D.sha256File exe);
   links = J.JObj (List.map (fn n -> (n,J.JStr (B.query ["readlink","{output}/bin/{n}"]))) ["fpr","sol"]);
   base = [("format",J.JNum 1),("qualification",J.JStr "private staging, not a public release"),
@@ -54,7 +54,7 @@ stage root binary output plan =
   native = (if system == "Darwin" then darwinInfo output exe bundled else if system == "Linux" then linuxInfo output exe bundled else []);
   inventory = I.inventory output;
   meta = J.JObj (List.concat [base,native,[("cabalPlan",P.plan plan source),("files",inventory)]]);
-  _ = writePath "{sdk}/toolchain.json" (J.pretty meta + "\n");
+  writePath "{sdk}/toolchain.json" (J.pretty meta + "\n");
   print (J.render (J.JObj [("prefix",J.JStr output),("compilerSha256",J.JStr digest),
                            ("files",J.JNum (List.len (unwrap (J.fields inventory))))])).
 main : Unit -> Unit .

@@ -41,6 +41,6 @@ benchmark spec =
     _ = if ticks > 0 and after >= 0f and after < before and test >= 0f and test < 100f then Unit else error "training failed";
     _ = if args Unit == ["verify"] then dump params else Unit;
     print "TRAIN,{k},{h},{n},{op},{i},{ticks},{F32.str before},{F32.str after},{F32.str held},{F32.str test}";
-  _ = List.map trial (List.range 0 (if args Unit == ["smoke"] or args Unit == ["verify"] then 0 else 3));
+  List.map trial (List.range 0 (if args Unit == ["smoke"] or args Unit == ["verify"] then 0 else 3)) >>
   Unit.
 >! _ = List.map benchmark [(128,1),(256,2),(512,1)]; Unit.

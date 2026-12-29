@@ -53,33 +53,33 @@ main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-pagination";
   env = [("FPR_HOME",root),("XDG_CACHE_HOME","{work}/cache")];
   (exe, code, report) = build root work env "boundaries" (boundaries + String.join "\n" (List.map callLine groups) + "\n  Unit.\n") True;
-  _ = must "boundaries build: exit {code}" (code == 0) report;
+  must "boundaries build: exit {code}" (code == 0) report;
   # The library takes Ints of any size, so its constant budgets assume small ones.
   holds = "CONDITIONAL (holds while every Int stays small; unbounded Int: pages +, pages -, pages /";
-  _ = must "pages work <= 8 does not hold" (hasLine report ["pages@", ": declared work <= 8 ", holds]) report;
-  _ = must "plan work <= 25 does not hold" (hasLine report ["plan@", ": declared work <= 25 ", holds]) report;
-  _ = must "plan alloc <= 32 does not hold" (hasLine report ["plan@", ": declared alloc <= 32 ", holds]) report;
+  must "pages work <= 8 does not hold" (hasLine report ["pages@", ": declared work <= 8 ", holds]) report;
+  must "plan work <= 25 does not hold" (hasLine report ["plan@", ": declared work <= 25 ", holds]) report;
+  must "plan alloc <= 32 does not hold" (hasLine report ["plan@", ": declared alloc <= 32 ", holds]) report;
   judged = String.join "\n" (List.filter (fn l -> not (String.contains "no result-size lemma; annotation is not used" l)) (String.lines report));
-  _ = must "an UNPROVED or OVER bound in the report" (not (String.contains "UNPROVED" judged) and not (String.contains " OVER " judged)) report;
+  must "an UNPROVED or OVER bound in the report" (not (String.contains "UNPROVED" judged) and not (String.contains " OVER " judged)) report;
   want = List.concat (List.map wantLines groups);
   _ = List.map (fn h -> got = runLines exe env h; must "boundaries on {h} harts: {firstDiff got want}" (got == want) "") ["1","4"];
   nw = List.len want;
   _ = print "Pagination: {nw} independent-reference cases on 1/4 harts, including tagged Int extrema; constant budgets hold for small Ints";
   ProcessResult gb gout gerr = H.call ["{root}/fpr","build","{root}/tests/std/pagination.fpr","-o","{work}/golden"] env 240000;
-  _ = must "golden build" (gb == 0) (gout + gerr);
+  must "golden build" (gb == 0) (gout + gerr);
   ProcessResult gr gro gre = H.call ["{work}/golden"] env 240000;
-  _ = must "golden output differs" (gr == 0 and gro == readPath "{root}/tests/std/pagination.expected") (gro + gre);
+  must "golden output differs" (gr == 0 and gro == readPath "{root}/tests/std/pagination.expected") (gro + gre);
   (rexe, rcode, rout) = build root work env "refuse" refuse True;
-  _ = must "refuse build" (rcode == 0) rout;
+  must "refuse build" (rcode == 0) rout;
   _ = List.map (refusal root rexe env) [("size-zero","plan","size > 0"),("size-negative","plan","size > 0"),
     ("count-negative","plan","count >= 0"),("pages-zero","pages","size > 0"),("pages-negative","pages","count >= 0")];
   (sexe, scode, refused) = build root work env "too-small" tooSmall True;
-  _ = must "too-small must not compile" (scode != 0) refused;
-  _ = must "too-small work bound not reported OVER" (String.contains "small: declared work <= 1" refused and String.contains "OVER" refused) refused;
-  _ = must "too-small alloc bound not reported" (String.contains "small: declared alloc <= 31" refused and String.contains "derived 32" refused) refused;
+  must "too-small must not compile" (scode != 0) refused;
+  must "too-small work bound not reported OVER" (String.contains "small: declared work <= 1" refused and String.contains "OVER" refused) refused;
+  must "too-small alloc bound not reported" (String.contains "small: declared alloc <= 31" refused and String.contains "derived 32" refused) refused;
   _ = print "Pagination: invalid internal size/count fail with named contracts; insufficient work/allocation bounds fail compilation";
   (iexe, icode, iout) = build root work env "inventory-project" (inventory "{root}/examples/inventory.fpr") False;
-  _ = must "inventory build" (icode == 0) iout;
+  must "inventory build" (icode == 0) iout;
   iwant = List.append (List.map invLine [(0, 100), (21, 100), (41, 1), (41, 0 - 1), (1, 2)]) ["(1, 1, 20)"];
   _ = List.map (fn h -> got = runLines iexe env h; must "inventory on {h} harts: {firstDiff got iwant}" (got == iwant) "") ["1","4"];
   print "Inventory: actual projection keeps sorted page contents, empty/shrunk/late/negative requests, and historical config normalization on 1/4 harts".

@@ -51,7 +51,7 @@ linuxDeps binary =
 darwinDeps binary =
   ds = List.map String.trim (List.drop 1 (String.lines (B.query ["/usr/bin/otool","-L",binary])));
   _ = (if List.all (fn line -> String.startsWith "/usr/lib/" line or String.startsWith "/System/" line) ds then Unit else error "manager links a non-system library");
-  _ = B.command ["/usr/bin/codesign","--verify",binary];
+  B.command ["/usr/bin/codesign","--verify",binary];
   (ds, [], "").
 package : String -> String -> String -> Unit .
 package root binary output =
@@ -62,13 +62,13 @@ package root binary output =
   platform = hostPlatform system (B.query ["uname","-m"]);
   darwin = system == "Darwin";
   (deps, packages, glibc) = (if darwin then darwinDeps binary else linuxDeps binary);
-  _ = B.command ["mkdir","-p",B.query ["dirname",output]];
-  _ = B.command ["mkdir",output];
+  B.command ["mkdir","-p",B.query ["dirname",output]];
+  B.command ["mkdir",output];
   name = "fprmeta-{version}-{platform}";
   prefix = "{output}/{name}";
-  _ = B.command ["mkdir","-p","{prefix}/bin"];
-  _ = B.command ["cp","-pL",binary,"{prefix}/bin/fprmeta"];
-  _ = B.command ["cp","-pL","{root}/LICENSE","{root}/tools/fprmeta/release.pub",prefix];
+  B.command ["mkdir","-p","{prefix}/bin"];
+  B.command ["cp","-pL",binary,"{prefix}/bin/fprmeta"];
+  B.command ["cp","-pL","{root}/LICENSE","{root}/tools/fprmeta/release.pub",prefix];
   filename = "{name}.tar.gz";
   archive = "{output}/{filename}";
   _ = (if darwin then B.runWith [("COPYFILE_DISABLE","1")] ["tar","-czf",archive,"-C",output,name]
@@ -85,8 +85,8 @@ package root binary output =
     owned,
     [("publicKey",J.JStr (String.trim (readPath "{prefix}/release.pub")))]]);
   text = J.pretty manifest;
-  _ = writePath "{output}/SHA256SUMS" "{hash}  {filename}\n";
-  _ = writePath "{output}/{if darwin then "release.json" else "release-{platform}.json"}" (text + "\n");
+  writePath "{output}/SHA256SUMS" "{hash}  {filename}\n" >>
+  writePath "{output}/{if darwin then "release.json" else "release-{platform}.json"}" (text + "\n") >>
   print text.
 main : Unit -> Unit .
 >! argsParsed = unwrap (CLI.parse [CLI.Option "binary" "" CLI.One,CLI.Option "output" "" CLI.One] (args Unit));

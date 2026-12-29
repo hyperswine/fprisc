@@ -15,11 +15,11 @@ expect asm returns bump =
   work = tempDir "qos-native-opt";
   native = ["--system=qos-native"];
   trial = compile root work "trial" native [];
-  _ = expect trial True True;
+  expect trial True True;
   _ = (if String.contains "# fn carry$typespec$" trial then Unit else error "checked forwarding did not specialize");
   tagged = compile root work "tagged" native [("FPR_NO_TYPE_SPEC","1")];
   _ = (if String.contains "# fn carry$typespec$" tagged then error "transport opt-out ignored" else Unit);
-  _ = expect (compile root work "noalloc" native [("FPR_NO_BUMP_ALLOC","1")]) True False;
-  _ = expect (compile root work "noreturn" native [("FPR_NO_PAIR_RETURNS","1")]) False True;
-  _ = expect (compile root work "plain" [] []) False False;
+  expect (compile root work "noalloc" native [("FPR_NO_BUMP_ALLOC","1")]) True False >>
+  expect (compile root work "noreturn" native [("FPR_NO_PAIR_RETURNS","1")]) False True >>
+  expect (compile root work "plain" [] []) False False >>
   print "QOS Native RV32 compiler gates PASS".

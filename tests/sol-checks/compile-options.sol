@@ -55,5 +55,5 @@ parseRefused root env name args =
   (code, stdout, stderr) = fprCall root e ["compile",member,out];
   failed = if code == 1 and String.contains "member.fpr:2:15:" stderr and String.contains "I can't find 'helpr' in scope. Did you mean 'helper'?" stderr and not (String.contains "@" stderr)
            then failed else _ = print "FAIL module member suggestion: {stdout}{stderr}"; "member-suggestion" :: failed;
-  _ = print "compile-options: {List.len failed} failures";
+  print "compile-options: {List.len failed} failures" >>
   H.settle "compile-options" root failed.

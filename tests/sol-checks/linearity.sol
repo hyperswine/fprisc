@@ -23,5 +23,5 @@ check work compiler (name, body, expected) =
   if ok then Unit else error "{name}: exit {code}, stdout={out}, stderr={err}".
 >! work = tempDir "sol-linearity"; root = H.root Unit;
   compiler = H.envOr "FPR_TEST_BINARY" "{root}/fpr";
-  _ = List.map (check work compiler) (programs root);
+  List.map (check work compiler) (programs root) >>
   print "Sol inferred linearity: 10 checks passed".

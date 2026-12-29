@@ -148,7 +148,7 @@ Session = Record { port : String, tmp : String, board : String }.
 
 # a last run that hard-resets the C3 (the Python's stub.hard_reset())
 resetChip ses = Proc.streamNow (ProcessSpec (CB.esptoolArgv ses.port "no_reset" "hard_reset" ["read_mac"]) "" [] "" 0).
-failOta ses message = _ = resetChip ses; CB.die 1 message.
+failOta ses message = resetChip ses >> CB.die 1 message.
 
 # an esptool run on the downloader left by the previous one: its output, on
 # the terminal too
@@ -174,7 +174,7 @@ matches ses offset data =
   else if String.contains "digest mismatch" out then False
   else failOta ses "esptool verify_flash exited {code}".
 # write_flash erases the sectors covering the data and checks its MD5
-program ses offset data = _ = espMust ses ["write_flash", "0x{hexOf offset}", stage ses data]; Unit.
+program ses offset data = espMust ses ["write_flash", "0x{hexOf offset}", stage ses data] >> Unit.
 
 csvTable ses name =
   idf = (case Env.get "IDF_PATH" of Ok (EnvText v) -> (if v == "" then failOta ses "IDF_PATH is not set" else v) | _ -> failOta ses "IDF_PATH is not set");
@@ -198,7 +198,7 @@ provision ses revision backupPath =
   _ = List.map (fn range -> (start, end) = range; app = CB.sliceB start (end - start) before;
         if isErased app then 0 else checkedSize ses app revision) [(65536, 1376256), (1376256, 2621440)];
   sectorBytes = Bytes.concat [newTable, CB.sliceB (32768 + Bytes.len newTable) (36864 - 32768 - Bytes.len newTable) before];
-  _ = program ses 32768 sectorBytes;
+  program ses 32768 sectorBytes;
   _ = (if readFlash ses 32768 4096 != sectorBytes then failOta ses "Journal partition table verification failed" else Unit);
   _ = List.map (fn range -> (start, end) = range;
         if matches ses start (CB.sliceB start (end - start) before) then Unit else failOta ses "Data outside the partition table changed") [(0, 32768), (36864, flashSize)];
@@ -231,7 +231,7 @@ operateTable ses revision req =
   (otaName, otaOffset, otaSize) = partition "otadata" parts;
   metadata = readFlash ses otaOffset otaSize;
   (active, seq, index) = (case selection metadata of Ok s -> s | Err why -> failOta ses why);
-  _ = print "Selected OTA slot {active}, sequence {seq}";
+  print "Selected OTA slot {active}, sequence {seq}";
   if req.command == "status" then Unit else operateSlot ses revision req parts (otaOffset, otaSize) (active, seq, index).
 
 operateSlot ses revision req parts ota selected =
@@ -267,7 +267,7 @@ install ses revision req parts part old active =
 reselect ses ota index target next =
   (otaOffset, otaSize) = ota;
   copy = (if index < 0 then 0 else 1 - index);
-  _ = program ses (otaOffset + copy * sector) (otaSector next);
+  program ses (otaOffset + copy * sector) (otaSector next);
   _ = (case selection (readFlash ses otaOffset otaSize) of
       Ok (a, s, i) -> if a != target or s != next then failOta ses "Boot selection did not verify" else Unit
     | Err why -> failOta ses "Boot selection did not verify");
@@ -299,7 +299,7 @@ runOta port req =
   revision = (case revisionOf out of Some r -> r | None -> CB.die 1 "esptool reported no chip revision");
   _ = (if not (List.has "Secure Boot: Disabled" lines) or not (List.has "Flash Encryption: Disabled" lines) then
          CB.die 1 "Expected an unencrypted development C3 with secure boot disabled" else Unit);
-  _ = operate ses revision req;
+  operate ses revision req;
   case resetChip ses of
     Ok 0 -> Unit
   | Ok c -> CB.die 1 "esptool hard reset exited {c}"

@@ -7,10 +7,10 @@ get obj key = unwrap (J.get key obj).
 num obj key = unwrap (J.num (get obj key)).
 requireProof ok = if ok then Unit else error "invalid compiler heap admission evidence".
 exports doc assemblyHash revision heap symbols =
-  _ = requireProof (C.fieldsEqual doc ["schema","target","abi","assembly_sha256","codegen_revision","limit","exports"]);
-  _ = requireProof (get doc "schema" == J.JStr "builtin-rv64-heap-admission-v1" and get doc "target" == J.JStr "rv64" and get doc "abi" == J.JStr "lp64");
-  _ = requireProof (num doc "codegen_revision" == revision and num doc "limit" == Numeric.max 1 heap);
-  _ = requireProof (get doc "assembly_sha256" == J.JStr assemblyHash);
+  _ = requireProof (C.fieldsEqual doc ["schema","target","abi","assembly_sha256","codegen_revision","limit","exports"]) >>
+      requireProof (get doc "schema" == J.JStr "builtin-rv64-heap-admission-v1" and get doc "target" == J.JStr "rv64" and get doc "abi" == J.JStr "lp64") >>
+      requireProof (num doc "codegen_revision" == revision and num doc "limit" == Numeric.max 1 heap) >>
+      requireProof (get doc "assembly_sha256" == J.JStr assemblyHash);
   rows = get doc "exports";
   _ = requireProof (C.fieldsEqual rows symbols);
   _ = List.map (fn symbol ->

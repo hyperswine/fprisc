@@ -10,9 +10,9 @@ BuildEnv = Coeffect SoftfloatConfig.
 revision = "a0c6494cdc11865811dec815d5c0049fba9d82a8".
 
 prepare32 source target =
-  _ = Ops.runCommand ["mkdir","-p",target];
-  _ = Ops.runCommand ["cp","{source}/Makefile","{source}/platform.h","{target}/"];
-  _ = Ops.runCommand ["sed","-i.bak","/^#define SOFTFLOAT_INTRINSIC_INT128 /d","{target}/platform.h"];
+  Ops.runCommand ["mkdir","-p",target] >>
+  Ops.runCommand ["cp","{source}/Makefile","{source}/platform.h","{target}/"] >>
+  Ops.runCommand ["sed","-i.bak","/^#define SOFTFLOAT_INTRINSIC_INT128 /d","{target}/platform.h"] >>
   Ops.runCommand ["rm","-f","{target}/platform.h.bak"].
 
 fetchSource _ =
@@ -27,7 +27,7 @@ prepareTarget _ =
 
 buildLibrary _ =
   cfg = get BuildEnv;
-  _ = Ops.runCommand ["make","-C",cfg.target,"clean"];
+  Ops.runCommand ["make","-C",cfg.target,"clean"] >>
   Ops.runCommand ["make","-C",cfg.target,"-j4","CC={cfg.cc}","MARCH=rv{cfg.width}im","MABI={cfg.abi}","MAKELIB=riscv64-unknown-elf-ar crs $@"].
 
 # Each stage is its own statement, so `sol --resume` skips the ones that

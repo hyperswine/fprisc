@@ -21,7 +21,7 @@ said child = (line, next) = Child.expect "\n" 60000 child; (String.trim (H.text 
 started : List String -> (Int, Child).
 started argv = (line, child) = said (unwrap (Child.open argv));
   if String.startsWith "ready " line then (parseInt (String.slice line 6 (String.len line)), child)
-  else _ = Child.kill child; error "sol-live: {argv} said {line}, not its port".
+  else Child.kill child >> error "sol-live: {argv} said {line}, not its port".
 ended name child = status = Child.wait 10000 child; must (status == Ok 0) "{name}: it ended with {status}".
 
 get port path = ProcessResult code out err = H.call ["curl","-s","-i","--max-time","10","http://127.0.0.1:{port}{path}"] [] 15000;
@@ -36,7 +36,7 @@ stay root argv start =
   (port, child) = started argv;
   _ = must (String.contains "Count {start}<" (get port "/")) "room: the first page does not show the stored count, {start}";
   room = ("room, from {start}", port, "{start}: a joined, a sees 2 online, 5 more on b, 100 more later, ticker ticks, ticker stopped, a sees 1 online, the server stopped; snapshot, slots, splices");
-  _ = List.map answered (List.zip [room] (H.parallel 1 [client root "room" room]));
+  List.map answered (List.zip [room] (H.parallel 1 [client root "room" room])) >>
   ended "room, from {start}" child.
 
 main : unsafe Unit -> Unit.
@@ -67,22 +67,22 @@ main u = root = H.root Unit; work = tempDir "fpr-sol-live"; fpr = "{root}/fpr";
     count = ("counter", counterPort, "0 5 15 0");
     both = [("parts, Sol", solPort, transcript), ("parts, native", nativePort, transcript)];
     runs = H.parallel 3 (client root "counter" count :: List.map (client root "parts") both);
-    _ = Child.kill counter;
-    _ = List.map answered (List.zip (count :: both) runs);
-    _ = over work "sol" sol;
-    _ = over work "native" native;
+    _ = Child.kill counter >>
+        List.map answered (List.zip (count :: both) runs) >>
+        over work "sol" sol >>
+        over work "native" native;
     store = "{work}/room.kvlog"; script = [fpr,"sol","{root}/examples/room.fpr","0",store];
-    _ = stay root script 0;
-    _ = stay root ["{work}/room","0",store] 105;
-    _ = stay root script 210;
+    stay root script 0 >>
+    stay root ["{work}/room","0",store] 105 >>
+    stay root script 210 >>
     print "sol-live: one app from Sol and compiled: the same pages, transcript and replayed model, and one durable count between them PASS".
 # the parts app after Quit: its journal gives its model back, its file is
 # written, and twenty changes inside one window of a field were a few records
 over work side child =
   (stopped, child2) = said child; (replayed, child3) = said child2;
-  _ = must (stopped == "stopped" and replayed == "replayed: count 21, 1 here, said asked, 200 True, second, saved, not saved, mirrored seen, refused 1") "parts, {side}: {stopped}, {replayed}";
-  _ = ended "parts, {side}" child3;
-  _ = must (readPath "{work}/{side}.txt" == "kept") "parts, {side}: WriteFile";
+  _ = must (stopped == "stopped" and replayed == "replayed: count 21, 1 here, said asked, 200 True, second, saved, not saved, mirrored seen, refused 1") "parts, {side}: {stopped}, {replayed}" >>
+      ended "parts, {side}" child3 >>
+      must (readPath "{work}/{side}.txt" == "kept") "parts, {side}: WriteFile";
   counts = List.filter (String.contains "\"model.count\"") (String.lines (readPath "{work}/{side}.kvlog"));
   must (List.len counts < 10 and String.contains "\"v\":21\}" (String.join "" (List.take 1 (List.rev counts)))) "parts, {side}: the throttled field was written {List.len counts} times".
 >! main Unit.

@@ -22,8 +22,8 @@ cells = "cells : (xs : List a | measure xs) -> I32\n  | work cells <= 8 * len xs
   # 1. a bound that holds only for small Ints is refused, with ways out
   _ = put "{work}/f.fpr" fact;
   (c1, o1) = commit work "f.fpr";
-  _ = expect "a conditional bound is refused" (c1 != 0 and String.contains "CONDITIONAL" o1 and String.contains "a committed bound must hold for every Int" o1) o1;
-  _ = expect "nothing was written" (not (H.isFile "{work}/.fpr/versions.db")) o1;
+  _ = expect "a conditional bound is refused" (c1 != 0 and String.contains "CONDITIONAL" o1 and String.contains "a committed bound must hold for every Int" o1) o1 >>
+      expect "nothing was written" (not (H.isFile "{work}/.fpr/versions.db")) o1;
   # 2. one that holds is recorded with this compiler's cost model
   _ = put "{work}/a.fpr" cells;
   (c2, o2) = commit work "a.fpr";
@@ -35,14 +35,14 @@ cells = "cells : (xs : List a | measure xs) -> I32\n  | work cells <= 8 * len xs
   # 3. committing the same content under a newer model proves it again
   _ = put "{work}/.fpr/attested.db" "{hash} cost-model {model - 1}\n";
   (c3, o3) = commit work "a.fpr";
-  _ = expect "the same content is proved again" (c3 == 0 and String.contains "committed under cost model {model - 1}, and its bounds hold under cost model {model} too" o3) o3;
-  _ = expect "and recorded once more" (count "cost-model {model}" (read "{work}/.fpr/attested.db") == 1) o3;
+  _ = expect "the same content is proved again" (c3 == 0 and String.contains "committed under cost model {model - 1}, and its bounds hold under cost model {model} too" o3) o3 >>
+      expect "and recorded once more" (count "cost-model {model}" (read "{work}/.fpr/attested.db") == 1) o3;
   (c4, o4) = commit work "a.fpr";
   _ = expect "a current record is left alone" (c4 == 0 and not (String.contains "cost model" o4)) o4;
   # 4. a new version composes on an older proof only after it holds again
   _ = put "{work}/.fpr/attested.db" "# as a tree from before the record\n";
-  _ = put "{work}/b.fpr" "A = use \"a\".\ntwice : (xs : List a) -> I32\n  | work twice <= 16 * len xs + 20 .\ntwice xs = A.cells xs + A.cells xs.\n";
-  _ = run work ["{root}/fpr","pin","b.fpr"];
+  _ = put "{work}/b.fpr" "A = use \"a\".\ntwice : (xs : List a) -> I32\n  | work twice <= 16 * len xs + 20 .\ntwice xs = A.cells xs + A.cells xs.\n" >>
+      run work ["{root}/fpr","pin","b.fpr"];
   (c5, o5) = commit work "b.fpr";
   _ = expect "the pinned version is proved again" (c5 == 0 and String.contains "a.v1.0 was committed before cost models were recorded; its bounds hold under cost model {model} too" o5) o5;
   _ = expect "both are on record" (count "cost-model {model}" (read "{work}/.fpr/attested.db") == 2) o5;
@@ -53,12 +53,12 @@ cells = "cells : (xs : List a | measure xs) -> I32\n  | work cells <= 8 * len xs
   pin = (case List.filter (fn l -> String.contains "use: Lib resolves to" l) (String.lines resolved) of
       l :: _ -> (case String.split 35 l of _ :: rest :: _ -> String.slice rest 0 35 | _ -> error "commit-costs: no pin in {l}")
     | [] -> error "commit-costs: no pin line in:\n{resolved}");
-  _ = put "{old}/g.fpr" "F = use \"f\".\ng : (n : Int) -> Int\n  | work g <= 3 .\ng n = n.\nh n = F.fact n.\n";
-  _ = run old ["mkdir","-p",".fpr/store"];
-  _ = run old ["cp","f.fpr",".fpr/store/b3-{String.slice pin 3 35}.fpr"];
-  _ = put "{old}/.fpr/versions.db" "f v1.0 {pin}\n";
-  _ = run old ["{root}/fpr","pin","g.fpr"];
+  _ = put "{old}/g.fpr" "F = use \"f\".\ng : (n : Int) -> Int\n  | work g <= 3 .\ng n = n.\nh n = F.fact n.\n" >>
+      run old ["mkdir","-p",".fpr/store"] >>
+      run old ["cp","f.fpr",".fpr/store/b3-{String.slice pin 3 35}.fpr"] >>
+      put "{old}/.fpr/versions.db" "f v1.0 {pin}\n" >>
+      run old ["{root}/fpr","pin","g.fpr"];
   (c6, o6) = commit old "g.fpr";
-  _ = expect "an older proof does not survive a pin" (c6 != 0 and String.contains "commit refused: f.v1.0 was committed before cost models were recorded, and its bounds do not hold under cost model {model}" o6 and String.contains "fpr pin g.fpr --update=f" o6) o6;
-  _ = expect "g was not written" (count "g v1.0" (read "{old}/.fpr/versions.db") == 0) o6;
+  expect "an older proof does not survive a pin" (c6 != 0 and String.contains "commit refused: f.v1.0 was committed before cost models were recorded, and its bounds do not hold under cost model {model}" o6 and String.contains "fpr pin g.fpr --update=f" o6) o6 >>
+  expect "g was not written" (count "g v1.0" (read "{old}/.fpr/versions.db") == 0) o6 >>
   print "commit-costs: conditional bounds refused, cost model recorded, older proofs checked again or refused: PASS".

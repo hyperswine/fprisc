@@ -97,8 +97,8 @@ compare old new = was = rows old; now = rows new;
   gone = List.filter (fn l -> not (List.any (fn m -> m == l) now)) was;
   come = List.filter (fn l -> not (List.any (fn m -> m == l) was)) now;
   if gone == [] and come == [] then print "decline census: as recorded" else
-    _ = print "decline census: differs from bench/decline-census.tsv (FPR_CENSUS_RECORD=1 records it)";
-    _ = List.map (fn l -> print "  - {l}") gone;
+    _ = print "decline census: differs from bench/decline-census.tsv (FPR_CENSUS_RECORD=1 records it)" >>
+        List.map (fn l -> print "  - {l}") gone;
     _ = List.map (fn l -> print "  + {l}") come; Unit.
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; given = H.envOr "FPR_CENSUS_WORK" "";

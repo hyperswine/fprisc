@@ -11,7 +11,7 @@ verifyFile root pair =
     if unwrap (D.sha256File path) != unwrap (J.text value) then error "compiler notice inventory mismatch: {name}" else Unit.
 verifyFiles : unsafe String -> List (String,J.Json) -> Unit .
 verifyFiles root files = case files of
-    [] -> Unit | file :: rest -> _ = verifyFile root file; verifyFiles root rest.
+    [] -> Unit | file :: rest -> verifyFile root file >> verifyFiles root rest.
 verify : unsafe String -> String -> Unit .
 verify directory compiler =
   root = F.canonical directory;

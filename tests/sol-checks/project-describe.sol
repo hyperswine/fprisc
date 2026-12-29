@@ -31,46 +31,46 @@ good = "ui = \"vendor/ui\"\nlist = \"std/list\"".
   app = "{work}/demo";
   (vc, vout) = fpr ctx work ["--version"];
   version = String.trim (List.last (String.split 32 (String.trim vout)));
-  _ = expect "version" (vc == 0 and version != "") vout;
-  _ = put "{app}/vendor/ui.fpr" "title = \"vendor-ui\".\n";
-  _ = put "{app}/vendor/ui/button.fpr" "label = \"button\".\n";
-  _ = put "{app}/extra/ex.fpr" "x = 7.\n";
-  _ = put "{app}/opt/optmod.fpr" "o = 41.\n";
-  _ = put "{app}/fpr.toml" (manifest version "" good);
+  _ = expect "version" (vc == 0 and version != "") vout >>
+      put "{app}/vendor/ui.fpr" "title = \"vendor-ui\".\n" >>
+      put "{app}/vendor/ui/button.fpr" "label = \"button\".\n" >>
+      put "{app}/extra/ex.fpr" "x = 7.\n" >>
+      put "{app}/opt/optmod.fpr" "o = 41.\n" >>
+      put "{app}/fpr.toml" (manifest version "" good);
   # aliases: a project folder, a module under it, and a module by name
-  _ = put "{app}/src/main.fpr" "Ui = use \"ui\".\nB = use \"ui/button\".\nL = use \"list\".\nE = use \"ex\".\nP = use \"std/program\".\nmain = print \"\{Ui.title\} \{B.label\} \{L.sum [1, 2, E.x]\} path=\{P.envOr \"-\" \"FPR_PATH\"\} aliases=\{P.envOr \"-\" \"FPR_ALIASES\"\}\".\n";
-  _ = passes ctx app "check with aliases" ["check"] "1 file ok";
+  _ = put "{app}/src/main.fpr" "Ui = use \"ui\".\nB = use \"ui/button\".\nL = use \"list\".\nE = use \"ex\".\nP = use \"std/program\".\nmain = print \"\{Ui.title\} \{B.label\} \{L.sum [1, 2, E.x]\} path=\{P.envOr \"-\" \"FPR_PATH\"\} aliases=\{P.envOr \"-\" \"FPR_ALIASES\"\}\".\n" >>
+      passes ctx app "check with aliases" ["check"] "1 file ok";
   # the program is started in the caller's environment, not the build's
-  _ = passes ctx app "run with aliases" ["run"] "vendor-ui button 10 path=/caller/root aliases=\n";
-  _ = passes ctx app "describe json" ["describe","--json"] "\"moduleAliases\": \{\"ui\": \"{app}/vendor/ui\", \"list\": \"std/list\"\}";
-  _ = passes ctx app "metadata" ["describe","--json"] "\"metadata\": \{\"team\": \"desktop\"\}";
-  _ = passes ctx app "host flags" ["describe","--json"] "\"flags\": [\"--system=posix\"]";
+  _ = passes ctx app "run with aliases" ["run"] "vendor-ui button 10 path=/caller/root aliases=\n" >>
+      passes ctx app "describe json" ["describe","--json"] "\"moduleAliases\": \{\"ui\": \"{app}/vendor/ui\", \"list\": \"std/list\"\}" >>
+      passes ctx app "metadata" ["describe","--json"] "\"metadata\": \{\"team\": \"desktop\"\}" >>
+      passes ctx app "host flags" ["describe","--json"] "\"flags\": [\"--system=posix\"]";
   # a feature is off unless the manifest or the command turns it on
-  _ = put "{app}/src/main.fpr" "O = use \"optmod\".\nmain = print \"opt \{O.o\}\".\n";
-  _ = fails ctx app "feature off" ["check"] "no such module file";
-  _ = passes ctx app "check --feature" ["check","--feature=opt=true"] "1 file ok";
-  _ = passes ctx app "run --feature" ["run","--feature=opt=true"] "opt 41";
-  _ = passes ctx app "build --feature" ["build","--feature=opt=true"] "fpr build:";
-  _ = passes ctx app "describe --feature" ["describe","--json","--feature=opt=true"] "\"extraRoots\": [\"{app}/opt\", \"{app}/extra\"]";
-  _ = refuses ctx app "undeclared feature (describe)" ["describe","--feature=ghost=true"] "declares no feature `ghost`";
-  _ = refuses ctx app "undeclared feature (check)" ["check","--feature=ghost=true"] "declares no feature `ghost`";
-  _ = refuses ctx app "undeclared feature (run)" ["run","--feature=ghost=true"] "declares no feature `ghost`";
-  _ = refuses ctx app "feature value" ["describe","--feature=opt=maybe"] "must be NAME=true or NAME=false";
+  _ = put "{app}/src/main.fpr" "O = use \"optmod\".\nmain = print \"opt \{O.o\}\".\n" >>
+      fails ctx app "feature off" ["check"] "no such module file" >>
+      passes ctx app "check --feature" ["check","--feature=opt=true"] "1 file ok" >>
+      passes ctx app "run --feature" ["run","--feature=opt=true"] "opt 41" >>
+      passes ctx app "build --feature" ["build","--feature=opt=true"] "fpr build:" >>
+      passes ctx app "describe --feature" ["describe","--json","--feature=opt=true"] "\"extraRoots\": [\"{app}/opt\", \"{app}/extra\"]" >>
+      refuses ctx app "undeclared feature (describe)" ["describe","--feature=ghost=true"] "declares no feature `ghost`" >>
+      refuses ctx app "undeclared feature (check)" ["check","--feature=ghost=true"] "declares no feature `ghost`" >>
+      refuses ctx app "undeclared feature (run)" ["run","--feature=ghost=true"] "declares no feature `ghost`" >>
+      refuses ctx app "feature value" ["describe","--feature=opt=maybe"] "must be NAME=true or NAME=false";
   # a test resolves a root, an alias and a feature's module as check does
-  _ = put "{app}/tests/roots.fpr" "Ui = use \"ui\".\nE = use \"ex\".\nO = use \"optmod\".\nmain = print \"\{Ui.title\} \{E.x + O.o\}\".\n";
-  _ = passes ctx app "test --feature" ["test","-v","--feature=opt=true"] "vendor-ui 48";
-  _ = fails ctx app "test without the feature" ["test"] "0 passed, 1 failed";
-  _ = sys "" ["rm","-f","{app}/tests/roots.fpr"];
+  _ = put "{app}/tests/roots.fpr" "Ui = use \"ui\".\nE = use \"ex\".\nO = use \"optmod\".\nmain = print \"\{Ui.title\} \{E.x + O.o\}\".\n" >>
+      passes ctx app "test --feature" ["test","-v","--feature=opt=true"] "vendor-ui 48" >>
+      fails ctx app "test without the feature" ["test"] "0 passed, 1 failed" >>
+      sys "" ["rm","-f","{app}/tests/roots.fpr"];
   # a cross target names the machine in the flags the editor checks with
-  _ = put "{app}/fpr.toml" (manifest version "[target]\nname = \"linux-riscv64\"\n" good);
-  _ = passes ctx app "cross flags" ["describe","--json"] "\"flags\": [\"--system=posix\", \"--target=rv64\"]";
+  _ = put "{app}/fpr.toml" (manifest version "[target]\nname = \"linux-riscv64\"\n" good) >>
+      passes ctx app "cross flags" ["describe","--json"] "\"flags\": [\"--system=posix\", \"--target=rv64\"]";
   # an alias stays inside the project and cannot take a toolchain root's name
-  _ = put "{app}/fpr.toml" (manifest version "" "ui = \"../../etc\"");
-  _ = refuses ctx app "alias outside the project" ["describe"] "must be a relative path inside the project";
-  _ = put "{app}/fpr.toml" (manifest version "" "std = \"vendor/ui\"");
-  _ = refuses ctx app "alias named std" ["check"] "alias `std` in [aliases] cannot be used";
+  _ = put "{app}/fpr.toml" (manifest version "" "ui = \"../../etc\"") >>
+      refuses ctx app "alias outside the project" ["describe"] "must be a relative path inside the project" >>
+      put "{app}/fpr.toml" (manifest version "" "std = \"vendor/ui\"") >>
+      refuses ctx app "alias named std" ["check"] "alias `std` in [aliases] cannot be used";
   # --write leaves the description and no temporary file beside it
-  _ = put "{app}/fpr.toml" (manifest version "" good);
-  _ = passes ctx app "describe --write" ["describe","--write"] "demo 0.1.0";
-  _ = expect "published" (H.isFile "{app}/.fpr/project-description.json" and not (H.isFile "{app}/.fpr/project-description.json.tmp")) "";
+  put "{app}/fpr.toml" (manifest version "" good) >>
+  passes ctx app "describe --write" ["describe","--write"] "demo 0.1.0" >>
+  expect "published" (H.isFile "{app}/.fpr/project-description.json" and not (H.isFile "{app}/.fpr/project-description.json.tmp")) "" >>
   print "Project description checks passed".

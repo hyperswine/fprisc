@@ -34,21 +34,21 @@ trial work expected traceOptions =
   checked (["qemu-system-riscv32","-M","virt","-m","8M","-bios","none","-nographic","-kernel",elf] + traceOptions).
 kept costs hits budget = (keep,_,_) = A.select costs hits budget; M.keys keep.
 test source plugin =
-  _ = A.check (kept [120,120] [1,100] 120 == [1] and kept [120,120] [1,100] 119 == [] and kept [1] [0] 100 == []) "allocation selection";
-  _ = A.check (kept [100,100] [2,2] 100 == [0]) "equal scores must keep the earlier site";
+  _ = A.check (kept [120,120] [1,100] 120 == [1] and kept [120,120] [1,100] 119 == [] and kept [1] [0] 100 == []) "allocation selection" >>
+      A.check (kept [100,100] [2,2] 100 == [0]) "equal scores must keep the earlier site";
   work = tempDir "rv32-alloc-test"; asm = "{work}/trial.s";
   block = sample (A.sources source);
   template = readPath "tests/rv32/alloc-budget.s.in";
-  _ = A.writeText asm (String.replace "@COLD@" (String.replace ".Ltir_" ".Lcold_" block) (String.replace "@HOT@" block template));
-  _ = A.main [asm,"{work}/selected21"];
+  _ = A.writeText asm (String.replace "@COLD@" (String.replace ".Ltir_" ".Lcold_" block) (String.replace "@HOT@" block template)) >>
+      A.main [asm,"{work}/selected21"];
   pluginPath = B.query ["realpath",plugin];
-  _ = trial work 21 ["-plugin","{pluginPath},o={work}/trace,s=80000000,n=100000"];
-  _ = A.main [asm,"{work}/selected1","--budget","120","--elf","{work}/trial.elf","--trace","{work}/trace"];
+  _ = trial work 21 ["-plugin","{pluginPath},o={work}/trace,s=80000000,n=100000"] >>
+      A.main [asm,"{work}/selected1","--budget","120","--elf","{work}/trial.elf","--trace","{work}/trace"];
   doc = unwrap (J.parse (A.readText "{work}/selected1/profile.json"));
-  _ = A.check (unwrap (J.get "hits" doc |>? J.items) == [J.JNum 20,J.JNum 1]) "unexpected training counts";
-  _ = trial work 1 [];
-  _ = A.main [asm,"{work}/replay","--budget","120","--profile","{work}/selected1/profile.json"];
-  _ = checked ["cmp","{work}/selected1/main.s","{work}/replay/main.s"];
+  A.check (unwrap (J.get "hits" doc |>? J.items) == [J.JNum 20,J.JNum 1]) "unexpected training counts" >>
+  trial work 1 [] >>
+  A.main [asm,"{work}/replay","--budget","120","--profile","{work}/selected1/profile.json"] >>
+  checked ["cmp","{work}/selected1/main.s","{work}/replay/main.s"] >>
   print "RV32 allocation budget: hot and cold paths, accounting, and replay passed".
 >! case args Unit of [source,plugin] -> test source plugin
   | _ -> error "usage: sol tools/test-alloc.sol MAIN.s TRACE-PLUGIN".

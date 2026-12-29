@@ -128,11 +128,11 @@ fileSha256 path = unwrap (D.sha256File path).
 # Every locked file's SHA-256 must match; answers the lock document.
 verifyPackage radio source =
   lock = unwrap (J.parse (readPath "{radio}/archives.json"));
-  entries = unwrap (J.fields (unwrap (J.get "sha256" lock)));
+  entries = unwrap (J.get "sha256" lock |>? J.fields);
   _ = List.map (fn kv -> (name, expected) = kv;
         if fileSha256 (joinPath source name) != unwrap (J.text expected) then error "SHA-256 mismatch for {name}" else Unit) entries;
   lock.
-lockText key lock = unwrap (J.text (unwrap (J.get key lock))).
+lockText key lock = unwrap (J.get key lock |>? J.text).
 
 # ---- ROM linker scripts -----------------------------------------------------------
 # text without its /* ... */ comments (an unterminated one stays)
@@ -177,7 +177,7 @@ audit radio source mode prefix romReference =
   inputs = List.map (fn lib -> joinPath source "{package}/libs/{lib}") archives;
   work = tempDir "fpr-c3-radio-";
   obj = "{work}/radio.o";
-  _ = runChecked (List.concat [["{prefix}ld","-r","--gc-sections","-o",obj], symbols, rom, ["--start-group"], inputs, ["--end-group"]]);
+  runChecked (List.concat [["{prefix}ld","-r","--gc-sections","-o",obj], symbols, rom, ["--start-group"], inputs, ["--end-group"]]);
   output = queryChecked ["{prefix}nm","-g","-P",obj];
   entries = List.map String.words (List.filter (fn line -> String.trim line != "") (String.lines output));
   kind e = if List.len e > 1 then e ! 1 else "";
@@ -186,7 +186,7 @@ audit radio source mode prefix romReference =
   _ = (if missing != [] then error "Missing expected API exports: {String.join ", " missing}" else Unit);
   imports = sortStrings (List.map (fn e -> e ! 0) (List.filter (fn e -> List.has (kind e) ["U","v","w"]) entries));
   target = (if rom != [] then " after C3 ROM resolution" else "");
-  _ = print "{mode} {lockText "revision" lock}: {List.len imports} external symbols{target}";
+  print "{mode} {lockText "revision" lock}: {List.len imports} external symbols{target}" >>
   print (String.join "\n" imports).
 
 # ---- command line -------------------------------------------------------------------

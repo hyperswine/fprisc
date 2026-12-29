@@ -16,8 +16,8 @@ keys work =
   work = tempDir "artifact-cache";
   src = "{work}/main.fpr";
   lib = "{work}/m.fpr";
-  _ = put lib (dependency 0);
-  _ = put src (source 0);
+  _ = put lib (dependency 0) >>
+      put src (source 0);
   _ = (if invoke root work ["run",src] == "12\n" then Unit else error "cold result");
   before = keys work;
   _ = put src (source 1);
@@ -26,11 +26,11 @@ keys work =
   ProcessResult code out err = H.call ["{root}/fpr","run",src]
     [("FPR_HOME",root),("XDG_CACHE_HOME","{work}/cache")] 120000;
   _ = (if code != 0 and String.contains "PRECONDITION" (out + err) then Unit else error "stale contract: {out}{err}");
-  _ = invoke root work ["cache","doctor"];
-  _ = invoke root work ["cache","gc","--max-mib=0","--dry-run"];
+  _ = invoke root work ["cache","doctor"] >>
+      invoke root work ["cache","gc","--max-mib=0","--dry-run"];
   _ = (if keys work == before then Unit else error "dry run removed units");
-  _ = invoke root work ["cache","gc","--max-mib=0"];
-  _ = put lib (dependency 0);
+  _ = invoke root work ["cache","gc","--max-mib=0"] >>
+      put lib (dependency 0);
   _ = (if invoke root work ["run",src] == "12\n" then Unit else error "rebuild after GC");
   _ = (if L.packages "/home/u" "" == "/home/u/.cache/fprisc-linux/packages" and
     L.packages "/home/u" "/custom" == "/custom/cabal/packages" then Unit else error "Linux package cache");

@@ -35,8 +35,8 @@ twice root =
   both = List.filter (fn n -> List.has n base) (List.fold (fn acc n -> if List.has n acc then acc else n :: acc) [] b);
   extra = List.filter (fn n -> not (List.has n replaced)) both;
   gone = List.filter (fn n -> not (List.has n both)) replaced;
-  _ = List.map (fn n -> print "FAIL {n}: defined in core/builtin.fpr and core/prelude.fpr") extra;
-  _ = List.map (fn n -> print "FAIL {n}: listed as replaced, but core/prelude.fpr no longer replaces it") gone;
+  _ = List.map (fn n -> print "FAIL {n}: defined in core/builtin.fpr and core/prelude.fpr") extra >>
+      List.map (fn n -> print "FAIL {n}: listed as replaced, but core/prelude.fpr no longer replaces it") gone;
   List.map (fn n -> "twice:{n}") (List.append extra gone).
 imageSource mods =
   uses = (fn p -> (i, text) = p; text) (List.fold (fn acc m -> (i, text) = acc; (i + 1, text + "M{i} = use \"std/{m}\".\n")) (0, "") mods);
@@ -68,6 +68,6 @@ check u = root = H.root Unit; work = tempDir "fpr-builtin-prelude";
   # board drivers are linked by their boards' builds, not into a virt image
   imaged = List.concat (List.map (fn p -> (n, note) = p; if String.contains "board" note then [] else [n]) mods);
   failed = List.concat [typed, twice root, imageFindings root work imaged];
-  _ = print "builtin-prelude: {List.len failed} failures";
+  print "builtin-prelude: {List.len failed} failures" >>
   H.settle "builtin-prelude" root failed.
 >! check Unit.

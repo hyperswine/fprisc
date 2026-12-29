@@ -14,8 +14,8 @@ passed r = (n, c, o, e) = r; String.startsWith "stdcheck: OK" (lastLine (o + e))
 known root = List.concat (List.map (fn row -> if row == "" or String.startsWith "#" row then [] else case String.split 9 row of k :: _ -> [k] | [] -> [])
   (String.lines (readPath "{root}/tests/reliability/stdcheck-known-failures.txt"))).
 judge kn r = (n, c, o, e) = r; ok = passed r;
-  if not ok and not (List.has n kn) then _ = print "FAIL {n}: {firstError (o + e)}"; 1
-  else if ok and List.has n kn then _ = print "NOW PASSES {n}: remove it from tests/reliability/stdcheck-known-failures.txt"; 1
+  if not ok and not (List.has n kn) then print "FAIL {n}: {firstError (o + e)}" >> 1
+  else if ok and List.has n kn then print "NOW PASSES {n}: remove it from tests/reliability/stdcheck-known-failures.txt" >> 1
   else 0.
 rejects root path src reason =
   _ = H.writeFile path (unwrap (Utf8.encode src));
@@ -26,8 +26,8 @@ rejectTurn root work src original replacement reason =
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-stdcheck";
   src = readPath "{root}/std/gameframe.fpr";
-  _ = rejectTurn root work src "delay (_eventTurn step next outcome)" "_eventTurn step next outcome" "must be wrapped in";
-  _ = rejectTurn root work src "_consumeTurn rest (force" "_consumeTurn events (force" "measure does not decrease";
+  rejectTurn root work src "delay (_eventTurn step next outcome)" "_eventTurn step next outcome" "must be wrapped in";
+  rejectTurn root work src "_consumeTurn rest (force" "_consumeTurn events (force" "measure does not decrease";
   # a statement with no name is outside the fragment, like any other effect
   _ = rejects root "{work}/bare.fpr" "shout : Int -> Int .\nshout n =\n  print n;\n  n + 1.\n" "NOT in the checkable fragment";
   mods = List.append (fprFiles "{root}/std") (fprFiles "{root}/tests/reliability/stdcheck");
@@ -35,6 +35,6 @@ main u = root = H.root Unit; work = tempDir "fpr-stdcheck";
   kn = known root;
   bad = List.sum (List.map (judge kn) results);
   ok = List.len (List.filter passed results);
-  _ = print "stdcheck: {ok}/{List.len results} modules (std + regressions) OK, {List.len kn} known failures";
+  print "stdcheck: {ok}/{List.len results} modules (std + regressions) OK, {List.len kn} known failures";
   if bad == 0 then Unit else error "stdcheck: {bad} unexpected outcomes".
 >! main Unit.

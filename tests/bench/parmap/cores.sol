@@ -20,7 +20,7 @@ vectorTrial label f n i =
   output = Vector.Lin.map f input;
   ticks = Sys.mtime Unit - start;
   (last, v) = Vector.Lin.get (n - 1) output;
-  _ = Vector.Lin.free v;
+  Vector.Lin.free v >>
   report label f n i ticks last.
 listTrial label f n i =
   input = List.range 0 (n - 1);
@@ -29,11 +29,11 @@ listTrial label f n i =
   last = output ! (n - 1);
   ticks = Sys.mtime Unit - start;
   report label f n i ticks last.
-sweep trial label f reps n = _ = List.map (trial label f n) (List.range 1 reps); Unit.
+sweep trial label f reps n = List.map (trial label f n) (List.range 1 reps) >> Unit.
 > vs = [64,1024,4096,8192,16384,32768,65536,131072,262144,524288,1048576];
   ls = [64,1024,4096,16384,65536];
-  _ = List.map (sweep vectorTrial "v-affine" affine 21) vs;
-  _ = List.map (sweep vectorTrial "v-dense" dense 21) vs;
-  _ = List.map (sweep listTrial "l-affine" affine 11) ls;
-  _ = List.map (sweep listTrial "l-dense" dense 11) ls;
+  List.map (sweep vectorTrial "v-affine" affine 21) vs >>
+  List.map (sweep vectorTrial "v-dense" dense 21) vs >>
+  List.map (sweep listTrial "l-affine" affine 11) ls >>
+  List.map (sweep listTrial "l-dense" dense 11) ls >>
   Unit.

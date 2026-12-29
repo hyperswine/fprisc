@@ -4,7 +4,7 @@ compile compiler source target flags =
   parts = String.split 47 target;
   dir = String.join "/" (List.take (List.len parts - 1) parts);
   parent = (if dir == "" then (if String.startsWith "/" target then "/" else ".") else dir);
-  _ = B.command ["mkdir","-p",parent];
+  B.command ["mkdir","-p",parent] >>
   B.command ([compiler,"compile","--system=bare-metal","--profile=builtin"] + flags + [source,target]).
 >! case args Unit of
     "image" :: compiler :: source :: target :: flags -> compile compiler source target flags

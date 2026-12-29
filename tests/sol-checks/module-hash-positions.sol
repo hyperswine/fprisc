@@ -18,14 +18,14 @@ fpr root work argv =
 cat path = ProcessResult _ o _ = unwrap (Proc.runNow (ProcessSpec ["cat",path] "" [] "" 5000)); o.
 # the compiler's hash of a module source: what `fpr pin` writes for a use of it
 compilerHash root work src =
-  _ = replace "{work}/m.fpr" src;
-  _ = replace "{work}/user.fpr" "M = use \"m\".\nmain = 0.\n";
+  _ = replace "{work}/m.fpr" src >>
+      replace "{work}/user.fpr" "M = use \"m\".\nmain = 0.\n";
   out = fpr root work ["pin","user.fpr"];
   case String.split 35 (cat "{work}/user.fpr") of _ :: h :: _ -> String.slice h 0 35 | _ -> error "module-hash-positions: not pinned:\n{out}".
 # Sol's: what a mismatched pin reports
 solHash root work src =
   _ = replace "{work}/s.sol" src;
-  _ = replace "{work}/user.sol" "S = use \"s.sol#b3:00000000000000000000000000000000\".\n> print 1.\n";
+  replace "{work}/user.sol" "S = use \"s.sol#b3:00000000000000000000000000000000\".\n> print 1.\n" >>
   after "on disk #" (fpr root work ["sol","user.sol"]).
 # (name, the source in pieces that a comment line may go between)
 cases = [
