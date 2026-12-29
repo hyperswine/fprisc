@@ -1,1 +1,1 @@
-The types Clicks and Keys
+I expected `M.App Int Int Int Int Int Clicks` for argument 2 of `M.run`, but it has type `M.App Int Int Int Int Int Keys`.

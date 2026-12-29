@@ -88,6 +88,7 @@ tokenPosition sources anchors file line d=do
     Just (ArgumentMismatch ctx _ _) -> messageToken ctx
     Just (ConflictingTypes ctx _ _) -> messageToken ctx
     Just (NotAFunction ctx _) -> messageToken ctx
+    Just (DeclaredMismatch name _ _) -> Just name
     Just (ArgumentCount ctx _ _) -> messageToken ctx
     _ -> messageToken (diagnosticMessage d)
   tokenFrom sources anchors file line 1 token

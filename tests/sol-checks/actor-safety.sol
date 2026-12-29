@@ -24,9 +24,9 @@ mail ctx name body =
       both ctx "untyped" "bad who = T.untyped who." "bad is unsafe" >>
       both ctx "ask" "Query = Type (Read (Reply Int)).\nreadValue : Actor Query -> Int .\nreadValue a = ask (T.current Unit) a Read." "" >>
       both ctx "alias" "bad = T.untyped." "bad is unsafe";
-  _ = both ctx "caller" "bad : Reply Int -> Result Unit String .\nbad r = (who,to) = T.caller r; T.reply to \"wrong\"." "do not match";
+  _ = both ctx "caller" "bad : Reply Int -> Result Unit String .\nbad r = (who,to) = T.caller r; T.reply to \"wrong\"." "The signature of `bad` says `Reply Int -> Result Unit String`, but its definition has type `Reply String";
   _ = both ctx "explicit" "cast : unsafe AnyActor -> Actor Int .\ncast who = T.untyped who." "" >>
-      both ctx "restore" "bad : Reply Int -> Result Unit String .\nbad r = case T.later r of T.Later f -> T.reply (T.now (T.Later f)) \"wrong\"." "do not match" >>
+      both ctx "restore" "bad : Reply Int -> Result Unit String .\nbad r = case T.later r of T.Later f -> T.reply (T.now (T.Later f)) \"wrong\"." "The signature of `bad` says `Reply Int -> Result Unit String`, but its definition has type `Reply String" >>
       mail ctx "nested" "T.withMailbox (fn _ -> T.withMailbox (fn _ -> print 2))";
   _ = mail ctx "again" "_ = T.withMailbox (fn _ -> print 1); T.withMailbox (fn _ -> print 2)";
   print "actor safety: PASS".

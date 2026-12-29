@@ -1,1 +1,1 @@
-Type mismatch
+The signature of `f` says `Actor Q -> Q`, but its definition has type `Self Q -> Q`.

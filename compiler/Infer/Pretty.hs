@@ -8,6 +8,7 @@ module Infer.Pretty
     canonicalType,
     canonicalTypeWith,
     prettyAsWritten,
+    prettyTogether,
     prettyRow,
     constructorsByType,
     floatOutsideRawField,
@@ -121,9 +122,14 @@ canonicalTypeWith nameOf t = evalState (go t) (IM.empty, IM.empty)
 -- about a declared type shows the reader what they wrote (`a -> a`) and
 -- not the solver's bookkeeping (`e35 -> e35`).
 prettyAsWritten :: Type -> I String
-prettyAsWritten t0 = do
-  t <- zonk t0
-  let names = IM.fromList (zip (nub (order t)) [TC [c] | c <- ['a' .. 'z']])
+prettyAsWritten t0 = concat <$> prettyTogether [t0]
+
+-- Several types of one message, with one naming: a variable they share has
+-- the same letter in each.
+prettyTogether :: [Type] -> I [String]
+prettyTogether ts0 = do
+  ts <- mapM zonk ts0
+  let names = IM.fromList (zip (nub (concatMap order ts)) [TC [c] | c <- ['a' .. 'z']])
       sub = \case
         TV v -> fromMaybe (TV v) (IM.lookup v names)
         TAp a b -> TAp (sub a) (sub b)
@@ -135,7 +141,7 @@ prettyAsWritten t0 = do
       subR = \case
         RExt l ty r -> RExt l (sub ty) (subR r)
         o -> o
-  pure (go (sub t))
+  pure (map (go . sub) ts)
   where
     order = \case
       TV v -> [v]

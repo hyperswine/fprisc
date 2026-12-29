@@ -8,7 +8,7 @@ module Infer.Unify
   ( freshT,
     freshR,
     report,
-    reportCode, reportFact, unifyApplication, Call (..),
+    reportCode, reportFact, unifyApplication, unifyDeclared, Call (..),
     warnCode,
     reportIn,
     unify,
@@ -107,7 +107,13 @@ unifyApplication :: Call -> Type -> Type -> Type -> I ()
 unifyApplication call tf tx result = do
   callee <- zonk tf
   case callee of
-    TFn param ret -> unifyWith Diag.ArgumentMismatch ctx param tx >> unify ctx ret result
+    TFn param ret -> do
+      let target = maybe "this call" (\n -> "`" ++ n ++ "`") (callHead call)
+      whole param tx (unify ctx param tx) $ \expected found ->
+        ( Diag.ArgumentMismatch ctx expected found,
+          "I expected `" ++ expected ++ "` for argument " ++ show (callHere call) ++ " of " ++ target
+            ++ ", but it has type `" ++ found ++ "`." )
+      unify ctx ret result
     TV _ -> unify ctx tf (TFn tx result)
     -- A known type that is not a function can never unify with one. Say what
     -- is wrong with the call, where the general message would print two types
@@ -124,6 +130,36 @@ unifyApplication call tf tx result = do
         else reportFact Diag.TypeMismatch (Just (Diag.ArgumentCount ctx takes (callTotal call)))
                (fromMaybe "This expression" named ++ " takes " ++ count takes ++ ", but this call gives it " ++ show (callTotal call) ++ ".")
   where ctx = callContext call
+
+-- A definition against its signature.
+unifyDeclared :: Name -> Type -> Type -> I ()
+unifyDeclared n declared found =
+  whole declared found (unify ("declared type of " ++ n) declared found) $ \says has ->
+    ( Diag.DeclaredMismatch n says has,
+      "The signature of `" ++ n ++ "` says `" ++ says ++ "`, but its definition has type `" ++ has ++ "`." )
+
+-- Intent: a mismatch that has a direction (an argument against a parameter, a
+-- definition against its signature) is said once, with both whole types and
+-- which is which. Plain unification reports the two leaves where it stopped
+-- ("The types String and Int do not match") and cannot say which side was
+-- promised. So: unify, and when that added nothing but conflicts, put one
+-- message in their place. Other reports (an infinite type, a record field)
+-- stay as they are. The two types share one naming of their variables.
+whole :: Type -> Type -> I () -> (String -> String -> (Diag.DiagnosticFact, String)) -> I ()
+whole expected found act say = do
+  before <- gets (length . iErrs)
+  act
+  errs <- gets iErrs
+  let (old, new) = splitAt before errs
+      conflict d = case Diag.diagnosticFact d of
+        Just Diag.ConflictingTypes {} -> True
+        _ -> False
+  when (not (null new) && all conflict new) $ do
+    shown <- prettyTogether [expected, found]
+    modify (\s -> s {iErrs = old})
+    case shown of
+      [a, b] -> let (fact, message) = say a b in reportFact Diag.TypeMismatch (Just fact) message
+      _ -> pure ()
 
 unifyWith :: (String -> String -> String -> Diag.DiagnosticFact) -> String -> Type -> Type -> I ()
 unifyWith fact ctx a0 b0 = do
@@ -142,9 +178,7 @@ unifyWith fact ctx a0 b0 = do
       pa <- prettyT a
       pb <- prettyT b
       let detail = fact ctx pa pb
-          message = case detail of
-            Diag.ArgumentMismatch{} -> "I expected " ++ pa ++ " here, but this argument has type " ++ pb ++ "."
-            _ -> "The types " ++ pa ++ " and " ++ pb ++ " do not match." ++ joining
+          message = "The types " ++ pa ++ " and " ++ pb ++ " do not match." ++ joining
           -- `"count: " + n` is the common way to arrive here from another
           -- language, and nothing in the mismatch says how text is built
           -- (reader study, 25 December 2026).

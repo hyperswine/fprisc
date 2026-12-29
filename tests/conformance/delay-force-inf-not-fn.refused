@@ -1,1 +1,1 @@
-I expected Unit -> Int here, but this argument has type Inf Int.
+I expected `Unit -> Int` for argument 1 of `useFn`, but it has type `Inf Int`.

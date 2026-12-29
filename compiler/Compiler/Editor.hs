@@ -84,6 +84,7 @@ run True root action = do
       details (Just (UnknownName n guess)) = ("name",text n) : [("suggestion",text x) | Just x <- [guess]]
       details (Just (ArgumentMismatch ctx a b)) = [("context",text ctx),("expected",text a),("actual",text b)]
       details (Just (ConflictingTypes ctx a b)) = [("context",text ctx),("types",array [text a,text b])]
+      details (Just (DeclaredMismatch n a b)) = [("name",text n),("expected",text a),("actual",text b)]
       details (Just (NotAFunction ctx a)) = [("context",text ctx),("actual",text a)]
       details (Just (ArgumentCount ctx takes given)) = [("context",text ctx),("takes",text (show takes)),("given",text (show given))]
       details Nothing = []

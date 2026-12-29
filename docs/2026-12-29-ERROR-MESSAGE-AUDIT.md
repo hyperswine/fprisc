@@ -739,6 +739,17 @@ below exists.
    repair applies.
 5. Mismatch direction for signatures (item 4) and the argument position
    (item 5).
+   **Done 29 December.** A mismatch that has a direction is said once,
+   with both whole types and which is which:
+   ``The signature of `label` says `Int -> String`, but its definition has
+   type `Int -> Int`.`` and ``I expected `Int` for argument 2 of `add`, but
+   it has type `String`.`` The "Type mismatch in ..." headline is gone
+   from both. A mismatch inside an argument (`List Int` against
+   `List String`) used to print its two leaves with no direction and now
+   reads the same way. The two types share one naming of their variables.
+   Fact `DeclaredMismatch`. Mismatches with no direction (an operator, a
+   case arm, a list element) keep "Type mismatch in X. The types A and B
+   do not match."
 6. Suggestions for fields, constructors, effects, subcommands, options and
    imports, on the existing `suggestName`.
 7. The verdict renderer for cost and WCET, and the safety suggestion

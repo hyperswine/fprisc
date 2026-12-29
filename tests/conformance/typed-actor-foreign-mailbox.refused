@@ -1,1 +1,1 @@
-Type mismatch
+I expected `Self Int` for argument 1 of `receive`, but it has type `Actor Int`.

@@ -1,1 +1,1 @@
-I expected Reply
+I expected `Reply a -> b` for argument 3 of `ask`, but it has type `Query`.

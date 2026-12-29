@@ -1,1 +1,1 @@
-Type mismatch
+I expected `String` for argument 1 of `String.len`, but it has type `Int`.

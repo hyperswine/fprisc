@@ -48,8 +48,8 @@ cycle ctx = (_, work, reg) = ctx;
   _ = passes ctx app "upgrade" ["pkg","add","greet"] "added greet 1.1.0" >>
       passes ctx app "run after upgrade" ["run"] "howdy <a><b>" >>
       put "{app}/.fpr/deps/greet/greet.fpr" "hello : Int -> Int .\nhello n = n.\n";
-  (c1, o1) = fpr ctx app ["check"]; _ = expect "check sees a broken package" (c1 == 1 and String.contains "Type mismatch" o1) o1;
-  (c2, o2) = fpr ctx app ["run"]; _ = expect "run sees a broken package" (c2 == 1 and String.contains "Type mismatch" o2) o2;
+  (c1, o1) = fpr ctx app ["check"]; _ = expect "check sees a broken package" (c1 == 1 and String.contains "for argument 1 of `G.hello`, but it has type `String`" o1) o1;
+  (c2, o2) = fpr ctx app ["run"]; _ = expect "run sees a broken package" (c2 == 1 and String.contains "for argument 1 of `G.hello`, but it has type `String`" o2) o2;
   _ = passes ctx app "install repairs" ["pkg","install"] "1 package(s) ready" >>
       passes ctx app "run after install" ["run"] "howdy <a><b>" >>
       sys app ["rm","-rf",".fpr"];

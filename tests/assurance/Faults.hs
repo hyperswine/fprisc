@@ -24,14 +24,14 @@ data Wrong = Wrong { fault :: Fault, sound :: Case }
 
 faults :: [Fault]
 faults =
-  [ types "argument" (+ 1) "H.scaled 1 $0" "H.scaled \"x\" $0" "scaled. I expected Int here, but this argument has type String"
-  , types "argument-list" (+ 1) "H.scaled $0 1" "H.scaled [$0] 1" "scaled. I expected Int here, but this argument has type List"
-  , types "argument-option" ((+ 1) . (* 2)) "H.scaled $0 2" "H.scaled (Some $0) 2" "scaled. I expected Int here, but this argument has type Option"
-  , types "argument-missing" ((+ 2) . (* 2)) "H.scaled 1 (H.scaled $0 2)" "H.scaled 1 (H.scaled $0)" "scaled. I expected Int here, but this argument has type Int -> Int"
+  [ types "argument" (+ 1) "H.scaled 1 $0" "H.scaled \"x\" $0" "I expected `Int` for argument 1 of `scaled`, but it has type `String`"
+  , types "argument-list" (+ 1) "H.scaled $0 1" "H.scaled [$0] 1" "I expected `Int` for argument 1 of `scaled`, but it has type `List"
+  , types "argument-option" ((+ 1) . (* 2)) "H.scaled $0 2" "H.scaled (Some $0) 2" "I expected `Int` for argument 1 of `scaled`, but it has type `Option"
+  , types "argument-missing" ((+ 2) . (* 2)) "H.scaled 1 (H.scaled $0 2)" "H.scaled 1 (H.scaled $0)" "I expected `Int` for argument 2 of `scaled`, but it has type `Int -> Int`"
   , types "element" (const 2) "List.len [H.scaled 1 $0, 1]" "List.len [H.scaled 1 $0, \"x\"]" "Type mismatch in list element. The types Int and String do not match"
-  , types "field-type" (+ 2) "H.named {count = $0, name = \"ab\"}" "H.named {count = $0, name = 2}" "named. The types String and Int do not match"
+  , types "field-type" (+ 2) "H.named {count = $0, name = \"ab\"}" "H.named {count = $0, name = 2}" "I expected `{count : Int, name : String}` for argument 1 of `named`, but it has type `{count : Int, name : Int}`"
   , types "field-absent" (+ 1) "H.named {count = $0, name = \"a\"}" "H.named {count = $0}" "record lacks field .name"
-  , types "constructor-argument" abs "H.area (H.Bar $0)" "H.area (H.Bar (Some $0))" "Bar. I expected Int here, but this argument has type Option"
+  , types "constructor-argument" abs "H.area (H.Bar $0)" "H.area (H.Bar (Some $0))" "I expected `Int` for argument 1 of `Bar`, but it has type `Option"
   , types "arm-type" (\n -> if n < 1 then 0 else 1) "if $0 < 1 then 0 else 1" "if $0 < 1 then 0 else \"x\"" "Type mismatch in case arm. The types String and Int do not match"
   , types "condition" (\n -> if n > 1 then 1 else 0) "if H.scaled 1 $0 > 2 then 1 else 0" "if H.scaled 1 $0 then 1 else 0" "Type mismatch in case scrutinee. The types Bool and Int do not match"
   , types "unknown-name" (+ 3) "$0 + 3" "$0 + missingValue" "I can't find 'missingValue' in scope"

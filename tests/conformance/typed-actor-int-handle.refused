@@ -1,1 +1,1 @@
-Type mismatch
+I expected `Actor a` for argument 1 of `T.tell`, but it has type `Int`.

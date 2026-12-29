@@ -1179,7 +1179,7 @@ sessionInferSCC se cons written env ns = do
     declaredOrRec n mv t = case M.lookup n env of
       Just declared -> do
         dt <- instantiate declared
-        unify ("declared type of " ++ n) dt t
+        unifyDeclared n dt t
         -- Record the body type for layout evidence without connecting
         -- the recursion placeholder. Signed recursive groups retain
         -- their existing declared-call typing (including unsafe mailbox

@@ -1,1 +1,1 @@
-I expected Inf Int here, but this argument has type
+I expected `Inf Int` for argument 1 of `useInf`, but it has type `a -> Int`.

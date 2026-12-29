@@ -1,1 +1,1 @@
-Type mismatch
+The signature of `f` says `Actor Q -> Result Unit String`, but its definition has type `Actor String -> Result Unit String`.

@@ -397,7 +397,7 @@ main=do
          D.UnknownName "tripel" (Just "triple"), D.UnknownName "bananna" (Just "banana")])
     check "argument mismatch preserves expected and actual types"
       (D.ArgumentMismatch "application of double" "Int" "String" `elem` facts &&
-       any (isInfixOf "I expected Int here, but this argument has type String." . D.diagnosticMessage) ds)
+       any (isInfixOf "I expected `Int` for argument 1 of `double`, but it has type `String`." . D.diagnosticMessage) ds)
     -- Regression: both used to read "The types Int and Int -> t do not match."
     check ("a call with extra arguments counts them " ++ show facts)
       (D.ArgumentCount "application of double" 1 3 `elem` facts &&

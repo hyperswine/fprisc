@@ -1,1 +1,1 @@
-The types Browser and Sound
+I expected `M.App Int Int Int Int Browser Int` for argument 2 of `M.run`, but it has type `M.App Int Int Int Int Sound Int`.
