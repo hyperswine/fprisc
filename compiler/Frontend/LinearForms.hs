@@ -103,7 +103,7 @@ resolveWith declared look = go
           Just (b, (False, True)) -> pure (TCon b ts')
           Just (b, _) ->
             let name = shown b
-                 repair | b `S.member` declared = "Use `" ++ name ++ "` here, or declare a linear form with `Type 1`."
+                repair | b `S.member` declared = "Use `" ++ name ++ "` here, or declare a linear form with `Type 1`."
                        | otherwise = "Use `" ++ name ++ "` here if you meant the plain type."
              in Left ("`" ++ name ++ " 1` asks for the linear form of `" ++ name ++ "`. I can't find that form. "
                       ++ repair)
