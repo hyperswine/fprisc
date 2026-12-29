@@ -117,6 +117,10 @@ main = do
 
   -- T 1 where T has no linear form
   let refused src = either (\e -> "asks for the linear form" `isInfixOf` e) (const False) (resolved src)
+  check "a local persistent type names both repairs" $
+    case resolved "Packet = Type (Mk Int).\nf : Packet 1 -> Int.\n" of
+      Left why -> why == "`Packet 1` asks for the linear form of `Packet`. I can't find that form. Use `Packet` here, or declare a linear form with `Type 1`."
+      Right _ -> False
   check "T 1 on a persistent-only type is refused" $ refused "P = Type (Mk Int).\nf : P 1 -> Int.\nf p = 0.\n"
   check "T 1 on a builtin type is refused" $ refused "f : Int 1 -> Int.\nf p = 0.\n"
   check "T 1 inside a constructor field is resolved too" $ refused "P = Type (Mk Int).\nQ = Type (Mq (P 1)).\n"

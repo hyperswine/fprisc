@@ -9,6 +9,8 @@ import qualified Diagnostic.Syntax as D
 import qualified Diagnostic.Render as R
 import qualified Diagnostic.Remark as Remark
 import qualified Diagnostic.Suggest as Suggest
+import Data.IORef (newIORef)
+import Modules (loadModule)
 import Source.Span
 import Frontend.Parser (program)
 import Frontend.Diagnostics (bindAnchors,anchorMsg,parseDiagnostics)
@@ -107,6 +109,9 @@ parserChecks = do
               check "the CLI shows the source" (path `isInfixOf` human && "^" `isInfixOf` human)
               pure human
             _ -> error "unexpected diagnostic count"
+  -- The caret belongs to the side without the binding, in either order.
+  _ <- refused D.ParseError "f x = case x of Some a | " "None -> a."
+  _ <- refused D.ParseError "f x = case x of " "None | Some a -> a."
   let quoted = "main = print \"λ#🙂\""
   forM_ ["","\n","  # comment\r\n# more\n\n"] $ \suffix -> do
     text <- refused D.MissingPeriod quoted suffix
@@ -152,6 +157,11 @@ parserChecks = do
 
 main :: IO ()
 main=do
+  cache <- newIORef M.empty
+  cycleResult <- loadModule cache [] "tests/cases/module-cycle/entry.fpr"
+  check "show only the closed import cycle in import order" $ case cycleResult of
+    Left why -> why == "I can't load `first.fpr` because its imports form a cycle: first.fpr → second.fpr → first.fpr"
+    Right _ -> False
   parserChecks
   primitiveChecks
   recordChecks

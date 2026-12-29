@@ -20,8 +20,8 @@ import qualified Data.Set as Set
 import Core.Syntax ( isValueName )
 import Data.Void ( Void )
 import Data.Bits ( shiftR, xor )
-import Data.Char ( isAlphaNum )
-import Data.List ( (\\), foldl', intercalate, nub, sort, transpose )
+import Data.Char ( isAlphaNum, isSpace )
+import Data.List ( (\\), dropWhileEnd, foldl', intercalate, nub, sort, transpose )
 import Frontend.Lexer
     ( P,
       Gate(..),
@@ -705,7 +705,7 @@ patOrP = do
     (rightText, right) <- match patOrP
     let leftNames = sort (pPatVars left)
         rightNames = sort (pPatVars right)
-        quote text = "`" ++ unwords (words text) ++ "`"
+        quote text = "`" ++ dropWhileEnd isSpace text ++ "`"
         missing from to = filter (`notElem` to) from
         blame name bound absent at =
           parseError (FancyError at (Set.singleton (ErrorFail
@@ -793,16 +793,14 @@ pPatVars = \case
       PTup ps -> concatMap spVars ps
       _ -> []
 
-expandOrP :: PPat -> Either String [PPat]
+-- patOrP checks binding agreement while it still has both source ranges.
+expandOrP :: PPat -> [PPat]
 expandOrP = \case
-  PBase s -> Right [PBase s]
-  PConP c ps -> map (PConP c) . sequence <$> mapM expandOrP ps
-  PTupP ps -> map PTupP . sequence <$> mapM expandOrP ps
-  PAsP p n -> map (`PAsP` n) <$> expandOrP p
-  POrP a b -> do
-    as <- expandOrP a
-    bs <- expandOrP b
-    Right (as ++ bs)
+  PBase s -> [PBase s]
+  PConP c ps -> map (PConP c) (mapM expandOrP ps)
+  PTupP ps -> map PTupP (mapM expandOrP ps)
+  PAsP p n -> map (`PAsP` n) (expandOrP p)
+  POrP a b -> expandOrP a ++ expandOrP b
 
 lowerNoAsP :: PPat -> Either String SPat
 lowerNoAsP = \case
@@ -903,7 +901,7 @@ desugarCase caseOff scrut rawArms = do
   where
     scVar = (if or [True | (_, Just _, _) <- rawArms] then guardedCase else "$case_sc") ++ show caseOff
     expandArm (p, mG, b) = do
-      ps <- expandOrP p
+      let ps = expandOrP p
       mapM
         ( \p1 -> do
             (sp, asBinds) <- lowerPPatWithAs scVar p1
@@ -1608,14 +1606,12 @@ otherAlias = do
 bindingDecls :: P [STop]
 bindingDecls = do
   n <- pName
-  at <- getOffset
   pats <- many (patAtomP False)
   g <- option [] (pipeSep *> guardItem `sepBy1` symbol ",")
   eqSign
   body <- block
   expressionTerm
-  -- a refusal points at the clause's patterns, not past its end
-  patCombos <- either (\why -> parseError (FancyError at (Set.singleton (ErrorFail why)))) pure (sequence <$> mapM expandOrP pats)
+  let patCombos = mapM expandOrP pats
   mapM
     ( \ps -> do
         sps <- either fail pure (mapM lowerNoAsP ps)

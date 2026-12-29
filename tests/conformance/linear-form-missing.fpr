@@ -1,4 +1,0 @@
-Packet = Type (Mk Int).
-f : Packet 1 -> Int.
-f p = 0.
-main = print 0.
