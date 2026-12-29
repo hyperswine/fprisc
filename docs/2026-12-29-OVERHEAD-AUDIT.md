@@ -1,6 +1,6 @@
 # FP-RISC runtime and code generation overhead
 
-**29 December 2026 · Corrected audit**
+**29 December 2026 · Corrected audit, with a measured review**
 
 The original audit used `e3dabbd2`. The review used `1be1ec8d`, which differs
 from that baseline only in this document. The scope is execution of generated
@@ -9,10 +9,18 @@ programs, the runtime and Sol. Compiler build time is outside the scope.
 **Reading the evidence.** The original survey used source inspection and
 existing measurements. The Linux cross-check below added Callgrind and QEMU
 results. The follow-up review reproduced the official benchmark failure and
-inspected two new RV64 assembly probes. The official cost table remains
-unverified on this revision. Instruction counts, heap growth and elapsed
+inspected two new RV64 assembly probes. The official cost table was
+unverified on this revision; pull request 246 repairs the check. Instruction counts, heap growth and elapsed
 cycles are different metrics. Priorities below are proposals, not measured
 speedups.
+
+**Measured review, later on 29 December.** A third pass measured the
+claims that the two earlier passes had only read: #1, #2, #5 to #10 and
+parts of the trade-off list. Each section now ends with a note marked
+**Measured review**. Where a note disagrees with the text above it, the note
+is the later and measured statement. The order of work at the end of the
+page is replaced by one that follows the measurements. How the numbers were
+taken is in [the last section](#how-the-review-measured).
 
 ## Short answer
 
@@ -73,6 +81,34 @@ specialization for the common capture types, dead generated-code dropping
   field workers, or expose eligible result shapes before worker selection.
   Preserve argument evaluation order, trapping behavior and region lifetimes.
 
+- **Measured review.** RV64 instructions and heap growth per step, 10,000
+  steps, `plain` 25:
+
+  | Spelling of `recorded`'s step | Instructions | Heap bytes |
+  |---|---:|---:|
+  | `recorded (n - 1) (step 1 t)`, the helper probe | 229 | 19.7 |
+  | the same with a helper that answers a tuple | 228 | 19.7 |
+  | `(a, b) = stept 1 t; helplet (n - 1) (a, b)` | 116 | 0 |
+  | two Int parameters, helper answers both | 114 | 0 |
+  | `{t \| total = …, seen = …}`, a tuple or a constructor, no helper | 40 | 0 |
+  | `{total = t.total + 1, seen = t.seen + 1}`, the direct probe | 95 | 19.7 |
+
+  So the composition gap is real and costs 2.0 times plus the allocation,
+  and taking the result apart before the call avoids it today. On RV32 the
+  helper probe takes 161 instructions and the direct probe 90.
+- **The direct probe shows a second, separate defect.** A loop that rebuilds
+  its state as a record *literal whose fields are not written in name order*
+  gets no field worker on rv64, a64 or x64. `built` in
+  `compiler/Core/Typed/FieldWorkers.hs` takes a literal in name order only
+  when it is written in that order or when every field is `quiet`, and
+  `quiet` does not accept a field read such as `t.total + 1`. An update, a
+  tuple or a constructor with the same fields costs 40 and allocates
+  nothing. Accepting a field read of a local in `quiet` looks like a small
+  change. The 26 December missed-optimizations page lists it as item 7; it
+  was dropped from this page. A text search over fprisc, qos, hdl and
+  fpr-video-platform found 13 functions with such a literal in a self call,
+  3 of which read a field in it.
+
 #### Reproducing the two assembly probes
 
 Save this as `helper.fpr`. For `direct.fpr`, change only `(step 1 t)` in
@@ -124,6 +160,16 @@ main = (recorded 10000 {total = 0, seen = 1}).total.
   for the existing targets and must be preserved.
 - **Docs:** the kernel-costs note should be corrected to name the mixed
   spelling as the cause.
+
+- **Measured review.** Confirmed, and larger than the Callgrind ratio.
+  Instructions for 10,000 elements: mixed 2,287,491 with 640,224 heap bytes
+  on RV64 and 2,049,374 on RV32; all `std/list` 234,459 and 382,952 with no
+  heap growth. That is 9.8 times on RV64 and 5.4 times on RV32, and the
+  fused pipeline is slightly cheaper than the hand loop. 79 of the 302
+  `.fpr` files in this repository that import `std/list` also call the
+  prelude's `List.map`, `List.filter` or `List.fold`, among them
+  `examples/inventory.fpr` (50 calls), `examples/pos1.fpr` (21) and
+  `examples/printers.fpr` (19). This is the first item to do.
 
 ### 3. Private returns and inline allocation have separate gates
 
@@ -199,6 +245,16 @@ and site checks. Public entries retain their normal calling convention.
   The isolated RV64 `word64` loop took about 76 instructions/step with
   196,640 bytes of heap growth over 10,000 steps.
 
+- **Measured review.** The calls are as described: on a64, x64 and rv64 the
+  I32 loop calls `I32.+` and `I32.truncN`, and the I64 loop calls the
+  allocator. On an Apple M4 a step costs about 1 ns for Int, 2 ns for I32
+  and 3 ns for I64 and F64. But no hosted program uses I32: every user
+  outside the tests is `profile builtin` board code (`machine/`,
+  `std/tangnano20k`, the QOS virt drivers, the Spectre-MPU firmware), which
+  has its own inline adapters. I64 outside tests is in
+  `examples/wasm` and two small examples. Hosted I32 lowering therefore
+  leaves the first group of work until a hosted program needs it.
+
 ### 6. Persistent reads and proven bounds are separate opportunities
 
 - **Guarded reads first.** RV64 `indexed` calls persistent `Vector.get`.
@@ -212,6 +268,31 @@ and site checks. Public entries retain their normal calling convention.
   representation checks unless separately justified. Keep the checked path
   whenever proof is unavailable. This is independent of whether Builtin
   should reject programs with open indexing obligations.
+
+- **Measured review: the remainder is the larger half.** RV64 instructions
+  per step above `plain`:
+
+  | Loop body | Instructions |
+  |---|---:|
+  | `i % 64` | 77 |
+  | `i / 64` | 49 |
+  | `i % 10` | 117 |
+  | `i % m`, `m` a parameter | 107 |
+  | `band i 63` | 3 |
+  | `Vector.get v 3` | 40 |
+  | `Vector.Lin.get v 3` | 11 |
+
+  A guarded persistent read can save about 29 of `indexed`'s 141; a mask for
+  the remainder saves about 74. `%` on Int is a call of the prelude's
+  `Int.mod` (`compiler/Infer/Operators.hs`, `core/builtin.fpr`) and is not
+  among the operators the code generator expands. For the floored remainder,
+  `x % 2^k` equals `x & (2^k - 1)` for negative small Ints too, so a
+  constant power of two needs only the small-Int test and the existing call
+  as fallback. No known length is needed, contrary to the cross-check's
+  aside. Division by a constant is the same kind of work. On RV32
+  `Vector.Lin.get` costs 61 against 34 for the persistent read, so the
+  guarded read is a 64-bit matter. Remainder by a constant appears in 29
+  files here and 26 in QOS.
 
 ### 7. Return-twin and callback admission declines (the missed-audit residue)
 
@@ -248,7 +329,36 @@ shape; all are contained extensions of patterns a sibling pass already has.
   applications. Fix: extend `cheap` (type-checked float names). Low.
   Missed-audit #2/#7 residue.
 
-### 8. Runtime scaling tails (mechanism counts, not measured)
+- **Measured review.** RV64 instructions per step or element, heap bytes in
+  brackets where the loop allocates:
+
+  | Shape | Declined | Nearest accepted |
+  |---|---:|---:|
+  | helper may answer its parameter unchanged | 187 (6.6) | 50, a literal or update leaf |
+  | callback captures a constructor | 210 | 39 by hand |
+  | callback captures a `List` | 203 | 52 by hand |
+  | callback captures an `I64` | 260 (19.7) | 39, capturing an Int |
+  | callback captures a tuple of Ints | 75 | 39 |
+  | helper answers `Option (List Int)` | 141 (6.6) | 62, `Option Int` |
+  | conditional pair of F64 | 154 (6.6) | 110, of Int |
+
+  - **Out of date:** a record update leaf does get a twin. The field worker
+    expands the update first, `$worker.ret2.$worker.fields.…` exists, and
+    the cost equals a literal leaf (50, no allocation). The
+    "answers its parameter" leaf is real.
+  - **The callback captures are the costly ones:** five times the hand loop
+    for an everyday shape, a fold whose function reads a list or a
+    constructor from its surroundings. A captured Int or function is already
+    free. In `examples/printers.fpr` the compiler's remarks decline 50
+    callback sites for this reason (10 in `antivirus`, 14 in `swarm`); far
+    more are declined because the target is computed (880, 282, 325), which
+    this page does not discuss.
+  - On RV32 `Option Int` from a helper also allocates (184 instructions) and
+    the conditional F64 pair costs 371.
+  - Read only, as described: `VariantReturns` entries and
+    `Reuse.cheap`'s operator list.
+
+### 8. Runtime scaling tails (mechanism counts; measured in the note that ends the section)
 
 - **Bucket recycling republishes every remaining block.** In
   `runtime/runtime.c:517–544`, the owner takes the list by acquire exchange.
@@ -324,6 +434,56 @@ shape; all are contained extensions of patterns a sibling pass already has.
   global atomic stat counters on hot paths (per-hart counters exist for
   scheduler stats); received-root list scan+shift per decref (O(n²)).
 
+- **Measured review** (Apple M4, one hart unless said):
+  - **Bucket recycling: worse than stated, and reached by nothing.** In a
+    steady state the list never drains, so after a peak of k freed small
+    vectors every later small allocation pays for k: 3.2–3.6 µs at 1,000,
+    16 µs at 2,000, 44 µs at 4,000, 210–223 µs at 8,000, against about
+    0.1 µs normally. In 20 of this repository's programs (the application
+    benchmarks and the Benchmarks Game set) the longest small list was 5
+    blocks and the longest big list 30. **The owner-private remainder would
+    not work as written:** generated inline allocation tests the shared
+    bucket head (`compiler/Codegen/Target/Common.hs`), so blocks held
+    privately would never be reused by generated code. Putting the whole
+    rest back with one compare-and-swap of an empty bucket, and falling back
+    to the present loop when a concurrent free got there first, was flat at
+    63–126 ns in a scratch runtime. Storing into an *empty* bucket has no
+    ABA case.
+  - **Sleepers: invisible on ten harts, real on one, and the fix is unsafe
+    as written.** A round trip costs 206 ns with no sleepers, 486 ns with
+    100, 12.1 µs with 1,000 and 73 µs with 4,000 on one hart; with ten harts
+    4,000 sleepers cost nothing measurable (258 ns). The walk at
+    `runtime/actors_chan.inc:626` also unlinks and reaps dead sleepers and
+    honours `slp_cancel`, which `sleeper_settle` sets for a migrated actor
+    that stays parked until its entry is gone. Skipping the walk until the
+    nearest deadline would strand those. A cached deadline needs a second
+    flag that a cancel or a death sets.
+  - **`Sys.loopWith`:** confirmed, about 1.5 ns per boxed cell per turn
+    (8,000 Strings 12 µs, 16,000 23 µs). Vectors of Ints cost 27–73 ns
+    whatever their size.
+  - **Message copy restarts: overstated.** The first two attempts stop when
+    their 64 KiB slab is full, so the cost is 1.4 times per cell just above
+    64 KiB and 1.0 times at two to three times that size, never three
+    copies of a large graph. A separate 2 times step between 4,000 and 8,000
+    cells (17 to 35 ns a cell) is not from restarts and was not explained.
+  - **Arena:** two copies confirmed. A list built in an arena costs 2–3 ns a
+    cell, dropped inside 3–5, taken out 27–34.
+  - **Selective receive: narrower.** The full scan serves only `receiveRes`,
+    which nothing outside the tests calls. `receiveFrom` reads the sender's
+    own channel: 255–335 ns a round trip with 60 to 300 unread messages from
+    other actors, against 227 ns with none.
+  - **Buddy scan:** the code is as described; no effect was visible up to
+    8 million cells (384 MB) in one arena.
+  - **String equality: confirmed, and larger than "small".** `==` against
+    `strCmp` on equal strings: 9 and 3 ns at 16 bytes, 22 and 5 at 64,
+    85 and 11 at 256, 1,063 and 142 at 4,096, 16,704 and 2,098 at 65,536.
+    The loop is in `veq_shallow` (`runtime/prims.inc`). Eight bytes at a
+    time in a scratch runtime gave 6, 8, 15, 150 and 2,147 ns. A word count
+    over 960,000 words did not change, so this helps long strings only.
+  - Read only, as described: the `vec.c` operations, `h_range` doubling,
+    `fpr_realloc`, the refused send, the layout lookup per cell, and
+    `fpr_arc_incref` taking the global lock.
+
 ### 9. Stdlib asymptotics (native and Sol)
 
 - **Quadratic string building:** `core/builtin.fpr:173` `_strTakeGo` cats
@@ -358,6 +518,36 @@ shape; all are contained extensions of patterns a sibling pass already has.
   collapses to one allocation; Sol already has HAL equivalents native
   std doesn't use. Medium.
 
+- **Measured review** (Apple M4; the map figures were taken under load and
+  are rough):
+  - **Delta JSON: the callers are in QOS.** fprisc's live pages use
+    `std/livewire`'s `delta`, which joins its pieces once.
+    `std/view`'s `deltaJson` is called by QOS's `programs/mods/fprlive.fpr`
+    and `liveview.fpr`. With 500, 1,000 and 2,000 changed slots it takes
+    161, 504 and 1,874 µs; `livewire` takes 161, 321 and 686.
+  - **`String - suffix`:** quadratic, 314, 1,077 and 4,008 µs at 4, 8 and
+    16 kB against nothing measurable for `String.sub`. No use of it was
+    found in `std/` or the examples. One line.
+  - **Search:** linear on ordinary text, 5.7–8.5 ns a byte
+    (`startsWith` 2.4), and O(n·m) only on repetitive input. A constant
+    factor, not an asymptote.
+  - **`parseInt`:** quadratic only for thousands of digits (178 µs at 1,000
+    digits, 6.1 ms at 8,000, against 7 and 124 µs for `S.toInt`), and 2.6
+    times *faster* than `S.toInt` on ordinary numbers (24 against 62 µs for
+    1,000 of them). A change must keep its short path.
+  - **Per-character transforms:** true of `toUpper`, `toLower` and
+    `reverse` (14–23 ns a byte, linear). Not true of `replace`, which
+    splits and joins, or of `repeat`, which joins n references.
+  - **Maps and lists,** µs at 5,000, 10,000 and 20,000 entries:
+    `SortedMap.split` 28, 57, 112; `SortedMap.union` 1,395, 3,325, 7,232;
+    `SortedMap.filter` 366, 800, 3,514; `Map.union` 210, 573, 2,497;
+    `Map.filter` 268, 753, 1,344; `Map.equal` of maps with different sizes
+    145, 391, 768 (no size test, confirmed); `partition` 80, 160, 361;
+    `sortBy` with a key that builds text 2,057, 8,458, 15,876 against
+    1,592, 3,356, 7,606 with the keys made once. `unique` over all-different
+    values takes 563, 2,271 and 8,129 µs at 500, 1,000 and 2,000, and its
+    own comment says it is quadratic.
+
 ### 10. Sol interpreter and tooling costs
 
 - **JIT decline not cached; conversion before threshold.**
@@ -390,6 +580,37 @@ shape; all are contained extensions of patterns a sibling pass already has.
 - **Tabling LRU:** tick update path-copies a map on every hit; eviction
   scans 4096 entries per miss once full. Fix: clock/sampled eviction.
   Small.
+
+- **Measured review** (Apple M4, the JIT comparisons alternated on and off,
+  best of 25):
+  - **JIT admission costs little.** Under the threshold of 64 a function the
+    JIT would compile runs 8–12% slower with the JIT on than off; a function
+    it declines runs 3–7% slower at any length, and a longer declined
+    function showed no difference. Above the threshold a compiled map is
+    three times faster. The fix is still small, but the gain is a tenth on
+    short lists.
+  - **`BStr`:** appending 10 bytes 1,000, 2,000 and 4,000 times takes 1.5,
+    4.1 and 12.4 ms, so it does grow faster than its input, yet it is 30 to
+    80 times cheaper than `s + …` (50, 229, 1,038 ms). Its users are
+    `sol/examples/bstr.sol`, `sol/lib/matrix.sol` and `sol/lib/plot.sol`.
+  - **`List.concat` is the one that matters.** It folds `append` from the
+    left: 10, 50, 100, 200 and 400 lists of ten take 0.15, 4.0, 15.6, 63.6
+    and 255.5 ms. The same fold from the right takes 0.06, 0.29, 0.52, 1.05
+    and 2.2 ms. The scripts of fprisc, qos and coscad call it 246, 63 and
+    107 times.
+  - **`String.mapCodes` and `String.repeat`:** quadratic, about 8–15 ms at
+    1,000 and four times that per doubling; `codes`, `map`, `join` and
+    `map`, `join` are linear at 3–4 ms and 2.4 ms. Seven uses of `repeat`,
+    one of `mapCodes`.
+  - **`String.indexFrom`:** linear, but 28 times `indexOf` (1.4 ms against
+    0.05 ms at 1,000 bytes). Two uses.
+  - **`List.groupby`:** 2.9, 10.7 and 41 ms at 100, 200 and 400 groups.
+  - **`any`, `has`, `find`:** a full pass, about the cost of `List.len`.
+  - **Mailbox: the receive is quadratic, not the send.** Sending 500 to
+    8,000 messages to one actor takes 0.2 to 3 ms, linear. Receiving them
+    takes 0.9, 2.6, 15.6, 64.5 and 270 ms.
+  - **Tabling** costs about 10% of a plain call (19.6 against 17.8 ms for
+    100,000 calls, `SOL_TABLE=0`).
 
 ---
 
@@ -462,8 +683,13 @@ shape; all are contained extensions of patterns a sibling pass already has.
    byte-primary strings, general/hot-function JIT) is large; the
    runtime-memory proposal explicitly defers it pending counters.
    SRS dispatch overhead is already proposed
-   (`docs/2026-12-26-SRS-SIMULATION-OPTIMIZATIONS-PROPOSAL.md`), unimplemented.
-10. **Acknowledged platform costs:** POSIX idle 200 µs `nanosleep` poll;
+   (`docs/2026-12-26-SRS-SIMULATION-OPTIMIZATIONS-PROPOSAL.md`); pull
+   request 244 made a step cost what its rules write, the dispatch index
+   is not built.
+10. **Acknowledged platform costs:** POSIX idle wait (corrected in the review: the 200 µs
+    poll was replaced in September, an idle hart parks on a condition
+    variable for at most 20 ms, `machine/unix/park.c`; four idle seconds on
+    ten harts measured about 45 wake-ups a second per hart);
     persistent-vector O(n) set/push (copy-on-write by design; Sol adds a
     list round-trip on top); deterministic unseeded hashing (adversarial
     keys degrade maps to O(n²); seeding breaks iteration parity);
@@ -472,40 +698,71 @@ shape; all are contained extensions of patterns a sibling pass already has.
 
 ## Recommended order and acceptance criteria
 
-### P0 — Restore the benchmark
+This order replaces the one written before the measured review. The
+earlier P1 listed six changes of equal standing; three of them (hosted I32,
+Sol buffers and JIT admission, guarded persistent reads) measured small or
+without users, and two costly shapes (remainder by a constant, callback
+captures) were not on it.
 
-Claim the parent mailbox once around the kernel sequence in
-`tests/cases/kernel_costs.fpr`. Pass that inbox to the timing helper.
-Keep one fresh child per kernel so earlier allocations do not prime the
-next measurement. Preserve the runtime guard against duplicate claims.
-Run the official check to completion on both widths, verify the answers
-and inspect regressions before updating any baseline.
+### P0 — Restore the benchmark: done in pull request 246
 
-### P1 — Six independent changes
+The check takes each kernel's round in a fresh actor through `T.aside`
+and passes on both widths. Once it is merged, "the official cost table
+remains unverified" no longer holds.
 
-| Work | Evidence required before enabling |
-|---|---|
-| Mixed prelude and std/list fusion (#2) | Compare mixed, all-library and hand loops. Check results, callback order, traps, instructions and heap growth. |
-| Product returns feeding field workers (#1) | Compare both probes and a scalar loop. Separate final boxes from per-iteration work and test region exits. |
-| Hosted I32 lowering (#5) | Compare edge values with runtime results and verify fewer calls in emitted code. |
-| Guarded persistent vector reads (#6) | Measure indexing separately from remainder. Test invalid indices and unsupported layouts against fallback. |
-| Sol buffers and JIT admission (#10) | Sweep append sizes, short lists and repeated declines. Cache only stable refusals for the same program and type context. |
-| Standard library algorithms (#9) | Test scaling for strings and collections. Preserve callback order, failure behavior and observable effects. |
+### P1 — In this order
 
-### P2 — Runtime and target experiments
+| Work | Measured now | Possible | Evidence required before enabling |
+|---|---|---|---|
+| Prelude `List.map` and kin in `std/list` pipelines (#2) | 229 a step | 23 | Compare mixed, all-library and hand loops. Check results, callback order, traps and heap growth. |
+| Remainder and division by a constant (#6) | 77 for `% 64` | about 3 | Negative and large Ints against `Int.mod`, both widths. |
+| Callbacks that capture a List, a constructor or a word (#7) | 203–260 an element | 39–52 | The ownership argument for each capture kind; compare with the hand loop. |
+| Product returns feeding field workers, with the literal-order line and the "answers its parameter" leaf (#1, #7) | 229, 95 and 187 a step | 115, 40 and 50 | Compare the probes and a scalar loop. Test region exits and evaluation order. |
+| Sol `List.concat` from the right (#10) | 256 ms for 400 lists | 2 ms | Same result and order for empty and nested lists. |
 
-Measure bucket churn, late send failures, sleeper scans and generic vector
-mapping before changing the runtime. Test QOS private return widths and
-allocation policies independently. On Spectre MPU, prioritize integer loops,
-persistent reads and allocation reduction. Compare the same QOS Native
-workloads at fixed clock and cache configuration, checking output, code size,
-instructions, fills and cycles. Require target-specific evidence for F32.
+### P2 — Small, each on its own
+
+String `==` eight bytes at a time; the one compare-and-swap in
+`bucket_take`; `String - suffix` through `String.sub`; a size test in
+`Map.equal`; `sortBy` with keys made once; `String.mapCodes`,
+`String.repeat` and `String.indexFrom` in the Sol preamble; the Sol
+mailbox's receive; `deltaJson` joined once, for QOS. Then guarded
+persistent reads on 64-bit targets and Sol JIT admission, which measured
+29 instructions and a tenth.
+
+Wait for a user: hosted I32 lowering, `BStr`, the buddy scan, the sleeper
+walk (and only with a flag for cancel and death), `Sys.loopWith` dirty
+ranges, `parseInt` for long digit strings.
+
+Test QOS private return widths and allocation policies independently. On
+Spectre MPU, prioritize integer loops, persistent reads and allocation
+reduction. Compare the same QOS Native workloads at fixed clock and cache
+configuration, checking output, code size, instructions, fills and cycles.
+Require target-specific evidence for F32.
 
 ### P3 — Design review
 
 Review ARC ownership, arena transfer, scheduler fairness, proof-based
 unchecked reads and raw scalar calling conventions before implementation.
 The remaining admission cases in #7 can be tested independently.
+
+## How the review measured
+
+Compiler, runtime and library of `0d5c8aa9` with the test repairs of pull
+request 246. Instruction counts use the board image and instruction clock
+of `tests/sol-checks/kernel-costs.sol` (QEMU with `-icount`), 10,000 steps,
+each kernel in a fresh actor, so they are exact and repeat. Times are from
+an Apple M4 host, the best of three to five runs, `FPR_HARTS=1` unless a
+line says otherwise; the map timings ran under other load and are rough.
+The runtime changes that were tried (bucket compare-and-swap, string
+equality by words) were made in a scratch copy of the runtime and are not
+in the tree. The probe programs were not kept.
+
+Not measured by any pass: the RV32 float path (#4), the private-return and
+allocation gates (#3, whose references were read and match the code),
+`VariantReturns` entries, the batch of small runtime items at the end of
+#8, the Sol per-call dispatch and tabling eviction, and trade-offs 1 and
+3 to 8.
 
 ## Follow-up review at `1be1ec8d`
 
