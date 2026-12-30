@@ -1,0 +1,47 @@
+# Intent: the frame driver performs a transition's effects itself (std/game's
+# `_perform`), and no other test reaches that code without a window. This one
+# takes the driver's own init and update from `Game.frameApp` and feeds them
+# events, with no storage, so every task is answered at once.
+# Catches: a task's answer performed after the effects that followed the task
+# (it belongs in front of them), a chain of answers cut short, effects
+# performed after a quit, and a world change lost between effects (capture
+# counts, the model after an answer).
+profile extbase.
+
+Game = use "std/game".
+MV = use "std/gameframe".
+
+Msg = Type (Save | Saved r | Again r | Shots | Leave).
+init flags = ({ n = flags, answers = 0 }, Game.log "start {flags}").
+update Save m = ({ m | n = m.n + 1 }, Game.batch [Game.log "before", Game.attempt (Game.append "log" "x") Saved, Game.sound "blip" 3, Game.log "after"]).
+update (Saved r) m = ({ m | answers = m.answers + 1 }, Game.batch [Game.log "first answer", Game.attempt (Game.readLatest "log") Again, Game.log "after first answer"]).
+update (Again r) m = ({ m | answers = m.answers + 1 }, Game.log "second answer").
+update Shots m = (m, Game.batch [Game.capture, Game.log "between", Game.capture]).
+update Leave m = (m, Game.batch [Game.log "leaving", Game.quit, Game.log "never", Game.attempt (Game.append "log" "y") Saved]).
+subs m = [Game.keys (fn code -> if code == 1 then Some Save else if code == 2 then Some Shots else if code == 3 then Some Leave else None)].
+view m = Game.layers Nil Nil.
+
+sound name v = print "sound {name} {v}".
+music name v = print "music {name} {v}".
+
+main =
+  env = (myself Unit, None, None);
+  # frameApp reads only flags, sound and music; the frame field is there for
+  # its type (the driver's configuration), with an actor that does nothing.
+  idle = spawn (fn self -> Unit);
+  config = { flags = 5, sound = sound, music = music,
+             frame = { env = env, mt = 0, tick = 0, input = None, render = idle } };
+  case Game.frameApp config (Game.app init update subs view) of
+      MV.App ini upd sbs vw -> drive env ini upd
+    | other -> print "FAIL: frameApp did not answer a plain app".
+drive env ini upd =
+  w0 = ini env;
+  (w1, c1) = upd env (MV.EKey 1) w0;
+  _ = print "after save: n={w1.game.n} answers={w1.game.answers} commands={List.len c1}";
+  (w2, c2) = upd env (MV.EKey 2) w1;
+  _ = print "after shots: snap={w2.snap} over={w2.over}";
+  (w3, c3) = upd env (MV.EKey 9) w2;
+  _ = print "unknown key: n={w3.game.n} snap={w3.snap}";
+  (w4, c4) = upd env (MV.EKey 3) w3;
+  _ = print "after leave: over={w4.over} commands={List.len c4} answers={w4.game.answers}";
+  print "game perform: done".

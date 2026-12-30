@@ -491,34 +491,58 @@ _vw viewFn w = case viewFn w.game of Layers world overlay -> (world, overlay, w.
 # perform a transition's effects in order; the commands the frame loop takes
 # (it knows only quit) come back. Storage tasks go to the background worker
 # when storage is available, and their results arrive via MV.SPort.
-# One loop over the effects still to do: a task answered at once (no
-# storage) puts its own effects in front of the rest, so the order is the
-# same as performing them first, and a quit drops whatever was left.
-_perform config updateFn env es0 w0 cs0 =
-  (_, wf, csf) = Sys.loop (es0, w0, cs0) (fn st ->
-    (es, w, cs) = st;
-    case es of
-      Nil -> (False, (Nil, w, cs))
-    | ELog s :: more -> _ = print s; (True, (more, w, cs))
-    | ESound n v :: more -> _ = config.sound n v; (True, (more, w, cs))
-    | EMusic n v :: more -> _ = config.music n v; (True, (more, w, cs))
-    | ECapture :: more -> (True, (more, { w | snap = w.snap + 1 }, cs))
-    | EQuit :: more -> (False, (Nil, { w | over = True }, MV.MQuit :: Nil))
-    | ETask task toMsg :: more ->
-        (case env of (me, worker, port) ->
-          (case worker of None ->
-            (case _applyMsg updateFn (toMsg (Err noStorage)) w.game of (m2, es2) ->
-              (True, (L.append es2 more, { w | game = m2 }, cs)))
-          | Some a ->
-            id = w.nextId;
-            _ = AC.sendSure me a (id, task);
-            (True, (more, { w | tasks = (id, toMsg) :: w.tasks, nextId = id + 1 }, cs))))
-    | EAfter ms msg :: more ->
-        (True, (more, { w | pending = schedule (Sys.uptimeMs Unit) ms (fn _ -> msg) w.pending }, cs))
-    | ERun work :: more ->
-        (True, (more, { w | pending = schedule (Sys.uptimeMs Unit) 0 work w.pending }, cs))
-    | ELatest key rev job onResult :: more ->
-        (True, (more, { w | jobs = submitJob key rev job onResult w.jobs }, cs))
-    | ECancel key :: more ->
-        (True, (more, { w | jobs = cancelJob key w.jobs }, cs)));
-  (wf, csf).
+#
+# The effects are walked by a plain recursion (_performSome), which hands the
+# world on untouched. A task answered at once (no storage) is the one case
+# that makes more effects: the walk stops there and answers its effects in
+# front of the rest, so the order is the same as performing them first, and
+# _perform goes round again. Only that going round uses Sys.loop. Until
+# 31 December 2026 every call ran inside Sys.loop, which copies its state:
+# each update of each game paid a copy of its whole model (13 ms an update in
+# Terra II, whose own update takes 0.2 ms).
+_perform config updateFn env es0 w0 cs0 = case _performSome config updateFn env es0 w0 cs0 of
+    (Nil, w, cs) -> (w, cs)
+  | (left, w, cs) ->
+      (_, wf, csf) = Sys.loop (left, w, cs) (fn st ->
+        (es, w1, cs1) = st;
+        case _performSome config updateFn env es w1 cs1 of
+            (Nil, w2, cs2) -> (False, (Nil, w2, cs2))
+          | (more, w2, cs2) -> (True, (more, w2, cs2)));
+      (wf, csf).
+# The effects still to do (Nil unless a task was answered at once), the world
+# and the frame loop's commands. It is a fold, not a recursion that answers a
+# tuple: the typed pipeline's product-return pass does not settle on that
+# shape ("worker imports did not stabilize", 31 December 2026).
+# `mode` is 0 while performing, 1 once a task was answered at once (what
+# follows is kept, newest first, for the next round) and 2 after a quit (what
+# follows is dropped).
+_performSome config updateFn env es w0 cs0 =
+  (mode, kept, w, cs) = L.fold (_performOne config updateFn env) (0, Nil, w0, cs0) es;
+  (L.reverse kept, w, cs).
+_performOne config updateFn env st e =
+  (mode, kept, w, cs) = st;
+  if mode == 2 then st
+  else if mode == 1 then (1, e :: kept, w, cs)
+  else case e of
+    ELog s -> _ = print s; st
+  | ESound n v -> _ = config.sound n v; st
+  | EMusic n v -> _ = config.music n v; st
+  | ECapture -> (0, kept, { w | snap = w.snap + 1 }, cs)
+  | EQuit -> (2, Nil, { w | over = True }, MV.MQuit :: Nil)
+  | ETask task toMsg ->
+      (case env of (me, worker, port) ->
+        (case worker of None ->
+          (case _applyMsg updateFn (toMsg (Err noStorage)) w.game of (m2, es2) ->
+            (1, L.reverse es2, { w | game = m2 }, cs))
+        | Some a ->
+          id = w.nextId;
+          _ = AC.sendSure me a (id, task);
+          (0, kept, { w | tasks = (id, toMsg) :: w.tasks, nextId = id + 1 }, cs)))
+  | EAfter ms msg ->
+      (0, kept, { w | pending = schedule (Sys.uptimeMs Unit) ms (fn _ -> msg) w.pending }, cs)
+  | ERun work ->
+      (0, kept, { w | pending = schedule (Sys.uptimeMs Unit) 0 work w.pending }, cs)
+  | ELatest key rev job onResult ->
+      (0, kept, { w | jobs = submitJob key rev job onResult w.jobs }, cs)
+  | ECancel key ->
+      (0, kept, { w | jobs = cancelJob key w.jobs }, cs).

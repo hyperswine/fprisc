@@ -1,0 +1,14 @@
+start 5
+before
+first answer
+second answer
+after first answer
+sound blip 3
+after
+after save: n=6 answers=2 commands=0
+between
+after shots: snap=2 over=False
+unknown key: n=6 snap=2
+leaving
+after leave: over=True commands=1 answers=2
+game perform: done
