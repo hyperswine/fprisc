@@ -26,6 +26,16 @@ selfTest wide numbers = do
     let got = outcomes h 20000 s
     ensure (what ++ ": the model allows\n" ++ maybe "too much to count" (unlines . map show . Set.toList) got ++ "and not\n" ++ unlines (map show want)) (got == Just (Set.fromList want))
     compared h s (Set.fromList want)
+  -- The bounded ring rounds 15 up to 16. After the next tell fails, the
+  -- recipient can exit before a timed group request gets admitted.
+  let race = Scenario [Part 15 [], Part 0 [Fill 0 32 1, Tell 0 33, CallAll 5 [0] [] 34]]
+      observed n = [["dead actor"], ["sent " ++ show n, "Err mailbox full", "Err dead actor", "dead actor"]]
+      one = Host False True
+  case outcomes one 100000 race of
+    Just allowed -> forM_ [(16 :: Int, Allowed), (17, Forbidden)] $ \(n, verdict) -> do
+      ensure "exhaustive mailbox admission race" (Set.member (observed n) allowed == (verdict == Allowed))
+      check one race (observed n) verdict
+    Nothing -> fail "exhaustive mailbox admission race exceeded its search budget"
   sets <- pool wide [ do
       let s = tiny n
       case outcomes h 10000 s of
