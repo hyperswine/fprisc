@@ -1,0 +1,14 @@
+# Semantics §4, source order: `a |> f` evaluates `a` before `f`. As `f a` it ran `f` first.
+say : String -> Int -> Int .
+say s v = _ = print s; v.
+pick : String -> Int -> Int -> Int .
+pick s k = _ = print s; fn x -> x + k.
+add : Int -> Int -> Int .
+add k x = x + k.
+main =
+  p = say "arg" 1 |> pick "fn" 10;
+  _ = print "{p}";
+  q = say "first" 1 |> add (say "second" 2) |> add (say "third" 3);
+  _ = print "{q}";
+  xs = [1, 2, 3] |> List.map (fn x -> x * 2) |> List.map (add 1);
+  print "{xs}".

@@ -95,7 +95,11 @@ programs at that tip) and is not yet mapped to clauses.
 - **[is] Keywords match whole words.** Names such as `casesArg`, `ofTen` and
   `Typed` are accepted (case `lex-keyword-prefix`).
 - **[is] Integer literals** are decimal. A `-` directly before a digit makes a
-  negative literal; there is no unary minus, so `3 -1` applies `3` to `-1`.
+  negative literal, so `3 -1` applies `3` to `-1`. A `-` followed by anything
+  else in prefix position is unary minus, looser than `^` and tighter than
+  `*`. **Changed 30 December 2026:** a negative literal standing bare as the
+  base of `^` reads as the spaced form, so `-2^2` is `-(2^2)`, the same as
+  `- 2^2`; it was `(-2)^2`. `(-2)^2` is 4 (case `int-neg-literal-power`).
 - **[is] Decimal `Int` literals are exact at any size** (case `int-exact-surface`).
 - **[decide] No hexadecimal or binary literals** (`0x…` is refused with a
   message). Bit-level code writes decimal masks today.
@@ -248,14 +252,17 @@ Precedence, loosest first:
 - **[is] `and` and `or` short-circuit.** `a >> b` evaluates `a` then `b` and
   answers `b`. `a |>? f` is `case a of Ok v -> f v | Err e -> Err e`.
 - **[is] A block runs its statements in order.**
-- **[decided 26 Nov 2026] Source order everywhere.** The whole rule is
-  "left to right, as written": record fields are evaluated in the order they
-  are written, in a literal and in an update (after the base record), and
-  `a |> f` evaluates `a` before `f`. *Not implemented:* today the desugarer
-  sorts record fields by name, so `{b = f 1, a = g 2}` runs `g` first, and
-  `a |> f` evaluates `f` first because it is `f a`. Whether any existing
-  program depends on the old order has not been measured; the suites will
-  show it when the change is made.
+- **[is, since 30 December 2026] Source order everywhere.** The whole rule
+  is "left to right, as written": record fields are evaluated in the order
+  they are written, in a literal and in an update (after the base record),
+  and `a |> f` evaluates `a` before `f` (cases `eval-order-record`,
+  `eval-order-pipe`). Decided 26 November 2026. Until 30 December the
+  desugarer ran record fields in the order of their names, and `a |> f a2`
+  ran `a2` first because it was rebuilt as `f a2 a`. No program in the
+  suites depended on the old order. One gap: when a pipe's two sides both
+  run something, the function side is judged by how many arguments its
+  definition takes; a function whose definition the pass cannot see counts
+  as running, which costs one binding and never changes the order.
 - **[is] A nullary definition is evaluated at every reference.**
   `x = expr.` is a function of no arguments: naming `x` runs `expr`, each
   time, and nothing runs at program start. A definition whose body is an
@@ -358,7 +365,13 @@ Precedence, loosest first:
   does not cover its type is refused; integer and string arms need a
   catch-all; an arm that cannot be reached is refused. The clauses of a
   function must cover their arguments; a guarded clause never counts as
-  covering, so a function needs an unguarded last clause.
+  covering, so a function needs an unguarded last clause. **Since 30
+  December 2026** a clause that the unguarded clauses before it already
+  cover is refused too, as an arm is (case `clause-unreachable`); it was
+  accepted and never ran. In both, an arm or clause made only of names and
+  `_` after full coverage is let through: an actor's `receive` needs that
+  arm for the messages its static type does not name, and clauses follow
+  the same rule so that there is one.
 - **[decided 8 Dec 2026] A refutable pattern in a block is a compile error
   before 1.0-rel.** Today `h :: t = xs;` still compiles and traps at run
   time when `xs` is empty (the 26 November `[decide]`). The 1.0 rule is the

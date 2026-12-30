@@ -1,0 +1,6 @@
+# Semantics §3: a clause the clauses before it already cover is refused, as an arm of a `case` is.
+f : Bool -> Int .
+f True = 1.
+f True = 2.
+f _ = 3.
+main = print "{f True}".

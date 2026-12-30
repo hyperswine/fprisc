@@ -94,6 +94,8 @@ import qualified Data.Set as S
 import Core.Syntax (Name)
 import Frontend.Syntax
 import Frontend.Traverse (bindingScope, bindsFunction, patVars, stripPosTops, transformE, unmark)
+import Data.Char (isUpper)
+import Core.Primitives (primArities)
 
 --------------------------------------------------------------------------------
 -- the precondition table (from TSig) + fragment validation
@@ -147,7 +149,11 @@ data PreInts = PreInts
     -- A name as a failure at run time says it. A program can read that text, so it is
     -- the same on every host: a module's function by its own name. Sol knows it by the
     -- importer's alias as well, and says which that is.
-    piShown :: Name -> String
+    piShown :: Name -> String,
+    -- How many arguments each definition takes before its body runs. With
+    -- none it runs where it is named; given fewer it is a partial
+    -- application, which runs nothing (`runsNothing`).
+    piArity :: M.Map Name Int
   }
 
 -- a predicate or a value with its names as a failure says them
@@ -157,9 +163,13 @@ named ints = transformE (\sh e -> case e of SVar n | S.notMember n sh -> SVar (p
 preInts :: [STop] -> PreInts
 preInts tops = PreInts (M.fromList [(n, map domOf tys) | TSig n (tys, _) _ <- tops]) (lengthFunctions tops) False False (constants tops)
   (M.fromList [(n, (domOf r, q)) | TSig n (_, r) pres <- tops, Just (k, q) <- pres, k == ensuresKey]) shownName
+  (M.fromListWith max [(f, length ps + lambdas (unmark e)) | TBind f ps _ e <- tops])
+  where
+    -- `f = fn x -> ...` takes its argument like `f x = ...`
+    lambdas e = case e of SLam ps b | not (null ps) -> length ps + lambdas (unmark b); _ -> 0
 
 noInts :: PreInts
-noInts = PreInts M.empty M.empty False False M.empty M.empty shownName
+noInts = PreInts M.empty M.empty False False M.empty M.empty shownName M.empty
 
 -- the reserved signature entry that carries a postcondition, and the name
 -- its predicate gives the result ('$' cannot occur in a source identifier)
@@ -1512,6 +1522,27 @@ spine = go []
     go acc (SBin "|>" x f) = let (h, as) = go [] f in (h, as ++ (x : acc))
     go acc e = (e, acc)
 
+-- An expression whose evaluation runs nothing, so that its place in the
+-- order of evaluation cannot be seen: a literal, a lambda, a local name, a
+-- definition that takes arguments, and such a definition or a constructor
+-- given fewer arguments than it takes, when those run nothing either. A call
+-- of a function this unit does not define counts as running. `sh` holds the
+-- local names, which shadow the definitions.
+runsNothing :: PreInts -> S.Set Name -> SExpr -> Bool
+runsNothing ints sh e = case e of
+  SMark _ x -> runsNothing ints sh x
+  SVar n -> S.member n sh || constructor n || maybe True (> 0) (arity n)
+  SInt _ -> True
+  SLam _ _ -> True
+  SStrI segs -> and [False | SegExpr _ <- segs]
+  SProj x _ -> runsNothing ints sh x
+  SApp _ _ | (h, as) <- spine e, SVar n <- unmark h, S.notMember n sh, all (runsNothing ints sh) as ->
+    constructor n || maybe False (> length as) (arity n)
+  _ -> False
+  where
+    arity n = maybe (lookup n primArities) Just (M.lookup n (piArity ints))
+    constructor n = case reverse (takeWhile (/= '.') (reverse n)) of c : _ -> isUpper c; [] -> False
+
 -- Literal strings have already been encoded as bytes by the parser.
 -- Length facts live in the normal lexical fact set so rebinding drops them.
 indexLength :: [Atom] -> SExpr -> Maybe Integer
@@ -1569,6 +1600,17 @@ goE tab ints caller = go
         a' <- go sh facts a
         let left = canonLen ints sh a'
         SBin op a' <$> go sh (facts ++ learned sh (if op == "and" then conjuncts left else negAtom left)) b
+      -- Source order (docs/2026-11-26-V1-SEMANTICS.md §4): `x |> f a`
+      -- evaluates `x` before `f` and `a`. The call below is rebuilt as
+      -- `f a x`, which runs `a` first, so `x` is bound ahead of it when
+      -- both sides still have something to run. Where either side is
+      -- already a value no order can be seen and the call stays as it is,
+      -- which keeps a pipeline of plain stages in the shape the list
+      -- rewrites read.
+      SBin "|>" x f
+        | not (runsNothing ints sh x), not (runsNothing ints sh f) -> do
+            v <- freshV
+            go sh facts (SBlock [SBind v [] x] (SBin "|>" (SVar v) f))
       SBin "|>" _ _ -> goSpine sh facts e
       SApp _ _ -> goSpine sh facts e
       -- Remember the mark while its expression is checked, so that a note

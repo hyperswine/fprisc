@@ -1,0 +1,9 @@
+# Semantics §2: a space does not change the sign of a power. `-2^2` is `-(2^2)`, as `- 2^2` is;
+# the tight literal used to be the base, giving 4. `(-2)^2` is 4.
+neg : Int -> Int .
+neg x = 0 - x.
+main =
+  x = 3;
+  _ = print "{-2^2} {- 2^2} {(-2)^2} {-2 ^ 2} {0 - 2^2}";
+  _ = print "{-2 * 3} {x * -2} {neg -5} {-x^2} {2^3^2} {-2^3^2} {x - -2^2}";
+  print "{-2.0^2.0} {(-2.0)^2.0} {-1.5}".

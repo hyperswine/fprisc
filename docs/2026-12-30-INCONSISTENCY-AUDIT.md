@@ -648,6 +648,31 @@ closed later in-line; readers can't tell which gaps remain.
   early. (Written as `a ^ n` it left the fragment `fpr stdcheck` checks.) Cases `tests/conformance/std-math-powint*`. The rest of item 8
   (`FixedMap`, sentinels, error strings) is open.
 
+**Step 2 of the order below, 30 December 2026** (items 2, 5, 7).
+
+- **2, evaluation order.** Record fields run as written, in a literal and
+  in an update after the base, and `a |> f` runs `a` first. Three places
+  changed. The precondition pass (`Precond.goE`) rebuilt `x |> f a` as
+  `f a x` before either desugarer saw it, which is where the pipe order was
+  lost on both sides; it now binds `x` first when both sides still run
+  something (`runsNothing`, by the arity of the definition). The typed
+  desugarer (`Frontend.Desugar.Typed`, native) and the untyped one
+  (`Frontend.Desugar`, Sol) bind record fields in written order when that
+  differs from the order of the names, and bind a pipe the same way where
+  one reaches them. The audit's guess that native and Sol differed was
+  wrong: both had the old order. Cases `eval-order-record`,
+  `eval-order-pipe`.
+- **5, `-2^2`.** A bare negative literal as the base of `^` reads as the
+  spaced form: `-2^2` is `-4`, with or without spaces. `(-2)^2` is 4. Other
+  uses of a tight literal (`f -1`, `x * -2`) are unchanged, and so is the
+  rest of the family the item lists (`f -x`). Case `int-neg-literal-power`.
+- **7, redundant clauses.** `Exhaust.checkClauses` refuses a clause that
+  the unguarded clauses before it cover, with its number and the covered
+  call. One rule now holds for clauses and arms, including the exemption
+  for a last arm of names and `_`, whose reason (actor `receive`) is in the
+  semantics. The message points at the function's line, not the clause's.
+  Cases `clause-unreachable`, `clause-unreachable-guarded`.
+
 ## Suggested order
 
 1. Silent class: `fpr.toml` profile threading (1), env truthiness

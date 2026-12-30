@@ -38,6 +38,7 @@ import Infer.Elaboration
 import Precond (checkedName, openDivision)
 import qualified Struct
 import Control.Monad (forM,unless)
+import Data.List (sort)
 import Data.Binary (encode)
 import qualified Data.Map.Strict as M
 import qualified Data.IntMap.Strict as IM
@@ -248,6 +249,22 @@ data PNode = Ref T.Reference | LitInt Integer | LitString String
   | Interpolation [Either String (Maybe String,EPlan)] | RenderApplication EPlan String EPlan
   | KeyedTable String EPlan
   | Delay EPlan | Force EPlan
+
+-- A plan that is already a value: evaluating it runs nothing, so its place
+-- in the order of evaluation cannot be seen. A global that is not a function
+-- is a definition with no parameters, which runs where it is named.
+settled :: EPlan -> Bool
+settled (EP _ n) = case n of
+  Ref (T.Local _) -> True
+  Ref (T.Global _ (Forall _ _ (TFn _ _))) -> True
+  LitInt _ -> True
+  LitString _ -> True
+  Lambda _ _ -> True
+  Note x -> settled x
+  _ -> False
+
+inStoredOrder :: (Ord a) => [a] -> Bool
+inStoredOrder ks = ks == sort ks
 
 eraseInfType :: Type -> Type
 eraseInfType = \case
@@ -759,6 +776,14 @@ lowerPlan checked name (Plan hidden cls _) =
     lower (EP e n) = T.Expr ety (eraseInfShape (E.expressionTypeShape e)) (T.Checked (E.expressionIdentity e)) (E.expressionOffset e) node
       where
         ety = eraseInfType (E.expressionType e)
+        -- A binder made here to fix the order of evaluation: one name
+        -- space per construct and expression, numbered within it.
+        orderBinder what i t =
+          let ExprId (Namespace sourceNs) index = E.expressionIdentity e
+          in T.Binder (BinderId (Namespace (sourceNs ++ "/order-" ++ what ++ "/" ++ show index)) i) ("$" ++ what) (Forall [] [] t) (shape t)
+        orderField what i (k, x)
+          | settled x = ([], (k, lower x))
+          | otherwise = let v = orderBinder what i (ty x) in ([(v, lower x)], (k, ref v))
         node = case n of
           Ref r -> T.Var r
           Assumed t -> T.Fail (assumptionText t)
@@ -802,7 +827,15 @@ lowerPlan checked name (Plan hidden cls _) =
                 value = if null ps then rhs else gen (foldr (TFn . T.binderType) (T.exprType rhs) ps) (T.Lambda ps rhs)
             in T.LetRec p value (lower b)
           PatternBinding p a b -> T.LetPattern p (lower a) (lower b)
-          Pipe a b -> T.Apply (lower b) (lower a)
+          -- Source order (docs/2026-11-26-V1-SEMANTICS.md §4): `a |> f`
+          -- evaluates `a` before `f`. As `f a` it ran `f` first. The binding
+          -- is left out when either side is already a value, where no order
+          -- can be seen; list fusion floats a single-use binding back in.
+          Pipe a b
+            | settled a || settled b -> T.Apply (lower b) (lower a)
+            | otherwise ->
+                let v = orderBinder "pipe" 0 (ty a)
+                in T.Let v (lower a) (gen ety (T.Apply (lower b) (ref v)))
           Sequencing a b -> T.Sequence (lower a) (lower b)
           Call2 name a b -> let x = lower a; y = lower b; ft = TFn (ty a) (TFn (ty b) ety)
                             in apply2 (gen ft (call name ft)) x y ety
@@ -836,9 +869,23 @@ lowerPlan checked name (Plan hidden cls _) =
           Note a -> T.Note (lower a)
           Tuple xs -> T.TupleValue (map lower xs)
           List xs -> T.ListValue (map lower xs)
-          Record fs -> T.RecordValue [(n, lower x) | (n, x) <- fs]
+          -- Source order: the fields of a literal are evaluated as written.
+          -- The cell stores them by name, so fields that are not yet values
+          -- are bound first, in the written order, when that differs.
+          Record fs
+            | inStoredOrder [n | (n, x) <- fs, not (settled x)] -> T.RecordValue [(n, lower x) | (n, x) <- fs]
+            | otherwise ->
+                let (binds, fs') = unzip (zipWith (orderField "field") [0 ..] fs)
+                in T.exprNode (foldr (\(v, x) k -> gen ety (T.Let v x k)) (gen ety (T.RecordValue fs')) (concat binds))
           Projection a path -> T.RecordField (lower a) path
-          Update a fs -> T.RecordUpdate (lower a) [(path, lower x) | (path, x) <- fs]
+          -- Source order: the base record, then the new fields as written.
+          Update a fs
+            | inStoredOrder [path | (path, x) <- fs, not (settled x)] -> T.RecordUpdate (lower a) [(path, lower x) | (path, x) <- fs]
+            | otherwise ->
+                let base = orderBinder "base" 0 (ty a)
+                    (binds, fs') = unzip (zipWith (orderField "set") [0 ..] fs)
+                    update = gen ety (T.RecordUpdate (ref base) fs')
+                in T.Let base (lower a) (foldr (\(v, x) k -> gen ety (T.Let v x k)) update (concat binds))
           Interpolation ps -> let parts = map part ps
                               in case parts of [] -> T.StringValue ""; x : xs -> T.exprNode (foldl concatString x xs)
           KeyedTable ctor f -> case ty f of

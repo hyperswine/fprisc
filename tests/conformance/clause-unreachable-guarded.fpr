@@ -1,0 +1,12 @@
+# Semantics §3: a guarded clause does not cover, so the clause after it is reachable; a
+# clause of names and `_` after full coverage is let through, as in a `case`.
+f : Bool -> Int .
+f True = 1.
+f False = 2.
+f _ = 3.
+g : Int -> Int -> Int .
+g 0 y = y.
+g x y | x > y = x.
+g x 0 = x.
+g x y = y.
+main = print "{f True} {g 1 0} {g 0 5} {g 1 2}".

@@ -1,0 +1,1 @@
+clause 2 of `f` can never match: the clauses before it already cover `f True`.

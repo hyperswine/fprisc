@@ -131,7 +131,7 @@ checkClauses _ _ [] = []
 checkClauses sibs f cls@((ps0, _) : _)
   | arity == 0 = [] -- a value, not a function: nothing to match on
   | any ((/= arity) . length . fst) cls = [] -- arity disagreement is its own error
-  | otherwise = case witness sibs arity [ps | (ps, False) <- cls] of
+  | otherwise = unreachable ++ case witness sibs arity [ps | (ps, False) <- cls] of
       Nothing -> []
       -- no "in NAME:" prefix here: the caller adds it, which is what lets
       -- the diagnostic sink resolve the message to a file and line
@@ -142,6 +142,18 @@ checkClauses sibs f cls@((ps0, _) : _)
         ]
   where
     arity = length ps0
+    -- One rule for clauses and for the arms of a `case` (`checkArms`): a
+    -- clause that the unguarded clauses before it already cover is refused.
+    -- It was accepted, and the first clause won without a word, while the
+    -- same shape written as a `case` was an error. As there, a clause made
+    -- only of names and `_` after full coverage is let through.
+    unreachable =
+      [ "clause " ++ show (i + 1) ++ " of `" ++ shownName f ++ "` can never match: the clauses before it already cover `"
+          ++ unwords (shownName f : map describeArg ps) ++ "`."
+        | (i, (ps, _)) <- zip [0 :: Int ..] cls,
+          any (\q -> case headOf q of Just _ -> True; Nothing -> False) ps,
+          not (useful sibs [r | (r, False) <- take i cls] ps)
+      ]
 
 -- A vector of values no row matches, when one exists: Maranget's I, the
 -- counterexample that falls out of the same specialization the usefulness

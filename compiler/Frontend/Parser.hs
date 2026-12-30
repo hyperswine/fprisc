@@ -19,7 +19,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Core.Syntax ( isValueName )
 import Data.Void ( Void )
-import Data.Bits ( shiftR, xor )
+import Data.Bits ( shiftR, xor, (.&.) )
 import Data.Char ( isAlphaNum, isSpace )
 import Data.List ( (\\), dropWhileEnd, foldl', intercalate, nub, sort, transpose )
 import Frontend.Lexer
@@ -243,9 +243,24 @@ opExpr = dollarChain
         <|> powLayer
 
     -- `^` binds tighter than * / % and is RIGHT-associative: 2 ^ 3 ^ 2 = 2 ^ 9
+    --
+    -- Intent: the sign of a power's base does not depend on a space. A tight
+    -- `-2` is a literal, so `-2^2` was `(-2)^2 = 4` while `- 2^2` was
+    -- `-(2^2) = -4`. A bare negative literal standing as the base of `^` is
+    -- now read as the spaced form: the minus applies to the power. `(-2)^2`
+    -- is still 4, and a negative literal anywhere else is unchanged.
     powLayer = do
+      tight <- option False (True <$ lookAhead (try (char '-' *> digitChar)))
       a <- bangLayer
-      option a (symbol "^" *> (SBin "^" a <$> unaryLayer))
+      case (tight, positiveLiteral a) of
+        (True, Just base) -> option a (symbol "^" *> (SUnary "-" . SBin "^" base <$> unaryLayer))
+        _ -> option a (symbol "^" *> (SBin "^" a <$> unaryLayer))
+    -- the literal `negLit` negated, with its sign taken off again
+    positiveLiteral e = case e of
+      SInt n | n < 0 -> Just (SInt (negate n))
+      SApp (SApp v@(SVar "f64frombits") (SInt hi)) lo | hi .&. 0x80000000 /= 0 -> Just (SApp (SApp v (SInt (hi `xor` 0x80000000))) lo)
+      SApp v@(SVar "f32frombits") (SInt b) | b .&. 0x80000000 /= 0 -> Just (SApp v (SInt (b `xor` 0x80000000)))
+      _ -> Nothing
 
     bangLayer = chainl1' btLayer bangOp
     bangOp = SBin "!" <$ try (lexeme (char '!' <* notFollowedBy (char '=')))

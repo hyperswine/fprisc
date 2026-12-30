@@ -5,7 +5,7 @@
 -- Surface-to-Core lowering, data layout and closure/join lifting.
 module Frontend.Desugar (module Frontend.Desugar, builtinCons, fnv32, tidFor, collectCons, collectRawFields, collectFieldStores, collectShapes) where
 
-import Control.Monad ( when, foldM, unless )
+import Control.Monad ( when, foldM, unless, filterM )
 import Control.Monad.State.Strict
     ( gets, modify, MonadState(put, get), State )
 import Compiler.DataLayout (FieldStore, builtinCons, fnv32, tidFor, collectCons, collectRawFields, collectFieldStores, collectShapes)
@@ -35,7 +35,10 @@ data DEnv = DEnv
     dJoins :: [Name],
     -- constructor -> its fields that hold an integer's bits (empty: every
     -- field holds a value)
-    dStores :: M.Map Name [(Int, FieldStore)]
+    dStores :: M.Map Name [(Int, FieldStore)],
+    -- definitions with no parameters, which run at every reference
+    -- (compileTopBy fills it); naming one is not a value
+    dNullary :: S.Set Name
   }
 
 type D = Control.Monad.State.Strict.State DEnv
@@ -123,7 +126,17 @@ dExpr = \case
         [(p, Nothing, e) | (p, e) <- arms]
         (CErr ("case: no matching pattern; arms were " ++ show (map fst arms)))
     pure (CLet s sc' body)
-  SBin "|>" a f -> CApp <$> dExpr f <*> dExpr a
+  -- Source order (docs/2026-11-26-V1-SEMANTICS.md §4): `a |> f` evaluates
+  -- `a` before `f`. As `f a` it ran `f` first. The binding is left out when
+  -- either side is already a value, where no order can be seen.
+  SBin "|>" a f
+    | otherwise -> do
+      free <- (||) <$> settled a <*> settled f
+      if free then CApp <$> dExpr f <*> dExpr a else do
+        a' <- dExpr a
+        f' <- dExpr f
+        v <- fresh "piped"
+        pure (CLet v a' (CApp f' (CVar v)))
   SBin ">>" a b -> do
     a' <- dExpr a
     b' <- dExpr b
@@ -151,19 +164,28 @@ dExpr = \case
   SProj e path -> do
     e' <- dExpr e
     foldM projField e' path
-  SRec fs -> do
+  -- Source order: the fields of a literal are evaluated as written. The
+  -- cell stores them by name, so fields that are not yet values are bound
+  -- first, in the written order, when that differs from the stored order.
+  SRec written -> do
+    ordered <- writtenInStoredOrder written
+    (binds, fs) <- if ordered then pure ([], written) else unzip <$> mapM bindField written
     let sorted = sortOn fst fs
+        wrap k = foldr (\b r -> maybe r (\(v, x) -> CLet v x r) b) k binds
     tid <- shapeId (map fst sorted)
     -- records carry their FIELD COUNT in var (unused for shapes: one
     -- shape per tid).  The runtime's Vec fix_layout reads it to give
     -- record elements SoA columns by default -- the "no field counts
     -- in headers" limitation, closed where it bit hardest.
-    CMk tid (length sorted) <$> mapM (dExpr . snd) sorted
+    wrap . CMk tid (length sorted) <$> mapM (dExpr . snd) sorted
+  -- Source order: the base record, then the new fields as written.
   SUpd m assigns -> do
     m' <- dExpr m
     v <- fresh "rec"
-    body <- updateRecord (CVar v) assigns
-    pure (CLet v m' body)
+    ordered <- writtenInStoredOrder assigns
+    (binds, bound) <- if ordered then pure ([], assigns) else unzip <$> mapM bindField assigns
+    body <- updateRecord (CVar v) bound
+    pure (CLet v m' (foldr (\b k -> maybe k (\(n, x) -> CLet n x k) b) body binds))
   STup es -> do
     -- a tuple of any width is a real constructor cell (tupCon)
     con <- tupCon (length es)
@@ -217,6 +239,33 @@ projField scrut f = do
       v <- fresh "r"
       let chain = foldr (\(tid, idx, ar) rest -> CIf (CTagEq tid ar (CVar v)) (CProj idx (CVar v)) rest) (CErr ("no shape with field ." ++ f ++ " matched")) many'
       pure (CLet v scrut chain)
+
+-- An expression that is already a value: evaluating it runs nothing, so
+-- its place in the order cannot be seen. A name is one unless it names a
+-- definition with no parameters, which runs where it is named.
+settled :: SExpr -> D Bool
+settled e = case e of
+  SMark _ x -> settled x
+  SVar n -> gets (S.notMember n . dNullary)
+  SInt _ -> pure True
+  SLam _ _ -> pure True
+  _ -> pure False
+
+-- Do the fields that still have to be evaluated stand in the order the
+-- cell stores them (by name)? Then the stored order is the written one.
+writtenInStoredOrder :: (Ord k) => [(k, SExpr)] -> D Bool
+writtenInStoredOrder fs = do
+  pending <- filterM (fmap not . settled . snd) fs
+  pure (map fst pending == sort (map fst pending))
+
+-- A field's expression bound to a fresh name, unless it is already a value.
+bindField :: (k, SExpr) -> D (Maybe (Name, Core), (k, SExpr))
+bindField (k, e) = do
+  free <- settled e
+  if free then pure (Nothing, (k, e)) else do
+    v <- fresh "field"
+    x <- dExpr e
+    pure (Just (v, x), (k, SVar v))
 
 updateRecord :: Core -> [([Name], SExpr)] -> D Core
 updateRecord scrut assigns = do
@@ -381,6 +430,7 @@ compileTop = compileTopBy compileGroup
 -- constructor stubs, source grouping and fresh-name order.
 compileTopBy :: ((Name, [([SPat], [SGuard], SExpr)]) -> D (Name, ([Name], Core))) -> [STop] -> D Prog
 compileTopBy lowerGroup tops = do
+  modify (\s -> s {dNullary = S.fromList [n | (n, clauses) <- groupClauses tops, any (\(ps, _, _) -> null ps) clauses]})
   conGlobals <- constructorStubs
   binds <- mapM lowerGroup (groupClauses tops)
   pure (M.union (M.fromList binds) conGlobals)

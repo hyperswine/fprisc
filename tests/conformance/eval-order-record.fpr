@@ -1,0 +1,17 @@
+# Semantics §4, source order: record fields are evaluated as written, in a literal
+# and in an update after the base record. They ran in the order of their names.
+say : String -> Int -> Int .
+say s v = _ = print s; v.
+stamp : Int .
+stamp = _ = print "stamp"; 7.
+main =
+  r = {b = say "b" 1, a = say "a" 2};
+  _ = print "{r.a} {r.b}";
+  u = {r | b = say "ub" 5, a = say "ua" 6};
+  _ = print "{u.a} {u.b}";
+  w = {(_ = print "base"; r) | b = say "wb" 8, a = say "wa" 9};
+  _ = print "{w.a} {w.b}";
+  n = {z = stamp, y = say "y" 3};
+  _ = print "{n.y} {n.z}";
+  k = {c = say "c" 1, a = 4, b = say "b2" 2};
+  print "{k.a} {k.b} {k.c}".

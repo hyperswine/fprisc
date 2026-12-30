@@ -122,7 +122,7 @@ main = do
   check "written signatures are validated after defaulting and resolution"
     (any (isInfixOf "more general") (inferenceErrors latePromise))
   let ts=erasePSig (inferenceTops result)
-      env=DEnv 0 (collectCons "unit" ts) (collectShapes ts) [] [] M.empty
+      env=DEnv 0 (collectCons "unit" ts) (collectShapes ts) [] [] M.empty mempty
       (old,oldState)=runState (compileTop ts) env
       (lowered,newState)=runState (compileTopChecked plans ts) env
       new=desugaredCore lowered
@@ -190,7 +190,7 @@ main = do
             checked=inferTopsChecked (Namespace prefix) aotProf (sigTable input) (structTable input) input
             planned=right (prepareChecked checked)
             units=inferenceTops checked
-            initial=DEnv 0 (collectCons "unit" units) (collectShapes units) [] [] M.empty
+            initial=DEnv 0 (collectCons "unit" units) (collectShapes units) [] [] M.empty mempty
             unitProgram=fst (runState (lowerToUntyped planned units >>= liftFix) initial)
         in M.filterWithKey (\name _ -> name=="unitFn" || M.notMember name (dCons initial)) unitProgram
   check "unit code is independent of inference namespaces and unrelated root constructors"
