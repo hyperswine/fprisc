@@ -9,7 +9,7 @@ positive n = if n > 0 then Ok (n * 2) else Err "non-positive {n}".
 
 main =
   # std/result
-  _ = check "R.check ok/err" (R.check True "bad" == Ok Unit and R.check False "bad" == Err "bad");
+  _ = check "R.check ok/err" (R.check "bad" True == Ok Unit and R.check "bad" False == Err "bad" and (False |> R.check "piped") == Err "piped");
   _ = check "R.traverse ok" (R.traverse positive [1, 2, 3] == Ok [2, 4, 6]);
   _ = check "R.traverse short-circuits" (R.traverse positive [1, 0, 3] == Err "non-positive 0");
   _ = check "R.each ok/err" (R.each positive [1, 2] == Ok Unit and R.each positive [1, 0 - 1, 2] == Err "non-positive -1");

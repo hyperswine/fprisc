@@ -1,7 +1,7 @@
 # std/map.fpr -- Map: keys to values, found by their hash.
 #
 #   Map = use "std/map".
-#   counts = words |> List.fold (fn m w -> Map.update w bump m) Map.strings   # a Map.Map String Int
+#   counts = words |> List.fold (fn m w -> Map.alter w bump m) Map.strings   # a Map.Map String Int
 #   Map.get "cat" counts
 #
 # The contracts:
@@ -21,7 +21,7 @@
 #   * iteration is DETERMINISTIC, in an order fixed by the keys' hashes (the
 #     hash read four bits at a time from the low end; key order among equal
 #     hashes), whatever order the keys went in: entries, keys, values and
-#     fold.  `toMap cmp` gives an ascending std/sortedmap SortedMap.
+#     fold.  `toSortedMap cmp` gives an ascending std/sortedmap SortedMap.
 #   * absence is an Option.  Nothing here panics.
 #   * EQUALITY: two maps with the same entries may hold different trees (a
 #     removal leaves the nodes it emptied), so compare with
@@ -412,9 +412,6 @@ _altGo cmp h k f s t = case t of
       (case _altGo cmp h k f (s + 4) c of
           (c2, d) -> if d == 2 then (t, 2) else (nodeWith 16 i t c2, d))).
 
-update : k -> (O.Option v -> O.Option v) -> Map k v -> Map k v .
-update k f m = alter k f m.
-
 # insert, or where the key is already there store `f old v` instead
 insertWith : (v -> v -> v) -> k -> v -> Map k v -> Map k v .
 insertWith f k v m = alter k (fn old -> case old of
@@ -484,8 +481,9 @@ equal a b = entries a == entries b.
 
 # the ascending, ordered std/map Map of the same entries: sorted once, then
 # built balanced in O(n) (keys are distinct, so fromDistinctAscList trusts them)
-toMap : (k -> k -> Ord.Ordering) -> Map k v -> M.SortedMap k v .
-toMap cmp m = M.fromDistinctAscList cmp (L.sortWith (fn a b -> case a of (ka, _) -> (case b of (kb, _) -> cmp ka kb)) (entries m)).
+# (`toMap` until 30 December 2026: the name said Map and the result is a SortedMap)
+toSortedMap : (k -> k -> Ord.Ordering) -> Map k v -> M.SortedMap k v .
+toSortedMap cmp m = M.fromDistinctAscList cmp (L.sortWith (fn a b -> case a of (ka, _) -> (case b of (kb, _) -> cmp ka kb)) (entries m)).
 
 # ==== Map 1: the LINEAR hash table ============================================
 #
@@ -601,10 +599,6 @@ linAlter k f m =
   (old, m2) = mapLinValueAt i m1;
   case f (O.Some old) of O.None -> mapLinRemoveAt i m2 | O.Some v -> mapLinSetAt i v m2.
 
-linUpdate : k -> (O.Option v -> O.Option v) -> Map 1 k v -> Map 1 k v
-  | work linUpdate <= 2 * len k + work f + 2 * len m * len m + 8 * len m + 2 * len m * (len k + 1) + 40 | alloc linUpdate <= alloc f + 48 * len m + 280 | live linUpdate <= alloc f + 72 * len m + 280 .
-linUpdate k f m = linAlter k f m.
-
 # ---- Map 1: whole-map ----------------------------------------------------------------
 # f acc k v over every entry, in slot order
 linFold : (b -> k -> v -> b) -> b -> Map 1 k v -> (b, Map 1 k v)
@@ -661,7 +655,6 @@ Lin = Struct {
   insertWith = fn a b c d -> linInsertWith a b c d,
   remove = fn a b -> linRemove a b,
   alter = fn a b c -> linAlter a b c,
-  update = fn a b c -> linUpdate a b c,
   fold = fn a b c -> linFold a b c,
   toList = fn a -> linToList a,
   sortedList = fn a b -> linSortedList a b,

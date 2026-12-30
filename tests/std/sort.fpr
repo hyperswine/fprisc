@@ -28,7 +28,7 @@ cmpF a b = if a < b then Order.Less else if b < a then Order.Greater else Order.
 showF xs = List.map F64.str xs.
 same n xs = List.length xs == n and List.sum (List.map pos xs) == (n * (n - 1)) / 2.
 # every original position exactly once (re-sorted by position with a total order)
-perm n xs = List.map pos (List.sortWith (Order.by pos Order.int) xs) == List.range 0 (n - 1).
+perm n xs = List.map pos (List.sortWith (Order.by Order.int pos) xs) == List.range 0 (n - 1).
 agreesRef n = List.sortWith byKey (items n n) == sortRef byKey (items n n).
 listOk n = sortedOk n (List.sortWith byKey (items 3 n)).
 sortedOk n s = ordered s and same n s.
@@ -53,7 +53,7 @@ main =
   _ = print "strings {List.sortWith Order.string ws} {Vector.Lin.toList (V.sortWith Order.string (Vector.Lin.fromList ws))} by length {Vector.Lin.toList (V.sortBy Order.int (fn w -> String.len w) (Vector.Lin.fromList ws))}";
   fs = Vector.Lin.toList (V.sortWith cmpF (Vector.Lin.fromList (2.5 :: 0.25 :: 1.0 :: 0.5 :: 0.25 :: Nil)));
   _ = print "a float column {showF fs}";
-  _ = print "thenBy {List.sortWith (Order.thenBy (Order.by pos (Order.reverse Order.int)) byKey) (items 2 10)}";
+  _ = print "thenBy {List.sortWith (Order.thenBy (Order.by (Order.reverse Order.int) pos) byKey) (items 2 10)}";
   # comparators that are not total preorders: no promise about the order, but
   # every element comes back exactly once and nothing traps
   big = items 7 20000;

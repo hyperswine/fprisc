@@ -318,10 +318,10 @@ prelude =
       "  sq = fn a -> a * a,",
       "  pow = fn a n -> case n != Num.trunc n of True -> error \"(^): the exponent is not an integer\" | False -> (case n < 0 of True -> error \"(^): negative exponent; the reciprocal is Num.div 1 (a ^ n), an F64\" | False -> Int.powGo a n),",
       "  powGo = fn a n -> _solIntPowGo a n,",
-      "  foldRange = fn f z lo hi -> _solIntFoldRange f z lo hi,",
-      "  fold = fn f z n -> Int.foldRange f z 0 n,",
+      "  foldUntil = fn f z lo hi -> _solIntFoldRange f z lo hi,",
+      "  fold = fn f z n -> Int.foldUntil f z 0 n,",
       "  times = fn n f z -> _solIntTimes n f z,",
-      "  forRange = fn lo hi f -> Int.foldRange (fn u i -> f i) Unit lo hi",
+      "  forUntil = fn lo hi f -> Int.foldUntil (fn u i -> f i) Unit lo hi",
       "}.",
       -- ---- Vector operators: + - are elementwise (both operands consumed,
       -- one fresh column), * is the dot product; k * v scales.  The

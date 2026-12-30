@@ -58,8 +58,8 @@ _rev xs acc = ListCore.revOnto xs acc.
 # every value, or the FIRST failure
 collect : List (Result a e) -> Result (List a) e .
 collect rs = traverse (fn result -> result) rs.
-collectGo : (rs : List (Result a e) | measure rs) -> List a -> Result (List a) e .
-collectGo rs acc = _traverseGo (fn result -> result) rs acc.
+_collectGo : (rs : List (Result a e) | measure rs) -> List a -> Result (List a) e .
+_collectGo rs acc = _traverseGo (fn result -> result) rs acc.
 
 # keep the successes, drop the failures
 oks : (rs : List (Result a e)) -> List a | size oks <= len rs .
@@ -69,10 +69,12 @@ _oksGo rs acc = case rs of
     Nil -> _rev acc Nil
   | r :: rest -> (case r of Ok x -> _oksGo rest (x :: acc) | Err _ -> _oksGo rest acc).
 
-# turn a boolean condition into a Result guard
-check : Bool -> e -> Result Unit e .
-check True _ = Ok Unit.
-check False why = Err why.
+# turn a condition into a Result guard: size <= limit |> Result.check "too big".
+# The condition comes last, as data does everywhere in std; until 30 December
+# 2026 it came first, so the pipe passed the condition in as the error.
+check : e -> Bool -> Result Unit e .
+check _ True = Ok Unit.
+check why False = Err why.
 
 # map a fallible function over a list, stopping at the first failure
 traverse : (a -> Result b e) -> List a -> Result (List b) e .

@@ -26,4 +26,4 @@ main =
 
 report : Map.Map Int Int -> (Int, Int) -> Unit .
 report m hs = case hs of
-  (hits, s) -> print "size {Map.size m} hits {hits} sum {s} keyhash {OMap.fold (fn h k v -> (h * 31 + k) % 1000000007) 0 (Map.toMap Ord.int m)}".
+  (hits, s) -> print "size {Map.size m} hits {hits} sum {s} keyhash {OMap.fold (fn h k v -> (h * 31 + k) % 1000000007) 0 (Map.toSortedMap Ord.int m)}".

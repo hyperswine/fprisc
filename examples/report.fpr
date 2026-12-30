@@ -26,7 +26,7 @@ entry path = case File.info path of
   | Err _ -> Option.None.
 
 # ext -> (count, bytes)
-tally m e = Map.update e.ext (fn old -> case Option.withDefault (0, 0) old of (n, b) -> Option.Some (n + 1, b + e.size)) m.
+tally m e = Map.alter e.ext (fn old -> case Option.withDefault (0, 0) old of (n, b) -> Option.Some (n + 1, b + e.size)) m.
 
 kib n = "{n / 1024}.{((n - (n / 1024) * 1024) * 10) / 1024} KiB".
 
@@ -42,7 +42,7 @@ report dir out =
   entries = files |> List.filter (fn p -> not (String.contains "/." p)) |> List.filterMap entry;
   byExt = List.fold tally Map.strings entries
        |> Map.entries
-       |> List.sortWith (Order.by (fn r -> case r of (_, (_, bytes)) -> bytes) (Order.reverse Order.int));
+       |> List.sortWith (Order.by (Order.reverse Order.int) (fn r -> case r of (_, (_, bytes)) -> bytes));
   biggest = entries |> List.sortBy (Order.reverse Order.int) (fn e -> e.size) |> List.take 5;
   total = List.sum (List.map (fn e -> e.size) entries);
   _ = print "{dir}: {List.length entries} files, {kib total}";

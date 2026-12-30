@@ -20,8 +20,8 @@ main =
   _ = print "sizes {Map.size m1} {Map.size m2} {Map.size m3} {Map.size m4} {Map.size m5}";
   # In-place updates at Tip2, Tip3, Tip4
   u2 = Map.insert "b" 20 m2;
-  u3 = Map.update "c" bump m3;
-  u4 = Map.update "d" bump m4;
+  u3 = Map.alter "c" bump m3;
+  u4 = Map.alter "d" bump m4;
   _ = print "updates {Map.get "b" u2} {Map.get "c" u3} {Map.get "d" u4} orig {Map.get "d" m4}";
   # Deletions Tip4 -> Tip3 -> Tip2 -> Tip -> Leaf
   d3 = Map.remove "b" m4;

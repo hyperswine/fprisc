@@ -7,7 +7,7 @@ Option = use "std/option".
 Order = use "std/order".
 bump old = Option.Some (1 + Option.withDefault 0 old).
 # the same entries, in key order: a Map against the SortedMap it should equal
-same cmp h m = SortedMap.equal (Map.toMap cmp h) m.
+same cmp h m = SortedMap.equal (Map.toSortedMap cmp h) m.
 key = fn i -> (i * 7919) - ((i * 7919) / 1009) * 1009.
 step = fn alter m i -> case i - (i / 3) * 3 == 0 of
     True -> alter (key i) (fn o -> case o of Option.Some c -> (if c > 40 then Option.None else Option.Some (c + 1)) | Option.None -> Option.None) m
@@ -17,14 +17,14 @@ history : unsafe List Int -> Map.Map Int Int -> List (Map.Map Int Int) -> List (
 history xs m kept = case xs of
     Nil -> m :: kept
   | x :: rest -> (case x - (x / 1000) * 1000 == 0 of
-      True -> history rest (Map.update (x % 50) bump m) (m :: kept)
-    | False -> history rest (Map.update (x % 50) bump m) kept).
+      True -> history rest (Map.alter (x % 50) bump m) (m :: kept)
+    | False -> history rest (Map.alter (x % 50) bump m) kept).
 main =
   text = "the cat and the dog and the bird";
-  counts = String.words text |> List.fold (fn m w -> Map.update w bump m) Map.strings;
-  _ = print "counts in key order {SortedMap.entries (Map.toMap Order.string counts)} size {Map.size counts} the={Map.get "the" counts} cow={Map.get "cow" counts}";
+  counts = String.words text |> List.fold (fn m w -> Map.alter w bump m) Map.strings;
+  _ = print "counts in key order {SortedMap.entries (Map.toSortedMap Order.string counts)} size {Map.size counts} the={Map.get "the" counts} cow={Map.get "cow" counts}";
   m2 = Map.remove "the" counts |> Map.insert "zebra" 9;
-  _ = print "after {SortedMap.keys (Map.toMap Order.string m2)} original still {Map.size counts} the={Map.get "the" counts}";
+  _ = print "after {SortedMap.keys (Map.toSortedMap Order.string m2)} original still {Map.size counts} the={Map.get "the" counts}";
   big = List.range 1 100000 |> List.fold (fn m i -> Map.insert ((i * 7919) - ((i * 7919) / 100003) * 100003) i m) Map.ints;
   bigM = List.range 1 100000 |> List.fold (fn m i -> SortedMap.insert ((i * 7919) - ((i * 7919) / 100003) * 100003) i m) SortedMap.ints;
   _ = print "big size {Map.size big} get {Map.get 7919 big} same as Map {same Order.int big bigM}";

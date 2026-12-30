@@ -305,9 +305,9 @@ builtinHofCallbacks =
       ("Vector.Lin.filter", S.singleton 0),
       ("Vector.Lin.fold", S.singleton 0),
       ("Int.fold", S.singleton 0),
-      ("Int.foldRange", S.singleton 0),
+      ("Int.foldUntil", S.singleton 0),
       ("Int.times", S.singleton 1),
-      ("Int.forRange", S.singleton 2)
+      ("Int.forUntil", S.singleton 2)
     ]
 
 -- | What the checker is told about names: which come from modules on the

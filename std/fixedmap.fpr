@@ -4,7 +4,7 @@
 #   FixedMap = use "std/fixedmap".
 #   O = use "std/option".
 #   m = FixedMap.ints 1000                     # room for exactly 1000 keys
-#   (ok, m2) = FixedMap.insert 7 "seven" m     # ok: O.Some Unit, or O.None when full
+#   (ok, m2) = FixedMap.insert 7 "seven" m     # ok: Ok Unit, or Err "full"
 #   (v, m3) = FixedMap.get 7 m2                # reads hand the map back
 #
 # The contracts:
@@ -12,9 +12,9 @@
 #     the same runtime table (runtime/vec.c, the fixedmap* engine).
 #   * It NEVER GROWS.  `ints n` / `strings n` size the table once, for n
 #     entries at load <= 3/4, and it holds at most n keys.  An insert of a NEW
-#     key into a map that already holds n answers `O.None` and hands the map
+#     key into a map that already holds n answers `Err "full"` and hands the map
 #     back unchanged -- it does not trap, grow, or drop the map.  Replacing
-#     the value of a key that is already there always succeeds (`O.Some Unit`),
+#     the value of a key that is already there always succeeds (`Ok Unit`),
 #     full or not.  A remove makes room again.
 #   * COST: no growth term anywhere.  An insert is one probe sequence and a
 #     store.  The contract states the probe as at most C slots (C = `len m`,
@@ -86,40 +86,42 @@ isFull m =
   (n >= c, m2).
 
 # ---- writing -------------------------------------------------------------------
-# O.Some Unit: stored (a new key, or the value of one already there replaced);
-# O.None: a new key and the map already holds its limit -- nothing changed
-insert : k -> v -> FixedMap k v -> (O.Option Unit, FixedMap k v)
+# Ok Unit: stored (a new key, or the value of one already there replaced);
+# Err "full": a new key and the map already holds its limit -- nothing changed.
+# A Result, because a full map is a failure with a reason and not an absence
+# (the std error policy); it was an Option until 30 December 2026.
+insert : k -> v -> FixedMap k v -> (Result Unit String, FixedMap k v)
   | work insert <= len k + len m * (len k + 1) + 17 | alloc insert <= 80 | live insert <= 80 .
 insert k v m =
   (ok, m1) = fixedmapInsert k v m;
   (_stored ok, m1).
 
 # insert, or where the key is already there store `f old v` (always succeeds
-# for a key that is there; None only for a new key into a full map)
-insertWith : (v -> v -> v) -> k -> v -> FixedMap k v -> (O.Option Unit, FixedMap k v)
+# for a key that is there; Err "full" only for a new key into a full map)
+insertWith : (v -> v -> v) -> k -> v -> FixedMap k v -> (Result Unit String, FixedMap k v)
   | work insertWith <= len k + work f + len m * (len k + 1) + 17 | alloc insertWith <= alloc f + 80 | live insertWith <= alloc f + 80 .
 insertWith f k v m =
   (ok, m1) = fixedmapInsertWith f k v m;
   (_stored ok, m1).
 
-_stored : Int -> O.Option Unit
+_stored : Int -> Result Unit String
   | work _stored <= 6 | alloc _stored <= 32 | live _stored <= 32 .
-_stored ok = if ok == 1 then O.Some Unit else O.None.
+_stored ok = if ok == 1 then Ok Unit else Err "full".
 
 remove : k -> FixedMap k v -> FixedMap k v
   | work remove <= len k + len m + len m * (len k + 1) + 1 | alloc remove <= 0 | live remove <= 0 .
 remove k m = fixedmapRemove k m.
 
-# f sees what is there and says what should be.  O.None only when f asks to
+# f sees what is there and says what should be.  Err "full" only when f asks to
 # add a key that is not there and the map is full (f's value is dropped and
 # the map is unchanged); a replace or a removal always succeeds.
-alter : k -> (O.Option v -> O.Option v) -> FixedMap k v -> (O.Option Unit, FixedMap k v)
+alter : k -> (O.Option v -> O.Option v) -> FixedMap k v -> (Result Unit String, FixedMap k v)
   | work alter <= 2 * len k + work f + 2 * len m * (len k + 1) + len m + 39 | alloc alter <= alloc f + 120 | live alter <= alloc f + 120 .
 alter k f m =
   (i, m1) = fixedmapSlot k m;
-  if i < 0 then (case f O.None of O.None -> (O.Some Unit, m1) | O.Some v -> insert k v m1) else
+  if i < 0 then (case f O.None of O.None -> (Ok Unit, m1) | O.Some v -> insert k v m1) else
   (old, m2) = fixedmapValueAt i m1;
-  case f (O.Some old) of O.None -> (O.Some Unit, fixedmapRemoveAt i m2) | O.Some v -> (O.Some Unit, fixedmapSetAt i v m2).
+  case f (O.Some old) of O.None -> (Ok Unit, fixedmapRemoveAt i m2) | O.Some v -> (Ok Unit, fixedmapSetAt i v m2).
 
 # ---- whole-map ----------------------------------------------------------------
 fold : (b -> k -> v -> b) -> b -> FixedMap k v -> (b, FixedMap k v)

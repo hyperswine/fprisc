@@ -1,0 +1,19 @@
+# Compile fixture: the names std gave up on 30 December 2026 (inconsistency
+# audit, items 6 and 16). Each old name must be an error that says what to
+# write instead, in the words the program uses for that module. It catches a
+# name that comes back as an alias, and a removal that only says "I can't find".
+Map = use "std/map".
+SM = use "std/sortedmap".
+Order = use "std/order".
+Option = use "std/option".
+
+bump : Option.Option Int -> Option.Option Int .
+bump old = Option.Some (1 + Option.withDefault 0 old).
+
+main =
+  m = Map.update "a" bump Map.strings;
+  s = SM.update "a" bump SM.strings;
+  sorted = Map.toMap Order.string m;
+  n = Int.foldRange (fn acc i -> acc + i) 0 0 4;
+  _ = Int.forRange 0 3 (fn i -> print "{i}");
+  print "{Map.size m} {SM.size s} {SM.size sorted} {n}".

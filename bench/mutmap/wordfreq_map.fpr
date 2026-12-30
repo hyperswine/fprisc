@@ -15,7 +15,7 @@ byCount a b = case a of
 main =
   path = case Sys.args Unit of p :: _ -> p | Nil -> "data/corpus.txt";
   ws = String.words (fileRead path);
-  counts = List.fold (fn m w -> Map.update w bump m) Map.strings ws;
+  counts = List.fold (fn m w -> Map.alter w bump m) Map.strings ws;
   top = List.take 10 (List.sortWith byCount (Map.entries counts));
   _ = print "distinct {Map.size counts} total {List.length ws}";
   List.each (fn e -> case e of (w, c) -> print "{w} {c}") top.

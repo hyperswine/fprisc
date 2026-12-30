@@ -1,5 +1,5 @@
 # word frequency: std/map (Map 1) through Map.Lin.alter (the Option-taking update,
-# as the std/map version uses Map.update), top 10
+# as the std/map version uses Map.alter), top 10
 List = use "std/list".
 String = use "std/string".
 Map = use "std/map".

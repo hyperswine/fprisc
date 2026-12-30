@@ -303,9 +303,9 @@ moduleHash name = case dropWhile (/= '@') name of '@' : h -> h; _ -> ""
 kindOf :: String -> Maybe Kind
 kindOf name = case baseName name of
   "fold" -> Just KFold; "map" -> Just KMap; "filter" -> Just KFilter
-  "mapFilter" -> Just KMapFilter; "filterMapped" -> Just KFilterMapped
-  "mapRange" -> Just KMapRange; "lengthRange" -> Just KLengthRange
-  "buildRange" -> Just KBuildRange
+  "_mapFilter" -> Just KMapFilter; "_filterMapped" -> Just KFilterMapped
+  "mapRange" -> Just KMapRange; "_lengthRange" -> Just KLengthRange
+  "_buildRange" -> Just KBuildRange
   "sum" -> Just KSum; "product" -> Just KProduct; "length" -> Just KLength
   "range" -> Just KRange
   "takeWhile" -> Just KTakeWhile; "foldTakeWhile" -> Just KFoldTakeWhile
@@ -585,7 +585,7 @@ lengthWith env scope old head' src prefix = do
   if not lenOk then pure Nothing else case matchSite env src of
     Just (Site _ KRange rh [a, b] innerPrefix) -> do
       rangeOk <- verifiedCombinator env (globalName rh) KRange
-      let lrName = "lengthRange@" ++ moduleHash (globalName rh)
+      let lrName = "_lengthRange@" ++ moduleHash (globalName rh)
       lrOk <- verifiedCombinator env lrName KLengthRange
       if not (rangeOk && lrOk) then pure Nothing else do
         let intTy = TC "Int"
@@ -735,7 +735,7 @@ fuseCross env scope (Site old kind head' [f, src] prefix) = case (kind, matchSit
   (KMap, Just (Site _ KFilter ph [p, src'] innerPrefix)) -> do
     outerOk <- verifiedCombinator env (globalName head') KMap
     innerOk <- verifiedCombinator env (globalName ph) KFilter
-    let mfName = "mapFilter@" ++ moduleHash (globalName head')
+    let mfName = "_mapFilter@" ++ moduleHash (globalName head')
     mfOk <- verifiedCombinator env mfName KMapFilter
     if not (outerOk && innerOk && mfOk) then pure Nothing else do
       let prefixes = prefix ++ innerPrefix
@@ -753,7 +753,7 @@ fuseCross env scope (Site old kind head' [f, src] prefix) = case (kind, matchSit
   (KFilter, Just (Site _ KMap mh [g, src'] innerPrefix)) -> do
     outerOk <- verifiedCombinator env (globalName head') KFilter
     innerOk <- verifiedCombinator env (globalName mh) KMap
-    let fmName = "filterMapped@" ++ moduleHash (globalName head')
+    let fmName = "_filterMapped@" ++ moduleHash (globalName head')
     fmOk <- verifiedCombinator env fmName KFilterMapped
     if not (outerOk && innerOk && fmOk) then pure Nothing else do
       let prefixes = prefix ++ innerPrefix
@@ -842,7 +842,7 @@ fuseRange env scope (Site old KMap head' [f, src] prefix) = case matchSite env s
           scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
       checked <- checkSingleCallback env scope' (globalName head') f MapRange
       let hash = moduleHash (globalName rh)
-          forward = "mapRangeForward@" ++ hash
+          forward = "_mapRangeForward@" ++ hash
       forwardOk <- case checked of
         Nothing | not (null hash), moduleHash (globalName head') == hash ->
           verifiedCombinator env forward KForward
@@ -868,7 +868,7 @@ fuseRange env scope (Site old kind head' args prefix)
   , Just (Site _ KRange rh [a, b] innerPrefix) <- matchSite env (last args) = do
       outerOk <- verifiedCombinator env (globalName head') kind
       rangeOk <- verifiedCombinator env (globalName rh) KRange
-      let brName = "buildRange@" ++ moduleHash (globalName rh)
+      let brName = "_buildRange@" ++ moduleHash (globalName rh)
       buildOk <- verifiedCombinator env brName KBuildRange
       if not (outerOk && rangeOk && buildOk) then pure Nothing else do
         let prefixes = prefix ++ innerPrefix

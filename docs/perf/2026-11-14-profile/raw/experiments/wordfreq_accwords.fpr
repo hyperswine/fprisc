@@ -26,7 +26,7 @@ wEnd s start pos n acc = if isSp (charAt s pos) then wGo s (pos + 1) n (substr s
 main =
   path = case Sys.args Unit of p :: _ -> p | Nil -> "data/corpus.txt";
   ws = myWords (fileRead path);
-  counts = List.fold (fn m w -> Map.update w bump m) Map.strings ws;
+  counts = List.fold (fn m w -> Map.alter w bump m) Map.strings ws;
   top = List.take 10 (List.sortWith byCount (Map.entries counts));
   _ = print "distinct {Map.size counts} total {List.length ws}";
   List.each (fn e -> case e of (w, c) -> print "{w} {c}") top.

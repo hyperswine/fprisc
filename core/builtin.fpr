@@ -58,12 +58,16 @@ Int = Struct Arith Eq Ord {
   mod = fn a b -> q = a / b; case q < 0 of True -> (a - (q + 1) * b) + b | False -> a - q * b,
   neg = fn a -> 0 - a,
   pow = fn a n -> _intPow a n,
-  foldRange = fn f z lo hi -> _intFoldRange f z lo hi,
+  foldUntil = fn f z lo hi -> _intFoldRange f z lo hi,
   fold = fn f z n -> _intFoldRange f z 0 n,
   times = fn n f z -> _intTimes n f z,
-  forRange = fn lo hi f -> _intForRange lo hi f
+  forUntil = fn lo hi f -> _intForRange lo hi f
 }.
-# Bounded half-open range iteration [lo, hi): i = lo, lo + 1, ..., hi - 1.
+# Bounded half-open iteration [lo, hi): i = lo, lo + 1, ..., hi - 1. `hi` itself
+# does not run, which is why these are `Int.foldUntil` and `Int.forUntil`:
+# every `range` and `foldRange` in std (List, Effect, Std) includes its upper
+# end. They were `Int.foldRange` and `Int.forRange` until 30 December 2026
+# (inconsistency audit, item 6); `Int.fold f z n` is `Int.foldUntil f z 0 n`.
 # Verified total via `| measure`; linear accumulators thread cleanly through `z`.
 _intFoldRange : (b -> Int -> b) -> b -> Int -> Int -> b .
 _intFoldRange f z lo hi = case lo < hi of True -> _intFoldRangeGo f z lo hi | False -> z.

@@ -29,6 +29,6 @@ main =
   _ = report "owned" owned;
   _ = report "sameElsewhere" (Map.fromList Ord.int pairs);
   _ = report "reversed" (Map.fromList (Ord.reverse Ord.int) pairs);
-  _ = report "byKey" (Map.fromList (Ord.by (fn k -> 0 - k) Ord.int) pairs);
+  _ = report "byKey" (Map.fromList (Ord.by Ord.int (fn k -> 0 - k)) pairs);
   total = List.fold (fn s k -> s + Map.getOr 0 k owned) 0 (List.range 0 1200);
   print "total {total}".

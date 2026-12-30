@@ -13,7 +13,7 @@ bump old = case old of O.Some c -> O.Some (c + 1) | O.None -> O.Some 1.
 
 # a named step: two clauses' worth of paths, one leaving the map as it is
 count : Map.SortedMap String Int -> String -> Map.SortedMap String Int .
-count m w = if w == "skip" then m else Map.update w bump m.
+count m w = if w == "skip" then m else Map.alter w bump m.
 
 # every threading operation, and a removal that empties a key
 ops : Map.SortedMap Int Int -> Int -> Map.SortedMap Int Int .
@@ -24,7 +24,7 @@ ops m x = case x % 5 of
   | 3 -> Map.alter (x % 4) (fn old -> case old of O.Some v -> (if v > 20 then O.None else O.Some (v + 1)) | O.None -> O.Some 0) m
   | _ ->
     k = x % 3;
-    Map.update k bump m.
+    Map.alter k bump m.
 
 # NOT rewritten: the step reads the map (Map.get), so the map is not only threaded
 seen : Map.SortedMap String Int -> String -> Map.SortedMap String Int .
@@ -65,7 +65,7 @@ main =
   # the frozen map is an ordinary persistent Map afterwards
   f = Map.insert "zzz" 9 (Map.remove "the" a);
   _ = print "after: {show f} equal {Map.equal a (List.fold count Map.strings ws)}";
-  t = List.fold (fn m x -> Map.update "key{x % 997}" (tally x) m) Map.strings (List.range 1 300000);
+  t = List.fold (fn m x -> Map.alter "key{x % 997}" (tally x) m) Map.strings (List.range 1 300000);
   _ = print "cycles: {Map.size t} {checksum t}";
   # a local named like the step shadows it: the call is to the local
   count = fn m w -> Map.insert w 0 m;

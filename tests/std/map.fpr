@@ -6,7 +6,7 @@ Option = use "std/option".
 bump old = Option.Some (1 + Option.withDefault 0 old).
 main =
   text = "the cat and the dog and the bird";
-  counts = String.words text |> List.fold (fn m w -> Map.update w bump m) Map.strings;
+  counts = String.words text |> List.fold (fn m w -> Map.alter w bump m) Map.strings;
   _ = print "counts {Map.entries counts} size {Map.size counts} the={Map.get "the" counts} cow={Map.get "cow" counts}";
   m2 = Map.remove "the" counts |> Map.insert "zebra" 9;
   _ = print "after {Map.keys m2} {Map.values m2} original still {Map.size counts}";

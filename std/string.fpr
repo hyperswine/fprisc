@@ -71,11 +71,11 @@ _splitGo fuel sep s from acc =
 
 # on "\n"; a trailing newline does not make an empty last line, and "\r\n" ends a line too
 lines : String -> List String .
-lines s = linesGo (String.len s + 1) s 0 Nil.
+lines s = _linesGo (String.len s + 1) s 0 Nil.
 # Keep the reverse at the scanner exits so native specialization can build
 # directly in order. Streaming callers use the identity finalizer.
-linesGo : (fuel : Int | measure fuel) -> String -> Int -> List String -> List String .
-linesGo fuel s from acc =
+_linesGo : (fuel : Int | measure fuel) -> String -> Int -> List String -> List String .
+_linesGo fuel s from acc =
   _scanLines (fn xs -> _rev xs Nil) fuel (fn xs x -> x :: xs) s from acc.
 _lineAt : String -> Int -> Int -> String .
 _lineAt s from end | end > from and String.at s (end - 1) == 13 = String.sub s from (end - 1 - from).
@@ -86,10 +86,10 @@ dropCr l = l.
 
 # maximal runs of non-whitespace
 words : String -> List String .
-words s = wordsGo (String.len s + 1) s 0 (String.len s) Nil.
+words s = _wordsGo (String.len s + 1) s 0 (String.len s) Nil.
 # gathered like split; fuel bounds the steps (each one moves pos on)
-wordsGo : (fuel : Int | measure fuel) -> String -> Int -> Int -> List String -> List String .
-wordsGo fuel s pos n acc =
+_wordsGo : (fuel : Int | measure fuel) -> String -> Int -> Int -> List String -> List String .
+_wordsGo fuel s pos n acc =
   _scanWords (fn xs -> _rev xs Nil) fuel (fn xs x -> x :: xs) s pos n acc.
 # the first space at or after pos, or n
 # (the runtime's strFindSpace: isSpace (String.at s pos) from pos to n - 1)

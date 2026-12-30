@@ -1,7 +1,7 @@
 # std/sortedmap.fpr -- SortedMap: keys to values, ordered (docs/2026-09-19-PRELIM_BASE_LIBRARY_DESIGN.md).
 #
 #   SortedMap = use "std/sortedmap".
-#   counts = words |> List.fold (fn m w -> SortedMap.update w bump m) SortedMap.strings
+#   counts = words |> List.fold (fn m w -> SortedMap.alter w bump m) SortedMap.strings
 #   SortedMap.entries counts                  # ascending by key, always
 #
 # The contracts the design asked to settle early:
@@ -224,11 +224,8 @@ _altGo cmp k f t = case t of
             O.Some v -> (Node h l k v r, 0)
           | O.None -> (_glue l r, 0 - 1))).
 
-# `alter` under its older name (one descent too; it used to be get, then insert
-# or remove):
-#   Map.update w (fn old -> Option.Some (1 + Option.withDefault 0 old)) counts
-update : k -> (O.Option v -> O.Option v) -> SortedMap k v -> SortedMap k v .
-update k f m = alter k f m.
+# (`update` was `alter` under a second name until 30 December 2026; write
+# SortedMap.alter w (fn old -> Option.Some (1 + Option.withDefault 0 old)) counts)
 
 # insert, or where the key is already there store `f old v` instead:
 #   Map.insertWith (fn old new -> old + new) w 1 counts

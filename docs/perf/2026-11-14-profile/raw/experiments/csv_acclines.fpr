@@ -15,7 +15,7 @@ add a b old = case old of
 
 step : Map.Map String (Int, Int, Int) -> String -> Map.Map String (Int, Int, Int) .
 step m line = case String.split "," line of
-    k :: a :: b :: _ -> Map.update k (add (num a) (num b)) m
+    k :: a :: b :: _ -> Map.alter k (add (num a) (num b)) m
   | _ -> m.
 
 bySum : (String, (Int, Int, Int)) -> (String, (Int, Int, Int)) -> Ord.Ordering .

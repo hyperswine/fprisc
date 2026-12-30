@@ -30,7 +30,7 @@ sortWith cmp v = sortVecWith cmp v.
 
 # sort by a key: Vector.sortBy Order.int age people
 sortBy : (k -> k -> Ord.Ordering) -> (a -> k) -> Vector 1 a -> Vector 1 a .
-sortBy cmp key v = sortVecWith (Ord.by key cmp) v.
+sortBy cmp key v = sortVecWith (Ord.by cmp key) v.
 
 # The callback must be shown pure (v1.0 Q3); the purity of parMap itself is trusted.
 parMap : (a -> b | pure) -> Vector 1 a -> Vector 1 b | trusted pure .

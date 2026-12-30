@@ -1,0 +1,17 @@
+# Compile fixture: what the errors for renames-old.fpr say to write. It must
+# compile, so the advice is advice that works.
+Map = use "std/map".
+SM = use "std/sortedmap".
+Order = use "std/order".
+Option = use "std/option".
+
+bump : Option.Option Int -> Option.Option Int .
+bump old = Option.Some (1 + Option.withDefault 0 old).
+
+main =
+  m = Map.alter "a" bump Map.strings;
+  s = SM.alter "a" bump SM.strings;
+  sorted = Map.toSortedMap Order.string m;
+  n = Int.foldUntil (fn acc i -> acc + i) 0 0 4;
+  _ = Int.forUntil 0 3 (fn i -> print "{i}");
+  print "{Map.size m} {SM.size s} {SM.size sorted} {n}".

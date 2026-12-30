@@ -1,7 +1,7 @@
 # std/list.fpr -- List: the everyday sequence (docs/2026-09-19-PRELIM_BASE_LIBRARY_DESIGN.md).
 #
 #   List = use "std/list".
-#   files |> List.filter isSource |> List.sortWith (Order.by size Order.int) |> List.take 10
+#   files |> List.filter isSource |> List.sortWith (Order.by Order.int size) |> List.take 10
 #
 # The list comes LAST, so calls chain with `|>`.  Every loop here is a tail
 # call with an accumulator: a list of any length costs no stack.  Absence is
@@ -43,8 +43,8 @@ _foldRangeGo f z a b = if a < b then _foldRangeGo f (f z a) (a + 1) b else f z a
 # Evaluate the callback in the same ascending order as _mapGo. foldRange
 # checks the lower endpoint before the first call and stops at the upper
 # endpoint without incrementing it.
-mapRangeForward : (Int -> a) -> Int -> Int -> List a .
-mapRangeForward f a b = reverse (foldRange (fn acc i -> f i :: acc) Nil a b).
+_mapRangeForward : (Int -> a) -> Int -> Int -> List a .
+_mapRangeForward f a b = reverse (foldRange (fn acc i -> f i :: acc) Nil a b).
 
 # Producer-only range/map target: builds the mapped list in one descending
 # pass (one cell per element; no intermediate range list and no reverse).
@@ -61,8 +61,8 @@ _mapRangeGo f a b acc = if b < a then acc else _mapRangeGo f a (b - 1) (f b :: a
 # gives ascending output without an input range or a reverse pass. As in
 # _rangeGo, b - 1 is evaluated before the step, preserving endpoint underflow.
 # Effectful/dividing callbacks are not admitted to this reordered traversal.
-buildRange : (Int -> List a -> List a) -> Int -> Int -> List a .
-buildRange step a b = _buildRangeGo step a b Nil.
+_buildRange : (Int -> List a -> List a) -> Int -> Int -> List a .
+_buildRange step a b = _buildRangeGo step a b Nil.
 _buildRangeGo : (Int -> List a -> List a) -> (a : Int) -> (b : Int | measure (b - a)) -> List a -> List a .
 _buildRangeGo step a b acc = if b < a then acc else _buildRangeGo step a (b - 1) (step b acc).
 
@@ -78,8 +78,8 @@ _lengthGo : (xs : List a | measure xs) -> Int -> Int .
 _lengthGo xs n = case xs of Nil -> n | _ :: r -> _lengthGo r (n + 1).
 
 # Fusion target: `length (range a b)` counts the range without building it.
-lengthRange : Int -> Int -> Int .
-lengthRange a b = _lengthRangeGo a b 0.
+_lengthRange : Int -> Int -> Int .
+_lengthRange a b = _lengthRangeGo a b 0.
 _lengthRangeGo : (a : Int) -> (b : Int | measure (b - a)) -> Int -> Int .
 _lengthRangeGo a b n = if b < a then n else _lengthRangeGo a (b - 1) (n + 1).
 
@@ -154,15 +154,15 @@ _filterGo p xs acc = case xs of
   | x :: r -> if p x then _filterGo p r (x :: acc) else _filterGo p r acc.
 
 # Fusion targets for map/filter cross-composition:
-mapFilter : (a -> b) -> (a -> Bool) -> (xs : List a) -> List b | size mapFilter <= len xs .
-mapFilter f p xs = _mapFilterGo f p xs Nil.
+_mapFilter : (a -> b) -> (a -> Bool) -> (xs : List a) -> List b | size _mapFilter <= len xs .
+_mapFilter f p xs = _mapFilterGo f p xs Nil.
 _mapFilterGo : (a -> b) -> (a -> Bool) -> (xs : List a | measure xs) -> List b -> List b .
 _mapFilterGo f p xs acc = case xs of
     Nil -> reverse acc
   | x :: r -> if p x then _mapFilterGo f p r (f x :: acc) else _mapFilterGo f p r acc.
 
-filterMapped : (b -> Bool) -> (a -> b) -> (xs : List a) -> List b | size filterMapped <= len xs .
-filterMapped p f xs = _filterMappedGo p f xs Nil.
+_filterMapped : (b -> Bool) -> (a -> b) -> (xs : List a) -> List b | size _filterMapped <= len xs .
+_filterMapped p f xs = _filterMappedGo p f xs Nil.
 _filterMappedGo : (b -> Bool) -> (a -> b) -> (xs : List a | measure xs) -> List b -> List b .
 _filterMappedGo p f xs acc = case xs of
     Nil -> reverse acc
@@ -399,7 +399,7 @@ sortWith cmp xs = sortListWith cmp xs.
 
 # sort by a key: List.sortBy Order.int size files
 sortBy : (k -> k -> Ord.Ordering) -> (a -> k) -> (xs : List a) -> List a | size sortBy <= len xs .
-sortBy cmp key xs = sortWith (Ord.by key cmp) xs.
+sortBy cmp key xs = sortWith (Ord.by cmp key) xs.
 
 # ---- grouping ------------------------------------------------------------------------
 # consecutive elements with equal keys (deep ==), as (key, members) in order.

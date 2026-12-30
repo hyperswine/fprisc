@@ -72,13 +72,13 @@ O = use "std/option".
 bumpCount : O.Option Int -> O.Option Int.
 bumpCount old = case old of O.Some c -> O.Some (c + 1) | O.None -> O.Some 1.
 countKey : M.SortedMap Int Int -> Int -> M.SortedMap Int Int.
-countKey m i = scratch = L.reverse (L.range 0 (i % 4)); M.update (i % 997 + L.length scratch - L.length scratch) bumpCount m.
+countKey m i = scratch = L.reverse (L.range 0 (i % 4)); M.alter (i % 997 + L.length scratch - L.length scratch) bumpCount m.
 mapcount : Int -> Int.
-mapcount n = m = L.fold (fn acc i -> scratch = L.reverse (L.range 0 (i % 4)); M.update (i % 997 + L.length scratch - L.length scratch) bumpCount acc) M.ints (L.range 1 n); M.fold (fn acc k v -> acc + k * v) 0 m.
+mapcount n = m = L.fold (fn acc i -> scratch = L.reverse (L.range 0 (i % 4)); M.alter (i % 997 + L.length scratch - L.length scratch) bumpCount acc) M.ints (L.range 1 n); M.fold (fn acc k v -> acc + k * v) 0 m.
 historyGo : unsafe List Int -> M.SortedMap Int Int -> List (M.SortedMap Int Int) -> Int.
 historyGo xs m hist = case xs of
     Nil -> L.sum (L.map M.size hist) + M.size m
-  | x :: rest -> historyGo rest (M.update (x % 50) bumpCount m) (m :: hist).
+  | x :: rest -> historyGo rest (M.alter (x % 50) bumpCount m) (m :: hist).
 # A loop that consumes its map and then, on some steps, keeps the version it
 # consumed: in place, the kept version would carry the discarded insert. The
 # owned-map plan must refuse it (only std's alter may return what it consumed,

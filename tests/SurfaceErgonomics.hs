@@ -166,15 +166,15 @@ main = do
         , "  len."
         , "main ="
         , "  a = Int.fold (fn acc i -> acc + i) 0 10;"
-        , "  b = Int.foldRange (fn acc i -> acc + i) 0 (-3) 4;"
+        , "  b = Int.foldUntil (fn acc i -> acc + i) 0 (-3) 4;"
         , "  c = Int.times 4 (fn x -> x * 2) 1;"
         , "  d = sumVec 5;"
-        , "  Int.forRange 0 3 (fn i -> print \"{i}\");"
+        , "  Int.forUntil 0 3 (fn i -> print \"{i}\");"
         , "  print \"{a} {b} {c} {d}\";"
         , "  0."
         ]
   let (te3, le3, se3) = checkProgram preludeTops rangeOkSrc
-  assert "Int.fold/foldRange/times/forRange + linear Vector acc are safe and linear"
+  assert "Int.fold/foldUntil/times/forUntil + linear Vector acc are safe and linear"
     (null te3 && null le3 && null se3)
 
   let badCapSrc = unlines

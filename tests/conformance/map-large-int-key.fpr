@@ -42,7 +42,7 @@ listed = L.fold (fn items x -> put items { id = x * 4611686018427387903, n = x }
 main =
   want = M.entries sorted;
   _ = print "{L.length want} {want}";
-  _ = print (M.entries (Map.toMap Ord.int persistent) == want);
+  _ = print (M.entries (Map.toSortedMap Ord.int persistent) == want);
   _ = print (M.entries (Map.Lin.freeze Ord.int (linear Unit)) == want);
   _ = print (M.entries (Fixed.freeze Ord.int (fixed Unit)) == want);
   (a, m) = Map.Lin.get (2 ^ 70) (Map.Lin.insert (2 ^ 70) "big" (Map.Lin.insert 0 "zero" (Map.Lin.ints Unit)));

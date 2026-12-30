@@ -2,7 +2,7 @@
 #
 #   Order = use "std/order".
 #   List.sortWith Order.string names
-#   List.sortWith (Order.by size Order.int |> Order.reverse) files
+#   List.sortWith (Order.by Order.int size |> Order.reverse) files
 #
 # There is no type-class hierarchy: what sorts, and what keys a Map, is a
 # function `a -> a -> Ordering` you pass.  These build the common ones.
@@ -29,9 +29,11 @@ fromInt _ = Greater.
 reverse : (a -> a -> Ordering) -> a -> a -> Ordering .
 reverse cmp a b = cmp b a.
 
-# compare by a key: Order.by size Order.int
-by : (a -> k) -> (k -> k -> Ordering) -> a -> a -> Ordering .
-by key cmp a b = cmp (key a) (key b).
+# compare by a key: Order.by Order.int size. The comparator comes first and
+# the key second, as in List.sortBy and Vector.sortBy; until 30 December 2026
+# it was the other way round here.
+by : (k -> k -> Ordering) -> (a -> k) -> a -> a -> Ordering .
+by cmp key a b = cmp (key a) (key b).
 
 # `first`, and `second` only to break its ties
 thenBy : (a -> a -> Ordering) -> (a -> a -> Ordering) -> a -> a -> Ordering .

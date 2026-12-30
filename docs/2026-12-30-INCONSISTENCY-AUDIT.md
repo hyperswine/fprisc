@@ -710,6 +710,46 @@ the docs pass).
   `File.remove` was defined twice with the same body; one is left. The
   naming drift the item lists is step 4's and step 6's.
 
+**Step 4 of the order below, 30 December 2026** (items 6, 13, 16, 14 and
+the `FixedMap` part of 8: the breaking renames). No alias is left for any
+of them; an old name that is unbound says what to write
+(`tests/sol-checks/std-deprecations.sol`, fixture `renames-old.fpr`).
+
+- **6, range folds.** The audit counted three signatures; there are four
+  `foldRange`s, and three of them (`List`, `Effect`, `Std`) include the
+  upper end, as `List.range` and `fromTo` do. The one that did not was the
+  prelude's, which no program here or in the sibling repositories called.
+  So it is the one renamed: `Int.foldRange` is `Int.foldUntil` and
+  `Int.forRange` is `Int.forUntil`, natively and in Sol. "Range" now
+  includes its end everywhere. The three inclusive folds still differ in
+  argument order (`Std.foldRange lo hi f acc` against `f z a b`); not
+  changed.
+- **13, pipe order.** `Result.check why cond` takes the condition last, so
+  `cond |> Result.check "why"` works. `Order.by cmp key` takes the
+  comparator first, as `List.sortBy` and `Vector.sortBy` do. Both swaps are
+  type errors at an old call, not silent. The rest of the item (deadline
+  position, `Stream.write`, the bare prelude helpers) is documentation and
+  is step 6's.
+- **16, maps.** `Map.toMap` is `Map.toSortedMap`. `Map.update`,
+  `Map.Lin.update` and `SortedMap.update` are gone: write `alter`. The
+  owned-map-fold pass no longer names `update`. Constructors and
+  `strings` as value or function are unchanged.
+- **8, `FixedMap`.** `insert`, `insertWith` and `alter` answer
+  `(Result Unit String, FixedMap k v)`: `Ok Unit`, or `Err "full"`.
+- **14, internal helpers.** Underscored: `String._linesGo`, `_wordsGo`,
+  `Result._collectGo`, `Clock._two`, and the five fusion targets no source
+  should call (`List._mapRangeForward`, `_buildRange`, `_lengthRange`,
+  `_mapFilter`, `_filterMapped`), with the fusion pass naming them so.
+  Left public because programs call them: `List.foldRange` and
+  `List.mapRange` (qos, `std/api`), `Semver.numbers` and `listCompare`
+  (fprmeta), `Http.refusedStatus`, `controls` and `token` (`std/live`,
+  `std/api`, the printer dashboard). The underscore is a convention: the
+  compiler does not refuse `L._rangeGo` from another module. The merged
+  modules' residue (`cache*`, `conn*` and the like) is not touched.
+- **Sibling repositories.** qos calls `List.mapRange` and `List.foldRange`,
+  which stay. Nothing in qos, pos1, qchat, hdl or qrepo calls a renamed
+  name, by a search of their sources; none was built against this change.
+
 ## Suggested order
 
 1. Silent class: `fpr.toml` profile threading (1), env truthiness

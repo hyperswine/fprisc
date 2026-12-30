@@ -1,6 +1,6 @@
 -- Owned map folds: an ordered Map built by a fold is built in a hash table.
 --
---   counts = List.fold (fn m w -> Map.update w bump m) Map.strings ws
+--   counts = List.fold (fn m w -> Map.alter w bump m) Map.strings ws
 --
 -- builds a persistent AVL tree one path copy (or, owned, one in-place walk)
 -- per element, comparing string keys at every level.  Nothing but the fold
@@ -9,7 +9,7 @@
 -- end:
 --
 --   counts = HashMap.Lin.freeze Order.string
---              (List.fold (fn m w -> HashMap.Lin.update w bump m) (HashMap.Lin.strings Unit) ws)
+--              (List.fold (fn m w -> HashMap.Lin.alter w bump m) (HashMap.Lin.strings Unit) ws)
 --
 -- (docs/2026-11-18-OWNED-MAP-FOLDS.md).  The rewrite is on the root's surface
 -- tree, before modules are loaded, and the program it produces is type and
@@ -22,7 +22,7 @@
 --   * the step is a two-parameter lambda, or a top-level function of one
 --     clause with a signature `Map.SortedMap k v -> a -> Map.SortedMap k v`;
 --   * in the step's body the map is only threaded: on every path it is either
---     the result itself or the last argument of a fully applied Map.update,
+--     the result itself or the last argument of a fully applied Map.alter,
 --     insert, insertWith, remove or alter whose other arguments do not
 --     mention it; case scrutinees and block statements do not mention it.
 --
@@ -183,7 +183,7 @@ mapOp :: Name -> SExpr -> Maybe (Name, [SExpr])
 mapOp ma e = case spine e of
   (SVar f, args) | Just op <- stripPrefix (ma ++ ".") f, Just n <- lookup op arities, length args == n -> Just (op, args)
   _ -> Nothing
-  where arities = [("update", 3), ("insert", 3), ("insertWith", 4), ("remove", 2), ("alter", 3)]
+  where arities = [("insert", 3), ("insertWith", 4), ("remove", 2), ("alter", 3)]
 
 convert :: Name -> Name -> SExpr -> SExpr
 convert ma m e = case e of

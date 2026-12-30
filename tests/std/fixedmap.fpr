@@ -1,6 +1,6 @@
 # FixedMap (std/fixedmap, runtime/vec.c's fixedmap* engine): the linear hash
 # table with a FIXED entry limit.  It never grows; a new key into a full map
-# answers None and leaves the map as it was; a key already there is always
+# answers Err "full" and leaves the map as it was; a key already there is always
 # replaced; a remove makes room.  The oracle is the persistent Map with the
 # same limit applied by hand: 100,000 random operations on Int keys and on
 # String keys over universes larger than the limit, so the map is full for
@@ -22,7 +22,7 @@ dropOdd o = case o of O.Some c -> (if c - (c / 2) * 2 == 1 then O.None else O.So
 # the oracle's answer for a write that may add key k: refused only when k is
 # new and the reference already holds the limit
 fits lim k ref = Map.member k ref or Map.size ref < lim.
-okOf b = if b then O.Some Unit else O.None.
+okOf b = if b then Ok Unit else Err "full".
 # what alter f would add to an absent key
 addsNew f k ref = if Map.member k ref then False else O.isSome (f O.None).
 
@@ -36,7 +36,7 @@ stepI lim op k v st = case st of (bad, fm, ref) ->
       ok = not (addsNew bump k ref) or Map.size ref < lim;
       (if r == okOf ok then bad else bad + 1, fm2, if ok then Map.alter k bump ref else ref))
   else if op == 3 then (case FixedMap.alter k dropOdd fm of (r, fm2) ->
-      (if r == O.Some Unit then bad else bad + 1, fm2, Map.alter k dropOdd ref))
+      (if r == Ok Unit then bad else bad + 1, fm2, Map.alter k dropOdd ref))
   else if op == 4 then (case FixedMap.insertWith (fn a b -> a + b) k v fm of (r, fm2) ->
       ok = fits lim k ref;
       (if r == okOf ok then bad else bad + 1, fm2, if ok then Map.insertWith (fn a b -> a + b) k v ref else ref))
@@ -64,7 +64,7 @@ stepS lim op k v st = case st of (bad, fm, ref) ->
       ok = not (addsNew bump k ref) or Map.size ref < lim;
       (if r == okOf ok then bad else bad + 1, fm2, if ok then Map.alter k bump ref else ref))
   else if op == 3 then (case FixedMap.alter k dropOdd fm of (r, fm2) ->
-      (if r == O.Some Unit then bad else bad + 1, fm2, Map.alter k dropOdd ref))
+      (if r == Ok Unit then bad else bad + 1, fm2, Map.alter k dropOdd ref))
   else if op == 4 then (case FixedMap.insertWith (fn a b -> a + b) k v fm of (r, fm2) ->
       ok = fits lim k ref;
       (if r == okOf ok then bad else bad + 1, fm2, if ok then Map.insertWith (fn a b -> a + b) k v ref else ref))
@@ -95,7 +95,7 @@ verdictS name st = case st of (bad, fm, ref) ->
 fillCount : (n : Int | measure n) -> Int -> Int -> FixedMap Int Int -> (Int, FixedMap Int Int) .
 fillCount n i acc m = if n <= 0 then (acc, m) else
   (r, m1) = FixedMap.insert i (i * i) m;
-  fillCount (n - 1) (i + 1) (if r == O.Some Unit then acc + 1 else acc) m1.
+  fillCount (n - 1) (i + 1) (if r == Ok Unit then acc + 1 else acc) m1.
 
 # the slot count of a map, through its fold being over slots: toMapLin's
 # capacity is the slots' 3/4

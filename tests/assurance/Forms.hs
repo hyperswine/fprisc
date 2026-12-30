@@ -360,13 +360,13 @@ lists =
                                  in go z vs)
   , plain "list-min-max" "list" (TPair (opt TInt) (opt TInt)) [A (list TInt)] "r$u = $0; (L.minimum Ord.int r$u, L.maximum Ord.int r$u)"
       (\[L vs] -> if null vs then P none none else let ns = [n | N n <- vs] in P (some (N (minimum ns))) (some (N (maximum ns))))
-  , row "list-smallest-by" "list" (opt a) [calmly [a] TInt, A (list a)] "L.minimum (Ord.by $0 Ord.int) $1"
+  , row "list-smallest-by" "list" (opt a) [calmly [a] TInt, A (list a)] "L.minimum (Ord.by Ord.int $0) $1"
       (\[Do f, V (L vs)] -> best (<) <$> keyed f vs)
-  , row "list-largest-by" "list" (opt a) [calmly [a] TInt, A (list a)] "L.maximum (Ord.by $0 Ord.int) $1"
+  , row "list-largest-by" "list" (opt a) [calmly [a] TInt, A (list a)] "L.maximum (Ord.by Ord.int $0) $1"
       (\[Do f, V (L vs)] -> best (>) <$> keyed f vs)
   , row "list-sort-by" "list" (list a) [Pick ["Ord.int", "(Ord.reverse Ord.int)"], calmly [a] TInt, A (list a)] "L.sortBy $0 $1 $2"
       (\[Word o, Do f, V (L vs)] -> (\ks -> L (map snd (sortBy (if o == "Ord.int" then comparing fst else flip (comparing fst)) ks))) <$> keyed f vs)
-  , row "list-sort-two-keys" "list" (list a) [calmly [a] TInt, calmly [a] TText, A (list a)] "L.sortWith (Ord.thenBy (Ord.by $0 Ord.int) (Ord.by $1 Ord.string)) $2"
+  , row "list-sort-two-keys" "list" (list a) [calmly [a] TInt, calmly [a] TText, A (list a)] "L.sortWith (Ord.thenBy (Ord.by Ord.int $0) (Ord.by Ord.string $1)) $2"
       (\[Do f, Do g, V (L vs)] -> do
           -- `thenBy` takes the tie's order first: `first |> Ord.thenBy tie`
           ks <- mapM (\v -> (\p q -> ((word q, number p), v)) <$> f [v] <*> g [v]) vs
@@ -499,7 +499,7 @@ maps =
   ] ++ sharedMaps "map" "Hm" hmap ++
   [ plain "map-entries" "map" (list (TPair TInt a)) [A (hmap a)] "H.listed $0" (\[M kvs] -> L [P (N k) v | (k, v) <- kvs])
   , plain "map-fold" "map" TInt [A (hmap a)] "Hm.fold (fn s$u k$u _ -> s$u + 7 * k$u + 1) 0 $0" (\[M kvs] -> N (sum [7 * k + 1 | (k, _) <- kvs]))
-  , plain "map-to-sorted" "map" (smap a) [A (hmap a)] "Hm.toMap Ord.int $0" (\[m] -> m)
+  , plain "map-to-sorted" "map" (smap a) [A (hmap a)] "Hm.toSortedMap Ord.int $0" (\[m] -> m)
   , plain "map-snapshot" "map" (TPair (opt a) (opt a)) [A (hmap a), A TInt, A a] "(m$u = $0; k$u = $1; n$u = Hm.insert k$u $2 m$u; (Hm.get k$u m$u, Hm.get k$u n$u))"
       (\[M kvs, N k, v] -> P (option (lookup k kvs)) (some v))
   , plain "map-both-kept" "map" (TPair (list (TPair TInt a)) (list (TPair TInt a))) [A (hmap a), A TInt, A a, A TInt]

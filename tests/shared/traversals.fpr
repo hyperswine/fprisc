@@ -30,9 +30,9 @@ main =
   _ = checkIt (end == 4 and prior == [1,2]);
   Token count = L.foldWhile untilThree (Token 5) [1,2,3,4];
   _ = checkIt (count == 8);
-  _ = checkIt (R.collectGo [Ok 3] [2,1] == Ok [1,2,3]);
-  _ = checkIt (S.linesGo 1 "α\nβ" 0 ["prior"] == ["prior","α"]);
-  _ = checkIt (S.wordsGo 1 "α β" 0 5 [] == ["α"]);
+  _ = checkIt (R._collectGo [Ok 3] [2,1] == Ok [1,2,3]);
+  _ = checkIt (S._linesGo 1 "α\nβ" 0 ["prior"] == ["prior","α"]);
+  _ = checkIt (S._wordsGo 1 "α β" 0 5 [] == ["α"]);
   _ = checkIt (S.lines "" == [] and S.words "" == []);
   _ = checkIt (S.lines "α\r\n\nβ\n" == ["α","","β"]);
   _ = checkIt (S.words "  α\t β\r\n γ " == ["α","β","γ"]);

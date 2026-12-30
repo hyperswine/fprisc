@@ -6823,20 +6823,20 @@
    }
   }
  },
- "Int.foldRange": {
-  "sig": "Int.foldRange f z lo hi",
+ "Int.foldUntil": {
+  "sig": "Int.foldUntil f z lo hi",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nInt.foldRange = fn f z lo hi -> _solIntFoldRange f z lo hi\n```",
+  "doc": "```\nInt.foldUntil = fn f z lo hi -> _solIntFoldRange f z lo hi\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "Int.foldRange f z lo hi",
-    "doc": "```\nInt.foldRange = fn f z lo hi -> _solIntFoldRange f z lo hi\n```",
+    "sig": "Int.foldUntil f z lo hi",
+    "doc": "```\nInt.foldUntil = fn f z lo hi -> _solIntFoldRange f z lo hi\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "Int.foldRange f z lo hi",
-    "doc": "```\nInt.foldRange = fn f z lo hi -> _intFoldRange f z lo hi\n```",
+    "sig": "Int.foldUntil f z lo hi",
+    "doc": "```\nInt.foldUntil = fn f z lo hi -> _intFoldRange f z lo hi\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -6844,12 +6844,12 @@
  "Int.fold": {
   "sig": "Int.fold f z n",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nInt.fold = fn f z n -> Int.foldRange f z 0 n\n```",
+  "doc": "```\nInt.fold = fn f z n -> Int.foldUntil f z 0 n\n```",
   "profile": "both",
   "variants": {
    "sol": {
     "sig": "Int.fold f z n",
-    "doc": "```\nInt.fold = fn f z n -> Int.foldRange f z 0 n\n```",
+    "doc": "```\nInt.fold = fn f z n -> Int.foldUntil f z 0 n\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
@@ -6877,20 +6877,20 @@
    }
   }
  },
- "Int.forRange": {
-  "sig": "Int.forRange lo hi f",
+ "Int.forUntil": {
+  "sig": "Int.forUntil lo hi f",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nInt.forRange = fn lo hi f -> Int.foldRange (fn u i -> f i) Unit lo hi\n```",
+  "doc": "```\nInt.forUntil = fn lo hi f -> Int.foldUntil (fn u i -> f i) Unit lo hi\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "Int.forRange lo hi f",
-    "doc": "```\nInt.forRange = fn lo hi f -> Int.foldRange (fn u i -> f i) Unit lo hi\n```",
+    "sig": "Int.forUntil lo hi f",
+    "doc": "```\nInt.forUntil = fn lo hi f -> Int.foldUntil (fn u i -> f i) Unit lo hi\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "Int.forRange lo hi f",
-    "doc": "```\nInt.forRange = fn lo hi f -> _intForRange lo hi f\n```",
+    "sig": "Int.forUntil lo hi f",
+    "doc": "```\nInt.forUntil = fn lo hi f -> _intForRange lo hi f\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14229,12 +14229,12 @@
  "_intFoldRange": {
   "sig": "_intFoldRange : (b -> Int -> b) -> b -> Int -> Int -> b",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Bounded half-open range iteration [lo, hi): i = lo, lo + 1, ..., hi - 1.\nVerified total via `| measure`; linear accumulators thread cleanly through `z`.",
+  "doc": "Bounded half-open iteration [lo, hi): i = lo, lo + 1, ..., hi - 1. `hi` itself\ndoes not run, which is why these are `Int.foldUntil` and `Int.forUntil`:\nevery `range` and `foldRange` in std (List, Effect, Std) includes its upper\nend. They were `Int.foldRange` and `Int.forRange` until 30 December 2026\n(inconsistency audit, item 6); `Int.fold f z n` is `Int.foldUntil f z 0 n`.\nVerified total via `| measure`; linear accumulators thread cleanly through `z`.",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "_intFoldRange : (b -> Int -> b) -> b -> Int -> Int -> b",
-    "doc": "Bounded half-open range iteration [lo, hi): i = lo, lo + 1, ..., hi - 1.\nVerified total via `| measure`; linear accumulators thread cleanly through `z`.",
+    "doc": "Bounded half-open iteration [lo, hi): i = lo, lo + 1, ..., hi - 1. `hi` itself\ndoes not run, which is why these are `Int.foldUntil` and `Int.forUntil`:\nevery `range` and `foldRange` in std (List, Effect, Std) includes its upper\nend. They were `Int.foldRange` and `Int.forRange` until 30 December 2026\n(inconsistency audit, item 6); `Int.fold f z n` is `Int.foldUntil f z 0 n`.\nVerified total via `| measure`; linear accumulators thread cleanly through `z`.",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }

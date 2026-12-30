@@ -41,21 +41,21 @@ civil days =
   y = yoe + era * 400 + (if m <= 2 then 1 else 0);
   (y, m, d).
 
-two : Int -> String .
-two n = S.padLeft 2 "0" (str n).
+_two : Int -> String .
+_two n = S.padLeft 2 "0" (str n).
 
 # "2026-09-20"
 date : Int -> String .
 date secs =
   days = (if secs >= 0 then secs else secs - 86399) / 86400;
-  case civil days of (y, m, d) -> "{y}-{two m}-{two d}".
+  case civil days of (y, m, d) -> "{y}-{_two m}-{_two d}".
 
 # "2026-09-20T03:14:15Z"
 iso : Int -> String .
 iso secs =
   days = (if secs >= 0 then secs else secs - 86399) / 86400;
   rem = secs - days * 86400;
-  "{date secs}T{two (rem / 3600)}:{two ((rem - (rem / 3600) * 3600) / 60)}:{two (rem - (rem / 60) * 60)}Z".
+  "{date secs}T{_two (rem / 3600)}:{_two ((rem - (rem / 3600) * 3600) / 60)}:{_two (rem - (rem / 60) * 60)}Z".
 
 # the same instant read on the LOCAL clock (the zone's offset applied, DST
 # included): for display only -- store and compare UTC seconds
@@ -68,7 +68,7 @@ stamp secs =
   l = local secs;
   days = (if l >= 0 then l else l - 86399) / 86400;
   rem = l - days * 86400;
-  "{date l} {two (rem / 3600)}:{two ((rem - (rem / 3600) * 3600) / 60)}".
+  "{date l} {_two (rem / 3600)}:{_two ((rem - (rem / 3600) * 3600) / 60)}".
 
 # ---- a receive that gives up (it needs a clock, so it lives here: std/actor is
 # for every system, and not every system has this one) ------------------------------

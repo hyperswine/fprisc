@@ -866,6 +866,11 @@ removedBuiltins =
   -- `put` was `set` under a second name, with the same type and the same code.
   [ ("Vector.Lin.at", "removed in v1.0: it was a second name of Vector.Lin.get; write Vector.Lin.get"),
     ("Vector.Lin.put", "removed in v1.0: it was a second name of Vector.Lin.set; write Vector.Lin.set")
+  ] ++
+  -- The half-open folds no longer say "range": every range in std includes its
+  -- upper end, and these stop before it (inconsistency audit, item 6).
+  [ ("Int.foldRange", "renamed on 30 December 2026; it stops before its upper end, so write Int.foldUntil f z lo hi"),
+    ("Int.forRange", "renamed on 30 December 2026; it stops before its upper end, so write Int.forUntil lo hi f")
   ]
 
 -- D11 for a member of a std module: the twins that stopped the caller where
@@ -903,10 +908,15 @@ removedTwins =
     ("await", ["awaitResult", "stop"], \o -> gone ++ "write " ++ o "awaitResult" ++ " fd poller, which answers Err when the poller was stopped"),
     ("svcCall", ["svcCallRes", "withViewport"], \o -> stop (o "svcCallRes" ++ " me actor request")),
     ("portSync", ["portSyncRes", "withViewport"], \o -> stop (o "portSyncRes" ++ " me port")),
-    ("serviceValue", ["svcCallRes", "withViewport"], \_ -> stop "Result.context label result")
+    ("serviceValue", ["svcCallRes", "withViewport"], \_ -> stop "Result.context label result"),
+    -- The map names that said something else (inconsistency audit, item 16):
+    -- `toMap` answered a SortedMap, and `update` was `alter` a second time.
+    ("toMap", ["toSortedMap", "entries"], \o -> renamed ++ "it answers a SortedMap, so write " ++ o "toSortedMap" ++ " cmp m"),
+    ("update", ["alter", "insertWith"], \o -> renamed ++ "it was a second name of " ++ o "alter" ++ "; write " ++ o "alter" ++ " key f m")
   ]
   where
     gone = "removed from std on 25 December 2026; "
+    renamed = "removed from std on 30 December 2026; "
     result = ", with Result = use \"std/result\""
     stop call = gone ++ "to stop on a failure write Result.unwrap (" ++ call ++ ")" ++ result
 

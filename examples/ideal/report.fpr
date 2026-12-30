@@ -21,7 +21,7 @@ entryInfo _ (Err _) = Option.None.
 visible path = not (String.contains "/." path).
 entries paths = paths |> List.filter visible |> List.filterMap entry.
 
-tally groups e = Map.update e.ext (addFile e.size) groups.
+tally groups e = Map.alter e.ext (addFile e.size) groups.
 addFile bytes old = old |> Option.withDefault (0, 0) |> increased bytes |> Option.Some.
 increased bytes (n, total) = (n + 1, total + bytes).
 bytesOf (_, (_, bytes)) = bytes.
@@ -30,7 +30,7 @@ extensions es =
      es
   |> List.fold tally Map.strings
   |> Map.entries
-  |> List.sortWith (Order.by bytesOf (Order.reverse Order.int)).
+  |> List.sortWith (Order.by (Order.reverse Order.int) bytesOf).
 largest es = es |> List.sortBy (Order.reverse Order.int) sizeOf |> List.take 5.
 
 kib : (n : Int | n >= 0) -> String .
