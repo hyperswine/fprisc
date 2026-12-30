@@ -199,6 +199,12 @@ The core spec's status was last brought up to date on 26 November. These are the
 | The decline census, and facts from the checkers reaching the optimizer (F0, F1) | [decline census](2026-12-01-DECLINE-CENSUS.md), [facts proposal](2026-12-01-FACTS-TO-THE-OPTIMIZER.md) | §1.2 "raw word when proven small": the proof now starts from preconditions as well as guards. Part A builds on it. |
 | The buddy header is 8 bytes at both word sizes | [RV32 buddy alignment](2026-11-30-RV32-BUDDY-ALIGNMENT.md) | §1.3 relies on 8-aligned heap objects; RV32 did not have them. |
 
-### B5. Still open from the 26 November status, unchanged
+### B5. Open items listed on 2 December (historical)
 
 `Byte`, `I8`, `I16`, `I128`, `F16`/`BF16`; shift names and masking (Q15); typed `Actor msg` (Q4); the effect bit (Q3); abstract Sig members (Q2); the std layer split (Q7); the ARC amendment's A1 to A5; D11 and the alias schemes; the definition of "the freeze" and the exit criteria of 1.0-rel.
+
+**30 December status.** Q15 shift behavior is covered by `int-exact-surface`.
+Typed actors shipped under Q4, the std layer gate enforces Q7 import
+boundaries, and the ARC removal check covers A1–A5. The release criteria
+define the freeze and its exit gates. See the [core status register](2026-11-19-V1-CORE-SPEC.md#4-implementation-status-where-the-code-does-not-match-yet)
+and [release criteria](2026-12-03-V1-RELEASE-CRITERIA.md) for current status.

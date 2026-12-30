@@ -1,0 +1,6 @@
+# A full recipient can end before the next timed group request is admitted.
+played: one 1 1 251302714
+Scenario
+  [ Part 15 []
+  , Part 0 [Fill 0 32 1,Tell 0 33,CallAll 5 [0] [] 34]
+  ]
