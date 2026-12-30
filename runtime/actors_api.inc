@@ -897,9 +897,9 @@ static int take_any(acb_t *a, V *m) {
 }
 static int take_from(acb_t *a, uw sender, V *m) {
   for (;;) {
-    chan_t *c = chan_for(a, sender, CH_FIND);
+    chan_t *c = ready_from(a, sender);
     uint32_t k;
-    if (c && ch_avail(c)) k = c->rh;
+    if (c) k = c->rh;
     else if (sh_has_from(a, sender, &k)) c = sh_chan(a);
     else return 0;
     *m = take_at(a, c, k);
