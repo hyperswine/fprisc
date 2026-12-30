@@ -34,7 +34,7 @@ import qualified Data.Map.Lazy as ML
 import Data.Array.IO (IOArray, newArray, readArray, writeArray)
 import Data.IORef
 import Data.Int (Int64)
-import Data.List (minimumBy, sort)
+import Data.List (foldl', minimumBy, sort)
 import qualified Data.Map.Strict as M
 import Data.Ord (comparing)
 import qualified Data.Set as S
@@ -55,7 +55,7 @@ import qualified Sol.VM.Debug as Debug
 import Sol.VM.Actors
 import Sol.VM.Vector
 import Sol.Val
-import Data.Unique (Unique, newUnique)
+import Data.Unique (Unique, hashUnique, newUnique)
 import Data.Bits (xor)
 import qualified Data.ByteString as BS
 import Data.Word (Word8)
@@ -391,17 +391,20 @@ runLoop env ticket frame name fn = go
 -- value; `Defer.value` reads it, and refuses one that is not settled.
 data DeferCell = DeferPending String Value | DeferDone Value
 
+type TraceBuffer = (Integer, [Value])
+
 data DeferState = DeferState
   { dsOwner :: Maybe Unique, -- the attempt the cells belong to
     dsCells :: [(Int, DeferCell)], -- newest first
     dsRunning :: Bool, -- the queue is being run: nothing more may be queued
     dsNotes :: [String], -- this attempt's `Plan.record` labels, newest first
+    dsTraces :: [(Integer, TraceBuffer)], -- attempt-local process events, newest first
     dsPlan :: [String] -- labels of committed statements, newest first
   }
 
 {-# NOINLINE deferState #-}
 deferState :: IORef DeferState
-deferState = unsafePerformIO (newIORef (DeferState Nothing [] False [] []))
+deferState = unsafePerformIO (newIORef (DeferState Nothing [] False [] [] []))
 
 -- `sol --dry-run`: statements run, nothing is committed, deferred work is
 -- listed and not run
@@ -413,7 +416,7 @@ dryRunMode = unsafePerformIO (newIORef False)
 deferBegin :: IO ()
 deferBegin = do
   u <- newUnique
-  atomicModifyIORef' deferState (\s -> (s {dsOwner = Just u, dsCells = [], dsRunning = False, dsNotes = []}, ()))
+  atomicModifyIORef' deferState (\s -> (s {dsOwner = Just u, dsCells = [], dsTraces = [], dsRunning = False, dsNotes = []}, ()))
 
 -- the labels of the work still queued, in order
 deferPending :: IO [String]
@@ -481,8 +484,26 @@ deferCall g args = case (g, args) of
           vmPanic "Defer.value: this deferred value belongs to an earlier statement and was not part of its result"
     VDeferred _ _ -> vmPanic "Defer.value: a deferred process result is read with Deferred.out, inside the plan that uses it"
     _ -> pure v
+  -- Intent: nested handlers get independent tapes. Closing consumes the
+  -- handle. A retry discards all open tapes along with the attempt's notes.
+  ("Plan.openTrace", [_]) -> Just $ do
+    i <- toInteger . hashUnique <$> newUnique
+    atomicModifyIORef' deferState (\s -> (s {dsTraces = (i,(0,[])) : dsTraces s}, VInt i))
+  ("Plan.noteTrace", [VInt i, event]) -> Just $ traceStep i $ \n xs ->
+    ([(i, (n+1, event:xs))], VInt n)
+  ("Plan.finishTrace", [VInt i]) -> Just $ traceStep i $ \_ xs ->
+    ([], foldl' (\acc x -> VData listT 1 [x,acc]) (VData listT 0 []) xs)
   ("Plan.record", [VStr label, v]) -> Just (atomicModifyIORef' deferState (\s -> (s {dsNotes = label : dsNotes s}, ())) >> pure v)
   _ -> Nothing
+
+traceStep :: Integer -> (Integer -> [Value] -> ([(Integer, TraceBuffer)], Value)) -> IO Value
+traceStep i step = do
+  result <- atomicModifyIORef' deferState $ \s ->
+    case lookup i (dsTraces s) of
+      Nothing -> (s, Nothing)
+      Just (n, xs) -> let (entries, v) = step n xs
+                       in (s {dsTraces = entries ++ filter ((/= i) . fst) (dsTraces s)}, Just v)
+  maybe (vmPanic "closed or expired process trace") pure result
 
 -- A stage's committed result, as the stage journal keeps it so that
 -- `--resume` can skip the stage and still hand its value to later
@@ -554,7 +575,7 @@ journalNames =
   S.fromList
     [ "Proc.runNow", "Proc.streamNow", "Proc.inheritNow", "Proc.pipeline", "Proc.runWith", "Proc.streamWith",
       "Proc.inheritWith", "Http.request", "Http.download", "Http.requestWith", "Http.downloadWith", "Fs.copyNow",
-      "Fs.copyPublishNow", "Fs.renameNow", "Fs.copyWith", "Fs.renameWith", "NativeGit.push", "write", "read" ]
+      "Fs.copyPublishNow", "Fs.removeNow", "Fs.renameNow", "Fs.copyWith", "Fs.removeWith", "Fs.renameWith", "NativeGit.push", "write", "read" ]
 
 opJournalled :: VMEnv -> Name -> [Value] -> IO Value -> IO Value
 opJournalled env g args act

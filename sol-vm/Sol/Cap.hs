@@ -286,10 +286,12 @@ api =
     ("Serial.openWith", 2, "Cap.Serial -> Int -> Result Serial String"),
     ("Http.requestWith", 3, "Cap.Net -> HttpOptions -> HttpRequest -> Result HttpResponse HttpError"),
     ("Http.downloadWith", 5, "Cap.Net -> HttpOptions -> HttpRequest -> String -> Bool -> Result HttpInfo HttpError"),
+    ("Proc.queryWith", 2, "Cap.Proc -> ProcessSpec String -> Result ProcessResult String"),
     ("Proc.runWith", 2, "Cap.Proc -> ProcessSpec String -> Result ProcessResult String"),
     ("Proc.streamWith", 2, "Cap.Proc -> ProcessSpec String -> Result Int String"),
     ("Proc.inheritWith", 2, "Cap.Proc -> ProcessSpec String -> Result Int String"),
     ("Fs.copyWith", 4, "Cap.Fs -> String -> String -> Int -> Result Int FsError"),
+    ("Fs.removeWith", 2, "Cap.Fs -> String -> Result Unit FsError"),
     ("Fs.renameWith", 4, "Cap.Fs -> String -> String -> Bool -> Result Unit FsError")
   ]
 
@@ -300,10 +302,13 @@ tokenFree =
   [ ("Serial.open", "Serial.openWith"),
     ("Http.request", "Http.requestWith"),
     ("Http.download", "Http.downloadWith"),
+    ("Proc.query", "Proc.queryWith"),
+    ("Proc.queryReplayable", "Proc.queryWith"),
     ("Proc.runNow", "Proc.runWith"),
     ("Proc.streamNow", "Proc.streamWith"),
     ("Proc.inheritNow", "Proc.inheritWith"),
     ("Fs.copyNow", "Fs.copyWith"),
+    ("Fs.removeNow", "Fs.removeWith"),
     ("Fs.renameNow", "Fs.renameWith"),
     -- the stage 3 names have no token form yet: under --sandbox they are refused
     ("Http.get", "Http.requestWith"),

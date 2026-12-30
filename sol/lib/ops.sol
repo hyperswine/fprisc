@@ -9,7 +9,11 @@
 #
 # Effects:
 #   Ops.FileRead       -- readText, exists
-#   Ops.FileWrite      -- writeText, remove
+#   Ops.FileWrite      -- writeText, remove at commit
+#   Ops.FileWriteNow   -- writeText, remove immediately
+#   Ops.ProcessQuery   -- query (trusted observations run even in dryRun)
+#   Ops.Env            -- get, flag
+#   Ops.Clock          -- monotonicMs
 #   Ops.Process        -- run (ProcessSpec String -> Result ProcessResult String)
 #   Ops.Warning        -- report (String -> Unit)
 #   Ops.FileConflict   -- resolve (ConflictInfo -> ConflictDecision)
@@ -261,3 +265,207 @@ tempDirIn parent prefix =
         Ok (ProcessResult 0 _ _) -> Ok Unit
       | Ok (ProcessResult code _ err) -> Err "rm -rf {dir} exited {code}: {err}"
       | Err e -> Err (str e) }.
+
+# Intent: add operations without invalidating existing exhaustive handlers.
+# Query is a caller's promise about the command. It really runs in dryRun.
+ProcessQuery = Effect {
+  query : ProcessSpec String -> Result ProcessResult String | observe
+}.
+FileWriteNow = Effect {
+  writeText : String -> String -> Result Unit String | irreversible,
+  remove : String -> Result Unit String | irreversible
+}.
+Env = Effect {
+  get : String -> Result EnvValue String | observe,
+  flag : Bool -> String -> Result Bool String | observe
+}.
+Clock = Effect { monotonicMs : Unit -> Int | observe }.
+
+askCommand : List String -> Result String String | effect ProcessQuery.
+askCommand argv =
+  perform ProcessQuery.query (ProcessSpec argv "" [] "" 0) |>? (fn r ->
+    case r of
+      ProcessResult 0 out _ -> Ok (String.trim out)
+    | ProcessResult code _ _ -> Err "query exited {code}").
+
+pathMatches : String -> String -> Result Bool String | effect ProcessQuery.
+pathMatches flag path =
+  perform ProcessQuery.query (ProcessSpec ["test", flag, path] "" [] "" 0) |>? (fn r ->
+    case r of
+      ProcessResult 0 _ _ -> Ok True
+    | ProcessResult 1 _ _ -> Ok False
+    | ProcessResult code _ _ -> Err "test exited {code}").
+
+immediateWrite path body = (writeNow path body; Ok Unit).
+immediateRemove path = mapErr (fn e -> str e) (Fs.removeNow path).
+
+# Narrow adapters allow a custom policy for the rest of a script.
+# Standard live handlers use token-free primitives. In --sandbox install
+# your own handlers with Proc.queryWith, Proc.runWith or Fs.removeWith.
+withProcesses : (Unit -> a | effect Process, ProcessQuery) -> a | effect IO.
+withProcesses k = handle
+    Process.run spec -> liveProcess spec
+  | ProcessQuery.query spec -> Proc.query spec
+  in { k Unit }.
+
+withSettings : (Unit -> a | effect Env, Clock) -> a | effect IO.
+withSettings k = handle
+    Env.get key -> Env.get key
+  | Env.flag def key -> Env.switch def key
+  | Clock.monotonicMs u -> Sys.uptimeMs u
+  in { k Unit }.
+
+# Transactional statements may queue writes. Immediate scripts must use
+# FileWriteNow so that subsequent child processes see the new contents.
+live : (Unit -> a | effect FileRead, FileWrite, Warning, Env, Clock, ProcessQuery) -> a | effect IO.
+live k = handle
+    FileRead.readText path -> transactionalRead path
+  | FileRead.exists path -> exists path
+  | FileWrite.writeText path body -> transactionalWrite path body
+  | FileWrite.remove path -> transactionalRemove path
+  | Warning.report message -> logWarning message
+  | Env.get key -> Env.get key
+  | Env.flag def key -> Env.switch def key
+  | Clock.monotonicMs u -> Sys.uptimeMs u
+  | ProcessQuery.query spec -> Proc.query spec
+  in { k Unit }.
+
+liveNow : (Unit -> a | effect Process, ProcessQuery, FileRead, FileWriteNow, Warning, Env, Clock) -> a | effect IO.
+liveNow k = handle
+    Process.run spec -> liveProcess spec
+  | ProcessQuery.query spec -> Proc.query spec
+  | FileRead.readText path -> transactionalRead path
+  | FileRead.exists path -> exists path
+  | FileWriteNow.writeText path body -> immediateWrite path body
+  | FileWriteNow.remove path -> immediateRemove path
+  | Warning.report message -> logWarning message
+  | Env.get key -> Env.get key
+  | Env.flag def key -> Env.switch def key
+  | Clock.monotonicMs u -> Sys.uptimeMs u
+  in { k Unit }.
+
+# Only operation labels are printed. argv, paths, bodies and even warning
+# messages can carry secrets. A dry run has no simulated filesystem.
+dryRun : (Unit -> a | effect Process, ProcessQuery, FileRead, FileWrite, FileWriteNow, Warning, Env, Clock) -> a | effect IO.
+dryRun k = handle
+    Process.run spec -> (print "PLAN Process.run"; Ok (ProcessResult 0 "" ""))
+  | ProcessQuery.query spec -> Proc.query spec
+  | FileRead.readText path -> transactionalRead path
+  | FileRead.exists path -> exists path
+  | FileWrite.writeText path body -> (print "PLAN FileWrite.writeText"; Ok Unit)
+  | FileWrite.remove path -> (print "PLAN FileWrite.remove"; Ok Unit)
+  | FileWriteNow.writeText path body -> (print "PLAN FileWriteNow.writeText"; Ok Unit)
+  | FileWriteNow.remove path -> (print "PLAN FileWriteNow.remove"; Ok Unit)
+  | Warning.report message -> print "PLAN Warning.report"
+  | Env.get key -> Env.get key
+  | Env.flag def key -> Env.switch def key
+  | Clock.monotonicMs u -> Sys.uptimeMs u
+  in { k Unit }.
+
+# Logging has the same mutation surface as liveNow.
+logging : (Unit -> a | effect Process, ProcessQuery, FileRead, FileWriteNow, Warning, Env, Clock) -> a | effect IO.
+logging k =
+  h = Plan.openTrace Unit;
+  value = handle
+      Process.run spec -> (logLabel h "LIVE Process.run"; liveProcess spec)
+    | ProcessQuery.query spec -> (logLabel h "LIVE ProcessQuery.query"; Proc.query spec)
+    | FileRead.readText path -> (logLabel h "LIVE FileRead.readText"; transactionalRead path)
+    | FileRead.exists path -> (logLabel h "LIVE FileRead.exists"; exists path)
+    | FileWriteNow.writeText path body -> (logLabel h "LIVE FileWriteNow.writeText"; immediateWrite path body)
+    | FileWriteNow.remove path -> (logLabel h "LIVE FileWriteNow.remove"; immediateRemove path)
+    | Warning.report message -> logLabel h "LIVE Warning.report"
+    | Env.get key -> (logLabel h "LIVE Env.get"; Env.get key)
+    | Env.flag def key -> (logLabel h "LIVE Env.flag"; Env.switch def key)
+    | Clock.monotonicMs u -> (logLabel h "LIVE Clock.monotonicMs"; Sys.uptimeMs u)
+    in { k Unit };
+  List.fold (fn _ entry -> case entry of (label,_) -> print label) Unit (Plan.finishTrace h);
+  value.
+
+# Flush labels only after the last immediate action. Printing within a
+# query would violate observe and could queue work before the next tool.
+logLabel h label = (index = Plan.noteTrace h (label, Err ""); Unit).
+
+# A framed request preserves empty fields, separators and environment order.
+# Fingerprints avoid plaintext in traces but are guessable for small inputs.
+frame text = "{String.len text}:{text}".
+framed items = frame (String.join "" (List.map frame items)).
+requestKey op spec =
+  ProcessSpec argv cwd env input timeout = spec;
+  pairs = List.map (fn pair -> case pair of (k,v) -> String.join "" [frame k, frame v]) env;
+  raw = String.join "" [frame op, framed argv, frame cwd, framed pairs, frame input, frame (str timeout)];
+  Hex.encode (Sha256.bytes (unwrap (Utf8.encode raw))).
+
+expectRun spec answer = (requestKey "run" spec, answer).
+expectQuery spec answer = (requestKey "query" spec, answer).
+
+# The live caller receives the real result. Only the selected projection
+# survives in the trace. Use recordWith for explicitly reviewed fixture data.
+statusOnly op spec answer = case answer of
+    Ok (ProcessResult code _ _) -> Ok (ProcessResult code "" "")
+  | Err _ -> Err "redacted process error".
+
+capture h project op spec answer =
+  index = Plan.noteTrace h (requestKey op spec, project op spec answer);
+  answer.
+
+recordWith : (String -> ProcessSpec String -> Result ProcessResult String -> Result ProcessResult String | pure) -> (Unit -> a | effect Process, ProcessQuery) -> (a, List (String, Result ProcessResult String)) | effect IO.
+recordWith project k =
+  h = Plan.openTrace Unit;
+  value = handle
+      Process.run spec -> capture h project "run" spec (liveProcess spec)
+    | ProcessQuery.query spec -> capture h project "query" spec (Proc.query spec)
+    in { k Unit };
+  (value, Plan.finishTrace h).
+
+record : (Unit -> a | effect Process, ProcessQuery) -> (a, List (String, Result ProcessResult String)) | effect IO.
+record k = recordWith statusOnly k.
+
+# A mismatch is a broken test even when the callback discards its Result.
+nextReply h tape op spec =
+  i = Plan.noteTrace h ("", Err "");
+  if i >= List.len tape then error "unexpected {op} at event {i}" else
+    ( (key, answer) = tape ! i;
+      if key == requestKey op spec then answer else error "wrong {op} request at event {i}" ).
+
+finishReplay h tape value =
+  used = List.len (Plan.finishTrace h);
+  if used == List.len tape then value else error "unused process events after {used}".
+
+replay : List (String, Result ProcessResult String) -> (Unit -> a | effect Process, ProcessQuery) -> a | effect IO.
+replay tape k =
+  h = Plan.openTrace Unit;
+  value = handle
+      Process.run spec -> nextReply h tape "run" spec
+    | ProcessQuery.query spec -> nextReply h tape "query" spec
+    in { k Unit };
+  finishReplay h tape value.
+
+fixtureEnv pairs key = case fixtureRead pairs key of
+    Ok text -> Ok (EnvText text)
+  | Err _ -> Ok EnvMissing.
+fixtureFlag pairs def key = case fixtureRead pairs key of
+    Ok text -> Env.parseSwitch def key text
+  | Err _ -> Ok def.
+
+# A read-only snapshot. Writes are acknowledged and discarded. Only
+# operations performed via these effects are intercepted.
+mock : List (String, Result ProcessResult String) -> List (String, String) -> List (String, String) -> Int -> (Unit -> a | effect Process, ProcessQuery, FileRead, FileWrite, FileWriteNow, Warning, Env, Clock) -> a | effect IO.
+mock tape files env tick k =
+  h = Plan.openTrace Unit;
+  value = handle
+      Process.run spec -> nextReply h tape "run" spec
+    | ProcessQuery.query spec -> nextReply h tape "query" spec
+    | FileRead.readText path -> fixtureRead files path
+    | FileRead.exists path -> fixtureExists files path
+    | FileWrite.writeText path body -> dryRunWrite path body
+    | FileWrite.remove path -> dryRunRemove path
+    | FileWriteNow.writeText path body -> dryRunWrite path body
+    | FileWriteNow.remove path -> dryRunRemove path
+    | Warning.report message -> ignoreWarning message
+    | Env.get key -> fixtureEnv env key
+    | Env.flag def key -> fixtureFlag env def key
+    | Clock.monotonicMs u -> tick
+    in { k Unit };
+  checked = finishReplay h tape value;
+  print "MOCKED: asked for {List.len tape} commands";
+  checked.
