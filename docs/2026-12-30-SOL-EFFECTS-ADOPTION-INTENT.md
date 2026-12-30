@@ -3,6 +3,11 @@
 Kind: intent, 30 December 2026, read against `2c0af7b8`. Nothing here is
 built. The rest is proposed for Jack.
 
+Amended the same day after a review that ran the two proposed wrappers on
+a small script (compiler at `05678455`). The wrappers in §1 and §2 as
+first written do not work; "Review findings" below says why, and §1, §2
+and §4 carry the corrections.
+
 The named effects surface is already in the compiler. Sol scripts still
 talk to the host with `Proc.runNow`, `sh`, `Env.get` and `readPath`. This
 page proposes using the existing effects and handlers for that IO, so a
@@ -124,6 +129,49 @@ Checked against `sol/lib/ops.sol`, `compiler/Effects.hs`,
    unless the script uses `Effect.traverse` / `Effect.each`. Ports that
    stay on `List.map` will keep hitting that.
 
+## Review findings
+
+Each was checked by running the proposal, or against the tree.
+
+1. **A queued write and an immediate process do not mix.** `Ops.live` as
+   first written handles `FileWrite.writeText` with
+   `Ops.transactionalWrite`, which queues the write until the statement
+   commits, and `Process.run` with `Ops.liveProcess`, which runs now. A
+   script that writes a file and then runs a tool that reads it, in one
+   statement, stops:
+
+   ```
+   *** SOL PANIC: [cat, .../conf.txt]: Proc.runNow "cat" ".../conf.txt" runs NOW,
+   but this transaction has 1 queued effect(s) that only happen at commit:
+         write .../conf.txt
+   ```
+
+   Build scripts do exactly this.
+   [Sharp edges](2026-12-04-SOL-EFFECTS-SHARP-EDGES.md) §1 recorded the
+   same trap for bytes.
+2. **A dry run that answers every process with exit 0 and no output gives
+   wrong answers to questions.** Under `Ops.dryRun` as first written,
+   `Ops.queryCommand ["git","rev-parse","--short","HEAD"]` returned `""`
+   and `Ops.testPath "-d" "/no/such/dir"` returned True. The P4 dry run
+   works because `Cmd.run` returns Unit and the build's reads
+   (`isDirectory`, the settings) stay outside the effect.
+3. **`Env.flag : String -> Bool` has no default.** `envSwitch` in
+   `Compiler.Switch` takes one (`SOL_CACHE` is on unless set,
+   `FPR_CHECK_FULL` off). `Compiler.Switch` is also Haskell only: a Sol
+   script has no primitive for the rule.
+4. **Capabilities were left out.** `Cap.Proc` and `Cap.Fs` tokens, grants
+   and `sol --sandbox` already decide who may spawn and write
+   ([capabilities amendment](2026-12-03-COEFFECT-CAPABILITIES-AMENDMENT.md)).
+   The live helpers call the token-free primitives, which `--sandbox`
+   refuses.
+5. **`mockProcessFrom` matches the first word of argv only.** It cannot
+   tell "asked for the right QEMU command" from "asked for QEMU". Record
+   and replay also need a place for a handler to keep its log, which no
+   helper has today.
+
+`Ops.live` with the signature below type-checks as written; the
+`| effect IO` that `onLive` carries is not required.
+
 ## 1. A standard IO effect set, and one live wrapper
 
 Promote what `ops.sol` already declares. Scripts that spawn tools, read
@@ -135,10 +183,10 @@ Keep the current operations unless a port shows a hole:
 
 | Effect | Operations today | Add only if a port needs it |
 | --- | --- | --- |
-| `Ops.Process` | `run : ProcessSpec String -> Result ProcessResult String` | streaming (`stream`) if `liveProcess` vs `streamProcess` stays a handler choice rather than two wrappers |
+| `Ops.Process` | `run : ProcessSpec String -> Result ProcessResult String` | `query`, class `observe`: a process that only answers a question (finding 2). Needed, not optional. Then streaming (`stream`) if `liveProcess` vs `streamProcess` stays a handler choice rather than two wrappers |
 | `Ops.FileRead` | `readText`, `exists` | `readBytes` if a check needs exact bytes |
 | `Ops.FileWrite` | `writeText`, `remove` | `mkdir` if ports keep shelling out for it |
-| `Ops.Env` (new) | `get : String -> Option String`, `flag : String -> Bool` | one truthiness rule, `Compiler.Switch` |
+| `Ops.Env` (new) | `get : String -> Option String`, `flag : Bool -> String -> Bool` (the default first, as `envSwitch` has it) | one truthiness rule, `Compiler.Switch` |
 | `Ops.Clock` (new) | `monotonicMs`, `now` | only for scripts that today call `Sys.mtime` / `Clock.now` and need a frozen clock in tests |
 
 Then one wrapper at `main`:
@@ -155,6 +203,28 @@ Ops.live k = handle
   | Ops.Warning.report msg -> Ops.logWarning msg
   in { k Unit }.
 ```
+
+As written this wrapper fails finding 1. Two ways to fix it, for Jack to
+pick:
+
+- **Two wrappers.** `Ops.live` for `>` statements keeps the transactional
+  file handlers and has no `Process` arm. `Ops.liveNow` for `>!` scripts
+  handles writes with `writeNow` and removes with an immediate remove
+  (the prelude has no `rmNow` today; it would be new), so
+  a tool run next sees the file. Most build scripts want the second.
+- **One wrapper, immediate.** `Ops.live` is always immediate and is only
+  for `>!`. A script that wants its file writes rolled back handles
+  `FileWrite` itself.
+
+Either way `Ops.live` gains a `Process.query` arm (the same
+`Ops.liveProcess`), and the helpers that ask rather than act
+(`Ops.queryCommand`, `Ops.testPath`) perform `query`, not `run`.
+
+Capabilities (finding 4): say in `ops.sol` whether the live helpers stay
+on the token-free primitives, and so do not run under `sol --sandbox`,
+or take a `Cap.Proc` / `Cap.Fs` coeffect and use the token forms. The
+second makes `Ops.live` usable in a sandboxed script and is the better
+fit, but it adds a `with` at every entry.
 
 `linux-archive.sol`'s `onLive` already has this shape for `Process` and
 `Warning`. The 21 `handle Ops.Process.run` copies in this tree become
@@ -185,6 +255,14 @@ Ops.dryRun k = handle
   | Ops.Warning.report msg -> print msg
   in { k Unit }.
 ```
+
+As written this handler fails finding 2. With `Process.query` in the
+set, the dry run adds one arm, `Ops.Process.query spec -> Ops.liveProcess
+spec`: questions are still asked of the host, and only `run` is printed.
+A script whose question depends on something an earlier `run` would have
+made (a file a compiler writes, then `test -f`) still gets the host's
+answer, not the dry run's; such a script names the expected answer
+itself or is not dry-runnable. Say that where the handler is documented.
 
 A logging handler calls the live operation and prints the argv or path.
 Release scripts (`linux-archive.sol`, the bundle tools) already install
@@ -219,7 +297,15 @@ live handler when the tools are present. A review environment without
 QEMU runs the mock and still sees whether the script asked for the
 right commands.
 
-A record handler is the live handler plus a log of every perform. Replay
+The mock must match the whole argv, not its first word (finding 5), and
+a mocked run must not print the line a live pass prints: it reports
+"MOCKED: asked for N commands", so nobody reads it as "the firmware
+boots".
+
+A record handler is the live handler plus a log of every perform. Where
+that log lives is open: a handler has no state of its own, so the helper
+either appends to a file as it goes or threads the log through the
+callback's result. Replay
 feeds that log back as the mock table. That is enough to freeze a
 release script's expected commands without checking in QEMU output.
 
@@ -240,17 +326,23 @@ Proposed Env operations:
 
 ```
 Env = Effect {
-  get : String -> Option String,
-  flag : String -> Bool
+  get : String -> Option String | observe,
+  flag : Bool -> String -> Bool | observe
 }.
 ```
+
+`flag` takes the default first, as `envSwitch` does (finding 3). The
+rule itself lives in Haskell. The live handler needs it in Sol: add a
+prelude primitive `Env.switch : Bool -> String -> Bool` that calls
+`envSwitch`, so there is one copy of the rule. Writing it again in
+`ops.sol` would be the second copy the audit set out to remove.
 
 `flag` uses `Compiler.Switch`: `1`/`true`/`yes`/`on` are true,
 `0`/`false`/`no`/`off` are false, empty or missing is the default,
 anything else is an error naming the variable. That is the rule the
 audit asked for in item 3, applied to Sol scripts. `H.full` today is
 `envOr "FPR_CHECK_FULL" "0" == "1"`, and the P4 build uses
-`C.setting "P4_BLE_SAMPLE" "0" == "1"`. Both become `perform Env.flag`.
+`C.setting "P4_BLE_SAMPLE" "0" == "1"`. Both become `perform Env.flag False NAME`.
 
 A mock Env handler is a list of pairs. Checks that today set
 `FPR_CHECK_FULL=1` in the child environment can instead install that
@@ -321,9 +413,11 @@ row as unresolved until a quieter machine repeats it. These are
 wall-clock numbers from one host, not a ratchet.
 
 **Then ship the library.** Standard effects (promote `ops.sol`, add
-`Env` and, if wanted, `Clock`), `Ops.live`, `Ops.dryRun`, a logging
-handler, and a mock/record helper. Checks: live wrapper covers every
-operation; dry-run of the P4 build still prints 19 commands; a mock
+`Process.query`, `Env` and, if wanted, `Clock`), `Ops.live` in the form
+chosen in §1, `Ops.dryRun`, a logging handler, and a mock/record helper.
+Checks: live wrapper covers every operation; a script that writes a file
+and then runs `cat` on it in one `>!` statement passes under the live
+wrapper; under the dry run a `query` still answers from the host; dry-run of the P4 build still prints 19 commands; a mock
 `bare-metal` run records the QEMU argv and never looks for the binary.
 
 **Then a codemod.** Rewrite direct `Proc.runNow` / `query` /
@@ -352,8 +446,11 @@ into `Ops.Process` if the operations match.
 - `tests/sol-checks/effects-scripts.sol` still passes. A new check runs
   one firmware or QEMU script under a mock handler with those tools
   absent from `PATH`.
-- `Env.flag` refuses `FPR_CHECK_FULL=maybe` by name. `=1` and `=true`
-  both enable.
+- `Env.flag False "FPR_CHECK_FULL"` refuses `=maybe` by name. `=1` and
+  `=true` both enable; unset gives the default.
+- A write followed by a process that reads it, in one `>!` statement,
+  passes under the live wrapper. `Ops.testPath "-d"` on a missing
+  directory is False under the dry run.
 - The codemod's first PR is fprisc only, and lists every remaining
   direct `Proc.*` / `sh` with a reason.
 - Named effects are still opt-in. No change to `profileDefaults`.
@@ -363,8 +460,8 @@ into `Ops.Process` if the operations match.
 1. **Naming.** Keep `Ops.Process` / `Ops.live`, or shorter names
    (`Process`, `live`) in a new `sol/lib/io`? Existing scripts already
    say `Ops.`.
-2. **Which operations.** Is `Process.run` enough, or does the standard
-   set need `stream`, `pipeline` and `start`? `FileRead` today has no
+2. **Which operations.** `Process.query` is needed (finding 2). Beyond
+   it, does the standard set need `stream`, `pipeline` and `start`? `FileRead` today has no
    `readBytes`. `FileWrite` has no `mkdir`.
 3. **Default-on criteria.** Are the five criteria in §5 the right gate,
    and what slowdown factor is acceptable given the first measurement
@@ -389,3 +486,7 @@ into `Ops.Process` if the operations match.
    have not finished moving?
 7. **`sh`.** Ban it in new scripts once `Process` is the path, or keep
    it as the scripting convenience the prelude documents?
+8. **Live writes.** Two wrappers (`Ops.live` transactional, `Ops.liveNow`
+   immediate) or one immediate wrapper (§1)?
+9. **Capabilities.** Do the live helpers take `Cap.Proc` / `Cap.Fs`, or
+   stay on the token-free primitives and outside `--sandbox` (§1)?
