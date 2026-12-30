@@ -692,9 +692,15 @@ static int sh_has_from(acb_t *a, uw sid, uint32_t *at) {
     if (TAGAT(rv, k) == sid) { if (at) *at = k; return 1; }
   return 0;
 }
-static int p_from(acb_t *a, uw sid) {
+/* A drained dedicated channel can change owners between lookup and the
+ * acquire of rt. Once a message is visible, only this consumer can drain
+ * the channel and make it reclaimable again. Check ownership in that order. */
+static chan_t *ready_from(acb_t *a, uw sid) {
   chan_t *c = chan_for(a, sid, CH_FIND);
-  return (c && ch_avail(c)) || sh_has_from(a, sid, 0);
+  return c && ch_avail(c) && __atomic_load_n(&c->sender, __ATOMIC_ACQUIRE) == sid ? c : 0;
+}
+static int p_from(acb_t *a, uw sid) {
+  return ready_from(a, sid) || sh_has_from(a, sid, 0);
 }
 
 /* receiveFromRes waits for a message from sid OR for sid's death */

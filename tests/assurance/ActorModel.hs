@@ -190,8 +190,10 @@ moves rules me a w = case life a of
       Asks ms ((j, k) : more) way n ->
         let go state d v = skips d (Asks ms more way n : rest) v { calls = Map.insert (n, j) (Request (Cast k) [] Nothing (Helper me state)) (calls v) }
             letter = R way me (n, j)
-        -- Only an admitted request has an uncertain outcome.
-        in go (Ended "Err deadline exceeded before admission") Apart w :
+        -- While a positive deadline is outstanding, a full recipient can
+        -- exit or drain its mailbox before admission times out. Taking the
+        -- timeout first is only independent when no time was available.
+        in go (Ended "Err deadline exceeded before admission") (if ms > 0 then Parts else Apart) w :
            [if null why then go Watches (Posts k letter) v else go (Ended ("Err " ++ why)) d v
            | ms > 0, (why, d, v) <- sends k letter w, why /= full]
       Asks _ [] _ _ -> [skips Apart rest w]

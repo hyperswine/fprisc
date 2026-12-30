@@ -35,9 +35,9 @@ the language; ExtBase and application modules are not (Q7).
 
 1. Every item in §3 is done, or moved to §4 by an owner decision.
 2. **Conformance.** Every `[decided]` and `[is]` clause in the spec and the
-   semantics page has at least one case in `tests/conformance/` (as of
-   8 December, at `bb980031`: 32 programs, 73 files in the directory, not
-   mapped to clauses).
+   semantics page has at least one case in `tests/conformance/`. On 30 December the directory holds 287 top-level
+   programs. Individual fixtures name the clauses they exercise. Verifying
+   that every required clause has a case remains a release gate.
 3. **Sol parity.** Each shared operation has a native/Sol differential case
    (Q6); today `fmath-parity`, `std-shared` and the conformance runs cover
    part of it.

@@ -897,9 +897,9 @@ static int take_any(acb_t *a, V *m) {
 }
 static int take_from(acb_t *a, uw sender, V *m) {
   for (;;) {
-    chan_t *c = chan_for(a, sender, CH_FIND);
+    chan_t *c = ready_from(a, sender);
     uint32_t k;
-    if (c && ch_avail(c)) k = c->rh;
+    if (c) k = c->rh;
     else if (sh_has_from(a, sender, &k)) c = sh_chan(a);
     else return 0;
     *m = take_at(a, c, k);
@@ -1338,6 +1338,8 @@ static int answer_in(acb_t *a, answer_wait_t *w) {
   for (int i = 0; i < 2; i++) {
     if (!w->ch[i]) continue;
     uint32_t rt = __atomic_load_n(&w->ch[i]->rt, __ATOMIC_ACQUIRE);
+    /* Like ready_from, establish ownership after observing the tail. */
+    if (i == 0 && __atomic_load_n(&own->sender, __ATOMIC_ACQUIRE) != w->holder) continue;
     ringv_t *rv = __atomic_load_n(&w->ch[i]->rv, __ATOMIC_ACQUIRE); /* after rt */
     for (; w->at[i] != rt; w->at[i]++)
       if ((!i || TAGAT(rv, w->at[i]) == w->holder) && is_marked(SLOT(rv, w->at[i]))) return i;

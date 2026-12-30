@@ -92,13 +92,11 @@ programs at that tip) and is not yet mapped to clauses.
   position only. The operation classes `txn`, `deferred`, `observe`,
   `compensable` and `irreversible` mean something only after `|` in an
   effect operation; `pure` and `trusted` only after `|` in a signature.
-- **[defect] A name beginning with `case`, `of` or `Type` does not parse** in
-  an expression (`cases`, `casesArg`): those three keywords are matched
-  without a word boundary (`Frontend/Parser.hs`).
+- **[is] Keywords match whole words.** Names such as `casesArg`, `ofTen` and
+  `Typed` are accepted (case `lex-keyword-prefix`).
 - **[is] Integer literals** are decimal. A `-` directly before a digit makes a
   negative literal; there is no unary minus, so `3 -1` applies `3` to `-1`.
-- **[decide] Literal range.** A literal outside -2^62..2^62-1 is a parse
-  error, although `Int` is exact. Either lift the limit or state it.
+- **[is] Decimal `Int` literals are exact at any size** (case `int-exact-surface`).
 - **[decide] No hexadecimal or binary literals** (`0x…` is refused with a
   message). Bit-level code writes decimal masks today.
 - **[is] Float literals:** `1.5` and `1e3` are `F64`; a `d` suffix is `F64`,
@@ -294,8 +292,8 @@ Precedence, loosest first:
   ship a native `Bytes` type** for arbitrary octets, with one meaning on
   native and Sol. Native `Bytes` and `Utf8` landed 9 December with Sol's
   operations ([native Bytes](2026-12-09-NATIVE-BYTES.md)). `String` validity
-  is not checked (`chr 233` is a one-byte string); `String.codes`/`fromCodes`
-  work on bytes. `chr` stays a byte maker and slicing stays byte-based until
+  is not checked (`String.fromCode 233` is a one-byte string); `String.codes`/`fromCodes`
+  work on bytes. `String.fromCode` makes a byte and slicing stays byte-based until
   2.0; their behavior under a UTF-8 `String` waits with D10 for 2.0.
 - **[is] Interpolation** `"{e}"` renders `e` with the value printer:
   `True`; `[1, 2]`; `(1, a)`; `{a = 1, b = x}`; `B q 2`; `Some (Some x)`;
@@ -322,11 +320,11 @@ Precedence, loosest first:
   with the same body.
 - **[is] Floats follow IEEE:** `nan == nan` is false, `-0.0 == 0.0` is true.
   A float field declared in a nominal type compares the same way.
-- **[defect] `==` on a structure that holds a float crashes.**
-  `(1, 1.5) == (1, 1.5)`, the same for a list or a record, and a polymorphic
-  `eq : a -> a -> Bool` applied at `F64`, all end the process with exit 139
-  and no message (macOS arm64). Printing the same shapes is refused at compile
-  time; `==` is not.
+- **[is] Structural equality refuses untyped float fields at compile time.**
+  A tuple such as `(Int, F64)` is refused at the comparison or at the call
+  that fixes a polymorphic comparison to that type. A nominal constructor
+  with a declared float field compares by its declaration (cases
+  `eq-float-structure`, `eq-float-polymorphic`, `eq-float-nominal`).
 - **[decide] `==` on functions** compiles and answers identity. Refusing it
   at compile time is the alternative.
 - **[is] A hash map is not canonical under `==`;** use `HashMap.equal`.
@@ -632,9 +630,17 @@ Precedence, loosest first:
   mailbox and never waits. It answers `Ok`, or `Err "mailbox full"`,
   `Err "dead actor"`, `Err "message too large"`. Library code compares those
   strings.
-- **[is] Mailbox.** `spawn` gives each sender a ring of 64 messages; a full
-  ring refuses. `spawnCap` chooses a fixed or growing ring; the size is
-  rounded up to a power of two between 8 and 2^20.
+- **[is] Mailbox.** Native `spawn` uses rings of 64 messages. Seven rings
+  each serve one sender and further senders share an overflow ring. A
+  dedicated ring can serve another sender once its sender has ended and the
+  receiver has drained it. Selective receive still takes only the named
+  sender’s messages (assurance replay `more-senders-than-rings`).
+  Native `spawnCap` chooses fixed or growing rings. Initial sizes from 1
+  through 2^20 round up to at least 8 and to a power of two. Sol’s mailbox
+  is unbounded. A bounded group call that finds the native ring full may
+  still observe the recipient’s death while retrying admission. If its
+  deadline expires first, the request has not been queued (assurance replay
+  `full-then-dead-before-admission`).
 - **[is] Order.** Messages from one sender arrive in the order sent, however many
   senders there are and whichever of them end (case `actor-one-sender-order`).
   Across senders there is no order; `receive` takes from the senders' rings in turn.
@@ -642,7 +648,7 @@ Precedence, loosest first:
   waits for one sender, forever if that sender ends. `receiveNow` answers
   `Err "empty"` at once. `receiveFromRes me a` answers `Err "dead actor"`
   (returned) or `Err "dead actor: why"` (failed or killed) when the sender
-  has ended. `receiveUntil me t` and `receiveFromUntil me a t` take an
+  has ended and its queued messages have been consumed. `receiveUntil me t` and `receiveFromUntil me a t` take an
   absolute deadline in milliseconds and answer `None` / `Err "deadline"`.
   Receiving on a handle that is not the current actor's ends the program.
 - **[is] A message has the mailbox's type.** A `Reply r` in one is used exactly
@@ -794,23 +800,18 @@ used once per path; `unsafe` and `measure`; pins.
 
 ## 12. What to do with this page
 
-1. **Fix the defects** (they need no decision): `==` on structures holding
-   floats; names beginning with `case`/`of`/`Type`.
-2. **Implement the decided work that is not yet in the tree**, including
-   the 26 November decisions that still stand (preconditions by layer, §7;
-   nullary definitions by purity and source-order evaluation, §4), native
-   `Bytes` (§5; UTF-8-valid `String` is now 2.0), the refutable-`let`
-   error, BLAKE3 module identity, Sol opt-in for the named effects
-   surface, and the 1.0 trust-list policy (§8). Bounded units (§2) still
-   wait on a design. Q3 is a contract-level property for 1.0 (3 December),
-   not a type-level bit.
+1. **Keep the closed defects covered.** The keyword-prefix and structural
+   float-equality regressions are recorded in §1 and §5.
+2. **Track implementation against the release criteria.** Native `Bytes`
+   and BLAKE3 module identity have landed. See §5 for the 1.0 byte-string
+   decision and §9 for the migration of old pins.
 3. **Decide the remaining [decide] clauses.** The meaning of "safe" and
    the trust list (§6, §8) and the module-identity hash (§9) were decided
    in outline on 8 December; the shrink target and the list owner
    were published on 25 December
    ([2026-12-25-TRUST-LIST-TARGET.md](2026-12-25-TRUST-LIST-TARGET.md));
-   the list was shrunk to it the same day. What remains is
-   to specify the BLAKE3 migration. Then: the
+   the list was shrunk to it the same day. Open decisions include the
+   hash-input stability guarantee (§9); the
    mailbox and ordering contract (§10); the store location; the smaller
    surface items.
 4. **Turn each accepted [is] and [decided] clause into a conformance case** and run it on

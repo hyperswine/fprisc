@@ -283,3 +283,7 @@ reasoning is in the [low-context programming proposal](docs/2026-12-09-LOW-CONTE
 
 The FP-RISC/Sol extension lives in [`lsp/`](lsp/README.md). From that directory,
 run `npm ci` and `npm run package`. The former shell release wrapper is archived.
+
+## Scripting
+
+Scripts around this project (build, test, release and other tooling) are written in [Sol](https://github.com/hyperswine/fprisc), the scripting language of the FP-RISC toolchain, and run with `sol script.sol`. Write new scripts in Sol only: no new Bash or Python scripts. Bash and Python scripts already here stay until they are ported. This is about tooling scripts, not programs written in those languages.
