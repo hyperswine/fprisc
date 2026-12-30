@@ -12,6 +12,7 @@ module Infer.Pretty
     prettyRow,
     constructorsByType,
     floatOutsideRawField,
+    holdsFunction,
   )
 where
 
@@ -198,6 +199,27 @@ constructorsByType cons = M.fromListWith (++)
 -- else -- inside a List, a tuple, a record, a closure, or a type parameter
 -- instantiated at F64 -- does not.  Looks through nominal definitions, each
 -- name once.
+-- Does this type name a function where `==` would have to compare it?
+-- A function is a closure: comparing two answered whether they were the same
+-- object, which is false for two functions that do the same thing, so `==`
+-- on one is refused (inconsistency audit item 23, decided 30 Dec 2026).
+-- It reads the type as written: a function itself, one in a tuple, a record
+-- or a list, and one given to a type as an argument (`Option (Int -> Int)`).
+-- It does not open a named type to read its own fields. `SortedMap` keeps its
+-- ordering function in one, and `Json.Value` holds a SortedMap: refusing
+-- those refused `==` on every JSON value (measured the same day, 28 checks).
+holdsFunction :: Type -> Bool
+holdsFunction = \case
+  TFn _ _ -> True
+  TAp a b -> holdsFunction a || holdsFunction b
+  TTupT ts -> any holdsFunction ts
+  TRec r -> row r
+  _ -> False
+  where
+    row = \case
+      RExt _ t rest -> holdsFunction t || row rest
+      _ -> False
+
 floatOutsideRawField :: M.Map Name [Type] -> Type -> Bool
 floatOutsideRawField byType = go S.empty
   where

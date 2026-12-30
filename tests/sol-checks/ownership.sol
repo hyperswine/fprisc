@@ -122,7 +122,8 @@ probes = [
   ("compared_record", "main = r = \{ owner = Token 3, tag = 1 \}; print (r == \{ owner = Token 3, tag = 1 \})."),
   ("compared_data", "Kept a = Type (Kept a Int).\nmain = print (Kept (Token 3) 1 == Kept (Token 3) 1)."),
   ("compared_vectors", "main = print (Vector.Lin.fromList [1] == Vector.Lin.fromList [1])."),
-  ("compared_closures", "make k = t = Token k; fn n -> consume t + n.\nmain = print (make 1 == make 1)."),
+  # (two closures that each hold an owner were compared here until 30 Dec 2026:
+  # `==` on a function is a type error now, so no program can ask it)
   ("compared_generic", "same a b = a == b.\nmain = print (same (Token 3) (Token 3))."),
   ("compared_partial", "same a b = a == b.\nmain = f = same (Token 3); print (f (Token 3))."),
   ("compared_member", "member : a -> (xs : List a | measure xs) -> Bool .\nmember x xs = case xs of [] -> False | y :: r -> (y == x or member x r).\nmain = print (member (Token 3) [Token 3])."),

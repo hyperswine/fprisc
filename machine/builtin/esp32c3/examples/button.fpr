@@ -12,6 +12,7 @@ record p pressed =
   rc = Journal.append "FPRBTN.BIN" p 9;
   if rc != 0 then rc else GPIO.write Board.led (pressed != Board.ledActiveLow).
 
+sample : unsafe Addr -> Addr -> Int -> Int -> Int .
 sample p deadline last previous =
   _ = Clock.nowMs p;
   timed = Clock.afterMs p 20 deadline;
@@ -23,6 +24,7 @@ sample p deadline last previous =
     _ = Clock.sleepUntil deadline;
     sample p deadline (if changed then level else last) level.
 
+run : unsafe Addr -> Int .
 run p =
   health = Journal.inspect "FPRBTN.BIN" p False;
   if health != 0 then health else

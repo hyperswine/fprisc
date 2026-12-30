@@ -80,6 +80,8 @@ module Precond
     entails,
     applyPreconds,
     entryNeeded,
+    partialEntriesUsed,
+    dropUnusedPartialEntries,
     checkedName,
     plainName,
     shownName,
@@ -88,7 +90,7 @@ where
 
 import Control.Monad (forM, unless, when)
 import Control.Monad.State.Strict
-import Data.List (foldl', isPrefixOf, isSuffixOf)
+import Data.List (foldl', isPrefixOf, isSuffixOf, stripPrefix)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Core.Syntax (Name)
@@ -1440,6 +1442,60 @@ fallthrough earlier pats = concat [failed ps e | (ps, [GBool e]) <- earlier, len
       SApp a b -> SApp (renameE sub a) (renameE sub b)
       SMark _ x -> renameE sub x
       x -> x
+
+-- A function with stated preconditions gets one checked entry for each number
+-- of arguments a partial application may hold (`$precond1.f`, `$precond2.f`,
+-- ...), beside the one a function value enters through (`$precond0.f`). Only
+-- this pass names the entries past the first, where it rewrites a partial
+-- application, so one that no rewritten program names has no caller. Each
+-- cost the compiler as much as a small function all the way to the code
+-- generator: a string loop with bounds on its second and third parameters
+-- carried three, which was the whole price of stating the prelude's bounds
+-- (docs/2026-12-25-INDEXING-DECISION.md, measured 30 Dec 2026).
+-- `$precond0.f` is kept always: operator resolution, structure fields and
+-- exports choose it later, by whether it exists.
+isPartialEntry :: Name -> Bool
+isPartialEntry n = case stripPrefix "$precond" n of
+  Just rest -> case span (`elem` ['0' .. '9']) rest of
+    (k, '.' : _) -> not (null k) && k /= "0"
+    _ -> False
+  Nothing -> False
+
+-- the partial-application entries the rewritten program names anywhere
+partialEntriesUsed :: [STop] -> S.Set Name
+partialEntriesUsed tops = S.filter isPartialEntry (S.unions (map refs tops))
+  where
+    refs = \case
+      TBind _ _ gs e -> names e `S.union` S.unions [names x | g <- gs, x <- case g of GBool q -> [q]; GPat _ q -> [q]]
+      TEval e -> names e
+      TStruct _ _ fs -> S.unions (map (names . snd) fs)
+      _ -> S.empty
+    names = \case
+      SVar n -> S.singleton n
+      SMark _ e -> names e
+      SApp f x -> names f `S.union` names x
+      SLam _ e -> names e
+      SBlock ss e -> names e `S.union` S.unions [names x | s <- ss, x <- case s of SBind _ _ q -> [q]; SBindPat _ q -> [q]; SUnit q -> [q]]
+      SCase s arms -> names s `S.union` S.unions (map (names . snd) arms)
+      SBin _ a b -> names a `S.union` names b
+      SUnary _ a -> names a
+      SDelay a -> names a
+      SForce a -> names a
+      SProj e _ -> names e
+      SRec fs -> S.unions (map (names . snd) fs)
+      SUpd e fs -> names e `S.union` S.unions (map (names . snd) fs)
+      STup es -> S.unions (map names es)
+      SList es -> S.unions (map names es)
+      SStrI ss -> S.unions [names e | SegExpr e <- ss]
+      _ -> S.empty
+
+-- leave out the partial-application entries outside `keep`
+dropUnusedPartialEntries :: S.Set Name -> [STop] -> [STop]
+dropUnusedPartialEntries keep = filter $ \case
+  TBind n _ _ _ -> wanted n
+  TSig n _ _ -> wanted n
+  _ -> True
+  where wanted n = not (isPartialEntry n) || S.member n keep
 
 hasPre :: Maybe a -> Bool
 hasPre Nothing = False

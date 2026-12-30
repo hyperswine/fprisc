@@ -750,6 +750,33 @@ of them; an old name that is unbound says what to write
   which stay. Nothing in qos, pos1, qchat, hdl or qrepo calls a renamed
   name, by a search of their sources; none was built against this change.
 
+**Step 5 of the order below, 30 December 2026** (items 11, 23 and part of
+12A; the owner chose "B" for each).
+
+- **11, Builtin runs the safety check.** `checkSafetyPhase` and the view
+  purity check no longer skip Builtin. Twenty-two Builtin programs (the heap,
+  the ESP32 examples, the Tang Nano stress programs, three tests) had 69
+  recursive or unsafe-calling functions with no `unsafe` signature; each has
+  one now. No Builtin std module had a finding.
+- **23, `==` on a function is refused**, natively and in Sol, as the float
+  refusal is built: directly, inside a tuple, a record or a list, as a type
+  argument, and at the call of a polymorphic definition that uses `==`. It
+  does not open a named type. The first build did, and refused `==` on every
+  JSON value, because `SortedMap` keeps its ordering function in a field and
+  `Json.Value` holds one: 28 checks failed. That gap is recorded in the v1.0
+  semantics and held by the case `eq-function-named`; in it the native build
+  and Sol disagree (a value compared with itself: True and False), which is
+  open. The same work fixed how
+  a polymorphic `==` or `str` finds a record field at a call: by label, where
+  it counted along the row and could read another field.
+- **12A, the index refusal: cost found, refusal not on.** The 25 December
+  cost was the checked entries, not the proofs
+  (docs/2026-12-25-INDEXING-DECISION.md). The compiler now drops the
+  partial-application entries nothing names, which takes the prelude's
+  price from +26% to +10.7%. That is still over the budget, so the prelude is
+  unchanged, `std/open-indexes.tsv` still has its 124 indexes, and an open
+  index in Builtin is still tested at run time.
+
 ## Suggested order
 
 1. Silent class: `fpr.toml` profile threading (1), env truthiness

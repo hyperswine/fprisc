@@ -1,0 +1,10 @@
+# clause: v1.0 semantics §5 (equality; decided 30 Dec 2026). A polymorphic
+# definition that uses `==` leaves the question to its callers: the call that
+# puts a function there is refused, and the one that puts an Int there runs.
+same : a -> a -> Bool .
+same a b = a == b.
+inc : Int -> Int .
+inc x = x + 1.
+main =
+  _ = print (same 1 1);
+  print (same inc inc).

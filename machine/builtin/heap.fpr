@@ -70,11 +70,13 @@ payload b = Addr.add (Block.addr b) (Block.sizeOf Unit).
 blockOf p = Block.at (Addr.add p (0 - Block.sizeOf Unit)).
 kindAt lay k = Mem.read8 (Addr.add (Desc.addr lay) (Desc.sizeOf Unit + k)).
 
+zeroWords : unsafe Addr -> Int -> Unit .
 zeroWords a n = case n <= 0 of
     True -> Unit
   | False ->
     _ = Mem.write64 a (w 0);
     zeroWords (Addr.add a 8) (n - 1).
+copyWords : unsafe Addr -> Addr -> Int -> Unit .
 copyWords dst src n = case n <= 0 of
     True -> Unit
   | False ->
@@ -82,7 +84,7 @@ copyWords dst src n = case n <= 0 of
     copyWords (Addr.add dst 8) (Addr.add src 8) (n - 1).
 
 # ---- init ------------------------------------------------------------------------------
-heapInit : Addr -> Addr -> Unit .
+heapInit : unsafe Addr -> Addr -> Unit .
 heapInit start end =
   lo = alignUp (Addr.toI64 start);
   hi = I64.and (Addr.toI64 end) (I64.not (w 15));
@@ -105,21 +107,26 @@ inHeap v =
   | False -> both (i x >= i (low Unit) + Block.sizeOf Unit) (i x < i (high Unit)).
 
 # the block owning a live payload, or a panic: the C `find`
+findFrom : unsafe Block -> Addr -> Block .
 findFrom b v = case Block.isNull b of
     True -> error "Builtin: invalid allocation pointer"
   | False -> findHere b v.
+findHere : unsafe Block -> Addr -> Block .
 findHere b v = case both (Addr.eq (payload b) v) (used b) of
     True -> b
   | False -> findFrom (Block.next b) v.
+find : unsafe Addr -> Block .
 find v = findFrom (headB Unit) v.
 
-liveAllocations : Unit -> I64 .
+liveAllocations : unsafe Unit -> I64 .
 liveAllocations u = w (countUsed (headB Unit) 0).
+countUsed : unsafe Block -> Int -> Int .
 countUsed b n = case Block.isNull b of
     True -> n
   | False -> countUsed (Block.next b) (case used b of True -> n + 1 | False -> n).
 
 # ---- alloc / free / realloc -----------------------------------------------------------
+split : unsafe Block -> I64 -> Unit .
 split b size = case i (Block.size b - size) < 96 of
     True -> Unit
   | False ->
@@ -133,6 +140,7 @@ split b size = case i (Block.size b - size) < 96 of
     Block.setSize b size.
 linkBack nb n = case Block.isNull nb of True -> Unit | False -> Block.setPrev nb n.
 
+claim : unsafe Block -> I64 -> Addr .
 claim b size =
   _ = split b size;
   _ = Block.setUsed b (w 1);
@@ -145,14 +153,16 @@ claim b size =
   _ = zeroWords p ((i (Block.size b) - Block.sizeOf Unit) / 8);
   p.
 
+firstFit : unsafe Block -> I64 -> Addr .
 firstFit b size = case Block.isNull b of
     True -> error "Builtin: out of memory"
   | False -> fitHere b size.
+fitHere : unsafe Block -> I64 -> Addr .
 fitHere b size = case both (notB (used b)) (i (Block.size b) >= i size) of
     True -> claim b size
   | False -> firstFit (Block.next b) size.
 
-alloc : I64 -> Addr .
+alloc : unsafe I64 -> Addr .
 alloc bytes =
   _ = case I64.testBit bytes 62 of True -> error "Builtin: allocation overflow" | False -> Unit;
   _ = case I64.testBit bytes 63 of True -> error "Builtin: allocation overflow" | False -> Unit;
@@ -173,7 +183,7 @@ absorb b n =
   _ = Block.setNext b (Block.next n);
   linkBack (Block.next n) b.
 
-free : Addr -> Unit .
+free : unsafe Addr -> Unit .
 free v = case Addr.eq v (Addr.null Unit) of
     True -> Unit
   | False -> freeLive (find v).
@@ -191,22 +201,27 @@ mergeIfFree p = case used p of True -> Unit | False -> merge p.
 
 # (a `case` arm whose body is a `_ = e; body` block takes the arms after
 # it into the block, so the blocks live in helpers)
+freeNull : unsafe Addr -> Addr .
 freeNull v = _ = free v; Addr.null Unit.
-realloc : Addr -> I64 -> Addr .
+realloc : unsafe Addr -> I64 -> Addr .
 realloc v bytes = case Addr.eq v (Addr.null Unit) of
     True -> allocOrNull bytes
   | False -> reallocLive (find v) v bytes.
+allocOrNull : unsafe I64 -> Addr .
 allocOrNull bytes = case bytes == w 0 of True -> Addr.null Unit | False -> alloc bytes.
+reallocLive : unsafe Block -> Addr -> I64 -> Addr .
 reallocLive b v bytes =
   _ = case Block.rc b == w 1 of True -> Unit | False -> error "Builtin: realloc of shared allocation";
   case bytes == w 0 of
     True -> freeNull v
   | False -> grow b v bytes.
+grow : unsafe Block -> Addr -> I64 -> Addr .
 grow b v bytes =
   cap = Block.size b - w (Block.sizeOf Unit);
   case i bytes <= i cap of
     True -> v
   | False -> move v bytes (i cap).
+move : unsafe Addr -> I64 -> Int -> Addr .
 move v bytes cap =
   n = alloc bytes;
   _ = copyWords n v (cap / 8);
@@ -214,7 +229,7 @@ move v bytes cap =
   n.
 
 # ---- ownership -------------------------------------------------------------------------
-retain : Addr -> Addr .
+retain : unsafe Addr -> Addr .
 retain v = case inHeap v of
     False -> v
   | True -> retainLive (find v) v.
@@ -223,7 +238,7 @@ retainLive b v =
   _ = Block.setRc b (Block.rc b + w 1);
   v.
 
-allocAdt : I64 -> I64 -> Addr .
+allocAdt : unsafe I64 -> I64 -> Addr .
 allocAdt bytes n =
   _ = case i bytes < 8 of True -> error "Builtin: invalid ADT layout" | False -> Unit;
   _ = case i n > (i bytes - 8) / 8 of True -> error "Builtin: invalid ADT layout" | False -> Unit;
@@ -234,9 +249,10 @@ allocAdt bytes n =
 # ARC release: the worklist is threaded through the dead blocks' own
 # `pending` words -- no recursion, no allocation, no queue capacity.  A
 # queued block stays allocated until its fields have been visited.
-release : Addr -> Unit .
+release : unsafe Addr -> Unit .
 release v = drain (enqueue v (Block.null Unit)).
 
+enqueue : unsafe Addr -> Block -> Block .
 enqueue v work = case inHeap v of
     False -> work
   | True -> enqueueLive (find v) work.
@@ -249,6 +265,7 @@ enqueueLive b work =
   | False -> work.
 push b work = _ = Block.setPending b work; b.
 
+drain : unsafe Block -> Unit .
 drain work = case Block.isNull work of
     True -> Unit
   | False ->
@@ -261,9 +278,11 @@ drain work = case Block.isNull work of
 
 # field k of block b holds an owning edge when the layout says 't' (or
 # there is no layout: every field managed)
+visit : unsafe Block -> Addr -> Int -> Int -> Block -> Block .
 visit b fp k n work = case k >= n of
     True -> work
   | False -> visit b (Addr.add fp 8) (k + 1) n (visitField (Block.layout b) fp k work).
+visitField : unsafe Desc -> Addr -> Int -> Block -> Block .
 visitField lay fp k work = case isManaged lay k of
     True -> enqueue (Addr.ofI64 (Mem.read64 fp)) work
   | False -> work.
@@ -272,7 +291,7 @@ isManaged lay k = case Desc.isNull lay of
   | False -> kindAt lay k == 116.
 
 # ---- layouts ---------------------------------------------------------------------------
-setLayout : Addr -> Addr -> Unit .
+setLayout : unsafe Addr -> Addr -> Unit .
 setLayout v descriptor =
   b = find v;
   d = Desc.at descriptor;
@@ -280,10 +299,10 @@ setLayout v descriptor =
   _ = case i (Desc.count d) == fields b of True -> Unit | False -> error "Builtin: invalid field descriptor";
   Block.setLayout b d.
 
-fieldCount : Addr -> I64 .
+fieldCount : unsafe Addr -> I64 .
 fieldCount v = w (fields (find v)).
 
-fieldKind : Addr -> I64 -> I64 .
+fieldKind : unsafe Addr -> I64 -> I64 .
 fieldKind v k =
   b = find v;
   _ = case i k >= fields b of True -> error "Builtin: field index out of range" | False -> Unit;

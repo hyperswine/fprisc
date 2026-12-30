@@ -2,6 +2,7 @@ profile builtin.
 IO = use "../lib/io".
 Journal = use "../lib/journal".
 
+main : unsafe Int .
 main = mounted = Journal.mount Unit;
   if mounted != 0 then mounted else
     p = Mem.alloc 72;

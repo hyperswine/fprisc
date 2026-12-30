@@ -12,6 +12,7 @@ profile builtin.
 
 byteWaiting s = (s / 2) - (s / 4) * 2 == 1.
 
+getc : unsafe Addr -> Addr -> Int .
 getc status rx = if byteWaiting (Mem.read8 status) then Mem.read8 rx else getc status rx.
 
 isDigit c = if c < 48 then False else c <= 57.
@@ -23,6 +24,7 @@ tooLarge = 1001.
 
 # Read up to a newline, ignoring carriage returns.  Values above 1000
 # saturate at tooLarge instead of overflowing.
+readLine : unsafe Addr -> Addr -> Int -> Int -> Bool -> Int .
 readLine status rx count value ok =
   c = getc status rx;
   if c == 10
@@ -33,8 +35,10 @@ readLine status rx count value ok =
         then readLine status rx (count + 1) (if value > 100 then tooLarge else value * 10 + c - 48) ok
         else readLine status rx (count + 1) value False.
 
+fact : unsafe Int -> Int -> Int .
 fact n acc = if n == 0 then acc else fact (n - 1) (acc * n).
 
+answer : unsafe Int -> Unit .
 answer n =
   if n == notANumber
     then print "send digits only"
@@ -44,6 +48,7 @@ answer n =
         then print "{n}! does not fit a 31-bit Int: 12! is the largest"
         else print "{n}! = {fact n 1}".
 
+session : unsafe Addr -> Addr -> Unit .
 session status rx =
   _ = print "n?";
   n = readLine status rx 0 0 True;

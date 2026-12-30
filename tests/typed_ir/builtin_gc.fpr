@@ -9,11 +9,13 @@ hold n =
   i = Cell (n + 9); j = Cell (n + 10); k = Cell (n + 11); l = Cell (n + 12);
   _ = GC.stress Unit;
   get a + get b + get c + get d + get e + get f + get g + get h + get i + get j + get k + get l.
+deep : unsafe Int -> Int .
 deep n =
   root = Cell n;
   _ = GC.stress Unit;
   rest = if n == 0 then 0 else deep (n - 1);
   get root + rest.
+tailcount : unsafe Int -> Int -> Int .
 tailcount n a = if n == 0 then a else tailcount (n - 1) (a + 1).
 wide a b c d e f g h i j k l = a+b+c+d+e+f+g+h+i+j+k+l.
 main =

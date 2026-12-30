@@ -1,17 +1,21 @@
 profile builtin.
 Tree = Type (Empty | Node value left right).
 check ok = case ok of True -> Unit | False -> error "tree stress check failed".
+build : unsafe Int -> Int -> Tree .
 build lo hi = case lo > hi of True -> Empty | False ->
   mid = (lo + hi) / 2;
   Node mid (build lo (mid - 1)) (build (mid + 1) hi).
+sum : unsafe Tree -> Int .
 sum tree = case tree of Empty -> 0 | Node value left right -> value + sum left + sum right.
 # a round is one arena: its tree is reclaimed when the arena returns (there
 # is no Rc.release since ARC amendment A4)
+round : unsafe i104 -> Unit .
 round u =
   before = Mem.liveAllocations Unit;
   tree = build 1 600;
   _ = check (Mem.liveAllocations Unit == before + 600);
   check (sum tree == 180300).
+rounds : unsafe Int -> Unit .
 rounds n = case n == 0 of True -> Unit | False ->
   before = Mem.liveAllocations Unit;
   _ = Sys.arena (fn _ -> round Unit);

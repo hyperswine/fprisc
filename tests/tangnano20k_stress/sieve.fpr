@@ -2,18 +2,24 @@ profile builtin.
 check ok = case ok of True -> Unit | False -> error "sieve stress check failed".
 readByte p i = Mem.read8 (Addr.add p i).
 writeByte p i v = Mem.write8 (Addr.add p i) v.
+clear : unsafe Addr -> Int -> Int -> Unit .
 clear p i n = case i > n of True -> Unit | False -> _ = writeByte p i 0; clear p (i + 1) n.
+mark : unsafe Addr -> Int -> Int -> Int -> Unit .
 mark p i stride n = case i > n of True -> Unit | False -> _ = writeByte p i 1; mark p (i + stride) stride n.
+sieve : unsafe Addr -> Int -> Int -> Unit .
 sieve p i n = case i * i > n of True -> Unit | False ->
   _ = case readByte p i == 0 of True -> mark p (i * i) i n | False -> Unit;
   sieve p (i + 1) n.
+count : unsafe Addr -> Int -> Int -> Int -> Int .
 count p i n acc = case i > n of True -> acc | False ->
   count p (i + 1) n (acc + (case readByte p i == 0 of True -> 1 | False -> 0)).
+sumPrimes : unsafe Addr -> Int -> Int -> Int -> Int .
 sumPrimes p i n acc = case i > n of True -> acc | False ->
   sumPrimes p (i + 1) n (acc + (case readByte p i == 0 of True -> i | False -> 0)).
 # the run is one arena: its buffers and the boxed addresses Mem.alloc
 # returns are reclaimed when it returns (there is no Rc.release since ARC
 # amendment A4)
+run : unsafe d107 -> Unit .
 run u =
   p = Mem.alloc 36001;
   _ = clear p 0 36000;

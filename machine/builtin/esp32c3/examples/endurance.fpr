@@ -17,6 +17,7 @@ checkpoint p index =
     rc = Journal.append "FPREND.BIN" p 9;
     if rc != 0 then rc else _ = EspStats.report index; 0.
 
+loop : unsafe Addr -> Int -> Int -> Int .
 loop p count group =
   rc = (if count == 0 then checkpoint p group else 0);
   if rc != 0 then rc else
@@ -24,6 +25,7 @@ loop p count group =
     if slept != 0 then slept else
       if count == 29 then loop p 0 (group + 1) else loop p (count + 1) group.
 
+run : unsafe Addr -> Int .
 run p =
   health = Journal.inspect "FPREND.BIN" p False;
   if health != 0 then health else

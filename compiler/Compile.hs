@@ -57,7 +57,7 @@ import Manifest (Manifest (..), readManifest)
 import Struct (Sigs, Structs, expandStructs, structDiagnostics, sigTable, structTable)
 import qualified Infer.Builtins as Builtins
 import Modules (GraphNode (..), LoadResult (..), ModExport (..), Watch (..), coreNames, hashAST, loadProgramReporting, solUnits)
-import Precond (PreInts (..), PreNote (..), PreStatus (..), PreTable, Tier (..), applyPreconds, checkedName, divisionRefusal, entryNeeded, expandRefined, preInts, refinedCtors, refinedIntFields, preTable, refinedErrors, refinedTable, refusals, renderNote, shownName, validatePre, validatePreUses)
+import Precond (PreInts (..), PreNote (..), PreStatus (..), PreTable, Tier (..), applyPreconds, checkedName, dropUnusedPartialEntries, partialEntriesUsed, divisionRefusal, entryNeeded, expandRefined, preInts, refinedCtors, refinedIntFields, preTable, refinedErrors, refinedTable, refusals, renderNote, shownName, validatePre, validatePreUses)
 import Home (fprHome, preludeParts, underHome)
 import qualified Layers
 import System.Environment (getArgs, lookupEnv)
@@ -298,7 +298,7 @@ compilePass opts0 accepted report = do
       checkedLowering <- timed "typed-core" (either (\reason -> hPutStrLn stderr ("compiler typed Core: " ++ reason) >> exitFailure) evaluate (prepareChecked inferred))
       noteRuntimeHoles note holes
       measures <- checkSafetyPhase report written anchoredDiagnostics diagnostic opts showTimings inp unitAnchors expandU preludeE units0L tops notes
-      unless (oBuiltin opts) (checkViewPurity report anchored unitAnchors foreignNames tops)
+      checkViewPurity report anchored unitAnchors foreignNames tops
       -- One owned source product supplies the compatibility analyses and
       -- typed structure transformation. Units keep their checked projections;
       -- root clones preserve types/identities before layout and closure lifting.
@@ -934,7 +934,8 @@ checkAndApplyPreconds report note anchored codegen diagnostic profile listing ch
   unless (null preFragErrs) $ do
     Editor.legacy report "precondition" preFragErrs
     Editor.refusal report "PRECONDITION: ERRORS" (anchored preFragErrs)
-  let (pnAll, tops') = applyPreconds preTab preIntTab tops
+  let (pnAll, topsChecked) = applyPreconds preTab preIntTab tops
+      tops' = dropUnusedPartialEntries partialKept topsChecked
       -- Bodyless foreign signatures keep a global name across imports.
       -- Their checked entries must have one owner, even when multiple
       -- units declare the same primitive. Keep signatures in each unit
@@ -951,9 +952,16 @@ checkAndApplyPreconds report note anchored codegen diagnostic profile listing ch
       removeShared = filter (\t -> case t of
         TBind n _ _ _ -> n `S.notMember` sharedEntryNames
         _ -> True)
-      preludeE' = removeShared (snd (applyPreconds preTab preIntTab preludeEC))
-      root'' = removeShared (snd (applyPreconds preTab preIntTab root')) ++ sharedEntryTops
-      units' = [(h, removeShared (snd (applyPreconds preTab preIntTab uts))) | (h, uts) <- units]
+      preludeChecked = snd (applyPreconds preTab preIntTab preludeEC)
+      rootChecked = snd (applyPreconds preTab preIntTab root')
+      unitsChecked = [(h, snd (applyPreconds preTab preIntTab uts)) | (h, uts) <- units]
+      -- a partial-application entry that nothing in the whole program names
+      -- has no caller: leave it out before it is typed and compiled
+      partialKept = sharedEntryNames `S.union` partialEntriesUsed (topsChecked ++ preludeChecked ++ rootChecked ++ concatMap snd unitsChecked)
+      trim = dropUnusedPartialEntries partialKept . removeShared
+      preludeE' = trim preludeChecked
+      root'' = trim rootChecked ++ sharedEntryTops
+      units' = [(h, trim uts) | (h, uts) <- unitsChecked]
       rootBinds = S.fromList [fst3 b | b@TBind {} <- root']
       obligations = pnAll
       pnRoot = [n | n <- obligations, S.member (pnCaller n) rootBinds]
@@ -1027,7 +1035,7 @@ checkSafetyPhase ::
   [(Name, String)] ->
   IO (M.Map Name Measure)
 checkSafetyPhase report written anchoredDiagnostics diagnostic opts showTimings inp unitAnchors expandU preludeE units0L tops notes
-  | oNoSafety opts || oBuiltin opts = pure (fst (measureCheck tops))
+  | oNoSafety opts = pure (fst (measureCheck tops))
   | otherwise = phaseTime showTimings "safety" $ do
       -- FPR_SAFETY_NO_TRUST=1 audits the trust list itself: no library is
       -- believed, so a trusted module's hidden unsafety is reported like any

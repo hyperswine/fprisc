@@ -5,6 +5,7 @@ Journal = use "../lib/journal".
 # Wire replies: 6=success, 21=error. L emits length-prefixed records then
 # zero and a status. A consumes one length and payload and returns a status.
 status rc = IO.writeByte (if rc == 0 then 6 else 21).
+loop : unsafe Addr -> Bool -> Int .
 loop p healthy = cmd = IO.readByte Unit;
   if cmd == 65 then
     n = IO.readByte Unit;
@@ -26,6 +27,7 @@ loop p healthy = cmd = IO.readByte Unit;
     _ = status -1;
     loop p healthy.
 
+main : unsafe Int .
 main = rc = Journal.mount Unit;
   if rc != 0 then rc else
     p = Mem.alloc 72;

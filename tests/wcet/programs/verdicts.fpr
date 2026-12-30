@@ -39,9 +39,8 @@ wide a = a + 5000000000.
 refuses : Int -> Int .
 refuses a = if a < 0 then error "negative" else a + 1.
 # a list on the way (its cells come from the heap)
-total : List Int -> Int .
-total [] = 0.
-total (x :: rest) = x + total rest.
+total : (xs : List Int | measure xs) -> Int .
+total xs = case xs of [] -> 0 | x :: rest -> x + total rest.
 listed : Int -> Int .
 listed a = total [a, a + 1, a + 2].
 # a Bool result

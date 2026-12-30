@@ -332,8 +332,17 @@ Precedence, loosest first:
   that fixes a polymorphic comparison to that type. A nominal constructor
   with a declared float field compares by its declaration (cases
   `eq-float-structure`, `eq-float-polymorphic`, `eq-float-nominal`).
-- **[decide] `==` on functions** compiles and answers identity. Refusing it
-  at compile time is the alternative.
+- **[is] `==` on a function is a compile error** (decided 30 December
+  2026), natively and in Sol: a function itself, one in a tuple, a record or
+  a list, and one given to a type as an argument (`Option (Int -> Int)`). A
+  polymorphic definition that uses `==` is refused at the call that puts a
+  function there. The compiler reads the type as written and does not open a
+  named type, so a type that keeps a function in a field of its own
+  (`SortedMap` and its ordering) still compiles. What `==` answers for that
+  field is not specified: for one such value compared with itself the native
+  build answers True and Sol False
+  (conformance: `eq-function`, `eq-function-polymorphic`,
+  `eq-function-named`).
 - **[is] A hash map is not canonical under `==`;** use `HashMap.equal`.
 
 ### Order

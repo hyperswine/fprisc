@@ -7,6 +7,7 @@ EspFlashLog.next : String -> Int -> Addr -> Int .
 
 mount u = if EspFlashLog.enabled Unit then EspFlashLog.mount u else File.mount u.
 
+rawScan : unsafe String -> Addr -> Bool -> Int -> Int .
 rawScan name p emit pos = step = EspFlashLog.next name pos p;
   if step <= 0 then step else
     n = Mem.read8 (Addr.add p 64);
@@ -18,6 +19,7 @@ EspRecord.unpack : Addr -> Int .
 
 finish fd rc = closed = File.close fd; if rc == 0 then closed else rc.
 
+scan : unsafe Int -> Addr -> Bool -> Int .
 scan fd p emit = got = File.read fd p 72;
   if got == 0 then 0 else
   if got != 72 then -1 else
@@ -26,9 +28,11 @@ scan fd p emit = got = File.read fd p 72;
     if emit and IO.writeByte n != 1 then -1 else
     if emit and IO.write p n != n then -1 else scan fd p emit.
 
+inspect : unsafe String -> Addr -> Bool -> Int .
 inspect name p emit = if EspFlashLog.enabled Unit then
   rawScan name p emit 0
   else fileInspect name p emit.
+fileInspect : unsafe String -> Addr -> Bool -> Int .
 fileInspect name p emit = fd = File.open name;
   if fd == -2 then 0 else
   if fd < 0 then fd else finish fd (scan fd p emit).
@@ -43,6 +47,7 @@ fileAppend name p n = fd = File.append name;
 
 # Trim only a single damaged final record. Refuse interior damage and
 # propagate read errors without modifying the file.
+repairFrom : unsafe Int -> Addr -> Int -> Int .
 repairFrom fd p offset =
   got = File.read fd p 72;
   if got <= 0 then got else
@@ -52,7 +57,9 @@ repairFrom fd p offset =
       cut = File.truncate fd offset;
       if cut != 0 then cut else File.flush fd.
 
+repair : unsafe String -> Addr -> Int .
 repair name p = if EspFlashLog.enabled Unit then EspFlashLog.mount Unit else fileRepair name p.
+fileRepair : unsafe String -> Addr -> Int .
 fileRepair name p = fd = File.edit name;
   if fd == -2 then 0 else
   if fd < 0 then fd else finish fd (repairFrom fd p 0).

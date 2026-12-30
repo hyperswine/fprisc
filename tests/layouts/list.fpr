@@ -6,7 +6,9 @@ Node = Layout { value : Int, next : Node, tag : U8, flags : U32, wide : U16 @ 30
 Pair = Layout { a : I64, b : I64 }.
 
 mk v nx = n = Node.at (Mem.alloc (Node.sizeOf Unit)); _ = Node.setValue n v; _ = Node.setNext n nx; _ = Node.setTag n 7; _ = Node.setWide n 513; n.
+sum : unsafe Node -> Int -> Int .
 sum n acc = case Node.isNull n of True -> acc | False -> sum (Node.next n) (acc + Node.value n).
+drop : unsafe Node -> Unit .
 drop n = case Node.isNull n of True -> Unit | False -> nx = Node.next n; _ = Mem.free (Node.addr n); drop nx.
 offset a b = I64.toInt (Addr.toI64 b - Addr.toI64 a).
 

@@ -7,6 +7,7 @@ P4Test.stats : Unit -> Unit .
 
 start u = BLE.start "ACAF3791-694C-4F66-AC82-12C4D04D35D9".
 
+loop : unsafe Unit -> Int .
 loop u =
   byte = EspIO.tryReadByte Unit;
   if byte == 81 then _ = BLE.stop Unit; 0 else

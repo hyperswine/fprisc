@@ -103,7 +103,11 @@ ambiguousOp op at gs =
 checkEqInstances :: I ()
 checkEqInstances = do
   eqNeeds <- gets iEqNeeds
-  checkFloatNeeds eqNeeds (\f pt -> "(==) in " ++ f ++ " reaches " ++ pt ++ " here: structural equality is tid-directed and floats are raw bits -- compare the float fields individually with F64.==/F32.== (v1)")
+  byType <- gets iTypeConstructors
+  checkNeeds eqNeeds $ \held ->
+    if mentionsFloat held || floatOutsideRawField byType held then Just (\f pt -> "(==) in " ++ f ++ " reaches " ++ pt ++ " here: structural equality is tid-directed and floats are raw bits -- compare the float fields individually with F64.==/F32.== (v1)")
+    else if holdsFunction held then Just (\f pt -> "`==` in `" ++ f ++ "` reaches `" ++ pt ++ "` here, which holds a function. " ++ noFunctionEquality)
+    else Nothing
   -- Rendering has the same hazard as (==): a polymorphic `show x = "{x}"`
   -- applied to 1.5 or (1, 1.5) used to reach the tid-directed render and
   -- crash with SIGSEGV (V1-CONFORMANCE-AND-DEFECTS §4). Refusing it the way
@@ -111,10 +115,20 @@ checkEqInstances = do
   -- would be the alternative, and they need the implicit Show that Q2
   -- leaves out of 1.0.
   strNeeds <- gets iStrNeeds
-  checkFloatNeeds strNeeds (\f pt -> "str/print in " ++ f ++ " reaches " ++ pt ++ " here: render is tid-directed and floats are raw bits -- format float fields individually with F64.str/F32.str (v1)")
+  byStr <- gets iTypeConstructors
+  checkNeeds strNeeds $ \held ->
+    if mentionsFloat held || floatOutsideRawField byStr held then Just (\f pt -> "str/print in " ++ f ++ " reaches " ++ pt ++ " here: render is tid-directed and floats are raw bits -- format float fields individually with F64.str/F32.str (v1)") else Nothing
 
-checkFloatNeeds :: [(Name, Type)] -> (Name -> String -> String) -> I ()
-checkFloatNeeds needs0 message = do
+-- why `==` on a function is refused, in one place for the direct comparison
+-- and for the one a polymorphic definition reaches
+noFunctionEquality :: String
+noFunctionEquality = "I can't compare functions: two functions that do the same thing are still two values, so `==` could only say whether they are the same one. Compare what they answer, or give each a tag and compare the tags."
+
+-- A polymorphic definition that uses `==` or renders its argument leaves the
+-- question to its callers. `judge` says of the type a caller puts there
+-- whether it is refused, and with what words (the owner and the type shown).
+checkNeeds :: [(Name, Type)] -> (Type -> Maybe (Name -> String -> String)) -> I ()
+checkNeeds needs0 judge = do
   insts <- gets iEqInstances
   -- each definition's own body type, in the same variables as its sites
   types <- gets iDefTypes >>= traverse zonk
@@ -125,26 +139,29 @@ checkFloatNeeds needs0 message = do
         where
           go p = \case
             TV w | w == v -> [reverse p]
-            TAp a b -> go (0 : p) a ++ go (1 : p) b
-            TFn a b -> go (0 : p) a ++ go (1 : p) b
-            TTupT ts -> concat [go (i : p) u | (i, u) <- zip [0 ..] ts]
-            TLayout u -> go (0 : p) u
-            TRec r -> rowGo p (0 :: Int) r
+            TAp a b -> go (Left 0 : p) a ++ go (Left 1 : p) b
+            TFn a b -> go (Left 0 : p) a ++ go (Left 1 : p) b
+            TTupT ts -> concat [go (Left i : p) u | (i, u) <- zip [0 :: Int ..] ts]
+            TLayout u -> go (Left 0 : p) u
+            TRec r -> rowGo p r
             _ -> []
-          rowGo p i = \case
-            RExt _ u r -> go (i : p) u ++ rowGo p (i + 1) r
+          -- a field is found by its label: a row is a chain in whatever order
+          -- its fields were met, and a caller's record may hold more of them,
+          -- so a place counted along the chain named another field there
+          rowGo p = \case
+            RExt l u r -> go (Right l : p) u ++ rowGo p r
             _ -> []
       at ty [] = Just ty
-      at ty (i : rest) = case (ty, i) of
-        (TAp a _, 0) -> at a rest
-        (TAp _ b, 1) -> at b rest
-        (TFn a _, 0) -> at a rest
-        (TFn _ b, 1) -> at b rest
-        (TTupT ts, _) | i < length ts -> at (ts !! i) rest
-        (TLayout u, 0) -> at u rest
-        (TRec r, _) -> case drop i (rowList r) of (u : _) -> at u rest; [] -> Nothing
+      at ty (step : rest) = case (ty, step) of
+        (TAp a _, Left 0) -> at a rest
+        (TAp _ b, Left 1) -> at b rest
+        (TFn a _, Left 0) -> at a rest
+        (TFn _ b, Left 1) -> at b rest
+        (TTupT ts, Left i) | i < length ts -> at (ts !! i) rest
+        (TLayout u, Left 0) -> at u rest
+        (TRec r, Right l) -> case [u | (m, u) <- rowList r, m == l] of (u : _) -> at u rest; [] -> Nothing
         _ -> Nothing
-      rowList = \case RExt _ u r -> u : rowList r; _ -> []
+      rowList = \case RExt l u r -> (l, u) : rowList r; _ -> []
       -- (function, path in its type) pairs that must not hold a float
       start = S.fromList [(o, p) | (o, t) <- needs, Just ft <- [M.lookup o types], v <- varsOf t, p <- paths v ft]
       -- one report per call, however many positions of its type reach `==`
@@ -155,7 +172,7 @@ checkFloatNeeds needs0 message = do
           case at it p of
             Nothing -> pure (acc, rep)
             Just held
-              | mentionsFloat held || floatOutsideRawField byType held ->
+              | Just message <- judge held ->
                   if S.member (f, owner, here) rep then pure (acc, rep) else do
                     pt <- prettyT held
                     old <- gets iHere
@@ -467,7 +484,11 @@ resolveEqSite op t = case t of
     -- nominal type declares F64/F32 is in the raw-field mask and
     -- compares by IEEE, so it stays allowed.
     byType <- gets iTypeConstructors
-    if mentionsFloat t || floatOutsideRawField byType t
+    if holdsFunction t
+      then do
+        p <- prettyT t
+        OpPrim op <$ report ("`" ++ op ++ "` on `" ++ p ++ "`. " ++ noFunctionEquality)
+    else if mentionsFloat t || floatOutsideRawField byType t
       then do
         p <- prettyT t
         OpPrim op <$ report ("(" ++ op ++ ") on " ++ p ++ ": structural equality is tid-directed and floats are raw bits -- compare the float fields individually with F64.==/F32.== (v1)")

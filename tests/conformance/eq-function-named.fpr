@@ -1,0 +1,13 @@
+# clause: v1.0 semantics §5 (equality; decided 30 Dec 2026). The refusal reads
+# the type as written and does not open a named type: `==` on a type that keeps
+# a function in a field of its own compiles. What it answers is not specified:
+# for one value compared with itself the native build said True and Sol said
+# False on 30 Dec 2026, so this case holds only that it compiles. `std/sortedmap` keeps its ordering there, and a JSON value holds
+# one, so opening named types refused `==` on every JSON value.
+Tagged = Type (Tagged Int (Int -> Int)).
+inc : Int -> Int .
+inc x = x + 1.
+main =
+  t = Tagged 1 inc;
+  _ = t == t;
+  print "compiles".

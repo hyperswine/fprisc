@@ -99,6 +99,29 @@ written in.
 make an open index a refusal where the tier is "proved only" (`refusals` in
 `compiler/Precond.hs`; the status is `IndexTrap`).
 
+## The cost, found (30 December 2026)
+
+The price was not the proofs. A function with stated preconditions gets a
+"checked entry" for a function value to enter through, and one more for each
+number of arguments a partial application may hold. A string loop with bounds
+on its second and third parameters carried three, each compiled like a small
+function whether or not anything named it. Measured on forty such loops: about
+36 MB of compiler allocation for a loop with no bounds, 56 MB with them, of
+which the proof is about 1 MB.
+
+The compiler now leaves out the partial-application entries that no rewritten
+program names (`dropUnusedPartialEntries` in `compiler/Precond.hs`). With
+that, the prelude with stated bounds costs a `hello` program 3.64 GB against
+3.29 GB, which is +10.7%, down from +26%. It is still over the 10% that
+`compile-budget` allows, so the prelude on `main` is unchanged and
+`refs/claude/prelude-stated-bounds` still holds the other.
+
+What is left of the price is the first entry (`$precond0.f`). It cannot be
+dropped by the same test: exports, structure fields and operator resolution
+choose it later by whether it exists. Dropping it for a function that only its
+own module calls needs the compiler to know which functions those are, and
+today the underscore is a convention only.
+
 ## Decided after it was built (Jasen, 25 December 2026)
 
 - **1.0 ships as it is:** Builtin tests an unproved index at run time. The

@@ -5,10 +5,12 @@ rem a b = a - (a / b) * b.
 check ok = case ok of True -> Unit | False -> error "sort stress check failed".
 get p i = Mem.read16 (Addr.add p (i * 2)).
 put p i v = Mem.write16 (Addr.add p (i * 2)) v.
+fill : unsafe Addr -> Int -> Int -> Int -> Unit .
 fill p i n state = case i == n of True -> Unit | False ->
   next = rem (state * 109 + 89) 65536;
   _ = put p i next;
   fill p (i + 1) n next.
+merge : unsafe Addr -> Addr -> Int -> Int -> Int -> Int -> Int -> Unit .
 merge src dst i j mid hi out = case out == hi of True -> Unit | False ->
   case i == mid of
     True -> _ = put dst out (get src j); merge src dst i (j + 1) mid hi (out + 1)
@@ -19,14 +21,17 @@ merge src dst i j mid hi out = case out == hi of True -> Unit | False ->
           True -> _ = put dst out a; merge src dst (i + 1) j mid hi (out + 1)
           | False -> _ = put dst out b; merge src dst i (j + 1) mid hi (out + 1).
 minimum a b = case a < b of True -> a | False -> b.
+mergePass : unsafe Addr -> Addr -> Int -> Int -> Int -> Unit .
 mergePass src dst lo width n = case lo >= n of True -> Unit | False ->
   mid = minimum (lo + width) n;
   hi = minimum (lo + width * 2) n;
   _ = merge src dst lo mid mid hi lo;
   mergePass src dst hi width n.
+sort : unsafe Addr -> Addr -> Int -> Int -> Addr .
 sort src dst width n = case width >= n of True -> src | False ->
   _ = mergePass src dst 0 width n;
   sort dst src (width * 2) n.
+verify : unsafe Addr -> Int -> Int -> Int -> Int -> Int .
 verify p i n prev hash = case i == n of True -> hash | False ->
   v = get p i;
   _ = check (v >= prev);
@@ -34,6 +39,7 @@ verify p i n prev hash = case i == n of True -> hash | False ->
 # the run is one arena: its buffers and the boxed addresses Mem.alloc
 # returns are reclaimed when it returns (there is no Rc.release since ARC
 # amendment A4)
+run : unsafe d112 -> Unit .
 run u =
   a = Mem.alloc 16384;
   b = Mem.alloc 16384;
