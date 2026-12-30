@@ -58,8 +58,8 @@ localForms tops = mapM top tops
     top = \case
       TType n True ps cs | dual n -> TType (linearName n) True ps <$> mapM con cs
       TType n lin ps cs -> TType n lin ps <$> mapM con cs
-      t -> mapTopTys (resolveWith local) t
-    con (c, ts) = (,) c <$> mapM (resolveWith local) ts
+      t -> mapTopTys (resolveWith (M.keysSet forms) local) t
+    con (c, ts) = (,) c <$> mapM (resolveWith (M.keysSet forms) local) ts
     -- `T 1 = Target.`: the linear form is an alias, which qualification resolves
     aliased = S.fromList [a | TAlias a _ <- tops]
     local m = do
@@ -72,7 +72,7 @@ localForms tops = mapM top tops
 -- declarations of the whole program ctx and the units' exported linear
 -- aliases (`Map 1 = MapLin.` in a unit: "Map 1@h" -> "MapLin").
 resolveForms :: M.Map Name Name -> [STop] -> [STop] -> Either String [STop]
-resolveForms aliases ctx tops = mapM (mapTopTys (resolveWith global)) tops
+resolveForms aliases ctx tops = mapM (mapTopTys (resolveWith declared global)) tops
   where
     forms = M.union (formsOf ctx) (M.fromList [(b, (True, True)) | a <- M.keys aliases, Just b <- [unmarkLinear a]])
     declared = M.keysSet forms
@@ -92,8 +92,8 @@ resolveForms aliases ctx tops = mapM (mapTopTys (resolveWith global)) tops
           pure (b, M.findWithDefault (True, False) b forms)
 
 -- resolve one name: Nothing from the lookup leaves it as written
-resolveWith :: (Name -> Maybe (Name, (Bool, Bool))) -> Ty -> Either String Ty
-resolveWith look = go
+resolveWith :: S.Set Name -> (Name -> Maybe (Name, (Bool, Bool))) -> Ty -> Either String Ty
+resolveWith declared look = go
   where
     go = \case
       TCon m ts -> do
@@ -102,7 +102,11 @@ resolveWith look = go
           Just (_, (True, True)) -> pure (TCon m ts')
           Just (b, (False, True)) -> pure (TCon b ts')
           Just (b, _) ->
-            Left ("type " ++ shown b ++ " has no linear form: `" ++ shown b ++ " 1` names nothing (declare `" ++ shown b ++ " ... = Type 1 ...`, or write `" ++ shown b ++ "`)")
+            let name = shown b
+                repair | b `S.member` declared = "Use `" ++ name ++ "` here, or declare a linear form with `Type 1`."
+                       | otherwise = "Use `" ++ name ++ "` here if you meant the plain type."
+             in Left ("`" ++ name ++ " 1` asks for the linear form of `" ++ name ++ "`. I can't find that form. "
+                      ++ repair)
           Nothing -> pure (TCon m ts')
       TTup ts -> TTup <$> mapM go ts
       TArrT a b -> TArrT <$> go a <*> go b

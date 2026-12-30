@@ -1,0 +1,2 @@
+Start = use "first".
+main = print Start.value.

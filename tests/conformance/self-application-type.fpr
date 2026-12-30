@@ -1,0 +1,2 @@
+apply f = f f.
+main = print 1.

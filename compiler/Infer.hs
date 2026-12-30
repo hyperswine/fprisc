@@ -508,7 +508,8 @@ inferERaw ctx e0 = case e0 of
     (tf, f') <- inferE ctx {icArgsOutside = inner} f
     (tx, x') <- inferE ctx {icArgsOutside = 0} x
     r <- freshT
-    unifyApplication (Call (describe f) (callee f) given (given + outside)) tf tx r
+    let self = case (f, x) of (SVar a, SVar b) -> a == b; _ -> False
+    unifyApplication (Call (describe f) (callee f) given (given + outside) self) tf tx r
     transfer ctx f x tf tx
     pure (r, SApp f' x')
   SLam ps b -> do

@@ -1,0 +1,3 @@
+Close = Sig { close : t -> Int }.
+Nums = Struct Clse { close = fn n -> n }.
+main = print (Nums.close 7).
