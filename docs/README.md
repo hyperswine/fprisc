@@ -813,3 +813,4 @@ they began.
 ## 30 December
 
 - [Stream.writeOn: a full socket is waited out on the Poller](2026-12-30-STREAM-WRITE-ON-POLLER.md) (30 December): change record with measurements. `std/poller` waits for room as well as for bytes (`awaitWritable`), `Stream.writeOn` and `Ws.send*On` write through it, and `Http.serveOn` and `std/live` use them; `Stream.write` is unchanged. The poller now needs `Os.watchArmEvents` and `Os.watchTakeEvents` from a machine.
+- [Use effects for IO in Sol scripts](2026-12-30-SOL-EFFECTS-ADOPTION-INTENT.md) (30 December, intent): Sol scripts still call `Proc.*`, `sh` and `Env.get` directly. Propose a standard IO effect set on `sol/lib/ops.sol`, one live wrapper, dry-run and mock handlers, coeffects for configuration, and a measured plan. Named effects stay opt-in.
