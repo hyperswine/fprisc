@@ -65,9 +65,10 @@ putU32be : Int -> String .
 putU32be v = String.cat (putU16be (band (BITSHIFTR v 16) 65535)) (putU16be (band v 65535)).
 
 # ---- Mutable linear byte buffer (formerly std/bytes.fpr) -----------------------
-# std/bytes.fpr -- a byte buffer: bytes written in place, packed into a String once.
+# A byte buffer: bytes written in place, packed into a String once. These
+# names are part of this module since std/bytes was merged into it.
 #
-#   Bytes = use "std/bytes".
+#   Bytes = use "std/binary".
 #   b0 = Bytes.new 60                      # room for 60 bytes
 #   b1 = Bytes.put 0 71 b0                 # byte 0 is 'G', in place
 #   (line, b2) = Bytes.pack 0 1 b1         # "G", and the buffer back to refill

@@ -80,6 +80,7 @@ isDir path = case OS.stat path of Ok (k, _, _) -> k == 1 | Err _ -> False.
 size : String -> Result Int String .
 size path = case OS.stat path of Ok (_, n, _) -> Ok n | Err e -> Err e.
 
+# a file, or an EMPTY directory
 remove : String -> Result Unit String .
 remove path = OS.remove path.
 
@@ -115,10 +116,11 @@ withOpen path mode f = case open path mode of
       r.
 
 # ---- Directories, globbing, and tree traversal (formerly std/dir.fpr) ----------
-# std/dir.fpr -- Directory: listing, walking, creating, removing.
+# Directory: listing, walking, creating, removing. These names are part of
+# this module since std/dir was merged into it.
 #
-#   Dir = use "std/dir".
-#   Dir.walk "src" |> Result.map (List.filter (Path.hasExtension "fpr"))
+#   File = use "std/file".
+#   File.walk "src"                  # every file under src, sorted
 #
 # Listings are SORTED by name: the same directory gives the same list on every
 # run and every file system.  Errors are the system's own words.
@@ -181,9 +183,6 @@ _createGo ps sofar = case ps of
   | p :: r -> (case OS.mkdir (P.join sofar p) of
         Err e -> Err (strJoin ": " (P.join sofar p :: e :: Nil))
       | Ok _ -> _createGo r (P.join sofar p)).
-
-# an EMPTY directory
-remove dir = OS.remove dir.
 
 # a directory and everything in it.  Asked for by this name on purpose.
 # Uses an explicit post-order worklist: (False, p) expands p; (True, p) removes it.

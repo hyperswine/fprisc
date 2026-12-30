@@ -1,5 +1,5 @@
 # std/config.fpr -- Config: defaults, a file, the environment and the command
-# line, combined in that order (ExtBase).
+# line, combined in that order (Base).
 #
 #   Config = use "std/config".
 #   settings = Config.load { defaults = Json.object (("port", Json.Integer 8080) :: Nil),

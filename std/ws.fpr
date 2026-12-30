@@ -1,4 +1,4 @@
-# std/ws.fpr -- Ws: WebSocket, the server side (RFC 6455), over a Stream (ExtBase).
+# std/ws.fpr -- Ws: WebSocket, the server side (RFC 6455), over a Stream (Base).
 #
 #   Ws = use "std/ws".
 #   case Ws.accept request of                      # an Http request record

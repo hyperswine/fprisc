@@ -2,6 +2,16 @@
 
 > **26 November 2026:** this page is the alpha 2 contract. "2.0" was never released and is superseded by 1.0-rel; "v1.1.0" is alpha 1. See [Version names](2026-11-26-VERSION-NAMES.md). The text below is kept as written.
 
+> **30 December 2026: retired. Do not read this page for what the language does today.** The living pages are the [v1.0 core spec](2026-11-19-V1-CORE-SPEC.md) and the [v1.0 semantics](2026-11-26-V1-SEMANTICS.md); profiles and systems are in [PROFILES](2026-09-19-PROFILES.md). This page is kept as the record of alpha 2 and is not corrected. Statements below that are known to be false today ([inconsistency audit](2026-12-30-INCONSISTENCY-AUDIT.md), item 19):
+>
+> - `Int` "wraps silently" on overflow: `Int` is exact at any size since 0.15.0.
+> - String indexing "one-based": it is zero-based byte offsets, as the page itself says further down.
+> - The `&&` and `||` operators: the words are `and` and `or`.
+> - Equality "gives up at depth 64": it compares to any depth.
+> - `QOS_ABI_VERSION 12` and `codegenRev 8`: both have moved on many times; read `compiler/Codegen.hs`.
+> - Every `[test: tests/check_*.py]` slot: the Python suites were ported to Sol and removed; the checks are in `tests/sol-checks/` and `tests/conformance/`, run by `tests/run.sol`.
+> - The `esp-idf` host and `--arc`: both removed.
+
 The contract for 2.0.  Skeleton for now: dot points, plain words, a
 `[test: ...]` slot on every clause.  A clause with a test is a rule.  A
 clause without one is a proposal.  Where today's behaviour is known it

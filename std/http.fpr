@@ -1,4 +1,4 @@
-# std/http.fpr -- Http: a client and a server, HTTP/1.1 (ExtBase).
+# std/http.fpr -- Http: a client and a server, HTTP/1.1 (Base).
 #
 #   Http = use "std/http".
 #   case Http.get "http://example.org/data.json" of

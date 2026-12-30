@@ -372,11 +372,13 @@ Precedence, loosest first:
   `_` after full coverage is let through: an actor's `receive` needs that
   arm for the messages its static type does not name, and clauses follow
   the same rule so that there is one.
-- **[decided 8 Dec 2026] A refutable pattern in a block is a compile error
-  before 1.0-rel.** Today `h :: t = xs;` still compiles and traps at run
-  time when `xs` is empty (the 26 November `[decide]`). The 1.0 rule is the
-  one in the [patterns design](2026-12-02-PATTERNS-AND-ENUMS-DESIGN.md):
-  only an irrefutable pattern is accepted there. *Not yet implemented.*
+- **[is] A refutable pattern in a block is a compile error** (decided
+  8 December 2026, the rule of the
+  [patterns design](2026-12-02-PATTERNS-AND-ENUMS-DESIGN.md)). `h :: t = xs;`
+  is refused, native and Sol, with the constructor it does not match and
+  the `case` to write; only an irrefutable pattern is accepted there (cases
+  `pattern-let-refutable`, `pattern-let-irrefutable`). It compiled and
+  trapped on an empty `xs` before.
 - **[is] Local definitions** capture the names in scope when they are made.
 - **[decided 5 Dec 2026] A local function binds its own name; a local value
   does not.** `go n = ...;` and `go = fn n -> ...;` are functions: `go` inside
@@ -454,8 +456,7 @@ Precedence, loosest first:
 - **[is] What traps:** a zero divisor; `error "msg"`; a failed precondition;
   an index out of range (`!`, `String.at`, `Vector.get`, `Vector.set`), which is
   a failed precondition (see the clause on indexing); `String.fromCode` outside a byte; a
-  float that does not fit an `Int`; a typed hole; a refutable block pattern
-  that does not match; the stack reaching its ceiling (1 GiB); the heap
+  float that does not fit an `Int`; a typed hole; the stack reaching its ceiling (1 GiB); the heap
   exhausted; a render over 4096 bytes. A non-exhaustive match is not among
   them: it does not compile.
 - **[is] Exhaustion** ends a confined process with a budget reason, panics in

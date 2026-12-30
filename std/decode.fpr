@@ -1,5 +1,5 @@
 # std/decode.fpr -- Decode: from flexible data to YOUR types, with errors that
-# say where (ExtBase).
+# say where (Builtin).
 #
 #   Decode = use "std/decode".
 #   Server = Type (Server host port tags).

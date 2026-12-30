@@ -1,5 +1,5 @@
 # std/kvlog.fpr -- KvLog: a durable key-value store that is an APPEND-ONLY log
-# (ExtBase).
+# (Base).
 #
 #   KvLog = use "std/kvlog".
 #   case KvLog.open "app.kvlog" of

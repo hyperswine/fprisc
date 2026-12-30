@@ -19,7 +19,7 @@ Two mixed modules were split: `std/digest` into `std/sha` and `std/digest`, and 
 
 ## What the compiler does now
 
-Layers order dependencies: core < builtin < base < extbase. The catalogue holds 77 modules: Core 3, Builtin 25, Base 35, ExtBase 14. After imports resolve and before anything is pruned, the compiler walks the import graph and refuses three things.
+Layers order dependencies: core < builtin < base < extbase. The catalogue held 77 modules when this was written (Core 3, Builtin 25, Base 35, ExtBase 14) and 99 on 30 December 2026 (Core 4, Builtin 30, Base 42, ExtBase 23); `std/layers.tsv` is the count, and `tests/sol-checks/std-layers.sol` prints it. After imports resolve and before anything is pruned, the compiler walks the import graph and refuses three things.
 
 | Refused | Depends on the profile | Example message |
 |---|---|---|

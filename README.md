@@ -137,7 +137,7 @@ out.s` checks definitions and imports without generating output or requiring
 on Linux/macOS, or RV64GC/LP64D on Linux): the same core runtime as bare metal, with libc as the board
 (`machine/posix`).  A program gets the command line, the environment, stdin,
 stdout, stderr, files, the clock and the exit status -- see
-[docs/2026-09-18-BASE.md](docs/2026-09-18-BASE.md).  `tests/check_base.py` is the conformance run.
+[docs/2026-09-18-BASE.md](docs/2026-09-18-BASE.md).  The checks are in `tests/sol-checks/`, run by `tests/run.sol`.
 
 On Apple Silicon, `fpr build --embed` links a Base or ExtBase program into
 a native host library. See [POSIX embedding](docs/POSIX-EMBED.md).

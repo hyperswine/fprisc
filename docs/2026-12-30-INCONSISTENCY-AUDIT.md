@@ -673,6 +673,43 @@ closed later in-line; readers can't tell which gaps remain.
   semantics. The message points at the function's line, not the clause's.
   Cases `clause-unreachable`, `clause-unreachable-guarded`.
 
+**Step 3 of the order below, 30 December 2026** (items 18, 12, 19, 20, 30:
+the docs pass).
+
+- **18, PROFILES.md.** Rewritten against the compiler. Gone: the esp-idf
+  host (a third of the page), `--arc`, `Word.*`, "the 1.x spellings still
+  work", Sol having effects by default. Added: the order in which a file's
+  profile is found (item 1), the target and ABI refusals with their words,
+  the retired spellings. Each profile-against-system refusal was run by
+  hand; no check holds their words yet.
+- **12, the taxonomy.** PROFILES.md has the table: obligation by profile,
+  giving no code, refused, a check or a trap. The two exceptions are stated
+  as exceptions: an index in Builtin is still tested at run time, and a
+  fixed-width shift count is refused in every profile. Documented only:
+  finishing the index refusal (12A) is step 5's, an owner decision.
+- **19, the semantics pages.** `SEMANTICS.md` is retired by a banner that
+  lists what in it is false today; the text is kept as the alpha 2 record,
+  not moved, because many pages link to it. BASE.md and PROFILES.md point
+  at the v1 pages. In the v1 register one clause was stale: a refutable
+  block pattern is refused (it said "not yet implemented"), and it left
+  the list of traps. The audit's other stale clauses there had been fixed
+  already. `SKILL.md`: the literal claim and the version paragraph are
+  corrected; the rest of it was not checked again, and it says so.
+  The 700-odd `check_*.py` names in dated design notes are left: those
+  pages are records of their day.
+- **20, layers.** Eleven headers said ExtBase over a Base or Builtin row
+  (the audit's ten and `std/json`); they now name the row's layer, and
+  `tests/sol-checks/std-layers.sol` refuses a header that names another.
+  Most headers name no layer, which the check allows. The gate doc's
+  counts are corrected and dated. PROFILES.md lists the collections that
+  are Base because of `runtime/vec.c`, says no profile reaches `app`, that
+  a layered root compiles at its own layer, and that `FPR_LAYER_GATE=off`
+  is silent. Not changed: those three behaviours themselves.
+- **30, header examples.** `std/file`, `std/log`, `std/binary` and
+  `std/os` no longer show imports of modules that were merged away.
+  `File.remove` was defined twice with the same body; one is left. The
+  naming drift the item lists is step 4's and step 6's.
+
 ## Suggested order
 
 1. Silent class: `fpr.toml` profile threading (1), env truthiness

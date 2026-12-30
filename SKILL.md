@@ -8,13 +8,12 @@ description: Write, run, check, debug and package FP-RISC programs (.fpr files, 
 A strict, statically typed functional language with linear types, checked
 preconditions, proved termination (or an explicit `unsafe`), actors, and native
 compilers. One binary, `fpr`, holds the compiler, the project tool, the package
-manager and Sol (the same language run as scripts). Checked against `main`
-(0.19.0-dev) on 9 December 2026.
+manager and Sol (the same language run as scripts). Written against `main`
+(0.19.0-dev) on 9 December 2026; the lines on versions and literals
+were checked again on 0.25.0-dev on 30 December 2026, the rest was not.
 
-**Versions.** `fpr` on PATH is usually a release (0.18.0 here). It has no
-`Record` or `Refine`: there a record is the bare `Point = { x : Int }.` and a
-refinement is `Pos = Type (n : Int | n > 0).`, both refused on `main`. In a
-checkout use `./fpr` (`make fpr`).
+**Versions.** `fpr` on PATH is usually a release (0.24.0 on 30 December
+2026); in a checkout use `./fpr` (`make fpr`), which may be ahead of it.
 `fpr --version` first when something documented here is "unknown".
 
 ## Commands
@@ -55,8 +54,8 @@ main =
   print ([1, 2, 3] |> List.map (fn x -> x * x)).
 ```
 
-- `Int` is exact (arbitrary size in arithmetic); a decimal literal above
-  4611686018427387903 does not parse. `I32`/`I64` wrap. `F64` never mixes with
+- `Int` is exact at any size, in arithmetic and in decimal literals.
+  `I32`/`I64` wrap. `F64` never mixes with
   `Int`: convert with `F64.ofInt`.
 - Every statement in a block binds: discard with `_ = e;`, or chain with `>>`.
 - Strings are UTF-8 bytes (`String.len`, `String.at` count bytes); `"{e}"` interpolates, `\{` is a brace.

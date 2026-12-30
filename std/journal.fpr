@@ -1,5 +1,5 @@
 # std/journal.fpr -- Journal: an append-only text EVENT JOURNAL, one line per
-# change, owned by one actor (ExtBase, posix).
+# change, owned by one actor (Base, posix).
 #
 #   Journal = use "std/journal".
 #   case Journal.open "inventory.log" of

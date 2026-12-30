@@ -7,6 +7,12 @@
 # std/layer-identities.tsv (the release-owned hash-to-layer rows the gate
 # classifies pinned store blobs by) fails `sol tools/std-identities.sol check`;
 # known gaps are rows in tests/sol-checks-known-failures.tsv.
+#
+# A module's header may name its layer in parentheses, as in "(Base)" or
+# "(Builtin; Sol loads it too)". A header that does must name the row's layer:
+# eleven said ExtBase over a Base or Builtin row, which told a reader to write
+# `profile extbase.` for nothing (inconsistency audit 30 Dec 2026, item 20).
+# The header is the comment lines before the module's first definition.
 H = use "helpers".
 rank layer = case layer of
     "core" -> 0
@@ -34,6 +40,18 @@ importFindings root table m =
   bad = List.filter (fn p -> (rank (layerOf table p) > rank mine) or (layerOf table p == "app" and mine != "app")) deps;
   _ = List.map (fn p -> print "{m} ({mine}) imports {p} ({layerOf table p})") bad;
   if bad == [] then [] else ["std-layers:{m}"].
+headerOf lines =
+  (_, text) = List.fold (fn acc l -> (open, text) = acc;
+    if open and (String.startsWith "#" l or String.trim l == "") then (True, text + l + "\n") else (False, text)) (True, "") lines;
+  text.
+layerWord layer = case layer of "core" -> "Core" | "builtin" -> "Builtin" | "base" -> "Base" | "extbase" -> "ExtBase" | _ -> "App".
+names text w = String.contains "({w})" text or String.contains "({w}," text or String.contains "({w};" text.
+headerFindings root table m =
+  text = headerOf (String.lines (readPath "{root}/std/{m}.fpr"));
+  mine = layerWord (layerOf table m);
+  wrong = List.filter (fn w -> w != mine and names text w) ["Core", "Builtin", "Base", "ExtBase", "App"];
+  _ = List.map (fn w -> print "{m}: its header says ({w}), its row in std/layers.tsv says {mine}") wrong;
+  if wrong == [] then [] else ["std-layers:{m}"].
 rowOf line = case String.split 9 line of n :: l :: _ -> [(n, l)] | _ -> [].
 >! root = H.root Unit;
   table = List.concat (List.map rowOf (List.filter (fn l -> l != "" and not (String.startsWith "#" l)) (String.lines (readPath "{root}/std/layers.tsv"))));
@@ -49,9 +67,10 @@ rowOf line = case String.split 9 line of n :: l :: _ -> [(n, l)] | _ -> [].
   badLayer = List.filter (fn r -> (n, l) = r; rank l < 0) table;
   _ = List.map (fn r -> (n, l) = r; print "{n}: unknown layer {l}") badLayer;
   upward = List.concat (List.map (importFindings root table) (List.filter (fn m -> List.has m names) modules));
+  headers = List.concat (List.map (headerFindings root table) (List.filter (fn m -> List.has m names) modules));
   ProcessResult icode iout ierr = H.call ["{root}/fpr","sol","{root}/tools/std-identities.sol","check"] [("FPR_HOME",root),("FPR_PATH",root)] 600000;
   print (String.trim (iout + ierr));
   identity = if icode == 0 then [] else ["std-layers:identities"];
-  findings = List.concat [List.map (fn m -> "std-layers:{m}") unrowed, List.map (fn n -> "std-layers:{n}") stale, List.map (fn r -> (n, l) = r; "std-layers:{n}") badLayer, upward, identity];
+  findings = List.concat [List.map (fn m -> "std-layers:{m}") unrowed, List.map (fn n -> "std-layers:{n}") stale, List.map (fn r -> (n, l) = r; "std-layers:{n}") badLayer, upward, headers, identity];
   print "std layers: {List.len modules} modules, {List.len table} rows, {List.len findings} findings" >>
   H.settle "std-layers" root findings.

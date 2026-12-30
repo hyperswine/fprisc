@@ -1,5 +1,5 @@
 # std/store.fpr -- Store: a keyed collection kept by SHARD actors, each one
-# caching its part in memory and compacting its own log (ExtBase, posix).
+# caching its part in memory and compacting its own log (Base, posix).
 #
 #   Rows = {rows : List Entry}.                      -- a codec for the element type
 #   store = Store.open { dir = "log.store", span = 512, key = (fn e -> e.id), codec = @Rows.rows }

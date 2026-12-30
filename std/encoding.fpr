@@ -1,4 +1,4 @@
-# std/encoding.fpr -- Encoding: bytes as text, and back (ExtBase).
+# std/encoding.fpr -- Encoding: bytes as text, and back (Base).
 #
 #   Encoding = use "std/encoding".
 #   Encoding.hex bytes            Encoding.base64 bytes        Encoding.url "a b&c"

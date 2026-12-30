@@ -1,4 +1,4 @@
-# Parallel work with ordered results and explicit join failure (ExtBase).
+# Parallel work with ordered results and explicit join failure (Base).
 # Each batch owns a collector inbox and its worker handles. Worker death is
 # detected even when another worker stalls; failure cancels the siblings and
 # retires the inbox, isolating late completions from the caller's messages.

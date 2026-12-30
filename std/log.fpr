@@ -1,4 +1,4 @@
-# std/log.fpr -- Log: one line per event, with a level and fields (ExtBase).
+# std/log.fpr -- Log: one line per event, with a level and fields (Base).
 #
 #   Log = use "std/log".
 #   log = Log.toStderr Log.Info
@@ -88,9 +88,10 @@ _textFields : (fields : List (String, String) | measure fields) -> List (String,
 _textFields fields = case fields of Nil -> Nil | (k, v) :: r -> (k, J.Text v) :: _textFields r.
 
 # ---- Append-only log file sink (formerly std/logfile.fpr) ----------------------
-# std/logfile.fpr -- LogFile: an append-only file kept open by its one writer.
+# An append-only file kept open by its one writer. These names are part of
+# this module since std/logfile was merged into it.
 #
-#   LF = use "std/logfile".
+#   LF = use "std/log".
 #   sink = LF.sink "app.log" 0                       # the path, and the size the writer read
 #   case LF.ready sink of
 #       LF.Same s -> LF.write s bytes                # still the file it read: append
