@@ -430,6 +430,7 @@ module.exports = function describe(name, profile) {
       values: 'Read the numeric values of a packed buffer.',
       pack: 'Pack numeric values into a compact packed buffer.',
       unpack: 'Unpack a compact packed buffer into scalar values.',
+      bytes: 'Widen each byte (0 to 255) into one F32 of a packed buffer.',
       fill: 'Fill a packed buffer with a constant scalar value.',
       bias: 'Add a bias vector across rows of a packed matrix buffer.',
       sum: 'Sum the elements of a packed buffer.',

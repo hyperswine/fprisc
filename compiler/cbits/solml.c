@@ -679,6 +679,10 @@ void sol_ml_pack(size_t n,const float *a,uint16_t *out) {
 void sol_ml_unpack(size_t n,const uint16_t *a,float *out) {
     for(size_t i=0;i<n;i++) out[i]=sol_ml_widen(a[i]);
 }
+// Each byte is a whole number from 0 to 255, as image and audio files store them.
+void sol_ml_bytes(size_t n,const uint8_t *a,float *out) {
+    for(size_t i=0;i<n;i++) out[i]=(float)a[i];
+}
 // One loop per operation, so the simple ones vectorize.
 void sol_ml_unary(int op,size_t n,const float *x,float alpha,float *out) {
     switch(op) {

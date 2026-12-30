@@ -47,6 +47,9 @@ probe x = (x + 1f) - x.
   assert (near (M.sum w) 0.9f) "adam";
   assert (same (M.toList (M.transposeMatmul b b)) [14f,32f,32f,77f] and same (M.toList (M.matmulTranspose a a)) [14f,32f,32f,77f]) "transposed products";
   assert (same (M.toList (M.columnSums (M.fill [0,3] 1f))) [0f,0f,0f]) "empty column sums";
+  ink = unwrap (Bytes.fromList [0,1,127,128,255,7]);
+  assert (same (M.toList (M.fromBytes [2,3] ink)) [0f,1f,127f,128f,255f,7f]) "bytes";
+  assert (M.sum (M.fromBytes [3] (unwrap (Bytes.slice 3 3 ink))) == 390f and M.bytes (M.fromBytes [0] (Bytes.empty Unit)) == 0) "sliced and empty bytes";
   t = L.transpose 0 1 (L.fromList [2,3] [1f,2f,3f,4f,5f,6f]);
   assert (same (L.toList (L.unpackF32 (L.packF32 t))) (M.toList b)) "strides" >>
   print "ml PASS".
