@@ -34,7 +34,7 @@ import Data.Maybe (isJust)
 import qualified Data.Set as S
 
 rvSelectionRev :: Int
-rvSelectionRev = 38 -- tagged masks and floor division by a known constant
+rvSelectionRev = 39 -- range-independent branches in large functions
 
 -- Native startup, shared by every RVV unit. The runtime calls the surviving
 -- COMDAT definition on each hart; ordinary builds retain its weak no-op.
@@ -404,7 +404,13 @@ emitFnRVWithSummary symbols cfg summary = do
         [[local fn label ++ ":", "    mv "++d++", ra", "    li t3, "++show raw,
           "    call "++Call.runtimeName Call.AllocSaveEntry, "    mv ra, "++d,
           "    mv "++d++", t3", "    ret"] | ((d,raw),label)<-M.toList refills]
-      renderOne = render cfg fn ly large restores refills
+      renderWith = render cfg fn ly large restores refills
+      -- A line expands to at most eight RV instructions (a full-width li).
+      -- Allow another line per line for tick reweighting. If the whole body
+      -- fits even at that bound, every block-to-block jal is in range.
+      wideBranches = not (null (drop (1048576 `div` 64 - 1)
+                              (concatMap (renderWith False) body)))
+      renderOne = renderWith wideBranches
       prologueToks = [TIns (instructionCost prologue) FNext False (if large then 1 else 0)]
       (rendered,report) = measureNativeBody (polTickWeight (cfgPolicy cfg)) prologueToks instructionCost 7 refills renderOne body
       name = fnName fn
@@ -473,10 +479,11 @@ hartRead cfg = case cfgHart cfg of
   HartQos -> ["lla t3, fpr_g_tlsoff", ld ++ " t3, 0(t3)", "add t3, t3, tp", ld ++ " t3, 0(t3)"]
   where ld = if cfgWidth cfg == W32 then "lw" else "ld"
 
-render :: RVConfig -> Fn -> Layout -> Bool -> [String] -> BumpRefills -> Item -> [String]
-render _ fn _ _ _ _ (ILabel l) = [local fn l ++ ":"]
-render cfg fn ly large restores pools (I i) = map (\s -> if last s == ':' then s else "    " ++ s) (go (siOpcode i) (siDefs i) (siUses i))
+render :: RVConfig -> Fn -> Layout -> Bool -> [String] -> BumpRefills -> Bool -> Item -> [String]
+render _ fn _ _ _ _ _ (ILabel l) = [local fn l ++ ":"]
+render cfg fn ly large restores pools wideBranches (I i) = map (\s -> if last s == ':' then s else "    " ++ s) (go (siOpcode i) (siDefs i) (siUses i))
   where
+    blockJump target = if wideBranches then "jump " ++ local fn target ++ ", t6" else "j " ++ local fn target
     r (OP (Phys name)) = name
     r o = error ("RV64 unplaced operand " ++ show o)
     num (OI n) = n
@@ -556,9 +563,11 @@ render cfg fn ly large restores pools (I i) = map (\s -> if last s == ':' then s
       (O.RV o,[d],[base,n]) | o `elem` [R.Load64,R.Load32,R.LoadByte,R.LoadHalf,R.LoadUnsigned32] -> memory (R.name o) (r d) (r base) (num n)
       (O.RV o,[],[base,v,n]) | o `elem` [R.Store64,R.Store32,R.StoreHalf,R.StoreByte] -> memory (R.name o) (r v) (r base) (num n)
       (O.RV R.Fence,[],[]) -> ["fence iorw, iorw"]
-      (O.RV R.BranchNonzero,[],[v,OL l']) -> ["bnez " ++ r v ++ ", " ++ local fn l']
-      (O.RV R.Jump,[],[OL l']) -> ["j " ++ local fn l']
-      (O.Common O.JumpLoop,[],[OL l']) -> ["j " ++ local fn l']
+      (O.RV R.BranchNonzero,[],[v,OL l'])
+        | wideBranches -> ["beqz " ++ r v ++ ", 1f", blockJump l', "1:"]
+        | otherwise -> ["bnez " ++ r v ++ ", " ++ local fn l']
+      (O.RV R.Jump,[],[OL l']) -> [blockJump l']
+      (O.Common O.JumpLoop,[],[OL l']) -> [blockJump l']
       (O.RV R.Call,_,OCode sym:_) -> ["call " ++ codeName sym]
       (O.Common O.TailJump,[],OCode sym:_) -> epilogue ++ ["tail " ++ codeName sym]
       (O.RV R.Ret,[],values) | not (null values) && length values <= 8 -> epilogue ++ ["ret"]
@@ -617,7 +626,7 @@ instructionCost = sum . map cost
     cost line = case words line of
       [] -> 0
       (op:_) | last line == ':' -> 0
-             | op `elem` ["call", "tail", "la"] -> 2
+             | op `elem` ["call", "tail", "la", "jump"] -> 2
              | op == "li" -> 8 -- any signed 64-bit constant
              | otherwise -> 1
 
