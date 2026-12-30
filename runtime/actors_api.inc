@@ -1338,6 +1338,8 @@ static int answer_in(acb_t *a, answer_wait_t *w) {
   for (int i = 0; i < 2; i++) {
     if (!w->ch[i]) continue;
     uint32_t rt = __atomic_load_n(&w->ch[i]->rt, __ATOMIC_ACQUIRE);
+    /* Like ready_from, establish ownership after observing the tail. */
+    if (i == 0 && __atomic_load_n(&own->sender, __ATOMIC_ACQUIRE) != w->holder) continue;
     ringv_t *rv = __atomic_load_n(&w->ch[i]->rv, __ATOMIC_ACQUIRE); /* after rt */
     for (; w->at[i] != rt; w->at[i]++)
       if ((!i || TAGAT(rv, w->at[i]) == w->holder) && is_marked(SLOT(rv, w->at[i]))) return i;
