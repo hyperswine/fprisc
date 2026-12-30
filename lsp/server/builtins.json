@@ -8561,6 +8561,19 @@
    }
   }
  },
+ "Packed.bytes": {
+  "sig": "Packed.bytes : Bytes -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",
+  "doc": "Widen each byte (0 to 255) into one F32 of a packed buffer.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Packed.bytes : Bytes -> Bytes",
+    "doc": "Widen each byte (0 to 255) into one F32 of a packed buffer.",
+    "section": "Sol host primitives (sol-vm/Sol/Packed.hs)"
+   }
+  }
+ },
  "Packed.fill": {
   "sig": "Packed.fill : Int -> F32 -> Bytes",
   "section": "Sol host primitives (sol-vm/Sol/Packed.hs)",

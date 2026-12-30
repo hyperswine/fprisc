@@ -10,7 +10,7 @@ import System.IO (hPutStrLn,stderr)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Internal as BI
 import qualified Data.ByteString.Unsafe as BU
-import Data.Word (Word16)
+import Data.Word (Word8,Word16)
 import Foreign.C.Types
 import Foreign.Ptr (Ptr, castPtr, ptrToIntPtr)
 import Foreign.Marshal.Array (peekArray, pokeArray)
@@ -35,6 +35,7 @@ foreign import ccall unsafe "sol_ml_bfloat" narrow :: Float -> Word16
 foreign import ccall unsafe "sol_ml_widen" widen :: Word16 -> Float
 foreign import ccall safe "sol_ml_pack" pack :: CSize -> Ptr Float -> Ptr Word16 -> IO ()
 foreign import ccall safe "sol_ml_unpack" unpack :: CSize -> Ptr Word16 -> Ptr Float -> IO ()
+foreign import ccall safe "sol_ml_bytes" widenBytes :: CSize -> Ptr Word8 -> Ptr Float -> IO ()
 foreign import ccall safe "sol_ml_unary" unary :: CInt -> CSize -> Ptr Float -> Float -> Ptr Float -> IO ()
 foreign import ccall safe "sol_ml_binary" binary :: CInt -> CSize -> Ptr Float -> Ptr Float -> Ptr Float -> IO ()
 foreign import ccall safe "sol_ml_rows" rows :: CInt -> CSize -> CSize -> Ptr Float -> Ptr Float -> IO ()
@@ -47,6 +48,7 @@ api =
   , ("Packed.values",1,"Bytes -> List F32")
   , ("Packed.pack",1,"Bytes -> Bytes")
   , ("Packed.unpack",1,"Bytes -> Bytes")
+  , ("Packed.bytes",1,"Bytes -> Bytes")
   , ("Packed.fill",2,"Int -> F32 -> Bytes")
   , ("Packed.bias",4,"Int -> Int -> Bytes -> Bytes -> Bytes")
   , ("Packed.sum",1,"Bytes -> F32")
@@ -105,6 +107,8 @@ run "Packed.pack" [VBytes x] = do
 run "Packed.unpack" [VBytes x] = do
   n <- elements 2 x
   borrow x $ \p -> output (4*toInteger n) (unpack n p)
+run "Packed.bytes" [VBytes x] =
+  BU.unsafeUseAsCString x $ \p -> output (4*toInteger (B.length x)) (widenBytes (fromIntegral (B.length x)) (castPtr p))
 run "Packed.fill" [VInt n,VNum x] = do
   check (dimension n)
   output (4*n) (fill (fromInteger n) (double2Float x))

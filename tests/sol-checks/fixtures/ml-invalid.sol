@@ -10,5 +10,6 @@ M = use "../../../sol/lib/ml".
   | ["activation"] -> print (M.bytes (M.denseAct 3 x (M.vector [1f,1f]) x))
   | ["product"] -> print (Bytes.len (Packed.mmt 3 2 2 2 (Packed.fill 4 1f) (Packed.fill 4 1f)))
   | ["adamCells"] -> print (Bytes.len (Packed.adam 0.1f 1f 1f (Packed.fill 4 1f) (Packed.fill 4 1f) (Packed.fill 4 1f) (Packed.fill 3 1f)))
+  | ["bytes"] -> print (M.bytes (M.fromBytes [2,2] (unwrap (Bytes.fromList [1,2,3]))))
   | ["buffer"] -> print (Bytes.len (Packed.mm 2 2 2 (Bytes.empty Unit) (Bytes.empty Unit)))
   | _ -> print (F32.str (M.widen (M.BFloat 65536))).

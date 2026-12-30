@@ -16,6 +16,11 @@ widen (BFloat u) = Packed.widen u.
 fromList ds xs =
   _ = check (size ds == List.len xs) "wrong cell count";
   Dense ds (Packed.floats xs).
+# One cell per byte, each a whole number from 0f to 255f: pixels and samples
+# straight from a file, without a list in between.
+fromBytes ds x =
+  _ = check (size ds == Bytes.len x) "wrong cell count";
+  Dense ds (Packed.bytes x).
 fill ds x = Dense ds (Packed.fill (size ds) x).
 vector xs = fromList [List.len xs] xs.
 shape (Dense ds _) = ds.
