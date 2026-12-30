@@ -65,6 +65,7 @@ import System.Environment (lookupEnv)
 import System.Exit (exitSuccess)
 import System.IO (hFlush, hPutStrLn, stderr, stdout)
 import System.IO.Unsafe (unsafePerformIO)
+import Compiler.Switch (envSwitch)
 
 data VMEnv = VMEnv
   { vmBaseDir :: FilePath, -- the script's directory: module resolution root
@@ -840,8 +841,8 @@ parallelChunks env [chunkFn, join, input] = do
               let local = env { vmFuel = fuel, vmPreempts = preempts, vmJit = Nothing,
                                 vmGpu = Nothing, vmTab = Nothing }
               piece >>= apply local chunkFn
-        trace <- lookupEnv "SOL_PAR_TRACE"
-        when (trace == Just "1") $ hPutStrLn stderr ("[sol parallel] workers=" ++ show lanes)
+        trace <- envSwitch False "SOL_PAR_TRACE"
+        when trace $ hPutStrLn stderr ("[sol parallel] workers=" ++ show lanes)
         results <- Process.concurrentlyOnCapabilities (map worker (pieces ranges))
         case results of
           x:xs -> foldM (\a b -> apply env join a >>= \f -> apply env f b) x xs

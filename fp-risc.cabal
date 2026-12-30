@@ -125,6 +125,7 @@ library
       Repin
       Compile
       Compiler.Options
+      Compiler.Switch
       Compiler.Remarks
       Source.Span
       Diagnostic.Syntax

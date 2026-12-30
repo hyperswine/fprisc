@@ -52,6 +52,7 @@ import Frontend.Syntax
 import Frontend.Traverse (bindingScope, bindsFunction, patVars, sFree, scopedChildren, unmark)
 import Precond (logicalPred, reservedEntry, splitMeasure)
 import Productivity (ProductivityResult (..), checkProductivity)
+import Compiler.Switch (envSwitch)
 
 
 -- Explicit transitional trust policy for shipped library schemes and QOS
@@ -103,7 +104,7 @@ trustedLibraryPaths = do
 -- can be audited (tests/sol-checks/sol-lib-hidden-unsafe.sol).
 trustedLibraryChecker :: IO (FilePath -> IO Bool)
 trustedLibraryChecker = do
-  noTrust <- (== Just "1") <$> lookupEnv "FPR_SAFETY_NO_TRUST"
+  noTrust <- envSwitch False "FPR_SAFETY_NO_TRUST"
   if noTrust then pure (\_ -> pure False) else trustingLibraryChecker
 
 trustingLibraryChecker :: IO (FilePath -> IO Bool)

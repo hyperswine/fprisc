@@ -8,6 +8,7 @@ import Data.IORef
 import System.Environment (lookupEnv)
 import System.IO (hPutStrLn, stderr)
 import System.IO.Unsafe (unsafePerformIO)
+import Compiler.Switch (envSwitch)
 
 -- While a compile is a TRIAL (the sliced-prelude attempt, Sol.Slice), its
 -- diagnostics are held back: a trial that fails is retried with the full
@@ -49,5 +50,5 @@ tryBufferedDiagnostics action = do
 
 verbose :: String -> IO ()
 verbose msg = do
-  enabled <- (== Just "1") <$> lookupEnv "SOL_VERBOSE"
+  enabled <- envSwitch False "SOL_VERBOSE"
   when enabled (diagnostic msg)

@@ -1,0 +1,5 @@
+# The project's profile reaches a file that has no profile line
+# (tests/sol-checks/layer-gate.sol).
+[project]
+name = "project-extbase"
+profile = "extbase"

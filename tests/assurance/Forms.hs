@@ -194,7 +194,9 @@ ints =
       (\[N n, N d] -> N (if d == 0 then 7 else n `div` d))
   , plain "clamp" "int" TInt [Num (-3) 0, Num 0 9, A TInt] "Mt.clamp $0 $1 $2" (\[N lo, N hi, N n] -> N (max lo (min hi n)))
   , plain "sign" "int" TInt [A TInt] "Mt.sign $0" (\[N n] -> N (signum n))
-  , plain "power" "int" TInt [A TInt, Num (-1) 5] "Mt.powInt $0 $1" (\[N n, N k] -> N (if k < 0 then 0 else n ^ k))
+  -- `Mt.powInt` is `^`: a negative exponent is refused, which
+  -- tests/conformance/std-math-powint-negative pins; it answered 0 here.
+  , plain "power" "int" TInt [A TInt, Num 0 5] "Mt.powInt $0 $1" (\[N n, N k] -> N (n ^ k))
   , plain "raise" "int" TInt [A TInt, Num 0 5] "$0 ^ $1" (\[N n, N k] -> N (n ^ k))
   , plain "shift-left" "int" TInt [A TInt, Num 0 70] "BITSHIFTL $0 $1" (\[N n, N k] -> N (n `shiftL` fromInteger k))
   , plain "shift-right" "int" TInt [A TInt, Num 0 70] "BITSHIFTR $0 $1" (\[N n, N k] -> N (n `shiftR` fromInteger k))

@@ -24,6 +24,7 @@ import qualified Sol.VM.Debug as Debug
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
 import System.IO (hFlush, stdout)
+import Compiler.Switch (envSwitch)
 
 maxRetries :: Int
 maxRetries = 12
@@ -66,8 +67,8 @@ runTxAttempts cfg attempt = bracket newTx txCleanup $ \tx -> do
   debug <- Debug.configure (txCfgBProg cfg)
   let observing = maybe False (const True) debug
   gpu <- if observing then pure Nothing else txCfgInitGpu cfg
-  tabFlag <- lookupEnv "SOL_TABLE"
-  tab <- if observing || tabFlag == Just "0" then pure Nothing else Just <$> newIORef M.empty
+  tabOn <- envSwitch True "SOL_TABLE"
+  tab <- if observing || not tabOn then pure Nothing else Just <$> newIORef M.empty
   actors <- VM.newActorRuntime
   requestedExit <- newIORef (Nothing :: Maybe Int)
   pendingResults <- newIORef []
@@ -88,8 +89,8 @@ runTxAttempts cfg attempt = bracket newTx txCleanup $ \tx -> do
         _ -> pure ()
       forM_ (statementIndex n) $ \i -> modifyIORef' pendingResults ((i, v) :)) `catch` \(ScriptIO.ScriptExit code) -> writeIORef requestedExit (Just code)
     when (txCfgDumpTabStats cfg) $ do
-      statsFlag <- lookupEnv "SOL_TABLE_STATS"
-      when (statsFlag == Just "1") $ VM.dumpTabStats env
+      statsFlag <- envSwitch False "SOL_TABLE_STATS"
+      when statsFlag $ VM.dumpTabStats env
     -- Every attempt owns its actor world. Actors still live at the boundary
     -- are cancelled and joined before commit or retry, so they cannot retain
     -- a discarded TxState or leave messages for the next attempt.

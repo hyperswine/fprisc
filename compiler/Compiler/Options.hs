@@ -9,6 +9,7 @@ module Compiler.Options
 import Data.Bits (xor)
 import Data.Word (Word64)
 import Numeric (showHex)
+import Compiler.Switch (switchValue,switchError)
 import System.Environment (getEnvironment)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn,stderr)
@@ -58,7 +59,7 @@ data DriverOptions = DriverOptions
 data CompilerOptions = CompilerOptions
   { codegenOptions :: CodegenOptions, diagnosticOptions :: DiagnosticOptions,
     driverOptions :: DriverOptions } deriving (Eq,Show)
-data OptionError = RetiredBackend | UnknownBackend String deriving (Eq,Show)
+data OptionError = RetiredBackend | UnknownBackend String | BadSwitch String String deriving (Eq,Show)
 
 parseCompilerOptions :: (String -> Maybe String) -> Either OptionError CompilerOptions
 parseCompilerOptions env = do
@@ -67,42 +68,109 @@ parseCompilerOptions env = do
     Just s | s `elem` ["","mixed","1"] -> Right ()
     Just s | s `elem` ["legacy","0","off"]->Left RetiredBackend
     Just s->Left (UnknownBackend s)
+  -- Every switch is read here, so a value that is not on or off is refused
+  -- before any setting is used (Compiler.Switch).
+  oFprTypedIrSelfLoops <- switch True "FPR_TYPED_IR_SELF_LOOPS"
+  yFprTypedIrForwardParams <- switch False "FPR_TYPED_IR_FORWARD_PARAMS"
+  yFprTypedIrShallowStack <- switch False "FPR_TYPED_IR_SHALLOW_STACK"
+  yFprTypedIrEntryArgs <- switch False "FPR_TYPED_IR_ENTRY_ARGS"
+  yFprTypedIrSplitEntry <- switch False "FPR_TYPED_IR_SPLIT_ENTRY"
+  yFprTypedIrShrinkWrap <- switch False "FPR_TYPED_IR_SHRINK_WRAP"
+  oFprTypedIrFpPool <- switch True "FPR_TYPED_IR_FP_POOL"
+  oFprTypedIrLinkPairs <- switch True "FPR_TYPED_IR_LINK_PAIRS"
+  eFprNoX64Ra <- not <$> switch False "FPR_NO_X64_RA"
+  eFprNoX64Split <- not <$> switch False "FPR_NO_X64_SPLIT"
+  eFprNoShallowStack <- not <$> switch False "FPR_NO_SHALLOW_STACK"
+  eFprNoIndexedMemory <- not <$> switch False "FPR_NO_INDEXED_MEMORY"
+  eFprNoF64Inline <- not <$> switch False "FPR_NO_F64_INLINE"
+  eFprNoVecSimd <- not <$> switch False "FPR_NO_VEC_SIMD"
+  eFprNoVecFuse <- not <$> switch False "FPR_NO_VEC_FUSE"
+  eFprNoListFuse <- not <$> switch False "FPR_NO_LIST_FUSE"
+  eFprNoCaseKnown <- not <$> switch False "FPR_NO_CASE_KNOWN"
+  eFprNoTypeSpec <- not <$> switch False "FPR_NO_TYPE_SPEC"
+  eFprNoTypedCase <- not <$> switch False "FPR_NO_TYPED_CASE"
+  eFprNoVecPeek <- not <$> switch False "FPR_NO_VEC_PEEK"
+  eFprNoVecFast <- not <$> switch False "FPR_NO_VEC_FAST"
+  eFprNoStrFast <- not <$> switch False "FPR_NO_STR_FAST"
+  eFprNoInterval <- not <$> switch False "FPR_NO_INTERVAL"
+  yFprTypedIrLoopMotion <- switch False "FPR_TYPED_IR_LOOP_MOTION"
+  oFprTypedIrStringScan <- switch True "FPR_TYPED_IR_STRING_SCAN"
+  oFprTypedIrEarlyLoops <- switch True "FPR_TYPED_IR_EARLY_LOOPS"
+  yFprTypedIrFramelessEntry <- switch False "FPR_TYPED_IR_FRAMELESS_ENTRY"
+  eFprNoTrmc <- not <$> switch False "FPR_NO_TRMC"
+  eFprNoTickBatch <- not <$> switch False "FPR_NO_TICK_BATCH"
+  eFprNoTickWeight <- not <$> switch False "FPR_NO_TICK_WEIGHT"
+  eFprNoPairReturns <- not <$> switch False "FPR_NO_PAIR_RETURNS"
+  eFprNoFieldWorkers <- not <$> switch False "FPR_NO_FIELD_WORKERS"
+  eFprNoLocalProducts <- not <$> switch False "FPR_NO_LOCAL_PRODUCTS"
+  eFprNoMapLookups <- not <$> switch False "FPR_NO_MAP_LOOKUPS"
+  eFprNoPipelineInline <- not <$> switch False "FPR_NO_PIPELINE_INLINE"
+  eFprNoReuse <- not <$> switch False "FPR_NO_REUSE"
+  eFprNoSpec <- not <$> switch False "FPR_NO_SPEC"
+  eFprNoKnownCalls <- not <$> switch False "FPR_NO_KNOWN_CALLS"
+  eFprNoReceiveTurns <- not <$> switch False "FPR_NO_RECEIVE_TURNS"
+  yFprQosNativeOpt <- switch False "FPR_QOS_NATIVE_OPT"
+  eFprNoQosLoopMotion <- not <$> switch False "FPR_NO_QOS_LOOP_MOTION"
+  eFprNoBumpAlloc <- not <$> switch False "FPR_NO_BUMP_ALLOC"
+  oFprCompactCells <- switch True "FPR_COMPACT_CELLS"
+  eFprNoLoopRegions <- not <$> switch False "FPR_NO_LOOP_REGIONS"
+  eFprNoPersistentCopyOut <- not <$> switch False "FPR_NO_PERSISTENT_COPY_OUT"
+  eFprNoCallRegions <- not <$> switch False "FPR_NO_CALL_REGIONS"
+  eFprNoInline <- not <$> switch False "FPR_NO_INLINE"
+  eFprNoOwnedMapFold <- not <$> switch False "FPR_NO_OWNED_MAP_FOLD"
+  eFprNoKeyedListFold <- not <$> switch False "FPR_NO_KEYED_LIST_FOLD"
+  yFprSharedMap <- switch False "FPR_SHARED_MAP"
+  eFprNoSnocFold <- not <$> switch False "FPR_NO_SNOC_FOLD"
+  eFprNoAssume <- not <$> switch False "FPR_NO_ASSUME"
+  yFprAssumeCheck <- switch False "FPR_ASSUME_CHECK"
+  yFprReceiveNotes <- switch False "FPR_RECEIVE_NOTES"
+  yFprcApply <- switch False "FPRC_APPLY"
+  yFprPrecondNotes <- switch False "FPR_PRECOND_NOTES"
+  yFprOpenIndexes <- switch False "FPR_OPEN_INDEXES"
+  yFprUnsafeSuggest <- switch False "FPR_UNSAFE_SUGGEST"
+  yFprcNativeInsns <- switch False "FPRC_NATIVE_INSNS"
+  yFprTimings <- switch False "FPR_TIMINGS"
+  yFprCostProbe <- switch False "FPR_COST_PROBE"
+  yFprLayoutCheck <- switch False "FPR_LAYOUT_CHECK"
+  yFprLayoutFault <- switch False "FPR_LAYOUT_FAULT"
+  yFprLayoutReport <- switch False "FPR_LAYOUT_REPORT"
+  yFprBumpCheck <- switch False "FPR_BUMP_CHECK"
+  yFprRegionProfile <- switch False "FPR_REGION_PROFILE"
+  yFprNoRunCache <- switch False "FPR_NO_RUN_CACHE"
   let native=NativeOptions
-        { nativeSelfLoops=on "FPR_TYPED_IR_SELF_LOOPS", nativeForwardParams=yes "FPR_TYPED_IR_FORWARD_PARAMS",
-          nativeShallowStack=yes "FPR_TYPED_IR_SHALLOW_STACK", nativeEntryArgs=yes "FPR_TYPED_IR_ENTRY_ARGS",
-          nativeSplitEntry=yes "FPR_TYPED_IR_SPLIT_ENTRY", nativeShrinkWrap=yes "FPR_TYPED_IR_SHRINK_WRAP",
-          nativeFpPool=on "FPR_TYPED_IR_FP_POOL", nativeLinkPairs=on "FPR_TYPED_IR_LINK_PAIRS",
-          nativeX64Ra=enabled "X64_RA", nativeX64Split=enabled "X64_SPLIT",
-          nativeShallowDefault=enabled "SHALLOW_STACK" }
+        { nativeSelfLoops=oFprTypedIrSelfLoops, nativeForwardParams=yFprTypedIrForwardParams,
+          nativeShallowStack=yFprTypedIrShallowStack, nativeEntryArgs=yFprTypedIrEntryArgs,
+          nativeSplitEntry=yFprTypedIrSplitEntry, nativeShrinkWrap=yFprTypedIrShrinkWrap,
+          nativeFpPool=oFprTypedIrFpPool, nativeLinkPairs=oFprTypedIrLinkPairs,
+          nativeX64Ra=eFprNoX64Ra, nativeX64Split=eFprNoX64Split,
+          nativeShallowDefault=eFprNoShallowStack }
       codegen=CodegenOptions
-        { nativeOptions=native, cgIndexedMemory=enabled "INDEXED_MEMORY", cgFloatInline=enabled "F64_INLINE",
-          cgSimd=enabled "VEC_SIMD", cgFusion=enabled "VEC_FUSE", cgListFuse=enabled "LIST_FUSE", cgCaseKnown=enabled "CASE_KNOWN", cgTypeSpec=enabled "TYPE_SPEC", cgTypedCase=enabled "TYPED_CASE", cgVecPeek=enabled "VEC_PEEK", cgVectorFast=enabled "VEC_FAST", cgStringFast=enabled "STR_FAST", cgInterval=enabled "INTERVAL", cgLoopMotion=yes "FPR_TYPED_IR_LOOP_MOTION",
-          cgStringScan=on "FPR_TYPED_IR_STRING_SCAN",
-          cgEarlyLoops=on "FPR_TYPED_IR_EARLY_LOOPS" && nativeSelfLoops native,
-          cgFramelessEntry=yes "FPR_TYPED_IR_FRAMELESS_ENTRY",
-          cgTrmc=enabled "TRMC", cgTickBatch=enabled "TICK_BATCH", cgTickWeight=enabled "TICK_WEIGHT", cgPairReturns=enabled "PAIR_RETURNS", cgFieldWorkers=enabled "FIELD_WORKERS", cgLocalProducts=enabled "LOCAL_PRODUCTS", cgMapLookups=enabled "MAP_LOOKUPS",
-          cgPipelineInline=enabled "PIPELINE_INLINE", cgReuse=enabled "REUSE", cgSpecialize=enabled "SPEC", cgKnownCalls=enabled "KNOWN_CALLS",
-          cgReceiveTurns=enabled "RECEIVE_TURNS", cgQosNativeOpt=yes "FPR_QOS_NATIVE_OPT", cgQosMotion=enabled "QOS_LOOP_MOTION", cgBumpAlloc=enabled "BUMP_ALLOC", cgCompactCells=env "FPR_COMPACT_CELLS" /= Just "0", cgLoopRegions=enabled "LOOP_REGIONS",
-          cgPersistentLoop=if enabled "PERSISTENT_COPY_OUT" then Just (maybe "*" id (env "FPR_PERSISTENT_LOOP")) else Nothing, cgCallRegions=enabled "CALL_REGIONS", cgInline=enabled "INLINE", cgOwnedMapFold=enabled "OWNED_MAP_FOLD",
-          cgKeyedListFold=enabled "KEYED_LIST_FOLD", cgSharedMap=yes "FPR_SHARED_MAP", cgSnocFold=enabled "SNOC_FOLD",
-          cgAssume=enabled "ASSUME", cgAssumeCheck=yes "FPR_ASSUME_CHECK" }
+        { nativeOptions=native, cgIndexedMemory=eFprNoIndexedMemory, cgFloatInline=eFprNoF64Inline,
+          cgSimd=eFprNoVecSimd, cgFusion=eFprNoVecFuse, cgListFuse=eFprNoListFuse, cgCaseKnown=eFprNoCaseKnown, cgTypeSpec=eFprNoTypeSpec, cgTypedCase=eFprNoTypedCase, cgVecPeek=eFprNoVecPeek, cgVectorFast=eFprNoVecFast, cgStringFast=eFprNoStrFast, cgInterval=eFprNoInterval, cgLoopMotion=yFprTypedIrLoopMotion,
+          cgStringScan=oFprTypedIrStringScan,
+          cgEarlyLoops=oFprTypedIrEarlyLoops && nativeSelfLoops native,
+          cgFramelessEntry=yFprTypedIrFramelessEntry,
+          cgTrmc=eFprNoTrmc, cgTickBatch=eFprNoTickBatch, cgTickWeight=eFprNoTickWeight, cgPairReturns=eFprNoPairReturns, cgFieldWorkers=eFprNoFieldWorkers, cgLocalProducts=eFprNoLocalProducts, cgMapLookups=eFprNoMapLookups,
+          cgPipelineInline=eFprNoPipelineInline, cgReuse=eFprNoReuse, cgSpecialize=eFprNoSpec, cgKnownCalls=eFprNoKnownCalls,
+          cgReceiveTurns=eFprNoReceiveTurns, cgQosNativeOpt=yFprQosNativeOpt, cgQosMotion=eFprNoQosLoopMotion, cgBumpAlloc=eFprNoBumpAlloc, cgCompactCells=oFprCompactCells, cgLoopRegions=eFprNoLoopRegions,
+          cgPersistentLoop=if eFprNoPersistentCopyOut then Just (maybe "*" id (env "FPR_PERSISTENT_LOOP")) else Nothing, cgCallRegions=eFprNoCallRegions, cgInline=eFprNoInline, cgOwnedMapFold=eFprNoOwnedMapFold,
+          cgKeyedListFold=eFprNoKeyedListFold, cgSharedMap=yFprSharedMap, cgSnocFold=eFprNoSnocFold,
+          cgAssume=eFprNoAssume, cgAssumeCheck=yFprAssumeCheck }
       diagnostic=DiagnosticOptions
-        { diagTypedIr=env "FPR_TYPED_IR", diagReceiveNotes=yes "FPR_RECEIVE_NOTES",
-          diagApply=yes "FPRC_APPLY", diagPreconditions=yes "FPR_PRECOND_NOTES", diagOpenIndexes=yes "FPR_OPEN_INDEXES",
-          diagUnsafeSuggest=yes "FPR_UNSAFE_SUGGEST", diagCore=env "FPR_DUMP_CORE",
-          diagNativeInsns=yes "FPRC_NATIVE_INSNS", diagTimings=yes "FPR_TIMINGS" }
+        { diagTypedIr=env "FPR_TYPED_IR", diagReceiveNotes=yFprReceiveNotes,
+          diagApply=yFprcApply, diagPreconditions=yFprPrecondNotes, diagOpenIndexes=yFprOpenIndexes,
+          diagUnsafeSuggest=yFprUnsafeSuggest, diagCore=env "FPR_DUMP_CORE",
+          diagNativeInsns=yFprcNativeInsns, diagTimings=yFprTimings }
       driver=DriverOptions
-        { driverCC=env "FPR_CC", driverCostProbe=yes "FPR_COST_PROBE",
-          driverLayoutCheck=yes "FPR_LAYOUT_CHECK", driverLayoutFault=yes "FPR_LAYOUT_FAULT",
-          driverLayoutReport=yes "FPR_LAYOUT_REPORT", driverBumpCheck=yes "FPR_BUMP_CHECK",
-          driverRegionProfile=yes "FPR_REGION_PROFILE", driverCompactCells=env "FPR_COMPACT_CELLS" /= Just "0",
-          driverNoRunCache=maybe False (not . null) (env "FPR_NO_RUN_CACHE"),
+        { driverCC=env "FPR_CC", driverCostProbe=yFprCostProbe,
+          driverLayoutCheck=yFprLayoutCheck, driverLayoutFault=yFprLayoutFault,
+          driverLayoutReport=yFprLayoutReport, driverBumpCheck=yFprBumpCheck,
+          driverRegionProfile=yFprRegionProfile, driverCompactCells=oFprCompactCells,
+          driverNoRunCache=yFprNoRunCache,
           driverForeign=maybe [] (filter (not . null) . split ':') (env "FPR_FOREIGN") }
   pure (CompilerOptions codegen diagnostic driver)
   where
-    yes n=env n==Just "1"
-    on n=env n/=Just "0"
-    enabled n=not (yes ("FPR_NO_"++n))
+    switch whenUnset name=either (\(n,v) -> Left (BadSwitch n v)) Right (switchValue whenUnset name (env name))
 
 readCompilerOptions :: IO CompilerOptions
 readCompilerOptions = do
@@ -113,6 +181,7 @@ readCompilerOptions = do
 renderOptionError :: OptionError -> String
 renderOptionError RetiredBackend = "error: the legacy backend has been retired on every target; unset FPR_TYPED_IR_BACKEND or select mixed or 1"
 renderOptionError (UnknownBackend value) = "FPR_TYPED_IR_BACKEND="++value++": expected mixed or 1"
+renderOptionError (BadSwitch name value) = switchError name value
 
 -- CLI and environment combine before either lowering or unit-cache identity.
 disableInlining :: Bool -> CompilerOptions -> CompilerOptions

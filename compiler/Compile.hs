@@ -73,6 +73,8 @@ import Compiler.Compile.Support
 import Compiler.Compile.Target (validateProfileMatrix)
 import Compiler.Compile.Cost (publishedCosts, runCostAnalysis)
 import Compiler.Compile.Emit (EmitInputs (..), emitNative)
+import Compiler.Switch (envSwitch)
+import Frontend.ProjectProfile (projectProfile)
 
 compileMain :: IO ()
 compileMain = do
@@ -513,14 +515,23 @@ resolveProfile report opts0 inp rootTopsParsed = do
         Nothing | takeExtension inp == ".sol" -> Just "sol"
                 | otherwise -> Nothing
       refuse m = Editor.problem report "profile" m Nothing >> hPutStrLn stderr ("error: " ++ m) >> exitFailure
+  project <- fmap fst <$> projectProfile inp
   profile <- case (declared, oProfileFlag opts0) of
     (Just d, Just _) | f : _ <- filter (`notElem` fileFeatures inp rootTopsParsed) (oFeaturesFlag opts0), isJust (declaredProfile rootTopsParsed) ->
       refuse ("the file's profile line does not list `" ++ f ++ "` but the command line asks for it (the file decides: write `profile " ++ d ++ ", " ++ f ++ ".`)") >> pure d
     (Just d, Just f) | d /= f -> refuse ("the file declares `profile " ++ d ++ ".` but the command line asks for " ++ f) >> pure d
     (Just d, _) -> pure d
-    (Nothing, Just f) -> pure f
-    (Nothing, Nothing) -> pure "base"
-  pure (declared, profile, refuse)
+    -- A file that says nothing takes its project's profile. The flag
+    -- serves a file with neither, so it may repeat the project's profile
+    -- but not contradict it: it would otherwise be ignored without a word.
+    (Nothing, flag) -> case (project, flag) of
+      (Just p, Just f) | p /= f -> refuse ("the project's fpr.toml gives files without a profile line `profile = \"" ++ p ++ "\"`, but the command line asks for " ++ f) >> pure p
+      (Just p, _) -> pure p
+      (Nothing, Just f) -> pure f
+      (Nothing, Nothing) -> pure "base"
+  -- The first result is the profile something named, if anything did: the
+  -- layer gate tells a named ceiling from the default one.
+  pure (maybe project Just declared, profile, refuse)
 
 -- --prelude=FILE as given; no flag = the prelude beside the binary
 -- (under Home.fprHome: core/builtin.fpr for the builtin profile,
@@ -602,8 +613,8 @@ applyRootListRewrites codegen rootRewrites rootTops = do
       (rootTopsKeyed, nKeyed) = if rootRewrites && Options.cgKeyedListFold codegen then keyedListFolds rootTopsOwned else (rootTopsOwned, [])
       (rootTopsShared, nShared) = if rootRewrites && Options.cgSharedMap codegen then sharedMaps rootTopsKeyed else (rootTopsKeyed, [])
       (rootTopsLoaded, nSnoc) = if rootRewrites && Options.cgSnocFold codegen then snocFolds rootTopsShared else (rootTopsShared, [])
-  listNotes <- lookupEnv "FPR_LIST_REWRITE_NOTES"
-  when (listNotes == Just "1") $
+  listNotes <- envSwitch False "FPR_LIST_REWRITE_NOTES"
+  when listNotes $
     hPutStrLn stderr ("list rewrites: " ++ show (length nKeyed) ++ " keyed-list folds, " ++ show (length nShared) ++ " shared maps, " ++ show (length nSnoc) ++ " snoc folds"
                       ++ concat ["\n  " ++ kind ++ " in " ++ f | (kind, fs) <- [("keyed-list fold", nKeyed), ("shared map", nShared), ("snoc fold", nSnoc)], f <- fs])
   pure rootTopsLoaded
@@ -1021,7 +1032,7 @@ checkSafetyPhase report written anchoredDiagnostics diagnostic opts showTimings 
       -- FPR_SAFETY_NO_TRUST=1 audits the trust list itself: no library is
       -- believed, so a trusted module's hidden unsafety is reported like any
       -- other (tests/sol-checks/std-hidden-unsafe.sol; v1.0 goal amendment §1.6)
-      noTrust <- (== Just "1") <$> lookupEnv "FPR_SAFETY_NO_TRUST"
+      noTrust <- envSwitch False "FPR_SAFETY_NO_TRUST"
       trustedPaths <- if noTrust then pure S.empty else trustedLibraryPaths
       actorPaths <- actorProtocolPaths
       actorRoot <- (`S.member` actorPaths) <$> canonicalPathOr inp

@@ -10,6 +10,7 @@
 module Frontend.ProjectProfile
   ( parseProfileString,
     projectFeatures,
+    projectProfile,
     programFor,
     featuresTag,
   )
@@ -46,50 +47,61 @@ parseProfileString s = case map trim (splitOn ',' s) of
 trim :: String -> String
 trim = dropWhileEnd isSpace . dropWhile isSpace
 
--- directory -> the features its nearest manifest gives
-{-# NOINLINE directoryFeatures #-}
-directoryFeatures :: IORef (M.Map FilePath [String])
-directoryFeatures = unsafePerformIO (newIORef M.empty)
+-- directory -> the profile its nearest manifest gives
+{-# NOINLINE directoryProfiles #-}
+directoryProfiles :: IORef (M.Map FilePath (Maybe (String, [String])))
+directoryProfiles = unsafePerformIO (newIORef M.empty)
 
 -- The default features for a source file that has no profile line.
 projectFeatures :: FilePath -> IO [String]
-projectFeatures path
-  | take 1 path `elem` ["", "<"] = pure [] -- "<eval>", "<repl>": no file
+projectFeatures path = maybe [] snd <$> projectProfile path
+
+-- The default a project gives a source file that has no profile line: the
+-- language profile and the features. Nothing outside a project, and in a
+-- project whose manifest names no profile.
+--
+-- Intent: both halves of `profile = "extbase, effects"` reach the compiler.
+-- Only the features did: the language was read for `fpr describe` and then
+-- dropped, so a project that said extbase compiled its files as base, and
+-- was refused for the modules its own manifest allowed.
+projectProfile :: FilePath -> IO (Maybe (String, [String]))
+projectProfile path
+  | take 1 path `elem` ["", "<"] = pure Nothing -- "<eval>", "<repl>": no file
   | otherwise = do
       absolute <- makeAbsolute path
       let dir = takeDirectory absolute
-      if ".fpr" `elem` splitDirectories dir then pure [] else lookupDir dir
+      if ".fpr" `elem` splitDirectories dir then pure Nothing else lookupDir dir
   where
     lookupDir dir = do
-      known <- readIORef directoryFeatures
+      known <- readIORef directoryProfiles
       case M.lookup dir known of
-        Just fs -> pure fs
+        Just found -> pure found
         Nothing -> do
-          fs <- search dir
-          atomicModifyIORef' directoryFeatures (\m -> (M.insert dir fs m, ()))
-          pure fs
+          found <- search dir
+          atomicModifyIORef' directoryProfiles (\m -> (M.insert dir found m, ()))
+          pure found
     search dir = do
       let manifest = dir </> "fpr.toml"
           parent = takeDirectory dir
       here <- doesFileExist manifest
       if here
-        then manifestFeatures manifest
-        else if parent == dir || takeFileName dir == ".fpr" then pure [] else lookupDir parent
+        then manifestProfile manifest
+        else if parent == dir || takeFileName dir == ".fpr" then pure Nothing else lookupDir parent
 
-manifestFeatures :: FilePath -> IO [String]
-manifestFeatures file = do
+manifestProfile :: FilePath -> IO (Maybe (String, [String]))
+manifestProfile file = do
   r <- try (readFile file) :: IO (Either IOException String)
   pure $ case r of
-    Left _ -> []
+    Left _ -> Nothing
     Right text -> go "" (lines text)
   where
-    go _ [] = []
+    go _ [] = Nothing
     go section (l : rest)
       | "[" `isPrefixOf` t = go (takeWhile (/= ']') (drop 1 t)) rest
       | section == "project", (key, '=' : value) <- break (== '=') t, trim key == "profile" =
           case reads (trim value) :: [(String, String)] of
-            [(s, _)] | Right (_, fs) <- parseProfileString s -> fs
-            _ -> []
+            [(s, _)] | Right found <- parseProfileString s -> Just found
+            _ -> Nothing
       | otherwise = go section rest
       where
         t = trim (takeWhile (/= '#') l)

@@ -27,6 +27,24 @@ parseRefused root env name args =
   failed = List.append failed (refused root work e "near-key" ["compile",src,out,"--targt=x64"] "unknown option --targt=x64. Did you mean `--target=x64`?");
   failed = List.append failed (refused root work e "near-subcommand" ["chek"] "fpr: unknown subcommand `chek`. Did you mean `fpr check`?");
   failed = List.append failed (refused root work e "far-subcommand" ["zzzz"] "fpr compile [flags]");
+  # `fpr build` and `fpr run` name an option they do not take. It used to be
+  # taken for the program's file name, and the answer was the bare usage text.
+  failed = List.append failed (refused root work e "build-leading" ["build","--keap",src,"-o","{work}/hi"] "fpr build: unknown option --keap. Did you mean `--keep`?");
+  failed = List.append failed (refused root work e "build-trailing" ["build",src,"--bogus"] "fpr build: unknown option --bogus\n");
+  failed = List.append failed (refused root work e "build-near-key" ["build","--targt=linux-aarch64",src] "fpr build: unknown option --targt=linux-aarch64. Did you mean `--target=linux-aarch64`?");
+  failed = List.append failed (refused root work e "build-two-programs" ["build",src,"other.fpr"] "fpr build: I expected one program, but `other.fpr` follows");
+  failed = List.append failed (refused root work e "run-leading" ["run","--releese",src] "fpr run: unknown option --releese. Did you mean `--release`?");
+  # what follows the program belongs to the program
+  (runCode, runOut, runErr) = fprCall root e ["run",src,"--anything"];
+  failed = if runCode == 0 and runOut == "hi\n" then _ = print "PASS run-program-arguments"; failed else _ = print "FAIL run-program-arguments: exit {runCode}\n{runOut}{runErr}"; "run-program-arguments" :: failed;
+  # One reading for every on/off setting (Compiler.Switch): a value that is
+  # not one of the eight words is refused by name, in the compiler and in Sol.
+  switchText = "I expected `1`, `true`, `yes` or `on` to switch it on, or `0`, `false`, `no` or `off` to switch it off.";
+  failed = List.append failed (refused root work (("FPR_NO_INLINE","maybe") :: e) "switch-compile" ["compile","--system=posix",src,out] "error: I can't read `FPR_NO_INLINE=maybe`. {switchText}");
+  failed = List.append failed (refused root work (("FPR_SHARED_MAP","2") :: e) "switch-build" ["build",src,"-o","{work}/hi"] "error: I can't read `FPR_SHARED_MAP=2`. {switchText}");
+  failed = List.append failed (refused root work (("SOL_JIT","nope") :: e) "switch-sol" ["sol","-e","print 1"] "error: I can't read `SOL_JIT=nope`. {switchText}");
+  (swCode, swOut, swErr) = fprCall root (("FPR_NO_INLINE","false") :: ("FPR_SHARED_MAP","OFF") :: ("SOL_JIT","no") :: e) ["run",src];
+  failed = if swCode == 0 and swOut == "hi\n" then _ = print "PASS switch-words"; failed else _ = print "FAIL switch-words: exit {swCode}\n{swOut}{swErr}"; "switch-words" :: failed;
   # options and files follow a subcommand, and the spellings that 1.0 dropped say
   # what to write instead (audit N3)
   failed = List.append failed (refused root work e "bare" ["--profle=base",src,out] "fpr: unknown option --profle=base: options follow a subcommand");

@@ -37,6 +37,7 @@ import System.FilePath ((</>))
 import System.IO (hGetLine, hIsTerminalDevice, hPutStr, hPutStrLn, stderr, stdin)
 import System.IO.Error (ioeGetErrorString, isUserError)
 import Text.Megaparsec (errorBundlePretty, parse)
+import Compiler.Switch (envSwitch)
 
 type CompileSessionFn =
   Maybe (IORef (Maybe CheckedDefinitions)) ->
@@ -56,10 +57,8 @@ runReplWith loadPrelude compileSession scriptArgs = do
   tty <- hIsTerminalDevice stdin
   base <- getCurrentDirectory
   rt <- newRtCounts
-  jitFlag <- lookupEnv "SOL_JIT"
-  jc <- case jitFlag of
-    Just "0" -> pure Nothing
-    _ -> initJIT
+  jitOn <- envSwitch True "SOL_JIT"
+  jc <- if jitOn then initJIT else pure Nothing
   gpu <- Gpu.initGPU
   ptops <- loadPrelude
   isTrusted <- trustedLibraryChecker

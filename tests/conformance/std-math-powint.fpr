@@ -1,0 +1,8 @@
+# std/math: `Math.powInt a n` is `a ^ n`, exact for every exponent that is not negative.
+# It ran on a fixed fuel of 64 squarings, which an exponent past 2^64 outlasts.
+profile base.
+Math = use "std/math".
+main =
+  _ = print "{Math.powInt 3 13} {Math.powInt 7 0} {Math.powInt 0 0} {Math.powInt (0 - 2) 3}";
+  _ = print "{Math.powInt 2 100}";
+  print "{Math.powInt 1 (2 ^ 70)} {Math.powInt (0 - 1) (2 ^ 70 + 1)} {Math.powInt 3 13 == 3 ^ 13}".

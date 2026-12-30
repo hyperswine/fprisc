@@ -83,10 +83,13 @@ _gcdGo fuel a b =
   else if b == 0 then a
   else _gcdGo (fuel - 1) b (rem a b).
 
-# exact, by squaring; a negative exponent has no exact answer and gives 0
-powInt : Int -> Int -> Int .
-powInt a n | n < 0 = 0.
-powInt a n = _powGo 64 a n 1.
+# exact, by squaring, for any exponent that is not negative: the same answer
+# as `a ^ n`. A negative exponent has no whole answer and is refused or
+# faults, as `^` does; it used to answer 0. The fuel is the exponent itself:
+# each step halves the exponent and spends one, so it cannot run out first.
+# It was a fixed 64, which stopped early for an exponent past 2^64.
+powInt : Int -> (n : Int | n >= 0) -> Int .
+powInt a n = _powGo n a n 1.
 _powGo : (fuel : Int | measure fuel) -> Int -> Int -> Int -> Int .
 _powGo fuel a n acc =
   if fuel <= 0 then acc

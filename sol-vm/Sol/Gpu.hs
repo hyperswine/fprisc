@@ -36,6 +36,7 @@ import Sol.Lang (Core (..), Prog, Name)
 import Sol.Bytecode (cmpNames)
 import System.Environment (lookupEnv)
 import System.IO.Unsafe (unsafePerformIO)
+import Compiler.Switch (envSwitch)
 
 foreign import ccall unsafe "solgpu_init" c_init :: IO C.CInt
 foreign import ccall unsafe "solgpu_map_f64" c_map :: CString -> Ptr Double -> CLong -> Ptr Double -> Ptr Double -> CLong -> IO C.CInt
@@ -47,8 +48,8 @@ newtype GpuCtx = GpuCtx ()
 -- unavailable GPU is then discovered there and the caller falls back.
 initGPU :: IO (Maybe GpuCtx)
 initGPU = do
-  flag <- lookupEnv "SOL_GPU"
-  pure (if flag == Just "0" then Nothing else Just (GpuCtx ()))
+  gpuOn <- envSwitch True "SOL_GPU"
+  pure (if gpuOn then Just (GpuCtx ()) else Nothing)
 
 -- solgpu_init memoizes success itself; this memoizes the answer, failure
 -- included, so an absent GPU is probed once per process.

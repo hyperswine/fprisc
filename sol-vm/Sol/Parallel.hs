@@ -19,6 +19,7 @@ import System.Info (os, arch)
 import System.IO (hPutStrLn, stderr)
 import System.IO.Unsafe (unsafePerformIO)
 import Text.Read (readMaybe)
+import Compiler.Switch (envSwitch)
 
 -- A nonblocking lease bounds simultaneous chunks across actors and nested calls.
 {-# NOINLINE parallelLease #-}
@@ -47,7 +48,7 @@ data Maps = Maps Int Bool (IORef (M.Map Int64 (Int,Int)))
 newMaps :: IO Maps
 newMaps = do
   mode <- lookupEnv "SOL_MAP_CORES"
-  trace <- (== Just "1") <$> lookupEnv "SOL_PAR_TRACE"
+  trace <- envSwitch False "SOL_PAR_TRACE"
   let limit | os /= "darwin" || arch /= "aarch64" = 1
             | mode == Nothing || mode == Just "auto" = 0
             | otherwise = maybe 1 (max 1) (mode >>= readMaybe)

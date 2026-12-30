@@ -614,6 +614,40 @@ closed later in-line; readers can't tell which gaps remain.
   profile/system matrix refusals enforced as documented; layer
   gate enforcement matches its doc.
 
+## Done so far
+
+**Step 1 of the order below, 30 December 2026** (items 1, 3, 4 and the
+`Math.powInt` part of 8).
+
+- **1, project profile.** `Frontend.ProjectProfile.projectProfile` gives
+  both halves of the manifest's profile, and `resolveProfile` uses the
+  language for a file that has no profile line. `--profile=` may repeat
+  the project's language and is refused when it names another. Features
+  from the command line now come before the manifest's; the grammar reads
+  only `effects` from that list, so the two orders parse alike today.
+  Checked by five rows in `tests/sol-checks/layer-gate.sol` over
+  `tests/layer-gate/project-extbase` and `project-base`.
+- **3, switches.** `Compiler.Switch` is the one reader: `1`, `true`, `yes`,
+  `on` or `0`, `false`, `no`, `off`, in any letter case; empty is unset;
+  any other value is refused with the variable's name. All 67 switches of
+  `Compiler.Options` and 41 direct reads in the compiler and the Sol VM go
+  through it. `FPR_NO_RUN_CACHE=0` now keeps the run cache.
+  Not moved: settings that take a word or a number (`FPR_LAYER_GATE`,
+  `SOL_INCREMENTAL`, `SOL_METAL_MAP`, `SOL_TABLE_CAP` and the like), and
+  the prefixes, which are item 22's.
+- **4, options.** `fpr build` and `fpr run` name an option they do not take
+  and offer the one near spelling. A second program after the first is
+  named too. What follows the program in `fpr run` still goes to the
+  program. The audit's reading was off in one place: the unknown option
+  was refused before, with the bare usage text, and not built as a file.
+  `--system=posix` and `--host=unix` stay: they name the only values.
+  Exit codes per subcommand are not unified.
+- **8, `Math.powInt`.** It has the precondition `n >= 0`, as `^`: a
+  negative exponent is refused at compile time or faults at run time. Its
+  fuel is the exponent itself in place of a fixed 64, so it cannot stop
+  early. (Written as `a ^ n` it left the fragment `fpr stdcheck` checks.) Cases `tests/conformance/std-math-powint*`. The rest of item 8
+  (`FixedMap`, sentinels, error strings) is open.
+
 ## Suggested order
 
 1. Silent class: `fpr.toml` profile threading (1), env truthiness

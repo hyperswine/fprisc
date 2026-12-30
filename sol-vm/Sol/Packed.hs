@@ -16,6 +16,7 @@ import Foreign.Ptr (Ptr, castPtr, ptrToIntPtr)
 import Foreign.Marshal.Array (peekArray, pokeArray)
 import GHC.Float (double2Float,float2Double)
 import Sol.Val (Value(..),listT)
+import Compiler.Switch (envSwitch)
 
 foreign import ccall safe "sol_ml_train" trainAdam ::
   CInt -> CInt -> CInt -> CInt -> CInt -> CInt -> Float ->
@@ -139,7 +140,7 @@ run "Packed.dense" [VInt m,VInt k,VInt h,VInt n,VInt op,VBytes x,VBytes w,VBytes
   check (4*m*h <= toInteger (maxBound :: Int))
   borrow x $ \px -> borrow w $ \pw -> borrow b $ \pb -> borrow v $ \pv -> borrow c $ \pc ->
     output (4*m*(if n == 0 then h else n)) $ \out -> do
-      trace <- (== Just "1") <$> lookupEnv "SOL_ML_TRACE"
+      trace <- envSwitch False "SOL_ML_TRACE"
       backend <- dense (fromInteger m) (fromInteger k) (fromInteger h) (fromInteger n)
                        (fromInteger op) px pw pb pv pc out
       when (backend < 0) $ ioError (userError "Sol ML: dense allocation or GLES dispatch failed")
@@ -149,7 +150,7 @@ run "Packed.dense" [VInt m,VInt k,VInt h,VInt n,VInt op,VBytes x,VBytes w,VBytes
 run "Packed.mm" [VInt m,VInt k,VInt n,VBytes x,VBytes y] = do
   check (all dimension [m,k,n] && 4*m*k == toInteger (B.length x) && 4*k*n == toInteger (B.length y))
   borrow x $ \p -> borrow y $ \q -> output (4*m*n) $ \r -> do
-    trace <- (== Just "1") <$> lookupEnv "SOL_ML_TRACE"
+    trace <- envSwitch False "SOL_ML_TRACE"
     start <- if trace then getMonotonicTimeNSec else pure 0
     backend <- mm (fromInteger m) (fromInteger k) (fromInteger n) p q r
     when (backend < 0) $ ioError (userError "Sol ML: GLES 3.1 matrix product failed or unavailable")

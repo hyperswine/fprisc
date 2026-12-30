@@ -48,6 +48,7 @@ import Sol.JitCore (BinderSigs)
 import Sol.Bytecode (BProg)
 import Sol.Diagnostic (diagnostic)
 import Sol.Lang (ConstructorDisplay, Name, Prog, STop)
+import Compiler.Switch (envSwitch)
 
 data Prepared = Prepared
   { preparedCons :: M.Map Name (Int, Int, Int),
@@ -78,7 +79,7 @@ sourceDigest = Digest.hash . TE.encodeUtf8 . T.pack
 
 traceCache :: String -> IO ()
 traceCache msg = do
-  enabled <- (== Just "1") <$> lookupEnv "SOL_CACHE_TRACE"
+  enabled <- envSwitch False "SOL_CACHE_TRACE"
   when enabled (diagnostic ("[sol cache] " ++ msg))
 
 ignoreIO :: IO () -> IO ()
@@ -106,9 +107,9 @@ cacheSlot msubdir payload = do
 -- compiler/runtime ABI and schema are also part of the exact input key.
 cached :: FilePath -> String -> String -> [ImportStamp] -> IO Prepared -> IO Prepared
 cached path src prelude importStamps compile = do
-  flag <- lookupEnv "SOL_CACHE"
-  inspect <- mapM lookupEnv ["SOL_TYPES", "SOL_WIDTHS"]
-  if flag == Just "0" || Just "1" `elem` inspect
+  cacheOn <- envSwitch True "SOL_CACHE"
+  inspect <- mapM (envSwitch False) ["SOL_TYPES", "SOL_WIDTHS"]
+  if not cacheOn || or inspect
     then traceCache "disabled" >> compile
     else do
       context <- phaseIO "cache-key" (Just <$> cacheContext) `catch` (\(_ :: IOException) -> pure Nothing)
@@ -197,7 +198,7 @@ cachedPrelude = cachedParse "prelude" "<sol-prelude>"
 
 cachedParse :: FilePath -> FilePath -> String -> IO (Either String (String, [STop])) -> IO (Either String (String, [STop]))
 cachedParse subdir path src parseIt = do
-  disabled <- (== Just "0") <$> lookupEnv "SOL_CACHE"
+  disabled <- not <$> envSwitch True "SOL_CACHE"
   if disabled then parseIt else do
     context <- (Just <$> moduleContext) `catch` (\(_ :: IOException) -> pure Nothing)
     case context of
@@ -232,7 +233,7 @@ libraryKey digest options = (Just <$> cacheSlot (Just "libchecks") (options, dig
 -- declarations from the program that uses them).
 checkedLibraries :: String -> [String] -> IO (Maybe (Bool, [STop]))
 checkedLibraries digest options = do
-  disabled <- (== Just "0") <$> lookupEnv "SOL_CACHE"
+  disabled <- not <$> envSwitch True "SOL_CACHE"
   if disabled then pure Nothing else do
     k <- libraryKey digest options
     case k of
@@ -241,7 +242,7 @@ checkedLibraries digest options = do
 
 recordCheckedLibraries :: String -> [String] -> (Bool, [STop]) -> IO ()
 recordCheckedLibraries digest options verdict = do
-  disabled <- (== Just "0") <$> lookupEnv "SOL_CACHE"
+  disabled <- not <$> envSwitch True "SOL_CACHE"
   if disabled then pure () else do
     k <- libraryKey digest options
     mapM_ (\(file, key) -> writeEntry file key verdict) k
@@ -249,7 +250,7 @@ recordCheckedLibraries digest options verdict = do
 -- Optional phase wall times (formerly Sol.Cache)
 phase :: NFData a => String -> IO a -> IO a
 phase name action = do
-  enabled <- (== Just "1") <$> lookupEnv "SOL_TIMINGS"
+  enabled <- envSwitch False "SOL_TIMINGS"
   if not enabled then action else do
     start <- getMonotonicTimeNSec
     result <- action >>= evaluate . force
@@ -261,7 +262,7 @@ phase name action = do
 -- returning. Unlike phase this does not force a pure result's internal fields.
 phaseIO :: String -> IO a -> IO a
 phaseIO name action = do
-  enabled <- (== Just "1") <$> lookupEnv "SOL_TIMINGS"
+  enabled <- envSwitch False "SOL_TIMINGS"
   if not enabled then action else do
     start <- getMonotonicTimeNSec
     result <- action

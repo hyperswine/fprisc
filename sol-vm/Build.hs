@@ -40,6 +40,7 @@ import qualified System.Info
 import System.Posix.Process (executeFile, getProcessID)
 import System.Process (CreateProcess (..), StdStream (..), createProcess, proc, rawSystem, readProcess, waitForProcess)
 import Control.Exception (SomeException, try)
+import Diagnostic.Suggest (closestOption, didYouMean)
 
 data Plan = Plan
   { pSource :: FilePath,
@@ -68,8 +69,15 @@ usage = "usage: fpr build --target=qos-portable [-v]  (installed QOS SDK project
 
 -- Zero selects boot-sized Unix tables. Explicit --harts and embedded
 -- hosts keep fixed storage and their compile-time single-hart fast paths.
-plan :: [String] -> IO Plan
-plan args =
+--
+-- Intent: an option this command does not take is named, with the one near
+-- spelling if there is one. It used to be taken for the program's file
+-- name, so `fpr build --keap prog.fpr` answered with the bare usage text
+-- and never said which word was wrong. Only what is written before the
+-- file is judged here: what follows it belongs to the program for
+-- `fpr run`, and `fpr build` refuses it itself.
+plan :: String -> [String] -> IO Plan
+plan command args =
   go (Plan "" Nothing 0 False False False False Nothing [] [] [] False Nothing Nothing [] Nothing False Nothing Nothing) args
   where
     go p ("-o" : o : rest) = go p {pOut = Just o} rest
@@ -95,10 +103,25 @@ plan args =
     go p ("--target=macos-x86_64" : rest) = go p {pTarget = Just ("darwin", "x86_64")} rest
     go p ("--system=posix" : rest) = go p rest -- the only system these commands build
     go p ("--host=unix" : rest) = go p rest -- the only host
+    go p (a@('-' : _ : _) : _) | null (pSource p) = unknownOption command a
     go p (a : rest)
       | null (pSource p) = go p {pSource = a} rest
       | otherwise = pure p {pRest = a : rest}
     go p [] = if null (pSource p) then hPutStrLn stderr usage >> exitFailure else pure p
+
+-- The spellings 'plan' takes, for the near-spelling hint. One that ends in
+-- `=` takes a value.
+planOptions :: [String]
+planOptions =
+  [ "-o", "--harts", "--cc", "--embed", "--module", "--keep", "--release", "--cost", "--remarks", "--remarks=",
+    "--manifest=", "--with", "--cflag", "--link", "-v", "--target=linux-aarch64", "--target=linux-x86_64",
+    "--target=linux-riscv64", "--target=macos-x86_64", "--target=qos-portable", "--system=posix", "--host=unix" ]
+
+unknownOption :: String -> String -> IO a
+unknownOption command option = do
+  hPutStrLn stderr ("fpr " ++ command ++ ": unknown option " ++ option ++ maybe "" (\x -> "." ++ didYouMean (Just x)) (closestOption option planOptions))
+  hPutStrLn stderr usage
+  exitFailure
 
 -- GHC's getNumProcessors answers 1 in the non-threaded runtime fpr is built
 -- with, so ask the OS; getconf spells it the same on macOS, Linux and FreeBSD
@@ -295,12 +318,15 @@ profileOf src = do
 buildMain :: [String] -> IO ()
 buildMain args = do
   when ("--target=qos-portable" `elem` args) $ qosPortable args
-  input <- plan args
+  input <- plan "build" args
   let p = if pEmbed input then input {pHarts = 1} else input
   when (pEmbed p && (pModule p || pTarget p /= Nothing ||
                     System.Info.os /= "darwin" || System.Info.arch /= "aarch64")) $
     hPutStrLn stderr "fpr build --embed needs the native Apple Silicon POSIX host and a program entry" >> exitFailure
-  unless (null (pRest p)) $ hPutStrLn stderr usage >> exitFailure
+  case pRest p of
+    [] -> pure ()
+    option@('-' : _ : _) : _ -> unknownOption "build" option
+    extra : _ -> hPutStrLn stderr ("fpr build: I expected one program, but `" ++ extra ++ "` follows `" ++ pSource p ++ "`.") >> hPutStrLn stderr usage >> exitFailure
   prof <- profileOf (pSource p)
   when (prof == "sol") $ hPutStrLn stderr "fpr build: a sol program runs on the VM (`fpr run`, `fpr sol`); it is not built into an executable" >> exitFailure
   configuration <- Options.readCompilerOptions
@@ -361,7 +387,7 @@ runMain = runMainIn Nothing Nothing
 -- environment, which the program is started in, so they do not leak into it.
 runMainIn :: Maybe FilePath -> Maybe [(String, String)] -> [String] -> IO ()
 runMainIn dir env args = do
-  p0 <- plan args
+  p0 <- plan "run" args
   let p = p0 {pCompileDir = dir, pRunEnv = env}
   when (pEmbed p) $ hPutStrLn stderr "use fpr build --embed and link the resulting library from a host" >> exitFailure
   when (pModule p) $ hPutStrLn stderr "use fpr build --module, then Native.attach" >> exitFailure

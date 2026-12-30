@@ -21,6 +21,7 @@ import GHC.Clock (getMonotonicTimeNSec)
 import System.Environment (lookupEnv)
 import System.Info (arch, os)
 import System.IO (stderr)
+import Compiler.Switch (envSwitch)
 
 data Kernel = Kernel { source :: BS.ByteString, work :: Int, bytesPerRow :: Int }
   deriving (Eq, Show)
@@ -105,10 +106,10 @@ data Maps = Maps Mode Bool (IORef (M.Map Int64 Kernel)) (IORef (M.Map (Int64,Int
 
 newMaps :: IO Maps
 newMaps = do
-  enabled <- lookupEnv "SOL_GPU"
+  enabled <- envSwitch True "SOL_GPU"
   mode <- lookupEnv "SOL_METAL_MAP"
-  trace <- (== Just "1") <$> lookupEnv "SOL_METAL_TRACE"
-  let policy | os /= "darwin" || arch /= "aarch64" || enabled == Just "0" = CPU
+  trace <- envSwitch False "SOL_METAL_TRACE"
+  let policy | os /= "darwin" || arch /= "aarch64" || not enabled = CPU
              | mode == Just "metal" = Metal
              | mode == Nothing || mode == Just "auto" = Auto
              | otherwise = CPU

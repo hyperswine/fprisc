@@ -134,7 +134,7 @@ in reach and consistency, not in mechanism.
 6. **Lenient helpers that answer a default.** `parseInt "abc"` is `0`,
    `parseInt "12x"` is `12`, `parseInt "99999999999999999999"` is
    `999999999999999999` (stops at the digit that would overflow) natively;
-   on Sol `parseInt "abc"` panics. `Math.powInt 2 (-1)` is `0`. `I32.ofInt`
+   on Sol `parseInt "abc"` panics. `Math.powInt 2 (-1)` was `0` (refused since 30 December 2026, as `^` is). `I32.ofInt`
    of a 63-bit value is its low 32 bits (`-1` for `intMax`), as documented.
 7. **Sol crashes in the host for `chr` outside Unicode.** `chr (-1)` and
    `S.fromCodes [1114112]` end Sol with `fpr: Prelude.chr: bad argument`
@@ -162,7 +162,7 @@ M a few days, L a week or more; estimates), and the pipeline phase from
 | `intMin / (-1)`, `0 - intMin`, `Math.abs intMin` | V: named overflow trap | V: exact bignum (`abs` not run: `std/math` does not load on Sol, see below) | **Sol: yes** | As above | with above | - |
 | `2 ^ 63` | V: overflow trap (from the squaring `*`) | V: `9223372036854775808` | **Sol: yes** | As above | with above | - |
 | `x ^ n`, `n < 0` | V: `(^): negative exponent` | V: same, plus a hint | no | Precondition `(n : Int | n >= 0)` on `intPow` so it is discharged or blamed at the caller | S | P1 (caller facts) |
-| `Math.powInt a n`, `n < 0` | V: answers `0` | not run (std/math needs F64) | **yes** | Same precondition as `^`, or `Option Int` | S | - |
+| `Math.powInt a n`, `n < 0` | Fixed 30 December 2026: it has the precondition `n >= 0`, as `^`. Was V: answers `0` | not run (std/math needs F64) | **yes** | Same precondition as `^`, or `Option Int` | S | - |
 | `x / 0`, `x % 0` (Int) | V: `division by zero`, exit 1 (literal `7 / 0` too) | V: `SOL PANIC: division by zero` | no | **Decided (D8):** `/` and `%` carry `(b : Int \| b != 0)`. Undischarged obligations are lifted onto the signature (Decision 3); a literal zero divisor is a compile error | S-M | P1 |
 | `Math.mod 7 0` (has `(b : Int | b != 0)`) | V: `precondition violated: mod@... requires (b != 0), got b=0 (in main)` | not run (std/math) | no | Already the target style; refuse the literal case at compile time | S | P1 |
 | `(0 - 7) % 2`, `(0 - 7) / 2` | V: `%` is `-1` (`Int.mod` truncates: the sign of the dividend); `Math.mod` gives `1`, `Math.rem` `-1`. `/` is `-3` (truncates toward zero) | not run for `Math.*` | surprising, documented in code | **Decided (D5, D8):** `%` is floored (`-7 % 2 == 1`); `/` is floored (`-7 / 2 == -4`); `Math.quot -7 2 == -3`, `Math.rem -7 2 == -1`. Identity `a == (a / b) * b + a % b` holds ([`%` / `/` section](#-is-floored-modulo--is-floored-division)) | S | std + backend |

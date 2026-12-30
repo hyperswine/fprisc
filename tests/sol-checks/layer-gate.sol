@@ -67,6 +67,13 @@ builtinCore root work =
     refused root work "posix" [] "no profile line is base" "undeclared-mvu" ["undeclared-mvu.fpr:2: a program with no profile line is base, and cannot import ExtBase module std/gameframe", "`profile extbase.`"],
     refused root work "posix" ["--profile=base"] "the flag declares base" "undeclared-mvu" ["profile base cannot import ExtBase module std/gameframe"],
     admitted root work "posix" ["--profile=extbase"] "the flag declares extbase" "undeclared-mvu",
+    # The project's fpr.toml names the profile of a file that has no line.
+    # It used to give only the features, so an extbase project compiled as base.
+    admitted root work "posix" [] "the project declares extbase" "project-extbase/undeclared",
+    admitted root work "posix" ["--profile=extbase"] "the flag repeats the project" "project-extbase/undeclared",
+    refused root work "posix" ["--profile=base"] "the flag contradicts the project" "project-extbase/undeclared" ["the project's fpr.toml gives files without a profile line `profile = \"extbase\"`, but the command line asks for base"],
+    refused root work "posix" [] "the file's line wins over the project" "project-extbase/declared" ["declared.fpr:3: profile base cannot import ExtBase module std/gameframe"],
+    refused root work "posix" [] "the project declares base" "project-base/undeclared" ["undeclared.fpr:2: profile base cannot import ExtBase module std/gameframe"],
     refused root work "posix" [] "no profile line, again" "undeclared-mvu" ["a program with no profile line is base"],
     refused root work "posix" [] "an unsafe program is told unsafe extbase" "unsafe-undeclared" ["unsafe-undeclared.fpr:4: a program with no profile line is base, and cannot import ExtBase module std/gameframe", "`unsafe extbase.`"],
     # a module is layered by the catalogue beside it, not by what its path is called

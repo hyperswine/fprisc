@@ -1,0 +1,4 @@
+# The file's own line wins over the project's extbase.
+profile base.
+M = use "std/gameframe".
+main = print 1.

@@ -101,6 +101,7 @@ import System.IO.Error (ioeGetErrorString, isUserError)
 import System.IO.Unsafe (unsafeInterleaveIO)
 import Text.Megaparsec (errorBundlePretty, parse)
 import Text.Read (readMaybe)
+import Compiler.Switch (envSwitch)
 
 main :: IO ()
 main = runScript `catch` ioFailure `catch` interrupted `catch` aborted
@@ -254,10 +255,8 @@ runFileWith report editor as0 = do
   -- LLVM); the compile cache survives STM retries.  SOL_JIT=0 disables
   -- it (the interpreter handles everything); any other value, including
   -- the historical "hand", selects it.
-  jitFlag <- lookupEnv "SOL_JIT"
-  initialJit <- case jitFlag of
-    Just "0" -> pure Nothing
-    _ -> phaseIO "jit-init" initJIT
+  jitOn <- envSwitch True "SOL_JIT"
+  initialJit <- if jitOn then phaseIO "jit-init" initJIT else pure Nothing
   jc <- traverse (withBinderSigs sigs) initialJit
 
   let shapeNames = M.fromList [(tid, fields) | (fields, tid) <- M.toList shapes]
@@ -548,9 +547,9 @@ compilePreparedSession session path src ptops utops expanded trusted = do
   -- checked-library verdicts (docs/2026-10-29-SOL-LIBRARY-CHECK-CACHE.md):
   -- only meaningful when the libraries were fully checked, so never under
   -- SOL_NO_SAFETY / SOL_NOTYPES / the notypes pragma
-  cacheOff <- (== Just "0") <$> lookupEnv "SOL_CACHE"
-  noSafety <- (== Just "1") <$> lookupEnv "SOL_NO_SAFETY"
-  envNoTypes <- (== Just "1") <$> lookupEnv "SOL_NOTYPES"
+  cacheOff <- not <$> envSwitch True "SOL_CACHE"
+  noSafety <- envSwitch False "SOL_NO_SAFETY"
+  envNoTypes <- envSwitch False "SOL_NOTYPES"
   options <- mapM lookupEnv ["SOL_NOTYPES", "SOL_NO_SAFETY", "FPR_HOME", "FPR_PATH", "FPR_ALIASES", "FPR_NO_SPEC", "SOL_TYPED_CORE"]
   let pragmaNoTypes = any ("sol:notypes" `isPrefixOf`) (map (dropWhile (`elem` "# \t")) (take 20 (lines src)))
       libEligible = nLib > 0 && not cacheOff && libMode /= Just "0" && mode /= Just "0" && not noSafety && not envNoTypes && not pragmaNoTypes
@@ -585,8 +584,8 @@ compilePreparedSession session path src ptops utops expanded trusted = do
         recordCheckedLibraries digest opts saved
         pure saved
   -- SOL_TYPES / SOL_WIDTHS print inferred types: always the full program
-  inspect <- mapM lookupEnv ["SOL_TYPES", "SOL_WIDTHS"]
-  if mode == Just "0" || Just "1" `elem` inspect
+  inspect <- mapM (envSwitch False) ["SOL_TYPES", "SOL_WIDTHS"]
+  if mode == Just "0" || or inspect
     then full
     else do
       verdict0 <- if libEligible then checkedLibraries digest opts else pure Nothing
@@ -856,8 +855,8 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   -- gradual boundary: `# sol:notypes` in a file header opts the run out
   -- of the checker (the MVU view DSL's heterogeneous node records need a
   -- Node ADT to type — a gen_view design decision, tracked in README)
-  envNoTypes <- (== Just "1") <$> lookupEnv "SOL_NOTYPES"
-  typedCore <- (/= Just "0") <$> lookupEnv "SOL_TYPED_CORE"
+  envNoTypes <- envSwitch False "SOL_NOTYPES"
+  typedCore <- envSwitch True "SOL_TYPED_CORE"
   let pragmaNoTypes = any ("sol:notypes" `isPrefixOf`) (map (dropWhile (`elem` "# \t")) (take 20 (lines src)))
       noTypes = envNoTypes || pragmaNoTypes
       -- Give each script execution block one identity before inference (T3)
@@ -874,7 +873,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
                   | TSig n _ pres <- utops, let kinds = [k | Just ('$' : k, _) <- pres, k `elem` ["work", "alloc", "live", "size"]], not (null kinds)]
   unless (null unchecked) $
     note ("warning: bounds not checked by Sol: " ++ intercalate ", " unchecked ++ "; compile natively to check them (fpr check on a .fpr file)")
-  showTypes <- (== Just "1") <$> lookupEnv "SOL_TYPES"
+  showTypes <- envSwitch False "SOL_TYPES"
   candidateRef <- newIORef Nothing
   (combined, linsigs, uses, typedPayload) <-
     if noTypes
@@ -930,13 +929,13 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
         mapM_ (\(_, t) -> note ("[hole] ?? (runtime trap) : " ++ t)) [h | h@(n, _) <- holes, null n]
         -- the safe/unsafe line, HostedBytecode profile: same checker,
         -- same rules as the AOT path (SOL_NO_SAFETY=1 for transition)
-        noSafety <- (== Just "1") <$> lookupEnv "SOL_NO_SAFETY"
+        noSafety <- envSwitch False "SOL_NO_SAFETY"
         unless (noSafety || null serrs) $ do
           Editor.diagnostics report "safety" serrs
           diagnostic "=== SAFETY: the safe/unsafe line ==="
           mapM_ (diagnostic . ("  * " ++)) (anchoredDiagnostics serrs)
-          sug <- lookupEnv "FPR_UNSAFE_SUGGEST"
-          when (sug == Just "1") $ mapM_ (diagnostic . ("SUGGEST " ++)) ssug
+          sug <- envSwitch False "FPR_UNSAFE_SUGGEST"
+          when sug $ mapM_ (diagnostic . ("SUGGEST " ++)) ssug
           exitFailure
         -- T2/T4: prepare checked evidence behind SOL_TYPED_CORE=1
         typedPayload <-
@@ -976,7 +975,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
     diagnostic "=== SIG/STRUCT: ERRORS ==="
     mapM_ (diagnostic . ("  * " ++)) structErrs2
     exitFailure
-  showWidths <- (== Just "1") <$> lookupEnv "SOL_WIDTHS"
+  showWidths <- envSwitch False "SOL_WIDTHS"
   when showWidths $ do
     diagnostic "=== NUMERIC WIDTHS (advisory) ==="
     mapM_ diagnostic (widthReport allX)
@@ -1039,7 +1038,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   -- inference: context-dependent record updates can fail only here.
   (cons, shapes) <- phase "layout" $ pure (collectCons tops, collectShapes (shapeSeed ptopsAll ++ libShapes ++ tops))
   -- The shared frontend stores UTF-8 bytes; the VM uses Chars.
-  noSpec <- (== Just "1") <$> lookupEnv "FPR_NO_SPEC"
+  noSpec <- envSwitch False "FPR_NO_SPEC"
   let runRoots = S.fromList (evalNames ++ mainRoot)
   (prog, checked) <- phase "lower" $ case specSource of
     Just src' -> case lowerTypedSolWithSigs (not noSpec) runRoots halArities cons shapes src' of
@@ -1167,10 +1166,8 @@ runEval expr scriptArgs = do
   prepared <- compilePrepared "<eval>" src ptops utops expanded trusted
   let Prepared cons shapes prog bprog runList sigs _ display = prepared
   VM.installDisplay shapes display
-  jitFlag <- lookupEnv "SOL_JIT"
-  initialJit <- case jitFlag of
-    Just "0" -> pure Nothing
-    _ -> initJIT
+  jitOn <- envSwitch True "SOL_JIT"
+  initialJit <- if jitOn then initJIT else pure Nothing
   jc <- traverse (withBinderSigs sigs) initialJit
   tmp <- getTemporaryDirectory
   now <- getPOSIXTime

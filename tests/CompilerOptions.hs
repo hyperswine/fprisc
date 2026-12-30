@@ -34,13 +34,26 @@ main=do
   require (identity trial/=baseline && identity trial/=identity (("FPR_NO_QOS_LOOP_MOTION","1"):trial)) "QOS optimization cache collision"
   forM_ [[],[("FPR_TYPED_IR_BACKEND","")],[("FPR_TYPED_IR_BACKEND","mixed")],[("FPR_TYPED_IR_BACKEND","1")],
          [("FPR_NO_TYPED_RETURNS","1")],[("FPR_NO_TYPED_REUSE","1")],
-         [("FPR_NO_RECEIVE_TURNS","0")],[("FPR_NO_INLINE","unexpected")],
+         [("FPR_NO_RECEIVE_TURNS","0")],[("FPR_NO_INLINE","off")],[("FPR_NO_INLINE","")],
+         [("FPR_SHARED_MAP","FALSE")],[("FPR_NO_RUN_CACHE","0")],
          [("FPR_TYPED_IR_SELF_LOOPS","1")]] $ \values ->
     require (identity values==baseline) ("default alias changes codegen identity: "++show values)
   forM_ ["legacy","0","off"] $ \value -> require
     (parseCompilerOptions (\n -> if n=="FPR_TYPED_IR_BACKEND" then Just value else Nothing)==Left RetiredBackend)
     ("retired backend accepted: "++value)
   require (parseCompilerOptions (\n -> if n=="FPR_TYPED_IR_BACKEND" then Just "typo" else Nothing)==Left (UnknownBackend "typo")) "unknown backend accepted"
+  -- One reading for every switch: the same words switch each of them on or
+  -- off, whatever its default is, and any other value is refused by name.
+  forM_ ["1","true","YES","on"] $ \word -> do
+    require (identity [("FPR_NO_INLINE",word)]==identity [("FPR_NO_INLINE","1")]) ("FPR_NO_INLINE="++word++" does not switch inlining off")
+    require (identity [("FPR_SHARED_MAP",word)]==identity [("FPR_SHARED_MAP","1")]) ("FPR_SHARED_MAP="++word++" does not switch shared maps on")
+    require (driverNoRunCache (driverOptions (options [("FPR_NO_RUN_CACHE",word)]))) ("FPR_NO_RUN_CACHE="++word++" keeps the run cache")
+  forM_ ["0","false","No","off"] $ \word -> do
+    require (identity [("FPR_TYPED_IR_SELF_LOOPS",word)]==identity [("FPR_TYPED_IR_SELF_LOOPS","0")]) ("FPR_TYPED_IR_SELF_LOOPS="++word++" leaves self loops on")
+    require (not (driverNoRunCache (driverOptions (options [("FPR_NO_RUN_CACHE",word)])))) ("FPR_NO_RUN_CACHE="++word++" drops the run cache")
+  require (identity [("FPR_NO_INLINE","1")]/=baseline && identity [("FPR_SHARED_MAP","1")]/=baseline && identity [("FPR_TYPED_IR_SELF_LOOPS","0")]/=baseline) "a switch does not reach the cache identity"
+  forM_ [("FPR_NO_INLINE","unexpected"),("FPR_SHARED_MAP","2"),("FPR_TYPED_IR_SELF_LOOPS","nope"),("FPR_NO_RUN_CACHE","maybe")] $ \(name,value) ->
+    require (parseCompilerOptions (`lookup` [(name,value)])==Left (BadSwitch name value)) ("accepted "++name++"="++value)
   -- Every code-affecting environment control must distinguish an executable
   -- cache entry. The receive-turn control was absent from Build's old list.
   forM_ ([ ("FPR_NO_"++name,"1") | name<-

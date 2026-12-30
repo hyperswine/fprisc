@@ -70,6 +70,7 @@ import System.Posix.Types (ProcessGroupID)
 import Sol.TxnState
 
 import Sol.Escapes
+import Compiler.Switch (envSwitch)
 
 -- ---- commit protocol ------------------------------------------------------
 --
@@ -121,7 +122,7 @@ foreign import ccall unsafe "sol_hard_exit" c_hardExit :: CInt -> IO ()
 -- the fsync tax (~2 syncs per committed file) is the dominant cost.
 {-# NOINLINE noSync #-}
 noSync :: Bool
-noSync = unsafePerformIO (maybe False (/= "0") <$> lookupEnv "SOL_NOSYNC")
+noSync = unsafePerformIO (envSwitch False "SOL_NOSYNC")
 
 fsyncPath :: FilePath -> IO ()
 fsyncPath p = unless noSync (withCString p (fmap (const ()) . c_fsyncPath))
@@ -703,9 +704,9 @@ commit ref jpath = do
         -- a `run` PARENT set SOL_REPORT_COMMIT so it can learn which
         -- paths this child transaction committed (Mod.runModule reads
         -- the marker off stderr and checks them against its own sets)
-        reportC <- lookupEnv "SOL_REPORT_COMMIT"
+        reportC <- envSwitch False "SOL_REPORT_COMMIT"
         let wrotePaths = nub [p | e <- effs, Just p <- [effectPath e]]
-        when (reportC == Just "1" && not (null wrotePaths)) $
+        when (reportC && not (null wrotePaths)) $
           hPutStrLn stderr (childCommitMarker ++ show wrotePaths)
         let ncmd = length [() | e <- effs, deferredEffect e]
         pure (Committed n ncmd sfail efail)

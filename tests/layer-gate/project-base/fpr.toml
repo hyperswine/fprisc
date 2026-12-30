@@ -1,0 +1,5 @@
+# A project that names base: its files are refused ExtBase modules, and the
+# message says a profile was named (tests/sol-checks/layer-gate.sol).
+[project]
+name = "project-base"
+profile = "base"

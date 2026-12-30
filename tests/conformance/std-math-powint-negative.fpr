@@ -1,0 +1,4 @@
+# std/math: a negative exponent has no whole answer, so `Math.powInt` refuses it as `^` does.
+profile base.
+Math = use "std/math".
+main = print "{Math.powInt 2 (0 - 1)}".

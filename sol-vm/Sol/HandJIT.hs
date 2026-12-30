@@ -58,6 +58,7 @@ import System.IO.Unsafe (unsafePerformIO)
 import System.Info (arch)
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Text.Printf (printf)
+import Compiler.Switch (envSwitch)
 
 foreign import ccall unsafe "hj_alloc" c_hjAlloc :: Ptr Word8 -> Int -> IO (Ptr Word8)
 
@@ -112,7 +113,7 @@ jitIncOverflow jc = when (jcStatsOn jc) $ modifyIORef' (jcStats jc) $ \s -> s {j
 
 reportJitStats :: Maybe JitCtx -> IO ()
 reportJitStats Nothing = do
-  on <- (== Just "1") <$> lookupEnv "SOL_JIT_STATS"
+  on <- envSwitch False "SOL_JIT_STATS"
   when on $ hPutStrLn stderr "[sol jit-stats] compiles=0 calls=0 declines=0 overflows=0 compile_ms=0.000 convert_ms=0.000 kernel_ms=0.000"
 reportJitStats (Just jc) = when (jcStatsOn jc) $ do
   s <- readIORef (jcStats jc)
@@ -120,8 +121,8 @@ reportJitStats (Just jc) = when (jcStatsOn jc) $ do
 
 jitDebug :: String -> IO ()
 jitDebug msg = do
-  d <- lookupEnv "SOL_JIT_DEBUG"
-  when (d == Just "1") (diagnostic msg)
+  d <- envSwitch False "SOL_JIT_DEBUG"
+  when d (diagnostic msg)
 
 -- A new prepared program can reuse a binder name with different evidence
 -- or a different body. Share counters, never compiled addresses, across it.
@@ -137,7 +138,7 @@ withBinderSigs sigs jc = do
 initJIT :: IO (Maybe JitCtx)
 initJIT = do
   x <- lookupEnv "SOL_HJIT_XCHECK"
-  statsOn <- (== Just "1") <$> lookupEnv "SOL_JIT_STATS"
+  statsOn <- envSwitch False "SOL_JIT_STATS"
   t <- getPOSIXTime
   let run = "r" ++ show (floor (t * 1000000) `mod` (1000000000 :: Integer))
       mk a = Just <$> (JitCtx a M.empty <$> Par.newMaps <*> Metal.newMaps <*> newIORef M.empty <*> newIORef M.empty <*> newIORef 0 <*> pure x <*> pure run <*> pure statsOn <*> newIORef emptyStats)

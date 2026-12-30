@@ -142,8 +142,13 @@ parseFileSrc = parseFileSrcEditor Editor.disabled
 parseFileSrcEditor :: Editor.Report -> FilePath -> IO (String, [STop])
 parseFileSrcEditor = parseFileSrcEditorWith []
 
--- `flagged`: the features `--profile=base,effects` asks for, which serve a
--- file that has no profile line and no project default.
+-- `flagged`: the features `--profile=base,effects` asks for. They serve a
+-- file that has no profile line, and come before the project's default:
+-- what is typed for this one compile is more specific than the manifest
+-- (docs/2026-09-19-PROFILES.md). The manifest's features used to come
+-- first. The grammar reads only `effects` from the list, and every list
+-- that is not empty has it, so the two orders parse alike today; the order
+-- decides which list is recorded for the file.
 parseFileSrcEditorWith :: [String] -> Editor.Report -> FilePath -> IO (String, [STop])
 parseFileSrcEditorWith flagged report p = do
   bytes <- BS.readFile p
@@ -159,7 +164,7 @@ parseFileSrcEditorWith flagged report p = do
       exitFailure
   Editor.source report p src
   defaults <- projectFeatures p
-  let grammar = programWith (if null defaults then flagged else defaults)
+  let grammar = programWith (if null flagged then defaults else flagged)
   case parse grammar p src of
     Left e -> do
       let (issues, rendered) = parseDiagnostics p src e

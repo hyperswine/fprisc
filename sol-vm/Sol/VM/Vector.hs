@@ -33,6 +33,7 @@ import qualified Sol.MapLin as MM
 import Sol.Val
 import System.Environment (lookupEnv)
 import System.IO.Unsafe (unsafePerformIO)
+import Compiler.Switch (envSwitch)
 
 data VecHooks = VecHooks
   { vhApply :: Value -> Value -> IO Value,
@@ -294,7 +295,7 @@ withFuelCellWith vh body = alloca $ \p -> do
       pure (Just r)
 
 getEnvDebug :: Bool
-getEnvDebug = unsafePerformIO (fmap (== Just "1") (lookupEnv "SOL_JIT_DEBUG"))
+getEnvDebug = unsafePerformIO (envSwitch False "SOL_JIT_DEBUG")
 {-# NOINLINE getEnvDebug #-}
 
 -- ---- the Vector builtins ----------------------------------------------------
