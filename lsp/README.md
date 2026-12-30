@@ -50,11 +50,10 @@ To see both marks, open **Preferences: File Icon Theme** in the Command Palette
 and select **FP-RISC and Sol (Monochrome)**. It uses generic icons for other
 files.
 
-**Solidity users:** While this optional theme is active, every `.sol` file
-shows the Sol orbit instead of the Solidity icon, even when VS Code recognises
-the file as Solidity. This is an icon-only change: language associations and
-syntax highlighting stay the same. Switch file-icon themes to restore your
-previous icons.
+Sol is the scripting profile of FP-RISC. The optional theme shows the Sol
+orbit for every `.sol` file, even when VS Code assigns it another language.
+Language associations and syntax highlighting stay the same. Switch file-icon
+themes to restore your previous icons.
 
 ## Version 0.9.8: compiler-selected definitions and actor signatures
 

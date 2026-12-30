@@ -1,5 +1,8 @@
 # Use effects for IO in Sol scripts
 
+**Sol** is the scripting profile of FP-RISC. Sol scripts use the `.sol`
+file extension and run with `fpr sol`.
+
 Intent, 30 December 2026. The survey and original findings below describe
 the pre-adoption tree. M1–M3 add a tested, opt-in library in
 [ops.sol](../sol/lib/ops.sol) and the runtime support described below.
@@ -22,10 +25,10 @@ truthiness).
 ## Historical baseline
 
 A static survey of all 48 hyperswine repos' default branches on 30
-December 2026 found:
+December 2026 excluded 49 files in Playground that shared the `.sol`
+extension but were written in another language.
 
-- 35 of 1,079 Sol files enable effects (49 Ethereum Solidity files in
-  Playground left out). All 35 are in fprisc (24 files, 10 effect
+- 35 of 1,079 Sol files enable effects. All 35 are in fprisc (24 files, 10 effect
   declarations, 54 performs, 33 handlers) and qrepo (11 files, 1
   declaration, 33 performs, 10 handlers). 43 handler sites in total, many
   of them identical wrappers around a live process runner. Twenty other
