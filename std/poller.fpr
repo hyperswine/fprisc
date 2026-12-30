@@ -6,6 +6,13 @@
 #   Poller.awaitResult fd p    # this actor sleeps -- really sleeps, in its mailbox --
 #                              # until fd has something to read: Ok, or Err when
 #                              # the poller was stopped meanwhile
+#   Poller.awaitWritable fd p  # the same, until fd has ROOM to write
+#
+# Intent: `awaitResult` and `awaitWritable` are the entry points.  The caller is
+# told once, after its descriptor became ready in the direction it asked for
+# (or went bad), and is never told about the other direction: a session's
+# reader and its writer wait on ONE socket at the same time, and bytes arriving
+# must not wake the writer into a write that answers "again".
 #
 # A hart is a thread many actors share, so no actor may wait inside the kernel.
 # Without a poller every waiting actor polls ITS descriptor on a timer: a
@@ -20,10 +27,21 @@
 # A wait is one-shot, like EPOLLONESHOT: the poller tells you once and forgets
 # the descriptor; you read, and ask again when you next want to wait.  It is
 # level-triggered underneath, so data that arrived before you asked is not
-# missed.  A descriptor that has gone bad counts as ready: the read says why.
+# missed.  A descriptor that has gone bad counts as ready in BOTH directions:
+# the read, or the write, says why.
+#
+# WHY THE DIRECTION IS HERE and not a second service (30 December 2026,
+# docs/2026-12-30-STREAM-WRITE-ON-POLLER.md).  std/readiness already has
+# directional waits, but as tickets with deadlines, on its own Poller type with
+# its own watcher thread: a server would hand every stream two services and run
+# two host threads to wait on the same sockets.  A server already hands its
+# streams THIS Poller, so the write wait takes the same road as the read wait,
+# and the watcher is armed with (descriptor, mask) pairs: 1 readable, 2
+# writable, 3 either (Os.watchArmEvents; Os.watchArm, which knows only
+# readable, is no longer used here).
 #
 # THE WAIT IS THE KERNEL'S.  The poller hands its descriptors to a host thread
-# outside the hart pool (Os.watchArm, machine/posix/os_watch.c), which blocks in
+# outside the hart pool (Os.watchArmEvents, machine/posix/os_watch.c), which blocks in
 # poll(2); when something is ready the thread raises an INTERRUPT, the IRQ hart
 # delivers it to a small waker actor bound with Sys.irqBind -- a device
 # interrupt, as on bare metal -- and the waker tells the poller.  So an idle
@@ -32,7 +50,8 @@
 #
 # (It used to poll without blocking and sleep between polls, backing off to
 # 5 ms: the first message after a quiet spell waited up to 5 ms for the next
-# tick.  That loop is still here, for a machine that cannot start a watcher.)
+# tick.  That loop is still here, for a machine that cannot start a watcher:
+# one Os.poll for the readers and an Os.readyFor per descriptor with a writer.)
 
 OS = use "os".
 M = use "sortedmap".
@@ -44,11 +63,15 @@ Poller = Type (Poller (Actor Req)).
 
 # Stop is owner-coordinated: all registration sends must finish before stop,
 # with no new waits or concurrent stops afterward. Existing waits are cancelled. Discard the Poller after stop; do not kill its actor.
-# A Watch is answered when its descriptor is readable, or the poller stops, so
-# its Reply is kept for a later turn (T.later): `_notify` and `_cancel` take it out
-# of the map as they answer it.
-Req = Type (Watch Int (Reply Note) | Woke | Stop (Reply Unit) | WakerStopped).
-Note = Type (Readable | Cancelled).
+# A Watch (descriptor, direction: 1 readable, 2 writable) is answered when its
+# descriptor is ready that way, or the poller stops, so its Reply is kept for a
+# later turn (T.later): `_notify` and `_cancel` take it out of the map as they
+# answer it.  Refused: the wait was never armed (a descriptor or direction the
+# watcher cannot take, or the watcher itself said no, with its reason on stderr).
+Req = Type (Watch Int Int (Reply Note) | Woke | Stop (Reply Unit) | WakerStopped | Count (Reply (Int, Int))).
+Note = Type (Ready | Cancelled | Refused).
+# one waiter: the direction it asked for, and where its answer goes
+Waiter = Type (Waiter Int (T.Later Note)).
 # the watcher's interrupt and the actor that hears it; None polls on a timer
 Waker = Type (Waker Int (Actor Int)).
 
@@ -84,22 +107,77 @@ _waking poller irq self =
   Unit.
 _unbind irq = _ = Sys.loop Unit (fn _ -> if Sys.irqUnbind irq then (False, Unit) else _ = Sys.sleepUs 1000; (True, Unit)); Unit.
 
-# All waiters for a descriptor are retained, including simultaneous readers.
-_add fd who owners = M.insert fd (T.later who :: M.getOr Nil fd owners) owners.
-_tell : Self Req -> (people : List (T.Later Note) | measure people) -> Note -> Unit .
+# All waiters for a descriptor are retained, including simultaneous readers
+# and a reader beside a writer.
+_add fd mask who owners = M.insert fd (Waiter mask (T.later who) :: M.getOr Nil fd owners) owners.
+_tell : Self Req -> (people : List Waiter | measure people) -> Note -> Unit .
 _tell me people note = case people of
     Nil -> Unit
-  | who :: rest -> _ = T.replySure (T.me me) (T.now who) note; _tell me rest note.
-_notify : Self Req -> (ready : List Int | measure ready) -> M.SortedMap Int (List (T.Later Note)) -> M.SortedMap Int (List (T.Later Note)) .
-_notify me ready owners = case ready of
+  | Waiter _ who :: rest -> _ = T.replySure (T.me me) (T.now who) note; _tell me rest note.
+# `ready` is what the descriptor can do now (1, 2, or 3: both, or gone bad).
+# Those who asked for it are told; the others are kept, still waiting.
+_wake : Self Req -> Int -> (people : List Waiter | measure people) -> List Waiter -> List Waiter .
+_wake me ready people kept = case people of
+    Nil -> kept
+  | Waiter mask who :: rest ->
+      if ready == 3 or mask == ready then _ = T.replySure (T.me me) (T.now who) Ready; _wake me ready rest kept
+      else _wake me ready rest (Waiter mask who :: kept).
+_notify : Self Req -> (events : List (Int, Int) | measure events) -> M.SortedMap Int (List Waiter) -> M.SortedMap Int (List Waiter) .
+_notify me events owners = case events of
     Nil -> owners
-  | fd :: rest ->
-      _ = _tell me (M.getOr Nil fd owners) Readable;
-      _notify me rest (M.remove fd owners).
-_cancel : Self Req -> (entries : List (Int, List (T.Later Note)) | measure entries) -> Unit .
-_cancel me entries = case entries of
+  | (fd, ready) :: rest -> (case _wake me ready (M.getOr Nil fd owners) Nil of
+        Nil -> _notify me rest (M.remove fd owners)
+      | kept -> _notify me rest (M.insert fd kept owners)).
+_cancel : Self Req -> (entries : List (Int, List Waiter) | measure entries) -> Note -> Unit .
+_cancel me entries note = case entries of
     Nil -> Unit
-  | (_, people) :: rest -> _ = _tell me people Cancelled; _cancel me rest.
+  | (_, people) :: rest -> _ = _tell me people note; _cancel me rest note.
+
+# (waits for reading, waits for writing) held now: what `waiting` answers
+_counts : M.SortedMap Int (List Waiter) -> (Int, Int) .
+_counts owners = M.fold (fn acc fd people -> _tally people acc) (0, 0) owners.
+_tally : (people : List Waiter | measure people) -> (Int, Int) -> (Int, Int) .
+_tally people acc = case people of
+    Nil -> acc
+  | Waiter mask _ :: rest -> (case acc of (r, w) -> _tally rest (if mask == 1 then (r + 1, w) else (r, w + 1))).
+
+# what to wait for: each descriptor once, with the directions its waiters want
+_events : M.SortedMap Int (List Waiter) -> List (Int, Int) .
+_events owners = M.fold (fn acc fd people -> (fd, _wanted people 0) :: acc) Nil owners.
+_wanted : (people : List Waiter | measure people) -> Int -> Int .
+_wanted people acc = case people of
+    Nil -> acc
+  | Waiter mask _ :: rest -> _wanted rest (if acc == 0 or acc == mask then mask else 3).
+# A watcher that will not take the set leaves nobody waiting on a wait that
+# was never armed: every waiter is told Refused, and why is said once here.
+_arm : Self Req -> Int -> M.SortedMap Int (List Waiter) -> M.SortedMap Int (List Waiter) .
+_arm me irq owners = case OS.watchArmEvents irq (_events owners) (0 - 1) of
+    Ok _ -> owners
+  | Err why ->
+      _ = Sys.stderr "poller: the watcher refused {M.size owners} descriptors ({why}); their waits answer Err\n";
+      _ = _cancel me (M.entries owners) Refused;
+      M.empty Ord.int.
+# the timer fallback's look: ONE Os.poll for every descriptor with a reader,
+# and an Os.readyFor for each with a writer (a descriptor that cannot be
+# asked counts as ready: the write says why)
+_pollEvents : M.SortedMap Int (List Waiter) -> List (Int, Int) .
+_pollEvents owners =
+  wants = _events owners;
+  _readable (OS.poll (_fdsFor 1 wants Nil)) (_writable wants Nil).
+_fdsFor : Int -> (wants : List (Int, Int) | measure wants) -> List Int -> List Int .
+_fdsFor dir wants acc = case wants of
+    Nil -> acc
+  | (fd, mask) :: rest -> _fdsFor dir rest (if mask == dir or mask == 3 then fd :: acc else acc).
+_readable : (fds : List Int | measure fds) -> List (Int, Int) -> List (Int, Int) .
+_readable fds acc = case fds of Nil -> acc | fd :: rest -> _readable rest ((fd, 1) :: acc).
+_writable : (wants : List (Int, Int) | measure wants) -> List (Int, Int) -> List (Int, Int) .
+_writable wants acc = case wants of
+    Nil -> acc
+  | (fd, mask) :: rest ->
+      if mask == 1 then _writable rest acc
+      else (case OS.readyFor fd 2 of
+          Ok False -> _writable rest acc
+        | _ -> _writable rest ((fd, 2) :: acc)).
 
 # Host watcher blocks in receive; fallback polls only while descriptors exist.
 _loop me waker owners0 wait0 =
@@ -109,7 +187,7 @@ _loop me waker owners0 wait0 =
       case T.takeNow me of
         Some m -> _dispatchAndDrain me waker owners m
       | None ->
-          fresh = _notify me (OS.poll (M.keys owners)) owners;
+          fresh = _notify me (_pollEvents owners) owners;
           _ = Sys.sleepUs wait;
           (True, (fresh, if wait >= 5000 then 5000 else wait * 2))
     else _dispatchAndDrain me waker owners (T.take me));
@@ -118,11 +196,15 @@ _isNone waker = case waker of None -> True | Some _ -> False.
 
 _dispatchOne me waker owners m = case m of
     Stop who ->
-      _ = _cancel me (M.entries owners);
+      _ = _cancel me (M.entries owners) Cancelled;
       _ = _shutdown me waker who;
       (False, owners)
-  | Watch fd who -> (True, _add fd who owners)
-  | Woke -> (True, case waker of None -> owners | Some (Waker irq _) -> _notify me (OS.watchTake irq) owners)
+  | Watch fd mask who ->
+      # refused here, alone: one bad wait must not cost the others their arm
+      if fd < 0 or (mask != 1 and mask != 2) then _ = T.replySure (T.me me) who Refused; (True, owners)
+      else (True, _add fd mask who owners)
+  | Woke -> (True, case waker of None -> owners | Some (Waker irq _) -> _notify me (OS.watchTakeEvents irq) owners)
+  | Count who -> _ = T.replySure (T.me me) who (_counts owners); (True, owners)
   | WakerStopped -> (True, owners).
 
 _dispatchAndDrain me waker owners0 m0 =
@@ -136,22 +218,23 @@ _dispatchAndDrain me waker owners0 m0 =
         (ok, (ok, own2))
     | None -> (False, (True, own)));
   if not stillGoing then (False, (finalOwners, 100)) else
-  _ = case waker of None -> Unit | Some (Waker irq _) -> OS.watchArm irq (M.keys finalOwners);
-  (True, (finalOwners, 100)).
+  armed = case waker of None -> finalOwners | Some (Waker irq _) -> _arm me irq finalOwners;
+  (True, (armed, 100)).
 
 # Quiesce delivery and unbind before the IRQ slot can be reused. Drain queued
 # Watches and Wokes during this handshake so the waker cannot block sending.
 _shutdown me waker who = case waker of
     None -> _finish me who
   | Some (Waker irq w) ->
-      _ = OS.watchArm irq Nil;
+      _ = OS.watchArmEvents irq Nil (0 - 1);
       _ = T.tellSure (T.me me) w 0;
       _retiring me irq who.
 _retiring me irq who =
   _ = Sys.loop Unit (fn _ -> case T.take me of
       WakerStopped -> (False, Unit)
-    | Watch _ client -> _ = T.replySure (T.me me) client Cancelled; (True, Unit)
+    | Watch _ _ client -> _ = T.replySure (T.me me) client Cancelled; (True, Unit)
     | Woke -> (True, Unit)
+    | Count client -> _ = T.replySure (T.me me) client (0, 0); (True, Unit)
     | Stop client -> _stopTwice client);
   _ = _closeWatcher irq;
   _finish me who.
@@ -161,19 +244,34 @@ _closeWatcher irq = _ = Sys.loop Unit (fn _ -> if OS.watchClose irq then (False,
 _finish me who =
   _ = Sys.loop Unit (fn _ -> case T.takeNow me of
       Some m -> (case m of
-          Watch _ client -> _ = T.replySure (T.me me) client Cancelled; (True, Unit)
+          Watch _ _ client -> _ = T.replySure (T.me me) client Cancelled; (True, Unit)
         | Stop client -> _stopTwice client
         | Woke -> (True, Unit)
+        | Count client -> _ = T.replySure (T.me me) client (0, 0); (True, Unit)
         | WakerStopped -> (True, Unit))
     | None -> (False, Unit));
   _ = T.replySure (T.me me) who Unit;
   Unit.
 
+# until `fd` has something to read (or has gone bad: the read says why)
 awaitResult : Int -> Poller -> Result Unit String .
-awaitResult fd p = case p of Poller a ->
-  case T.callSure (T.current Unit) a (Watch fd) of
-    Ok Readable -> Ok Unit
+awaitResult fd p = _await fd 1 p.
+# until `fd` has room to write (or has gone bad: the write says why).  A
+# socket nearly always has room, so ask only after a write answered "again".
+awaitWritable : Int -> Poller -> Result Unit String .
+awaitWritable fd p = _await fd 2 p.
+_await : Int -> Int -> Poller -> Result Unit String .
+_await fd mask p = case p of Poller a ->
+  case T.callSure (T.current Unit) a (Watch fd mask) of
+    Ok Ready -> Ok Unit
+  | Ok Refused -> Err "poller refused the wait on descriptor {fd}"
   | _ -> Err "poller stopped".
+
+# Diagnostics: the waits held now, (for reading, for writing).  A test reads
+# from it that a writer is asleep HERE and not on a timer of its own
+# (tests/std/writeon.fpr).  Err once the poller has stopped.
+waiting : Poller -> Result (Int, Int) String .
+waiting p = case p of Poller a -> T.callSure (T.current Unit) a Count.
 
 # The owner must ensure all registration sends have completed and prevent new
 # waits/concurrent stops before this call. Existing waits may finish normally

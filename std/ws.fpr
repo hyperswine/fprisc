@@ -18,6 +18,7 @@
 
 ListCore = use "listcore".
 ST = use "stream".
+PL = use "poller".
 D = use "digest".
 E = use "encoding".
 O = use "option".
@@ -63,6 +64,19 @@ sendBinary s conn = ST.write (frame 2 s) conn.
 # 1000 normal, 1001 going away, 1002 protocol error, 1009 too big, ...
 sendClose : Int -> ST.Stream -> Result Unit String .
 sendClose code conn = ST.write (frame 8 (String.cat (String.fromCode (code / 256)) (String.fromCode (band code 255)))) conn.
+
+# ---- sending from a server with a Poller ----------------------------------------------
+# The same frames, but a full socket buffer is waited out through the Poller
+# (Stream.writeOn) and not on Stream.write's timer: the session's writer sleeps
+# in its mailbox until the peer has taken some, and goes on at once.
+sendTextOn : PL.Poller -> String -> ST.Stream -> Result Unit String .
+sendTextOn p s conn = ST.writeOn p (frame 1 s) conn.
+sendBinaryOn : PL.Poller -> String -> ST.Stream -> Result Unit String .
+sendBinaryOn p s conn = ST.writeOn p (frame 2 s) conn.
+sendCloseOn : PL.Poller -> Int -> ST.Stream -> Result Unit String .
+sendCloseOn p code conn = ST.writeOn p (frame 8 (String.cat (String.fromCode (code / 256)) (String.fromCode (band code 255)))) conn.
+sendPongOn : PL.Poller -> String -> ST.Stream -> Result Unit String .
+sendPongOn p payload conn = ST.writeOn p (frame 10 payload) conn.
 
 # ---- receiving ------------------------------------------------------------------------
 # the next whole message; pings answered, a close acknowledged

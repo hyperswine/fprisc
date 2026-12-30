@@ -1,0 +1,15 @@
+watcher: the socket is full: True, and nobody waits yet: (0, 0)
+watcher: the writer sleeps on the poller: True
+watcher: the ping wakes a reader: Some readable
+watcher: and leaves the writer asleep: (0, 1), heard Err empty
+watcher: the peer reading wakes the writer: Some written
+watcher: 1328894 bytes past a full socket arrived whole: True
+watcher: nobody waits: (0, 0)
+timer fallback: the socket is full: True, and nobody waits yet: (0, 0)
+timer fallback: the writer sleeps on the poller: True
+timer fallback: the ping wakes a reader: Some readable
+timer fallback: and leaves the writer asleep: (0, 1), heard Err empty
+timer fallback: the peer reading wakes the writer: Some written
+timer fallback: 1328894 bytes past a full socket arrived whole: True
+timer fallback: nobody waits: (0, 0)
+done

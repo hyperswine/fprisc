@@ -83,16 +83,20 @@ limits = { header = 65536, body = 1048576, readMs = 10000 }.
 serve : TCP.Listener -> ({ method : String, path : String, query : String, headers : List (String, String), body : String } -> { status : Int, headers : List (String, String), body : String }) -> String .
 serve listener handler = serveWith limits listener handler.
 serveWith : { header : Int, body : Int, readMs : Int } -> TCP.Listener -> ({ method : String, path : String, query : String, headers : List (String, String), body : String } -> { status : Int, headers : List (String, String), body : String }) -> String .
-serveWith lim listener handler = TCP.serve listener (fn conn peer -> _answerWith lim (ST.reader conn) handler conn).
+serveWith lim listener handler = TCP.serve listener (fn conn peer -> _answerWith lim (ST.reader conn) handler (fn bytes -> ST.write bytes conn)).
 
 serveOn : PL.Poller -> TCP.Listener -> ({ method : String, path : String, query : String, headers : List (String, String), body : String } -> { status : Int, headers : List (String, String), body : String }) -> String .
 serveOn p listener handler = serveOnWith limits p listener handler.
 serveOnWith : { header : Int, body : Int, readMs : Int } -> PL.Poller -> TCP.Listener -> ({ method : String, path : String, query : String, headers : List (String, String), body : String } -> { status : Int, headers : List (String, String), body : String }) -> String .
-serveOnWith lim p listener handler = TCP.serveOn p listener (fn conn peer -> _answerWith lim (ST.readerOn p conn) handler conn).
+serveOnWith lim p listener handler = TCP.serveOn p listener (fn conn peer -> _answerWith lim (ST.readerOn p conn) handler (fn bytes -> ST.writeOn p bytes conn)).
 
-_answerWith lim rd handler conn = case _serverRequestOn lim rd of
-    Err why -> ST.write (renderResponse (text (refusedStatus why) "bad request: {why}\n")) conn
-  | Ok req -> ST.write (renderResponse (handler req)) conn.
+# `put` writes the answer the way the server waits: on Stream.write's timer for
+# `serve`, through the Poller for `serveOn` (Stream.writeOn), so an answer
+# larger than the socket's buffer goes on the moment the peer makes room.
+_answerWith : { header : Int, body : Int, readMs : Int } -> ST.Reader -> ({ method : String, path : String, query : String, headers : List (String, String), body : String } -> { status : Int, headers : List (String, String), body : String }) -> (String -> Result Unit String) -> Result Unit String .
+_answerWith lim rd handler put = case _serverRequestOn lim rd of
+    Err why -> put (renderResponse (text (refusedStatus why) "bad request: {why}\n"))
+  | Ok req -> put (renderResponse (handler req)).
 
 refusedStatus : String -> Int .
 refusedStatus why =

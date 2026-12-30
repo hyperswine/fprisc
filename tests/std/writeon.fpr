@@ -1,0 +1,93 @@
+unsafe base.
+# Intent: Stream.writeOn waits for ROOM through the Poller, and a wait for room
+# is not answered by bytes arriving.  The regression this catches is a writer
+# that waits any other way: Stream.write sleeps on its own timer (0.1 ms
+# doubling to 10 ms) and never registers with the poller, so it would never
+# show up in Poller.waiting; and a poller without a direction would wake the
+# writer for the peer's "ping" into a write that answers "again".
+#
+# Nothing here is a guessed size.  The socket is filled until the kernel has
+# refused for a while with nobody reading, so whatever the host's buffers are
+# the message that follows is more than they hold.  `run` is done twice: with
+# the kernel watcher, and with every watcher taken, where the poller falls
+# back to its timer loop (Os.poll and Os.readyFor) and must behave the same.
+T = use "std/typedactor".
+Clock = use "std/clock".
+Poller = use "std/poller".
+Tcp = use "std/tcp".
+Stream = use "std/stream".
+String = use "std/string".
+List = use "std/list".
+OS = use "std/os".
+
+need r = case r of Ok x -> x | Err why -> error why.
+
+# write until the socket has refused for 50 ms running: the bytes it took
+fill f chunk total = case OS.write f chunk of
+    Ok took -> fill f chunk (total + took)
+  | Err why ->
+      if why != "again" then error "fill: {why}"
+      else
+        _ = Sys.sleepUs 50000;
+        (case OS.write f chunk of
+            Ok took -> fill f chunk (total + took)
+          | Err again -> if again == "again" then total else error "fill: {again}").
+
+# look every millisecond until the poller holds exactly these waits (a look is
+# a message to the poller, so this is a wait on ITS state, not on a clock);
+# the bound only turns a hang into a failure that says so
+until p want tries =
+  if need (Poller.waiting p) == want then True
+  else if tries == 0 then False
+  else _ = Sys.sleepUs 1000; until p want (tries - 1).
+
+drain peer left pieces =
+  if left <= 0 then strJoin "" (List.reverse pieces)
+  else case Stream.read 65536 peer of
+      Ok bytes -> if String.len bytes == 0 then error "drain: closed with {left} bytes to come" else drain peer (left - String.len bytes) (bytes :: pieces)
+    | Err why -> error "drain: {why}".
+
+line i = "line {i} of a message larger than the socket was willing to take\n".
+
+run name p self =
+  me = T.address self;
+  l = need (Tcp.listen "127.0.0.1" 0);
+  peer = need (Tcp.connect "127.0.0.1" (Tcp.port l));
+  (conn, _) = need (Tcp.accept l);
+  f = Stream.fd conn;
+  filled = fill f (String.repeat 65536 "f") 0;
+  message = strJoin "" (List.map line (List.range 1 20000));
+  _ = print "{name}: the socket is full: {filled > 0}, and nobody waits yet: {need (Poller.waiting p)}";
+  _ = spawn (fn s -> _ = send me (case Stream.writeOn p message conn of Ok _ -> "written" | Err why -> "failed: {why}"); Unit);
+  _ = print "{name}: the writer sleeps on the poller: {until p (0, 1) 10000}";
+  # bytes ARRIVE on the socket the writer waits to write to
+  _ = need (Stream.write "ping" peer);
+  _ = spawn (fn s -> _ = send me (case Poller.awaitResult f p of Ok _ -> "readable" | Err why -> "failed: {why}"); Unit);
+  _ = print "{name}: the ping wakes a reader: {Clock.receiveWithin 10000 self}";
+  _ = print "{name}: and leaves the writer asleep: {need (Poller.waiting p)}, heard {receiveNow self}";
+  # the peer reads: room, and the writer goes on until all of it is out
+  all = drain peer (filled + String.len message) Nil;
+  _ = print "{name}: the peer reading wakes the writer: {Clock.receiveWithin 10000 self}";
+  _ = print "{name}: {String.len message} bytes past a full socket arrived whole: {String.sub all filled (String.len message) == message}";
+  _ = print "{name}: nobody waits: {need (Poller.waiting p)}";
+  _ = need (Stream.close conn);
+  _ = need (Stream.close peer);
+  _ = need (Tcp.stop l);
+  Unit.
+
+# every watcher the host has, so the next Poller.start finds none
+reserve ws = case OS.watchOpen Unit of Ok w -> reserve (w :: ws) | Err _ -> ws.
+release w = if OS.watchClose w then Unit else _ = Sys.sleepUs 1000; release w.
+releaseAll ws = case ws of Nil -> Unit | w :: rest -> _ = release w; releaseAll rest.
+
+main = T.withMailbox (fn self ->
+  p = Poller.start Unit;
+  _ = run "watcher" p self;
+  _ = Poller.stop p;
+  ws = reserve Nil;
+  q = Poller.start Unit;
+  _ = need (Poller.waiting q);   # it has started, on its timer, before the watchers go back
+  _ = releaseAll ws;
+  _ = run "timer fallback" q self;
+  _ = Poller.stop q;
+  print "done").

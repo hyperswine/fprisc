@@ -10,6 +10,7 @@
 # kernel: the primitives answer "again" when there is nothing yet, and these
 # functions put the ACTOR to sleep and retry -- other actors keep running.
 # The wait backs off from 0.1 ms to 10 ms, and returns to 0.1 ms on progress.
+# (`readOn` and `writeOn` wait through a std/poller Poller instead: no timer.)
 # WAITING ALLOCATES NOTHING (`Os.ready` answers a static Bool), so a session
 # that idles for a day is the size it was when it started.
 #
@@ -70,7 +71,8 @@ _rev : (xs : List a | measure xs) -> List a -> List a .
 _rev xs acc = ListCore.revOnto xs acc.
 
 # ---- writing ---------------------------------------------------------------------
-# ALL of the bytes, however many writes that takes
+# ALL of the bytes, however many writes that takes.  A full buffer is waited
+# out on the timer; a server with a Poller uses `writeOn` (below).
 write : String -> Stream -> Result Unit String .
 write bytes s = _writeGo bytes (fd s) 100.
 _writeGo : String -> Int -> Int -> Result Unit String .
@@ -296,7 +298,8 @@ readRest r = case r of Reader s head off pieces _ ->
 # The functions above wait by polling their own descriptor on a timer, which is
 # fine for a program with a few streams.  A SERVER hands its streams a Poller
 # (std/poller.fpr): the waiting actor then sleeps in its mailbox, and one actor
-# polls for everybody.
+# polls for everybody.  That holds for both directions: `readOn` waits for
+# bytes, `writeOn` for room.
 
 readOn : PL.Poller -> Int -> Stream -> Result String String .
 readOn p n s = _readOnGo p n (fd s).
@@ -307,6 +310,30 @@ _readOnGo p n f = Sys.loop (Err "again") (fn _ ->
   | Ok _ -> (case OS.read f n of
       Ok bytes -> (False, Ok bytes)
     | Err why -> if why == "again" then (True, Err why) else (False, Err why))).
+
+# ALL of the bytes, like `write`, but a full socket buffer is waited out
+# through the Poller: the actor sleeps in its mailbox until the descriptor has
+# room and writes again at once.  `write` sleeps on its timer instead, 0.1 ms
+# doubling to 10 ms, so a peer that drains in steps smaller than the message
+# costs it a timer period per step (measured on a 5,840-byte send buffer: a
+# 92 kB page in 0.15 s against 0.06 s; docs/2026-12-30-STREAM-WRITE-ON-POLLER.md).
+# The write is tried FIRST and the Poller asked only on "again": a write that
+# fits costs no message.  Err when the write fails, or the poller was stopped.
+writeOn : PL.Poller -> String -> Stream -> Result Unit String .
+writeOn p bytes s = _writeOnGo p bytes (fd s).
+_writeOnGo : PL.Poller -> String -> Int -> Result Unit String .
+_writeOnGo p bytes0 f =
+  (_, res) = Sys.loop (bytes0, Ok Unit) (fn st ->
+    (bytes, _) = st;
+    if String.len bytes == 0 then (False, ("", Ok Unit))
+    else case OS.write f bytes of
+        Ok took -> (True, (String.sub bytes took (String.len bytes - took), Ok Unit))
+      | Err why ->
+          if why != "again" then (False, (bytes, Err why))
+          else (case PL.awaitWritable f p of
+              Ok _ -> (True, (bytes, Ok Unit))
+            | Err stopped -> (False, (bytes, Err stopped))));
+  res.
 
 # a Reader whose waits go through a Poller: `readUntil`, `readLine`,
 # `readExactly` and `readRest` work on it unchanged
