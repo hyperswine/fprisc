@@ -809,3 +809,7 @@ they began.
 
 - [SRS: a step costs what its rules write](2026-12-29-SRS-INCREMENTAL-STEPS.md) (29 December): change record with measurements. The rewriting engine no longer goes over the whole state after a step or for an observation, the reference matcher is the default, and both matchers are compared with an independent engine on generated models. What is left of the [26 December proposal](2026-12-26-SRS-SIMULATION-OPTIMIZATIONS-PROPOSAL.md).
 - [How diagnostics are worded](2026-12-29-DIAGNOSTIC-STYLE.md) (29 December): the rule for every message: the program's words, first person for the compiler, expected before found, one certain repair. [The error message audit](2026-12-29-ERROR-MESSAGE-AUDIT.md) of the same day lists where the tree does not follow it yet and the order of work.
+
+## 30 December
+
+- [Stream.writeOn: a full socket is waited out on the Poller](2026-12-30-STREAM-WRITE-ON-POLLER.md) (30 December): change record with measurements. `std/poller` waits for room as well as for bytes (`awaitWritable`), `Stream.writeOn` and `Ws.send*On` write through it, and `Http.serveOn` and `std/live` use them; `Stream.write` is unchanged. The poller now needs `Os.watchArmEvents` and `Os.watchTakeEvents` from a machine.

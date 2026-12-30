@@ -975,7 +975,7 @@ _connection reg poller cfg app conn peer =
   (_, clean) = Sys.loop (ST.reader conn, True) (fn st ->
     (rd0, clean0) = st;
     case ST.readUntilWithin lim.readMs lim.header "\r\n\r\n" rd0 of
-        (Err why, rd) -> _ = _headRefused why rd conn; (False, (rd, clean0))
+        (Err why, rd) -> _ = _headRefused poller why rd conn; (False, (rd, clean0))
       | (Ok head, rd) ->
           (more, rd2, clean1) = _dispatch reg poller cfg app conn peer head rd;
           (more, (rd2, clean0 and clean1)));
@@ -985,11 +985,17 @@ _connection reg poller cfg app conn peer =
 # std/http's own server answers).  A connection that closed, or that sent
 # nothing before it went quiet (an idle keep-alive), just ends: an answer to
 # no request could be read as the answer to the next one.
-_headRefused : String -> ST.Reader -> ST.Stream -> Unit .
-_headRefused why rd conn =
+_headRefused : PL.Poller -> String -> ST.Reader -> ST.Stream -> Unit .
+_headRefused poller why rd conn =
   if why == "closed" or (why == "timed out" and ST.buffered rd == 0) then Unit
-  else _ = ST.write (H.renderResponse (H.text (H.refusedStatus "header: {why}") "bad request: header: {why}\n")) conn; Unit.
+  else _ = ST.writeOn poller (H.renderResponse (H.text (H.refusedStatus "header: {why}") "bad request: header: {why}\n")) conn; Unit.
 
+# Everything this server writes waits for room through the poller
+# (Stream.writeOn; the session's writer below likewise, Ws.sendTextOn): a page
+# larger than the socket's send buffer goes on the moment the browser has taken
+# some, where Stream.write slept out a timer period per refill
+# (docs/2026-12-30-STREAM-WRITE-ON-POLLER.md).  An app's own route handler is
+# handed the bare Stream and writes as it chooses.
 # (more, reader, clean): whether the connection carries another request, read from
 # `reader`, and whether this one left the actor fit to be reused
 _dispatch : unsafe Actor (Reg msg view gate ans) -> PL.Poller -> { body : List G.Attr | a } -> { cache : b | c } -> ST.Stream -> d -> String -> ST.Reader -> (Bool, ST.Reader, Bool) .
@@ -998,14 +1004,14 @@ _dispatch reg poller cfg app conn peer head rd =
   if String.len head == 0 then (True, rd, True)   # an empty line before a request (RFC 9112 2.2)
   else if path == "/ws" then (case H.requestOfHead H.limits head rd of
       (Ok req, rd2) -> (False, rd2, _session reg poller app conn req (ST.onPoller poller rd2))
-    | (Err why, rd2) -> _ = ST.write (H.renderResponse (H.text 400 "bad request: {why}\n")) conn; (False, rd2, True))
+    | (Err why, rd2) -> _ = ST.writeOn poller (H.renderResponse (H.text 400 "bad request: {why}\n")) conn; (False, rd2, True))
   else case _handlerFor cfg.handlers path of
       O.Some take -> (case take (ST.unread (String.cat head "\r\n\r\n") rd) conn peer of
           O.Some rd2 -> (True, rd2, False)
         | O.None -> (False, rd, False))
     | O.None -> (case H.requestOfHead H.limits head rd of
-          (Ok req, rd2) -> _ = ST.write (H.renderResponse (_pageResponse reg cfg app req)) conn; (False, rd2, True)
-        | (Err why, rd2) -> _ = ST.write (H.renderResponse (H.text (H.refusedStatus why) "bad request: {why}\n")) conn; (False, rd2, True)).
+          (Ok req, rd2) -> _ = ST.writeOn poller (H.renderResponse (_pageResponse reg cfg app req)) conn; (False, rd2, True)
+        | (Err why, rd2) -> _ = ST.writeOn poller (H.renderResponse (H.text (H.refusedStatus why) "bad request: {why}\n")) conn; (False, rd2, True)).
 
 # the request line's target ("/watch/abc?t=30")
 _targetOf : String -> String .
@@ -1046,13 +1052,13 @@ document cfg app sid view title = case app.view sid view app.cache of ((s, d), _
 # the upgrade, then THIS actor is the session's reader and a new one its writer.
 # The page says which protocol it speaks (lv=3) and, for routes, the address
 # it was opened at (url=/watch/abc).
-_session : unsafe Actor (Reg msg view gate ans) -> a -> { cache : b | c } -> ST.Stream -> { headers : List (String, String) | d } -> ST.Reader -> Bool .
+_session : unsafe Actor (Reg msg view gate ans) -> PL.Poller -> { cache : b | c } -> ST.Stream -> { headers : List (String, String) | d } -> ST.Reader -> Bool .
 _session reg poller app conn req rd = case WS.accept req of
-    Err why -> _ = ST.write (H.renderResponse (H.text 400 "{why}\n")) conn; True
+    Err why -> _ = ST.writeOn poller (H.renderResponse (H.text 400 "{why}\n")) conn; True
   | Ok head ->
-      _ = ST.write head conn;
+      _ = ST.writeOn poller head conn;
       params = Enc.query req.query;
-      writer = T.startWith (A.Dynamic 64) (fn self -> _writerStart (W.protocolOf (W.param "lv" params)) reg app conn self);
+      writer = T.startWith (A.Dynamic 64) (fn self -> _writerStart poller (W.protocolOf (W.param "lv" params)) reg app conn self);
       sid = _ask (T.current Unit) reg (Join writer (W.param "url" params));
       _ = (if sid == 0 then _writerFinished writer else _readingRouted reg app.codec app.route writer sid rd conn A.tidySmall);
       False.
@@ -1101,7 +1107,9 @@ _frameToReg codec route sid text = case J.parse text of
 # Until its Welcome the writer keeps what was pushed to it (a frame a command
 # sent while the session was arriving) and skips broadcasts, which the
 # Welcome supersedes; after the first page it sends the kept frames in order.
-_writerStart patches reg app conn self =
+# Its sends wait for room through the poller: while a slow page drains, the
+# writer sleeps in its mailbox beside the reader waiting on the same socket.
+_writerStart poller patches reg app conn self =
   (got, held) = Sys.loop (O.None, Nil) (fn st -> case st of (_, held0) ->
     m = T.take self;
     (case m of
@@ -1113,15 +1121,15 @@ _writerStart patches reg app conn self =
   (case got of
       O.None -> Unit
     | O.Some (WelcomeView sid view) -> (case app.view sid view app.cache of ((s, d), cache) ->
-        _ = WS.sendText (W.full s d) conn;
+        _ = WS.sendTextOn poller (W.full s d) conn;
         title = _titleOf app view;
-        _ = (if String.len title > 0 then WS.sendText (W.titleFrame title) conn else Ok Unit);
-        _ = L.each (fn text -> _ = WS.sendText text conn; Unit) (L.reverse held);
-        _writing patches reg app conn sid self (Wr (keep s) (keep d) 0 False 0 (keep cache) (O.Some view) (keep title)) A.tidySmall)
+        _ = (if String.len title > 0 then WS.sendTextOn poller (W.titleFrame title) conn else Ok Unit);
+        _ = L.each (fn text -> _ = WS.sendTextOn poller text conn; Unit) (L.reverse held);
+        _writing poller patches reg app conn sid self (Wr (keep s) (keep d) 0 False 0 (keep cache) (O.Some view) (keep title)) A.tidySmall)
     | O.Some (WelcomeInit sid s d) ->
-        _ = WS.sendText (W.full s d) conn;
-        _ = L.each (fn text -> _ = WS.sendText text conn; Unit) (L.reverse held);
-        _writing patches reg app conn sid self (Wr s d 0 False 0 app.cache O.None "") A.tidySmall).
+        _ = WS.sendTextOn poller (W.full s d) conn;
+        _ = L.each (fn text -> _ = WS.sendTextOn poller text conn; Unit) (L.reverse held);
+        _writing poller patches reg app conn sid self (Wr s d 0 False 0 app.cache O.None "") A.tidySmall).
 
 # the document's title for a projection ("" for an app without routes: never sent)
 _titleOf app view = case app.title of O.Some f -> f view | O.None -> "".
@@ -1131,8 +1139,8 @@ _titleOf app view = case app.title of O.Some f -> f view | O.None -> "".
 Wr cache view = Type (Wr (List String) (List String) Int Bool Int cache (O.Option view) String).
 # `app` is spelled out: this loop renders through it, so a bare `a` promised
 # the caller any type at all for something it projects `.view` from.
-_writing : Int -> Actor (Reg msg p gate ans) -> { view : Int -> p -> cache -> ((List String, List String), cache), same : p -> p -> Bool, title : O.Option (p -> String) | r } -> ST.Stream -> Int -> Self (Ans p) -> Wr cache p -> A.Tidy -> Unit .
-_writing patches reg app conn sid self wInit tInit =
+_writing : PL.Poller -> Int -> Actor (Reg msg p gate ans) -> { view : Int -> p -> cache -> ((List String, List String), cache), same : p -> p -> Bool, title : O.Option (p -> String) | r } -> ST.Stream -> Int -> Self (Ans p) -> Wr cache p -> A.Tidy -> Unit .
+_writing poller patches reg app conn sid self wInit tInit =
   _ = Sys.loop (wInit, tInit) (fn pair -> case pair of (w0, t0) ->
     case T.tidy self (w0, t0) of (Wr s d seen asked latest cache view title, t) ->
       m = T.take self;
@@ -1146,9 +1154,9 @@ _writing patches reg app conn sid self wInit tInit =
            _ = drop m;
            (True, (Wr s d v more latest cache view title, t))
          else (case app.view sid view2 cache of ((s2, d2), cache2) ->
-           sent = (case W.change patches s d s2 d2 of "" -> Ok Unit | frame -> WS.sendText frame conn);
+           sent = (case W.change patches s d s2 d2 of "" -> Ok Unit | frame -> WS.sendTextOn poller frame conn);
            title2 = _titleOf app view2;
-           retitled = (if title2 == title then Ok Unit else WS.sendText (W.titleFrame title2) conn);
+           retitled = (if title2 == title then Ok Unit else WS.sendTextOn poller (W.titleFrame title2) conn);
            s3 = keep s2;
            d3 = keep d2;
            cache3 = keep cache2;
@@ -1166,16 +1174,16 @@ _writing patches reg app conn sid self wInit tInit =
         | Model v view2 -> renderModel False v view2
         | ForceModel v view2 -> renderModel True v view2
         | Raw s2 d2 ->
-            sent = (case W.change patches s d s2 d2 of "" -> Ok Unit | frame -> WS.sendText frame conn);
+            sent = (case W.change patches s d s2 d2 of "" -> Ok Unit | frame -> WS.sendTextOn poller frame conn);
             s3 = keep s2;
             d3 = keep d2;
             _ = drop m;
             (case sent of
                 Ok _ -> (True, (Wr s3 d3 seen asked latest cache O.None title, t))
               | _ -> (False, (Wr s3 d3 seen asked latest cache O.None title, t)))
-        | Pong payload -> _ = WS.sendPong payload conn; _ = drop m; (True, (Wr s d seen asked latest cache view title, t))
-        | Push text -> _ = WS.sendText text conn; _ = drop m; (True, (Wr s d seen asked latest cache view title, t))
-        | _ -> _ = WS.sendClose 1001 conn; (False, (Wr s d seen asked latest cache view title, t))));
+        | Pong payload -> _ = WS.sendPongOn poller payload conn; _ = drop m; (True, (Wr s d seen asked latest cache view title, t))
+        | Push text -> _ = WS.sendTextOn poller text conn; _ = drop m; (True, (Wr s d seen asked latest cache view title, t))
+        | _ -> _ = WS.sendCloseOn poller 1001 conn; (False, (Wr s d seen asked latest cache view title, t))));
   Unit.
 
 # ---- reload: watch, rebuild, become ----------------------------------------------------------------
