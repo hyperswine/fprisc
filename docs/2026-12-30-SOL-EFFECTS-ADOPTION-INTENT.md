@@ -8,6 +8,10 @@ a small script (compiler at `05678455`). The wrappers in §1 and §2 as
 first written do not work; "Review findings" below says why, and §1, §2
 and §4 carry the corrections.
 
+[Direct calls with tracked effects](2026-12-31-DIRECT-CALLS-WITH-TRACKED-EFFECTS-INTENT.md)
+(31 December, proposed) keeps the library work here and argues against the
+codemod in §6.
+
 The named effects surface is already in the compiler. Sol scripts still
 talk to the host with `Proc.runNow`, `sh`, `Env.get` and `readPath`. This
 page proposes using the existing effects and handlers for that IO, so a
