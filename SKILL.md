@@ -58,7 +58,9 @@ main =
   `I32`/`I64` wrap. `F64` never mixes with
   `Int`: convert with `F64.ofInt`.
 - Every statement in a block binds: discard with `_ = e;`, or chain with `>>`.
-- Strings are UTF-8 bytes (`String.len`, `String.at` count bytes); `"{e}"` interpolates, `\{` is a brace.
+- Strings are UTF-8 bytes. The prelude's `String.len s` and `String.at s i` count bytes;
+  `String.at` panics outside the string, while `std/string`'s `get i s` answers `None` instead.
+  `"{e}"` interpolates, `\{` is a brace.
 - Cases and clauses must be exhaustive. Constructors are declared `Type (A | B Int)`;
   `Tok = Type 1 (Tok Int).` is linear (the `1` follows `Type`).
 - Nothing is private. A name with one leading `_` (`_go`, `_Node`) is marked "not
@@ -69,22 +71,25 @@ main =
   when a `T` is put into a string.
 - `List`, `Result` (`Ok`/`Err`) are in the prelude. std modules have their own
   names: `std/list` (`L.sum`, `L.range a b` includes b), `std/string` (`S.trim`),
-  `std/option` (`Some`/`None`), `std/map`, `std/file` (`F.readText`), `std/program`
-  (`P.args`, `P.fail 2 "msg"`), `std/actor`, `std/jsondoc`, `std/test`, `std/ui`,
-  `std/live`. Read the module's header comment in `std/` before using it: names
-  from other languages (`String.slice`, `List.range`) are Sol's, not native's.
+  `std/option` (`Some`/`None`), `std/map`, `std/sortedmap`, `std/file` (`F.readText`), `std/program`
+  (`P.args`, `P.fail 2 "msg"`), `std/actor`, `std/typedactor`, `std/json`, `std/jsondoc`, `std/test`, `std/ui`,
+  `std/live`. Read the module's header comment in `std/` before using it. In a native program, import `std/string` and `std/list` to use names such as `String.slice` and `List.range`.
 - std answers a `Result` when the outside world fails, and has no twin that stops
-  instead (`callOrDie`, `sendOrDie`, `KvLog.put` are gone). To stop on a failure
-  write `Result.unwrap (T.callSure me a q)` with `Result = use "std/result"`;
+  instead (`callOrDie`, `sendOrDie`, `KvLog.put` are gone). Return the failure to the caller where it can handle it. To stop at startup,
+  in a test, or on an impossible state, write `Result.unwrap (T.callSure me a q)`
+  with `Result = use "std/result".`;
   `Result.context "saving" r` puts a label in front of the reason. Do not write
   `_ = F.writeText ...;` and move on: that throws the failure away.
 
 ## Safety: what the checker asks for
 
 - **Recursion** needs a proof or a mark. `loop : (n : Int | measure n) -> Int .`
-  is proved when `n` decreases and the body stops at `n <= 0`; otherwise declare
+  is proved when `n` decreases and the body stops at `n <= 0`. Prefer `List.map`/folds,
+  recursion on the data itself, or a different measure. Only when termination
+  cannot be proved, as in an unbounded server loop, declare
   `loop : unsafe Int -> Int .`. Callers (except `main`) must be marked `unsafe`
-  too, or the file starts with `unsafe program.`. Prefer `List.map`/folds.
+  too. Mark individual functions rather than starting the file with
+  `unsafe program.`.
 - **Linear values** (`Vector`, handles, `T = Type 1 ...`) are used exactly once on
   every path, in a lambda or a local function too. Thread the new value each
   operation returns. A function that repeats or drops what it is given
@@ -109,6 +114,174 @@ dbl : Pos -> Int .
   multiplication. A refined alias as a `Record` field is refused: use a constructor
   field (`Account = Type (Account String Pos).`).
 
+## Don't / write instead
+
+These are patterns found across the FP-RISC apps; counts and examples are in the
+[overused-features report](docs/2026-12-31-APPS-OVERUSED-FEATURES.md).
+Below, each module is imported under its own name, for example
+`List = use "std/list".`, `String = use "std/string".`,
+`SortedMap = use "std/sortedmap".` and `Order = use "std/order".`.
+The data comes last in std calls.
+
+### Collections and loops
+
+- **Don't** index a list repeatedly in a loop (`L.get i xs`, `xs ! i`) or update it
+  by position (`L.setAt i x xs`).
+  **Write** a linear `Vector 1 a` for a single owner, built with `Vector.Lin.fromList xs`:
+  `(x, v1) = Vector.Lin.get i v`, then `Vector.Lin.set i y v1`.
+  For shared reads, use a persistent `Vector a` (`Vector.Lin.freeze` makes one)
+  and `std/vector`'s `get i v`, which answers `None` outside it.
+  For a sequential pass, use `List.indexedMap` or a fold instead.
+  **Fine:** one or two lookups, or a very short list.
+
+- **Don't** search an association list by key with `L.find (fn s -> s.id == id) xs`,
+  especially inside a loop.
+  **Write** an index once: `SortedMap.fromList Order.string pairs`, then
+  `SortedMap.get id index`. Use `std/map` (`Map.insert key value Map.strings`)
+  for hashed lookup.
+  **Fine:** a few lookups in a small constant table.
+
+- **Don't** use `L.member` on a growing set or `L.unique` on a large list.
+  `L.unique` is quadratic.
+  **Write** a `SortedMap` used as a set:
+  `seen = List.fold (fn m x -> SortedMap.insert x Unit m) SortedMap.strings xs`,
+  then `SortedMap.member x seen` and `SortedMap.remove x seen`.
+  `SortedMap.keys seen` gives the distinct elements in key order.
+  **Fine:** small literal sets, or deduplicating a small list while keeping its order.
+
+- **Don't** rebuild a whole map at every step when only a few entries change.
+  **Write** a map that is built once and carried through the steps.
+  Change one entry with `SortedMap.alter key (fn old -> ...) m`; combine two maps
+  with `SortedMap.union a b` (`a` wins on shared keys).
+  **Fine:** a one-off index, or a step that really replaces most of the data.
+
+- **Don't** write recursion over a list to transform, filter or accumulate it.
+  **Write** a std pipeline: `List.map`, `List.filterMap`, `List.fold`, `List.sum`.
+  Fusion sees standard library pipelines, not hand-written recursion.
+
+  ```
+  # Don't
+  doubles xs = case xs of Nil -> Nil | x :: rest -> (x * 2) :: doubles rest.
+  # Write
+  doubles xs = List.map (fn x -> x * 2) xs.
+  ```
+
+  **Fine:** tree walks, unusual parsers, and traversals with several lists or
+  early exits that the combinators cannot express.
+
+- **Don't** recurse with a manual index, or build `L.range 0 (n - 1)` just to walk it.
+  **Write** `List.indexedMap (fn i x -> ...) xs` when walking a list,
+  `List.foldRange (fn acc i -> ...) init a b` or `List.mapRange f a b` when only
+  the index matters, and `String.codes s` for the bytes of a string.
+  Both endpoints are inclusive, so iterate `0` to `n - 1` for `n` items.
+  **Fine:** a range that is itself the data you need, binary search, and heap walks.
+
+- **Don't** add a one-line wrapper or copy a helper that duplicates std.
+  **Write** the direct call, such as `List.length`, `List.reverse`, `String.lines`,
+  `String.startsWith prefix s` or `Encoding.hex`. Check the std module first.
+  **Fine:** a wrapper that adds a domain rule, validation or a fixed argument.
+
+- **Don't** append one element at a time in a loop (`acc + [x]`). Each append
+  copies `acc`.
+  **Write** `x :: acc` and reverse once at the end:
+  `List.reverse (List.fold (fn acc x -> if x > 0 then x :: acc else acc) [] xs)`.
+  To produce several elements from each input, use `List.concatMap f xs`.
+  **Fine:** a single append outside a loop.
+
+### Data and errors
+
+- **Don't** represent status, kind, mode or role as strings (`status == "ready"`).
+  **Write** a variant, `Role = Type (Reader | Writer | Admin).`, and decode
+  external text once at the boundary. Reject unknown values there.
+  For a JSON document, use `Json.decode @Role.codec text`.
+  **Fine:** open-ended names, and encoding or decoding at the boundary of an
+  external format.
+
+- **Don't** use `Int` as a flag (`dead == 1`) or as a code explained only in a
+  comment, and don't return `-1`, `0` or `""` to mean missing.
+  **Write** `Bool`, a `Type` variant, or `Option`.
+  **Fine:** preserve numeric encodings in save and wire codecs, and in compact
+  hardware or simulation arrays, converting at the boundary.
+
+- **Don't** call `error`, or write `Err e -> error ...`, for external input or IO.
+  The prelude's `parseInt` and `fileRead` panic on failure.
+  **Write** a function that returns `Result` or `Option`, using
+  `String.toInt` and `File.readText` (`File = use "std/file".`).
+  Chain and combine with `Result.andThen`, `Result.mapError` and `Result.collect`
+  (`Result = use "std/result".`). Use `String.get i s` for a byte position that
+  comes from input.
+
+  ```
+  # Don't
+  loadPort path = parseInt (fileRead path).
+  # Write
+  loadPort : String -> Result Int String .
+  loadPort path = File.readText path |> Result.andThen String.toInt |> Result.mapError (fn e -> "{path}: {e}").
+  ```
+
+  **Fine:** stopping at startup, in tests, or on an impossible internal state.
+  To stop on a `Result`, say so with `Result.unwrap`.
+
+- **Don't** pass long primitive tuples across modules, such as
+  `(String, String, Int, Bool)`.
+  **Write** a named record:
+  `Session = Record { id : String, user : String, expires : Int, active : Bool }.`
+  **Fine:** local pairs, coordinates and colours.
+
+- **Don't** build JSON or read structured data by joining and splitting text by hand.
+  **Write** `std/json` (`Json = use "std/json".`), which escapes the values:
+  `Json.render (Json.object [("file", Json.Text name)])`, and read with
+  `Json.parse text`. For typed data use `Json.encode`/`Json.decode`, or
+  `Wire.pickle`/`Wire.unpickle` from `std/wire`.
+  **Fine:** formats dictated by an external protocol, and compatibility readers
+  for legacy saves.
+
+- **Don't** repeat string concatenation in a loop
+  (`acc + piece` or `String.cat acc piece`).
+  **Write** `String.join ", " parts` or `String.concat parts`, which allocate once.
+  **Fine:** joining a few fixed pieces, or interpolating a single message.
+
+### Safety and waiting
+
+- **Don't** mark finite recursion `unsafe`, or mark a whole file with
+  `unsafe program.`, `unsafe module.` or `unsafe base.`.
+  **Write** a standard loop, recurse on the structure of the data, or declare a
+  termination measure:
+
+  ```
+  # Don't
+  countdown : unsafe Int -> Int .
+  # Write
+  countdown : (n : Int | measure n) -> Int .
+  countdown n = if n <= 0 then 0 else 1 + countdown (n - 1).
+  ```
+
+  If some code still needs `unsafe`, mark only that function and the callers
+  that need it.
+  **Fine:** truly unbounded loops, such as server and receive loops, and FFI.
+
+- **Don't** state an input requirement only in a comment
+  (`# clkDiv must be >= 2`).
+  **Write** a precondition, `clock : (clkDiv : Int | clkDiv >= 2) -> Int .`, or a
+  named refinement, `Divisor = Refine (n : Int | n >= 2).`.
+  **Fine:** comments that explain why a requirement exists, or requirements the
+  checker cannot express.
+
+- **Don't** sleep and retry in a loop while waiting for IO.
+  **Write** a wait on `std/poller` (`Poller = use "std/poller".`). Start one
+  with `Poller.start Unit`, then `Poller.awaitResult fd p` to wait for a read
+  or `Poller.awaitWritable fd p` to wait to write; both return a `Result`.
+  For a message with a timeout, use `Clock.receiveWithin ms self`
+  (`Clock = use "std/clock".`).
+  **Fine:** frame pacing, periodic jobs, and firmware that polls hardware.
+
+### These are fine as they are
+
+- Persistent `Vector` for snapshots that several readers share.
+- Actors (`std/typedactor`) for concurrent state; use plain functions for pure work.
+- `Proc.run` and `Proc.spawn` (`std/proc`) for real external tools, such as media
+  and archive programs.
+- Environment reads at startup, stored in a configuration value and passed on.
 ## Actors
 
 ```
@@ -150,7 +323,7 @@ one up with `T.unanswered to`. A handle that lost its type: `T.register
 
 ## State that survives a crash
 
-- `std/kvlog`: keys with JSON values in one file. `put`, `tryPutAll` (several, all or none),
+- `std/kvlog`: keys with JSON values in one file. `tryPut`, `tryPutAll` (several, all or none),
   `toDevice` (also after a loss of power).
 - `std/txn/durable`: the same, when a change goes with something done outside the program (a
   payment, a mail). `D.step` for what can be undone, `D.finishAfter` for the one command that
@@ -173,7 +346,8 @@ Fix the first group and rerun.
 - *unexpected ... expecting operator* near the next line: a missing `.` or `;`.
 - *is unsafe (recursive) but has no explicit signature*: add a measure or `unsafe`.
 - *call ... has arguments outside the linear fragment*: the measure cannot be
-  proved as written; use `unsafe`, or recurse on the list itself.
+  proved as written; recurse on the list itself or use a std loop. Use `unsafe`
+  only if termination cannot be proved.
 - *unbound name: X.y*: the module is not `use`d, or the function has another name.
 - *cannot unify F64 with Int*: convert one side.
 - `*** FPRISC PANIC ... precondition violated ... (in f)`: `f` is the caller to fix.
