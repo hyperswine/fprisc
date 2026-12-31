@@ -49,7 +49,7 @@ cabal test test:if-precedence-check test:module-path-check
 ```sh
 ./fpr sol tools/sol-only-check.sol
 ./fpr sol tests/sol-main-smoke.sol
-sol tests/run.sol --only assurance
+./fpr sol tests/run.sol --only assurance
 ```
 
 The [semantic property suite](docs/2026-12-24-SEMANTIC-PROPERTIES.md)
@@ -118,7 +118,8 @@ Some existing commands still invoke Bash or Python during the migration. When ch
 
 A file declares what it is written against -- `profile builtin.`,
 `profile base.` (the default), `profile extbase.`, `profile sol.`, or
-`unsafe base.` to mark it blanket-unsafe at the same time -- and the compiler
+`unsafe base.` to mark it blanket-unsafe at the same time (avoid this blanket
+form; see [Writing FP-RISC programs](#writing-fprisc-programs)) -- and the compiler
 is told where it runs: `--system=bare-metal | qos-native | qos-portable |
 posix`.  See [docs/2026-09-19-PROFILES.md](docs/2026-09-19-PROFILES.md) for the matrix.
 
@@ -182,8 +183,7 @@ priority, then the home, then the extra roots in order. QOS sets these automatic
 Standalone FP-RISC still needs neither variable.
 
 Both repositories retain the original monorepo history and tags; the split is a new
-working-tree change on `main`. Old tags describe the old combined layout. No Git
-remote is configured for this new repository. The split was taken from `qos-fpr` at
+working-tree change on `main`. Old tags describe the old combined layout. The split was taken from `qos-fpr` at
 `8936d1967e654304ff12755219e7e380583763f1` (manifest `../qos/docs/SPLIT-MANIFEST.json`).
 See `../qos/docs/2026-09-18-REPOSITORY-SPLIT.md` for ownership and release migration.
 
@@ -260,6 +260,37 @@ Core data types: from the surface AST through checked types, typed Core, the low
 
 Module system and hashing: how a module's BLAKE3 hash is computed from its pinned uses and its printed AST, and where it is written.
 
+## Writing FP-RISC programs
+
+Use the type or library function that matches the job. The
+[full list in SKILL.md](SKILL.md#dont--write-instead) has examples and exceptions,
+based on the [apps report](docs/2026-12-31-APPS-OVERUSED-FEATURES.md).
+Import the std modules you use, such as `List = use "std/list".`.
+
+| Don't | Write |
+|---|---|
+| Index or positionally update lists in a loop (`L.get`, `L.setAt`, `!`) | Linear `Vector 1` with `Vector.Lin.*`; `List.indexedMap` or a fold for sequential passes |
+| Search lists by key with `L.find` | `std/sortedmap` or `std/map` |
+| Use `L.member` or `L.unique` on growing sets | A `SortedMap` as a set; `L.unique` is quadratic |
+| Rebuild a map at every step | Keep the map and use `SortedMap.alter` or `SortedMap.union` |
+| Represent status, kind, mode or role as strings | `Type` variants, decoding external text once |
+| Use integer flags and codes, or `-1`, `0` and `""` for missing values | `Bool`, variants and `Option` |
+| Write list recursion by hand | `List.map`, `List.filterMap`, `List.fold`, `List.sum`, which the compiler can fuse |
+| Write manual index loops or walk `L.range` | `List.foldRange`, `List.mapRange`, `List.indexedMap`, `String.codes` |
+| Add wrappers that duplicate std | Direct calls to std |
+| Mark finite recursion or a whole file `unsafe` | A termination measure or refinement; `unsafe` only on unbounded loops and FFI |
+| Call `error` on bad input or failed IO | `Result` or `Option`, with `std/result`, `String.toInt` and `File.readText` |
+| Append one element at a time (`acc + [x]`) | Cons (`x :: acc`), then `List.reverse`; or `List.concatMap` |
+| Sleep and retry while waiting for IO | `Poller.awaitResult`, `Poller.awaitWritable` (`std/poller`), or `Clock.receiveWithin` |
+| Pass long primitive tuples between modules | Named `Record { ... }` types |
+| Build JSON as text by hand | `std/json`, such as `Json.render (Json.object [("file", Json.Text name)])` |
+| State input requirements only in comments | Preconditions and `Refine` types |
+| Concatenate strings repeatedly | `String.join` or `String.concat` |
+
+Small constant lists can stay lists. Persistent vectors are right for shared
+frozen snapshots, actors for concurrent state, `std/proc` for real external
+tools, and environment reads at startup.
+
 ## Comments are part of the source
 
 Each compiler module opens with a header, and the code below it carries its own
@@ -286,4 +317,4 @@ run `npm ci` and `npm run package`. The former shell release wrapper is archived
 
 ## Scripting
 
-Scripts around this project (build, test, release and other tooling) are written in [Sol](https://github.com/hyperswine/fprisc), the scripting language of the FP-RISC toolchain, and run with `sol script.sol`. Write new scripts in Sol only: no new Bash or Python scripts. Bash and Python scripts already here stay until they are ported. This is about tooling scripts, not programs written in those languages.
+Scripts around this project (build, test, release and other tooling) are written in [Sol](sol/SKILL.md), the scripting language of the FP-RISC toolchain, and run with `sol script.sol`. Write new scripts in Sol only: no new Bash or Python scripts. Bash and Python scripts already here stay until they are ported. This is about tooling scripts, not programs written in those languages.
