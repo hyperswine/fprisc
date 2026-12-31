@@ -1115,10 +1115,11 @@ solImpurePrimitives =
         "tempDir", "tempFile", "NativeGit.afterCommit", "NativeGit.query",
         "NativeGit.headLater", "NativeGit.tagAt", "NativeGit.pushLater",
         "NativeArchive.afterCommit", "Host.snapshot", "Proc.later", "Proc.query",
-        "Proc.queryReplayable", "Proc.afterCommit", "timeNow", "use", "run",
+        "Proc.queryWith", "Proc.queryReplayable", "Proc.afterCommit", "timeNow", "use", "run",
         "View.serve", "View.liveApp", "Env.get", "Env.all",
         "Fs.cwd", "Fs.home", "Fs.tempDir", "Script.exit", "Script.args",
-        "Script.name", "IO.print", "IO.eprint", "IO.readAll", "Defer.run", "Plan.record", "Http.get", "Http.head", "Fs.copyNew", "Fs.renameNew", "Proc.runUndoable"
+        "Script.name", "IO.print", "IO.eprint", "IO.readAll", "Defer.run", "Plan.record",
+        "Sys.uptimeMs", "Plan.openTrace", "Plan.noteTrace", "Plan.finishTrace", "Env.switch", "Http.get", "Http.head", "Fs.copyNew", "Fs.renameNew", "Proc.runUndoable"
       ]
 
 -- Names reachable from the run roots through static calls, tail calls and

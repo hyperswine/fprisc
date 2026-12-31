@@ -32,6 +32,7 @@ import qualified Sol.Serial as Serial
 import qualified Sol.FMath as FMath
 import System.IO.Unsafe (unsafePerformIO)
 
+import qualified Compiler.Switch as Switch
 import qualified Sol.Cap as Cap
 import qualified Sol.Digest as Digest
 import qualified Sol.Packed as Packed
@@ -294,12 +295,14 @@ mkHal cons scriptArgs tx preempts rt =
             r <- Serial.openPort path (fromIntegral baud)
             pure (resultV serialV r)
           _ -> vmPanic "Serial.openWith: not a serial capability")),
+      ("Proc.queryWith", (2, \[c, v] -> procWith c v (procQueryH [v]))),
       ("Proc.runWith", (2, \[c, v] -> procWith c v (procRunNowH [v]))),
       ("Proc.streamWith", (2, \[c, v] -> procWith c v (procDirectH "Proc.streamNow" StreamIO [v]))),
       ("Proc.inheritWith", (2, \[c, v] -> procWith c v (procDirectH "Proc.inheritNow" InheritIO [v]))),
       ("Http.requestWith", (3, \[c, opts, request] -> httpWith c request (httpHal "Http.request" [opts, request]))),
       ("Http.downloadWith", (5, \[c, opts, request, target, replace] -> httpWith c request (httpHal "Http.download" [opts, request, target, replace]))),
       ("Fs.copyWith", (4, \[c, source, VStr target, cap] -> fsWith "copy" c [target] (scriptHal "Fs.copyNow" [source, VStr target, cap]))),
+      ("Fs.removeWith", (2, \[c, VStr target] -> fsWith "remove" c [target] (scriptHal "Fs.removeNow" [VStr target]))),
       ("Fs.renameWith", (4, \[c, VStr source, VStr target, replace] -> fsWith "rename" c [source, target] (scriptHal "Fs.renameNow" [VStr source, VStr target, replace]))),
       ("Serial.write", (2, \[VBytes b, s] -> do
           k <- serialKey s
@@ -665,6 +668,10 @@ mkHal cons scriptArgs tx preempts rt =
       r <- ScriptIO.readTextLine io (boundedCap limit)
       pure (resultV textRead r)
     scriptHal "IO.cwd" [_] = resultV VStr <$> ScriptIO.cwd
+    scriptHal "Env.switch" [def, VStr key] =
+      resultV vBool . (>>= parseSwitch def key) <$> ScriptIO.environmentGet key
+    scriptHal "Env.parseSwitch" [def, VStr key, VStr val] =
+      pure (resultV vBool (parseSwitch def key (Just val)))
     scriptHal "Env.get" [VStr key] = resultV envValue <$> ScriptIO.environmentGet key
     scriptHal "Env.set" [VStr key, VStr value] = envChange "Env.set" key (Just value)
     scriptHal "Env.unset" [VStr key] = envChange "Env.unset" key Nothing
@@ -698,11 +705,19 @@ mkHal cons scriptArgs tx preempts rt =
       r <- ScriptIO.copyPublishNow source target (boundedCap cap) (isTrueV replace)
       case r of Right _ -> txForget tx target >> pure (); _ -> pure ()
       pure (fmap (VInt . fromIntegral) r)
+    scriptHal "Fs.removeNow" [VStr target] = fileImmediate "Fs.removeNow" "remove" target $ do
+      r <- Exc.try (ScriptIO.checkPath target >> removeFile target)
+      case r of Right _ -> txForget tx target >> pure (); _ -> pure ()
+      pure (fmap (const vUnit) r)
     scriptHal "Fs.renameNow" [VStr source, VStr target, replace] = fileImmediate "Fs.renameNow" "rename" target $ do
       r <- ScriptIO.renameNow source target (isTrueV replace)
       case r of Right _ -> txForget tx source >> txForget tx target >> pure (); _ -> pure ()
       pure (fmap (const vUnit) r)
     scriptHal name _ = vmPanic (name ++ ": invalid arguments")
+    -- Share the compiler's switch grammar without echoing environment values.
+    parseSwitch def key val = case Switch.switchValue (isTrueV def) key val of
+      Left _ -> Left ("invalid boolean setting " ++ key)
+      Right b -> Right b
     envChange name key value = do
       io <- runtime
       before <- ScriptIO.environmentGet key
@@ -1255,7 +1270,7 @@ mkHal cons scriptArgs tx preempts rt =
     decodeSink (VData a b []) | isCon "PipeDiscard" a b = pure Process.Discard
     decodeSink _ = vmPanic "invalid pipe output"
 
-    procQueryH [v] = txMarkExternal tx "Proc.query" >> (decodeProcessSpec v >>= runProcessH)
+    procQueryH [v] = sandboxCheck "Proc.query" >> txMarkExternal tx "Proc.query" >> (decodeProcessSpec v >>= runProcessH)
     procQueryH _ = vmPanic "Proc.query: arity"
 
     procAfterCommitH [v] = do

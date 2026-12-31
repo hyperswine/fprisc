@@ -132,7 +132,7 @@ immediateMainName = "topnow__main"
 -- A transactional `>` statement may not reach any of them; a `>!` may.
 immediateOperations :: S.Set Name
 immediateOperations = S.fromList (realtimeNames ++
-  [ "Env.set", "Env.unset", "Fs.copyNow", "Fs.copyPublishNow", "Fs.renameNow", "IO.readLine", "Sys.readLine"
+  [ "Env.set", "Env.unset", "Fs.copyNow", "Fs.copyPublishNow", "Fs.removeNow", "Fs.renameNow", "IO.readLine", "Sys.readLine"
   , "Stream.stdin", "Stream.openRead", "Stream.openWrite", "Stream.readChunk", "Stream.readLine"
   , "Stream.readCsv", "Stream.writeChunk", "Sha256.stream", "Http.request", "Http.download"
   , "Proc.runNow", "Proc.streamNow", "Proc.inheritNow", "Proc.pipeline", "Proc.start"
@@ -150,7 +150,7 @@ immediateOperations = S.fromList (realtimeNames ++
 tokenOperations :: S.Set Name
 tokenOperations = S.fromList
   [ "Serial.openWith", "Proc.runWith", "Proc.streamWith", "Proc.inheritWith"
-  , "Http.requestWith", "Http.downloadWith", "Fs.copyWith", "Fs.renameWith" ]
+  , "Http.requestWith", "Http.downloadWith", "Fs.copyWith", "Fs.removeWith", "Fs.renameWith" ]
 
 -- For each transactional statement (and a zero-arg `main` run as one), the
 -- immediate operations it can reach through top-level references. A

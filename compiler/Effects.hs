@@ -770,17 +770,18 @@ solPrimitiveClasses =
       ++ [ (n, MObserve)
            | n <- [ "readNow", "readLineNow", "Now", "NowLine", "IO.readLine", "Stream.stdin", "Stream.openRead",
                     "Stream.readChunk", "Stream.readLine", "Stream.readCsv", "Sha256.stream", "Serial.read",
-                    "Serial.expect", "Child.read", "Child.expect", "Child.wait", "Proc.query", "Proc.queryReplayable",
+                    "Serial.expect", "Child.read", "Child.expect", "Child.wait",
+                    "Env.get", "Env.switch", "Sys.uptimeMs", "Proc.queryWith", "Proc.query", "Proc.queryReplayable",
                     "NativeGit.query", "Http.get", "Http.head" ]
          ]
       ++ [(n, MCompensable "restore") | n <- ["Env.set", "Env.unset", "NativeGit.commitNow", "Fs.copyNew", "Fs.renameNew", "Proc.runUndoable"]]
       ++ [ (n, MIrreversible)
            | n <- [ "writeNow", "appendNow", "shNow", "NowSet", "NowAdd", "NowSh", "Fs.copyNow", "Fs.copyPublishNow",
-                    "Fs.renameNow", "Stream.openWrite", "Stream.writeChunk", "Http.request", "Http.download",
+                    "Fs.removeNow", "Fs.renameNow", "Stream.openWrite", "Stream.writeChunk", "Http.request", "Http.download",
                     "Proc.runNow", "Proc.streamNow", "Proc.inheritNow", "Proc.pipeline", "Proc.start",
                     "NativeGit.push", "Serial.open", "Serial.write", "Serial.close", "Child.open", "Child.write",
                     "Child.kill", "Serial.openWith", "Proc.runWith", "Proc.streamWith", "Proc.inheritWith",
-                    "Http.requestWith", "Http.downloadWith", "Fs.copyWith", "Fs.renameWith" ]
+                    "Http.requestWith", "Http.downloadWith", "Fs.copyWith", "Fs.removeWith", "Fs.renameWith" ]
          ]
 
 -- `Defer.run label work` does not run `work` where it stands: the work lands
@@ -831,7 +832,11 @@ classesReached withPerforms primClass tops e00 = nub (go S.empty (sFree e0) (per
   where
     e0 = withoutDeferredWork e00
     declared = declaredClasses tops
-    bodies = M.map (map withoutDeferredWork) (M.fromListWith (++) ([(n, b : guardExprs gs) | TBind n _ gs b <- tops] ++ [(n ++ "." ++ m, [b]) | TStruct n _ fs <- tops, (m, b) <- fs]))
+    -- A formal parameter such as List.map's f must not lead traversal
+    -- into an unrelated top-level function named f in the caller.
+    bodies = M.map (map withoutDeferredWork) $ M.fromListWith (++) $
+      [(n, map (SLam (concatMap patVars ps)) (b : guardExprs gs)) | TBind n ps gs b <- tops]
+        ++ [(n ++ "." ++ m, [b]) | TStruct n _ fs <- tops, (m, b) <- fs]
     guardExprs gs = [g | GBool g <- gs] ++ [g | GPat _ g <- gs]
     performs e = if not withPerforms then [] else [(displayName eff ++ "." ++ op, M.findWithDefault MIrreversible (eff, op) declared) | SPerform _ eff op _ <- universe e]
     go _ [] acc = acc
