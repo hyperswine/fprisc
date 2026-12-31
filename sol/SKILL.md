@@ -116,6 +116,16 @@ copies n text = positive n |>? (fn _ -> title text).
   `writeNow`/`appendNow`, `Fs.renameNow`, `Http.request`.
 - `print` is immediate in both.
 
+## What a script touches
+
+`fpr sol --effects script.sol` lists, for every function, the kinds of raw I/O
+it may reach: `IO.Proc`, `IO.Fs`, `IO.Net`, `IO.Env`, `IO.Clock`, `IO.Console`,
+`IO.Serial`, or plain `IO` for what no label describes (`read`, `write`,
+streams). They are inferred from direct calls; nothing has to be written.
+With `profile sol, effects.` a signature may declare them
+(`save : String -> Unit | effect IO.Fs.`) and is refused if it reaches more.
+`| effect IO` covers them all. See `docs/2026-12-31-IO-LABELS.md`.
+
 ## Checks and packages
 
 - Signatures may carry preconditions and refined aliases, and a body may say

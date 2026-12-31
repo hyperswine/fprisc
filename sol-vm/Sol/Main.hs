@@ -59,7 +59,7 @@ import Ownership.Shape (noUses, underNames)
 import Sol.Specialize (specializeFunctions)
 import Numeric (showHex)
 import Compiler.Compile.Support (impureViewPrimitives)
-import Effects (EffectEnv (..), EffectResult, checkEffectsIn, formatMutationReport, solPrimitiveClasses, effectDiagnostics, formatBlockRequirements, formatCapabilityReport, formatEffectsReport, formatPlanReport, formatRequirementsReport, fileHasEffects, lowerEffectsTraced)
+import Effects (EffectEnv (..), EffectResult, checkEffectsIn, formatMutationReport, solPrimitiveClasses, solPrimitiveLabels, effectDiagnostics, formatBlockRequirements, formatCapabilityReport, formatEffectsReport, formatPlanReport, formatRequirementsReport, fileHasEffects, lowerEffectsTraced)
 import Precond (PreInts (..), Tier (..), applyPreconds, expandRefined, plainName, preInts, preTable, refinedCtors, refinedErrors, refinedTable, refusals, shownName, validatePre, validatePreUses)
 import Safety (checkActorSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
 import Sol.Bytecode
@@ -331,7 +331,7 @@ runEffectInspection report path formatter = do
   let trustedForEffects = trustedNames <> S.fromList [n | TBind n _ _ _ <- ptopsExp]
       userNames = rootFunctions utopsCore
   plain <- plainNames utops
-  let effRes = checkEffectsIn solImpurePrimitives (EffectEnv (`S.member` trustedForEffects) (`S.notMember` userNames) plain (`M.lookup` solPrimitiveClasses)) (map evalForSafety (ptopsExp ++ topsExp))
+  let effRes = checkEffectsIn solImpurePrimitives (EffectEnv (`S.member` trustedForEffects) (`S.notMember` userNames) plain (`M.lookup` solPrimitiveClasses) (`M.lookup` solPrimitiveLabels)) (map evalForSafety (ptopsExp ++ topsExp))
   putStr (formatter path effRes topsExp userTopsExp)
   if null (effectDiagnostics effRes) then exitSuccess else exitFailure
 
@@ -821,7 +821,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       -- the script's own functions have their contracts inferred; a library's must declare them
       userNames = rootFunctions utopsCore
   plain <- plainNames utops
-  let effRes = checkEffectsIn solImpurePrimitives (EffectEnv isTrustedForEffects (`S.notMember` userNames) plain (`M.lookup` solPrimitiveClasses)) (map evalForSafety (ptopsExp0 ++ topsExp0))
+  let effRes = checkEffectsIn solImpurePrimitives (EffectEnv isTrustedForEffects (`S.notMember` userNames) plain (`M.lookup` solPrimitiveClasses) (`M.lookup` solPrimitiveLabels)) (map evalForSafety (ptopsExp0 ++ topsExp0))
       -- the pass always runs for a script: `| pure` / `IO` contracts need no
       -- feature, and the feature boundary is checked per file inside it
       effectsUsed = True

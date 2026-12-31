@@ -12,12 +12,13 @@ import Data.List (intercalate, isInfixOf, isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Diagnostic.Syntax (Diagnostic (..), DiagnosticCode (EffectError), diagnosticBody)
-import Effects (EffectContract (..), EffectEnv (..), EffectResult (..), checkEffects, checkEffectsIn, checkEffectsTrusting, defaultEffectEnv)
+import Effects (EffectContract (..), EffectEnv (..), EffectResult (..), checkEffects, checkEffectsIn, checkEffectsTrusting, defaultEffectEnv, formatEffectsReport, ioEffect, ioLabels, solPrimitiveClasses, solPrimitiveLabels)
 import Frontend.Parser (programWith)
 import Frontend.Syntax (MutClass (..), STop (..), Ty (..))
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
 import Modules (LoadResult (..), hashAST, loadProgram)
 import qualified Sol.Lang as SolLang
+import qualified Sol.Main as SolMain
 import System.Directory (getTemporaryDirectory, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, removeDirectoryRecursive)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..), exitFailure)
@@ -96,12 +97,12 @@ runChecks tmpDir = do
   expect
     "deploy contract parsed"
     ( M.lookup "deploy" (effectContractsMap r1)
-        == Just (EffectContract (S.fromList ["BuildConfig", "MainDB"]) (S.fromList ["Process", "Marker"]) False True False False)
+        == Just (EffectContract (S.fromList ["BuildConfig", "MainDB"]) (S.fromList ["Process", "Marker"]) False True False False S.empty)
     )
   expect
     "optimise contract parsed"
     ( M.lookup "optimise" (effectContractsMap r1)
-        == Just (EffectContract S.empty S.empty True True False False)
+        == Just (EffectContract S.empty S.empty True True False False S.empty)
     )
 
   -- 2. Combining effect/coeffect/pure with preconditions and resource bounds
@@ -2319,4 +2320,102 @@ runChecks tmpDir = do
              "main = print \"{pong 1}\"." ] )
   expectMsgs "the other function of that cycle still requires it" r51g ["in main: missing effect 'Log'"]
 
-  putStrLn "EffectsCheck: all 51 test groups passed!"
+  -- 52. The built-in labels of raw I/O (direct-calls intent, 31 Dec 2026):
+  --     inferred for a function without a contract, checked where a
+  --     signature lists them, and `IO` still covers them all. A regression
+  --     here is a function that starts a process passing as `| effect IO.Fs`,
+  --     a contract that lists `IO` no longer compiling, or a primitive added
+  --     to Sol with no row in the table (it would count as plain `IO`
+  --     without anyone having decided so).
+  let solNames = S.unions [SolMain.solImpurePrimitives `S.difference` impureViewPrimitives, SolMain.immediateOperations, SolMain.tokenOperations, M.keysSet solPrimitiveClasses]
+      unlabelled = S.toList (solNames `S.difference` M.keysSet solPrimitiveLabels)
+      strange = [(n, l) | (n, ls) <- M.toList solPrimitiveLabels, l <- S.toList ls, l `notElem` (ioEffect : ioLabels)]
+  expect ("every Sol primitive has a row in the label table; missing: " ++ show unlabelled) (null unlabelled)
+  expect ("the label table uses only the built-in labels: " ++ show strange) (null strange)
+  let labelEnv = defaultEffectEnv {envLabels = (`M.lookup` solPrimitiveLabels)}
+      labelled src = do
+        tops <- parseTops (unlines src)
+        pure (checkEffectsIn SolMain.solImpurePrimitives labelEnv tops, tops)
+      labelsOf res fn = S.toList (M.findWithDefault S.empty fn (effectIOLabels res))
+      spec d = "(ProcessSpec [\"true\", " ++ d ++ "] \"\" [] \"\" 5000)"
+      runs = ["h2 dir = Proc.runNow " ++ spec "dir" ++ ".", "h1 dir = h2 dir."]
+      refusedWith label src needles = do
+        (r, _) <- labelled src
+        expect (label ++ " (one error): " ++ show (map diagnosticBody (effectDiagnostics r))) (length (effectDiagnostics r) == 1)
+        expectMsgs label (effectDiagnostics r) needles
+      accepted label src = do
+        (r, _) <- labelled src
+        expect (label ++ ": " ++ show (map diagnosticBody (effectDiagnostics r))) (null (effectDiagnostics r))
+  -- 52a. inference, with no contract and no feature in the script
+  (r52a, t52a) <- labelled
+    [ "build dir = Proc.runNow " ++ spec "dir" ++ ".", "mark dir = writePath \"{dir}/ok\" \"done\".", "home u = Env.get \"HOME\".",
+      "quiet x = x + 1.", "both dir = (_ = mark dir; build dir).", "main = print \"{quiet 1}\"." ]
+  expect ("a script with direct calls is still accepted: " ++ show (map diagnosticBody (effectDiagnostics r52a))) (null (effectDiagnostics r52a))
+  expect ("labels are inferred from direct calls: " ++ show (effectIOLabels r52a))
+    (labelsOf r52a "build" == ["IO.Proc"] && labelsOf r52a "mark" == ["IO.Fs"] && labelsOf r52a "home" == ["IO.Env"]
+       && labelsOf r52a "both" == ["IO.Fs", "IO.Proc"] && M.notMember "quiet" (effectIOLabels r52a))
+  let report52a = formatEffectsReport "a.sol" r52a t52a
+  expect ("the effects report lists them as inferred: " ++ report52a)
+    (all (`isInfixOf` report52a) ["- build | effect IO.Proc  (inferred)", "- mark | effect IO.Fs  (inferred)", "- home | effect IO.Env  (inferred)"]
+       && not ("- quiet" `isInfixOf` report52a))
+  -- 52b. a declared label is checked, through helpers
+  refusedWith "a process under '| effect IO.Fs' is refused, with the primitive and the path"
+    (runs ++ ["save : String -> Unit | effect IO.Fs.", "save dir = (_ = writePath \"{dir}/ok\" \"x\"; _ = h1 dir; Unit).", "main = save \"d\"."])
+    ["in save: missing effect 'IO.Proc': it reaches the impure primitive 'Proc.runNow' via 'h2' via 'h1' (declare '| effect IO.Proc')"]
+  accepted "both labels declared are enough"
+    (runs ++ ["save : String -> Unit | effect IO.Fs, IO.Proc.", "save dir = (_ = writePath \"{dir}/ok\" \"x\"; _ = h1 dir; Unit).", "main = save \"d\"."])
+  refusedWith "a primitive with two labels needs both"
+    ["fetch : String -> Unit | effect IO.Net.", "fetch url = (_ = Http.download url \"out\"; Unit).", "main = fetch \"u\"."]
+    ["in fetch: missing effect 'IO.Fs': it reaches the impure primitive 'Http.download'"]
+  -- 52c. a primitive no label describes needs `IO`
+  refusedWith "write with a computed target is not IO.Fs"
+    ["raw : String -> Unit | effect IO.Fs.", "raw target = write target \"x\".", "main = raw \"t\"."]
+    ["in raw: missing effect 'IO': it reaches the impure primitive 'write', which no label describes (declare '| effect IO')"]
+  accepted "write with a computed target under IO" ["raw : String -> Unit | effect IO.", "raw target = write target \"x\".", "main = raw \"t\"."]
+  -- 52d. `IO` covers every label, and a label does not cover `IO`
+  accepted "a contract that lists IO may call one that lists labels"
+    (runs ++ ["go : String -> Unit | effect IO.Proc.", "go dir = (_ = h1 dir; Unit).", "old : String -> Unit | effect IO.", "old dir = go dir.", "main = old \"d\"."])
+  refusedWith "a contract that lists a label may not call one that lists IO"
+    ["old : String -> Unit | effect IO.", "old dir = print dir.", "go : String -> Unit | effect IO.Console.", "go dir = old dir.", "main = go \"d\"."]
+    ["in go: missing effect 'IO': it calls 'old', which declares IO (declare '| effect IO')"]
+  refusedWith "a callee's label has to be declared by its caller"
+    (runs ++ ["go : String -> Unit | effect IO.Proc.", "go dir = (_ = h1 dir; Unit).", "up : String -> Unit | effect IO.Fs.", "up dir = go dir.", "main = up \"d\"."])
+    ["in up: missing effect 'IO.Proc': it calls 'go', which declares IO.Proc (declare '| effect IO.Proc')"]
+  -- 52e. contracts written before there were labels mean what they did
+  refusedWith "a contract with no IO at all still asks for IO"
+    ["Log = Effect { info : String -> Unit }.", "step : String -> Unit | effect Log.", "step dir = (perform Log.info dir; writePath dir \"x\").",
+     "main = handle Log.info m -> Unit in { step \"d\" }."]
+    ["in step: missing effect 'IO': it reaches the impure primitive 'writePath' (declare '| effect IO')"]
+  refusedWith "a callee's label is raw I/O to a contract that declares none"
+    (runs ++ ["Log = Effect { info : String -> Unit }.", "go : String -> Unit | effect IO.Proc.", "go dir = (_ = h1 dir; Unit).",
+              "step : String -> Unit | effect Log.", "step dir = (perform Log.info dir; go dir).", "main = handle Log.info m -> Unit in { step \"d\" }."])
+    ["in step: missing effect 'IO': it calls 'go', which declares IO.Proc (declare '| effect IO')"]
+  -- 52f. deferred work is caused by the function that defers it
+  (r52f, _) <- labelled ["later d = Defer.run \"l\" (fn u -> Proc.runNow " ++ spec "d" ++ ").", "main = later \"d\"."]
+  expect ("Defer.run around a process reports IO.Proc: " ++ show (effectIOLabels r52f)) (labelsOf r52f "later" == ["IO.Proc"])
+  accepted "Defer.run under the label of its work"
+    ["later : String -> Unit | effect IO.Proc.", "later d = (_ = Defer.run \"l\" (fn u -> Proc.runNow " ++ spec "d" ++ "); Unit).", "main = later \"d\"."]
+  -- 52g. a capability token form is reported, and is not raw I/O to a contract
+  (r52g, _) <- labelled ["start c s = Proc.runWith c s.", "main = print \"x\"."]
+  expect ("a token form is reported under its label: " ++ show (effectIOLabels r52g)) (labelsOf r52g "start" == ["IO.Proc"])
+  accepted "a token form needs no label declared"
+    ["keep : String -> Unit | effect IO.Fs.", "keep d = (_ = writePath d \"x\"; Unit).", "start : a -> b -> c | effect IO.Fs.", "start c s = (_ = keep \"d\"; Proc.runWith c s).", "main = print \"x\"."]
+  -- 52h. a cycle shares what any of its functions reaches
+  (r52h, _) <- labelled ["ping n = (_ = timeNow Unit; pong n).", "pong n = (_ = readPath \"f\"; ping n).", "main = ping 1."]
+  expect ("both functions of a cycle have both labels: " ++ show (effectIOLabels r52h))
+    (labelsOf r52h "ping" == ["IO.Clock", "IO.Fs"] && labelsOf r52h "pong" == ["IO.Clock", "IO.Fs"])
+  -- 52i. a pure callback may not be one that declares a label
+  refusedWith "a function that declares a label is not a pure callback"
+    ["apply2 : (a -> b | pure) -> a -> b.", "apply2 f x = f x.", "stamp : Int -> Int | effect IO.Clock.", "stamp x = (_ = timeNow Unit; x).", "main = print \"{apply2 stamp 1}\"."]
+    ["'stamp' declares IO.Clock"]
+  -- 52j. where a front end has no table, an impure primitive is plain `IO`
+  t52j <- parseTops (unlines ["poke x = (print \"p\"; x).", "say : Int -> Int | effect IO.Console.", "say x = poke x.", "main = print \"{say 1}\"."])
+  let r52j = checkEffects impureViewPrimitives t52j
+  expect ("with no table an impure primitive is plain IO: " ++ show (effectIOLabels r52j)) (S.toList (M.findWithDefault S.empty "poke" (effectIOLabels r52j)) == [ioEffect])
+  expectMsgs "with no table a label is not enough for it" (effectDiagnostics r52j) ["in say: missing effect 'IO': it reaches the impure primitive 'print', which no label describes via 'poke'"]
+  -- 52k. a label has no operations
+  refusedWith "a label cannot be performed"
+    ["go x = perform IO.Proc.run x.", "main = go 1."]
+    ["'IO.Proc' is a built-in label of raw I/O and has no operations"]
+
+  putStrLn "EffectsCheck: all 52 test groups passed!"

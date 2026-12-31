@@ -1,7 +1,9 @@
 # Direct calls with tracked effects
 
-Kind: intent, 31 December 2026, read against `8f5c30b`. Nothing proposed here
-is built. "Checked" marks what was run on the released 0.24.0 Linux x86-64
+Kind: intent, 31 December 2026, read against `8f5c30b`. Steps 1 and 2 of §8
+(labels in the reports and in contracts) were built later the same day:
+[Built-in labels for raw I/O](2026-12-31-IO-LABELS.md). Nothing else proposed
+here is built. "Checked" marks what was run on the released 0.24.0 Linux x86-64
 toolchain; the rest is read from the source or proposed for the owner.
 
 This page answers [Use effects for IO in Sol scripts](2026-12-30-SOL-EFFECTS-ADOPTION-INTENT.md)

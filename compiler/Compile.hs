@@ -48,7 +48,7 @@ import Infer.State (IProf (..))
 import Frontend.Traverse (sFree, patVars)
 import Ownership.Shape (LShape, Owners (..), Uses)
 import Safety (Measure, measureCheck, checkActorSafety, actorProtocolPaths, safetyMeasures, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
-import Effects (EffectEnv (..), checkEffectsIn, effectDiagnostics, fileHasEffects, lowerCoeffects, usesEffectSurface)
+import Effects (solPrimitiveLabels, EffectEnv (..), checkEffectsIn, effectDiagnostics, fileHasEffects, lowerCoeffects, usesEffectSurface)
 import qualified Resource.NativeBudget as Budget
 import qualified Resource.Analysis as Resource
 import qualified Resource.Traps as Traps
@@ -890,7 +890,10 @@ checkAndLowerEffects report written anchoredDiagnostics opts inp foreignNames un
       -- a name from a spliced unit carries `@hash`: a library function, whose
       -- requirements must be declared rather than inferred
       -- (EffectEnv's second field)
-      effRes = checkEffectsIn (impureViewPrimitives `S.union` foreignNames) (EffectEnv isTrustedE ('@' `elem`) isPlainE (const Nothing)) tops0E
+      effRes = checkEffectsIn (impureViewPrimitives `S.union` foreignNames) (EffectEnv isTrustedE ('@' `elem`) isPlainE (const Nothing) nativeLabels) tops0E
+      -- the labels of raw I/O, for the primitives a native program has (a
+      -- function of its own may share a name with one of Sol's)
+      nativeLabels n = if S.member n impureViewPrimitives then M.lookup n solPrimitiveLabels else Nothing
       -- a program that uses none of the surface skips the pass
       effectsUsed = oSol opts || usesEffectSurface tops0E
       effErrs = if effectsUsed then written (effectDiagnostics effRes) else []
