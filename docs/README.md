@@ -818,4 +818,4 @@ they began.
 
 ## 31 December
 
-- [Direct calls with tracked effects](2026-12-31-DIRECT-CALLS-WITH-TRACKED-EFFECTS-INTENT.md) (31 December, intent): answers the 30 December page. Split `IO` into inferred built-in labels (`IO.Proc`, `IO.Fs`, ...) so direct calls are tracked without a rewrite, keep `perform` for decisions and substitution, drop the codemod, and decide on intercepting direct calls later.
+- [Direct calls with tracked effects](2026-12-31-DIRECT-CALLS-WITH-TRACKED-EFFECTS-INTENT.md) (31 December, intent): answers the 30 December page. Split `IO` into inferred built-in labels (`IO.Proc`, `IO.Fs`, ...) so direct calls are tracked without a rewrite, keep `perform` for decisions and substitution, drop the codemod, and decide on intercepting direct calls later. §4.1 says what tracking does not promise: a lost update between a read and a write is tracked and still happens.

@@ -194,6 +194,67 @@ failure, without unwinding. If nobody would answer differently, use a
 `--resume` continues a later run from a journal. Handlers do not give the
 second.
 
+### 4.1 What tracking does not promise
+
+Added later on 31 December, after #259 was merged. Three questions are easy
+to run together:
+
+| Question | Answered by |
+| --- | --- |
+| **Tracked.** What does this touch? | the inferred labels of §3 |
+| **Free of interference.** Can someone else's action break mine? | how the operation behaves: append only, one owner, a transaction |
+| **Correct.** Is this what was meant? | preconditions, postconditions, tests |
+
+A label answers only the first. Safety comes from the operation, not from its
+label. Logging to a service actor is safe to call directly because one actor
+owns the log, a message arrives whole, and the caller never reads it back.
+`IO.Console` or `IO.Fs` on the caller says none of that.
+
+A value that changes between a read and a write is the second question, not
+the third: it can be ruled out without knowing what the program is for.
+Checked on 0.24.0, with another process writing `other` to a file that holds
+`0`, while the script sleeps between its read and its write of
+`"{value}+script"`:
+
+| Script | Result |
+| --- | --- |
+| `>` with `readPath`, `writePath` | conflict found, statement run again, file holds `other+script` |
+| the same, with a `print` before the write | conflict found, retry refused because of the `print`, exit 1, file holds `other` |
+| `>!` with `readNow`, `writeNow` | no message, exit 0, file holds `0+script`: the other write is lost |
+
+`--effects` on the third script lists `readNow` and `writeNow` and has nothing
+to say about the pair. Labels would add `IO.Fs` and still say nothing.
+
+**Proposed, for decision (question 6):** an operation may also declare how it
+meets other actions on the same thing.
+
+| Kind | Meaning | Examples |
+| --- | --- | --- |
+| `append` | adds, and reads nothing back; safe to call directly | a log service, `appendNow`, a metric |
+| `read` | safe alone; the answer may be out of date when it is used | `readNow`, `Try.stat` |
+| `replace` | safe alone; loses an update if the new value came from a `read` | `writeNow` |
+| `update` | reads and writes as one step | proposed: `update path f` |
+
+This is a different axis from the mutation class, which says when an action
+lands and whether it can be undone. The checker could accept `append` in
+silence and **warn** where a `read` flows into a `replace` outside a
+transaction. A warning, not an error and not a proof: whether two paths name
+the same file is often unknown, and a single-user script may not care. The
+stronger help is a library where `update` is the easy call.
+
+`append` has limits of its own, and its documentation should state them:
+
+- **Order.** Entries from different actors land in some order. One event sent
+  as two messages can have another actor's entry between them.
+- **Delivery.** `send` never waits, and answers `Err "mailbox full"` or
+  `Err "dead actor"`. An audit trail has to look at that answer. Even `Ok`
+  means queued, not written.
+- **Files.** `appendNow` on a file with several writers is `append` only if
+  the host adds each entry in one step. That has not been checked here.
+
+So: labels say what a function may do, the kind of each operation says which
+combinations are safe, and contracts say whether the result is right.
+
 ## 5. Recovery: perform the decision, not the operation
 
 `Ops.runWithRetry` performs both `Process.run` and `ProcessFailure.resolve`,
@@ -313,6 +374,7 @@ library, and the compiler works out what that means.
 
 - `IO.Proc` does not say which command runs. A file changed by a child process
   is not reported as `IO.Fs`. Only capabilities and a sandbox limit that.
+- Labels do not rule out interference or a wrong result (§4.1).
 - Labels say what a function may do on some path, not what a run did.
   `--trace` answers the second.
 - Seven labels are a judgement. Splitting one later would leave old contracts
@@ -335,3 +397,8 @@ library, and the compiler works out what that means.
    or should `sol/lib` declare its labels first, as a trial?
 5. **Interception.** Is §6 wanted at all, or is a declared effect the right
    price for a dry run?
+6. **Interference.** Should operations declare `append`, `read`, `replace` or
+   `update` (§4.1), with a warning for a `read` that feeds a `replace` outside
+   a transaction? Recommended: write `update` for files first, since it helps
+   without any checker work, and count how many scripts have the pattern
+   before building the warning.
