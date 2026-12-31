@@ -15,7 +15,7 @@
 #       "hours": 2.08, "grams": 43.7, "material": "PETG-CF", "colour": "#955251", "thumb": true}]}
 #   STORE.queue.json      read: jobs waiting for a bed, with why they wait
 #     {"schema": 1, "updated": TIME, "queue": [{"id": "q7", "printer": "x2d", "job": NAME,
-#       "intent": TEXT, "added": TIME, "hours": 1.1, "grams": 9.3, "material": "PLA", "colour": "", "thumb": true}],
+#       "intent": TEXT, "added": TIME, "tried": TIME or "", "hours": 1.1, "grams": 9.3, "material": "PLA", "colour": "", "thumb": true}],
 #      "needs": [{"printer": "x2d", "short": false, "lines": [TEXT]}],
 #      "ignored": [{"printer": "x1c", "code": "0C00-0300-0002-0001", "note": TEXT}]}
 #   STORE.outcomes.jsonl  read: how the owner said a job came out (jobchecks.fpr)
@@ -25,6 +25,12 @@
 # statement, written down with its time; cofab reads it on the workshop machine
 # and runs its own send, with every check it always makes. A press older than
 # `releaseWindowS` is ignored there, so a late reader never starts a printer.
+# A press holds the job's button only while cofab may still act on it: until it
+# is that old, or until cofab says it tried that press ("tried" is the press's
+# time) and the job is still queued, which means the send was refused. After
+# either, the job shows as not pressed and can be pressed again. Before
+# 2026-12-31 any press held the button for good, so a job whose press went
+# stale or was refused could never be sent from the page.
 #
 # History comes from the printers' own reports, so it holds jobs sent from any
 # tool. A job is written once: when a printer that was seen running it reports
@@ -107,20 +113,26 @@ historyRow jobs outcomes e =
   J.object (L.append [("printer", J.Text (S.left 32 (text "printer" e))), ("job", J.Text (S.left 160 name)), ("result", J.Text (S.left 16 (text "result" e))),
     ("started", J.Text (S.left 32 (text "started" e))), ("ended", J.Text (S.left 32 (text "ended" e))), ("layers", J.Text (S.left 40 (text "layers" e))),
     ("error", J.Text (S.left 120 (text "error" e))), ("said", J.Text (saidFor outcomes name))] (shownFacts (factsFor jobs name))).
-queueRow releases q =
+# The time of a press, in seconds; 0 when the line has none.
+pressSeconds r = case get "at_s" r of J.Integer n -> n | _ -> 0.
+# Whether cofab may still act on a press at `now`: inside the window (a press with no time, or one
+# from a clock ahead of this one, is not), and not the press cofab already tried for this entry.
+live now tried r = now - pressSeconds r >= 0 and now - pressSeconds r <= releaseWindowS and text "at" r != "" and text "at" r != tried.
+queueRow now releases q =
   id = word 32 (get "id" q);
-  pressed = case L.find (fn r -> text "id" r == id) (L.reverse releases) of O.Some r -> S.left 32 (text "at" r) | O.None -> "";
+  tried = word 32 (get "tried" q);
+  pressed = case L.find (fn r -> text "id" r == id) (L.reverse releases) of O.Some r -> (if live now tried r then S.left 32 (text "at" r) else "") | O.None -> "";
   J.object (L.append [("id", J.Text id), ("printer", J.Text (word 32 (get "printer" q))), ("job", J.Text (word 160 (get "job" q))), ("intent", J.Text (S.left 300 (word 600 (get "intent" q)))),
     ("added", J.Text (word 32 (get "added" q))), ("released", J.Text pressed)] (shownFacts q)).
 needRow n = J.object [("printer", J.Text (word 32 (get "printer" n))), ("short", J.Boolean (flag (get "short" n))),
   ("lines", J.Sequence (L.map (fn s -> J.Text s) (L.filter (fn s -> s != "") (L.map (fn v -> word 200 v) (L.take 8 (items (get "lines" n)))))))].
 ignoredRow i = J.object [("printer", J.Text (word 32 (get "printer" i))), ("code", J.Text (word 24 (get "code" i))), ("note", J.Text (S.left 160 (word 300 (get "note" i))))].
 # Everything the page shows from the book, newest history first. `lines` is the history, oldest first.
-assemble lines jobsDoc queueDoc outcomes releases =
+assemble now lines jobsDoc queueDoc outcomes releases =
   jobs = L.take 400 (items (get "jobs" jobsDoc));
   J.object [("history", J.Sequence (L.map (historyRow jobs outcomes) (L.take shown (L.reverse lines)))),
     ("history_total", J.Integer (L.length lines)),
-    ("queue", J.Sequence (L.filter (fn q -> text "id" q != "" and text "printer" q != "") (L.map (queueRow releases) (L.take 24 (items (get "queue" queueDoc)))))),
+    ("queue", J.Sequence (L.filter (fn q -> text "id" q != "" and text "printer" q != "") (L.map (queueRow now releases) (L.take 24 (items (get "queue" queueDoc)))))),
     ("queue_updated", J.Text (word 32 (get "updated" queueDoc))),
     ("needs", J.Sequence (L.map needRow (L.take 24 (items (get "needs" queueDoc))))),
     ("ignored", J.Sequence (L.filter (fn i -> text "code" i != "") (L.map ignoredRow (L.take 32 (items (get "ignored" queueDoc))))))].
@@ -142,7 +154,7 @@ watch registry at ids me =
     kept = keep (L.append lines written);
     # The files are read on every third turn (six seconds); a new history line shows at once.
     _ = if turn % 3 == 0 or L.length written > 0 then
-        Registry.put registry (Registry.Book (assemble kept (document at.jobs) (document at.queue) (objects (slurp at.outcomes)) (objects (slurp at.releases))))
+        Registry.put registry (Registry.Book (assemble (C.now Unit) kept (document at.jobs) (document at.queue) (objects (slurp at.outcomes)) (objects (slurp at.releases))))
       else Unit;
     _ = C.sleepMs 2000;
     (True, (next, kept, turn + 1))); Unit.

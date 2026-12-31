@@ -44,8 +44,8 @@ main =
   jobs = need (J.parse "\{\"schema\": 1, \"jobs\": [\{\"job\": \"b\", \"printer\": \"p1s\", \"hours\": 2.08, \"grams\": 43.7, \"material\": \"PETG-CF\", \"colour\": \"#955251\", \"thumb\": true\}, \{\"job\": \"../x\", \"thumb\": true\}]\}");
   queue = need (J.parse "\{\"schema\": 1, \"updated\": \"2026-12-24T03:00:00Z\", \"queue\": [\{\"id\": \"q7\", \"printer\": \"x2d\", \"job\": \"spindle\", \"intent\": \"after the main bed\", \"grams\": 9.3, \"thumb\": true\}, \{\"printer\": \"x2d\"\}], \"needs\": [\{\"printer\": \"x2d\", \"short\": true, \"lines\": [\"PLA: need 9.3 g, 4 g left\", 7]\}], \"ignored\": [\{\"printer\": \"x1c\", \"code\": \"0C00-0300-0002-0001\", \"note\": \"laser\"\}, \{\"printer\": \"x1c\"\}]\}");
   outcomes = JobBook.objects "\{\"job\": \"b\", \"result\": \"poor\"\}\n\{\"job\": \"b\", \"result\": \"failed\"\}\n";
-  releases = JobBook.objects "\{\"id\": \"q7\", \"at\": \"2026-12-24T04:00:00Z\"\}\n";
-  book = JobBook.assemble history jobs queue outcomes releases;
+  releases = JobBook.objects "\{\"id\": \"q7\", \"at\": \"2026-12-24T04:00:00Z\", \"at_s\": 5000\}\n";
+  book = JobBook.assemble 5060 history jobs queue outcomes releases;
   rows = JobBook.items (JobBook.get "history" book);
   newest = O.withDefault J.Null (L.head rows);
   _ = check "history is newest first and joined with cofab's facts and the last answer" (JobBook.text "job" newest == "b" and JobBook.text "grams" newest == "43.7" and JobBook.text "hours" newest == "2.08"
@@ -54,6 +54,15 @@ main =
   _ = check "a job cofab did not send has no facts and no picture" (JobBook.text "grams" older == "" and JobBook.get "thumb" older == J.Boolean False);
   waiting = JobBook.items (JobBook.get "queue" book);
   _ = check "a queue entry with no id is dropped; a press is joined by id" (L.length waiting == 1 and JobBook.text "released" (O.withDefault J.Null (L.head waiting)) == "2026-12-24T04:00:00Z");
+  pressedAt now q r = JobBook.text "released" (O.withDefault J.Null (L.head (JobBook.items (JobBook.get "queue" (JobBook.assemble now history jobs q outcomes r)))));
+  _ = check "a press holds the button to the end of the window" (pressedAt (5000 + JobBook.releaseWindowS) queue releases == "2026-12-24T04:00:00Z");
+  _ = check "a press older than the window frees the button" (pressedAt (5001 + JobBook.releaseWindowS) queue releases == "");
+  _ = check "a press from a clock ahead does not hold it" (pressedAt 4999 queue releases == "");
+  _ = check "a press with no time does not hold it" (pressedAt 5060 queue (JobBook.objects "\{\"id\": \"q7\", \"at\": \"2026-12-24T04:00:00Z\"\}\n") == "");
+  refused = need (J.parse "\{\"schema\": 1, \"queue\": [\{\"id\": \"q7\", \"printer\": \"x2d\", \"job\": \"spindle\", \"tried\": \"2026-12-24T04:00:00Z\"\}]\}");
+  _ = check "a press cofab tried and refused frees the button at once" (pressedAt 5060 refused releases == "");
+  again = JobBook.objects "\{\"id\": \"q7\", \"at\": \"2026-12-24T04:00:00Z\", \"at_s\": 5000\}\n\{\"id\": \"q7\", \"at\": \"2026-12-24T04:02:00Z\", \"at_s\": 5120\}\n";
+  _ = check "a second press after a refusal holds it again" (pressedAt 5130 refused again == "2026-12-24T04:02:00Z");
   _ = check "needs keep their text lines and the short mark" (J.render (JobBook.get "needs" book) == J.render (need (J.parse "[\{\"printer\": \"x2d\", \"short\": true, \"lines\": [\"PLA: need 9.3 g, 4 g left\"]\}]")));
   _ = check "an ignored alert needs a code" (L.length (JobBook.items (JobBook.get "ignored" book)) == 1);
   _ = check "the queued job is found by id" (case JobBook.queued book "q7" of O.Some q -> JobBook.text "job" q == "spindle" | O.None -> False);
