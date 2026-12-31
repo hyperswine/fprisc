@@ -9,8 +9,10 @@ the pre-adoption tree. M1–M3 add a tested, opt-in library in
 M4–M6 remain proposed. No consumer migration or change of default is implied.
 
 [Direct calls with tracked effects](2026-12-31-DIRECT-CALLS-WITH-TRACKED-EFFECTS-INTENT.md)
-(31 December, proposed) keeps the library work here and argues against the
-codemod in §6.
+(31 December, proposed) keeps the library work here and argues against
+rewriting direct calls to `perform` across the tree (the codemod this page
+first proposed). Its labels are built:
+[Built-in labels for raw I/O](2026-12-31-IO-LABELS.md).
 
 The named effects surface is already in the compiler. Sol scripts still
 talk to the host with `Proc.runNow`, `sh`, `Env.get` and `readPath`. This

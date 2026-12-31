@@ -51,6 +51,9 @@ module Effects
     defaultEffectEnv,
     desugarHandledParams,
     ioEffect,
+    ioLabels,
+    isIOLabel,
+    solPrimitiveLabels,
     lowerCoeffects,
     lowerEffects,
     lowerEffectsTraced,
@@ -83,6 +86,7 @@ import Frontend.Normalize (effectiveFeatures, fileFeatures)
 import Frontend.Paths (shapeTyTable)
 import Data.List (foldl', intercalate, isInfixOf, isPrefixOf, nub, sort, (\\))
 import Data.Functor.Const (Const (..))
+import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as M
 import Data.Sequence (Seq (..))
 import qualified Data.Sequence as Seq
@@ -122,7 +126,11 @@ data EffectContract = EffectContract
     ecIO :: Bool,
     -- `| trusted pure`: the purity is believed, not checked; allowed only
     -- in modules on the trust list (v1.0 Q3, option A1)
-    ecTrusted :: Bool
+    ecTrusted :: Bool,
+    -- `| effect IO.Fs`: the kinds of raw I/O the function may reach, where
+    -- its signature names them in place of all of `IO`. Like IO they have
+    -- no operations and are never lowered.
+    ecIOLabels :: S.Set Name
   }
   deriving (Eq, Show)
 
@@ -160,7 +168,11 @@ data EffectResult = EffectResult
     -- inferred (scripts amendment, proposal A)
     effectInferred :: S.Set Name,
     -- callback parameters handled by their function (whole program)
-    effectHandledParams :: M.Map Name (M.Map Int ([Name], [Name]))
+    effectHandledParams :: M.Map Name (M.Map Int ([Name], [Name])),
+    -- the kinds of raw I/O each function without a contract may reach
+    -- (`IO` itself for a primitive no label describes); functions that
+    -- reach none are left out
+    effectIOLabels :: M.Map Name (S.Set Name)
   }
   deriving (Show)
 
@@ -183,11 +195,12 @@ effectContracts tops =
       let coeffs = S.fromList [c | Just ("$coeffect", SVar c) <- pres]
           effsAll = S.fromList [e | Just ("$effect", SVar e) <- pres]
           isIO = S.member ioEffect effsAll
-          effs = S.delete ioEffect effsAll
+          labels = S.filter isIOLabel effsAll
+          effs = S.delete ioEffect effsAll `S.difference` labels
           isPure = any (\case Just ("$pure", _) -> True; _ -> False) pres
           isTrusted = any (\case Just ("$trustedPure", _) -> True; _ -> False) pres
-          checked = isPure || isIO || not (S.null coeffs) || not (S.null effs)
-       in EffectContract coeffs effs isPure checked isIO isTrusted
+          checked = isPure || isIO || not (S.null coeffs) || not (S.null effs) || not (S.null labels)
+       in EffectContract coeffs effs isPure checked isIO isTrusted labels
     mergeContract a b =
       EffectContract
         { ecCoeffects = ecCoeffects a `S.union` ecCoeffects b,
@@ -195,7 +208,8 @@ effectContracts tops =
           ecPure = ecPure a || ecPure b,
           ecChecked = ecChecked a || ecChecked b,
           ecIO = ecIO a || ecIO b,
-          ecTrusted = ecTrusted a || ecTrusted b
+          ecTrusted = ecTrusted a || ecTrusted b,
+          ecIOLabels = ecIOLabels a `S.union` ecIOLabels b
         }
 
 -- Whether a program has anything for this pass to do: an effect or coeffect
@@ -237,6 +251,22 @@ contractKeys =
 ioEffect :: Name
 ioEffect = "IO"
 
+-- The built-in labels: `IO` by the kind of thing touched
+-- (docs/2026-12-31-DIRECT-CALLS-WITH-TRACKED-EFFECTS-INTENT.md, section 3).
+-- A primitive carries none, one or two of them. They are inferred for every
+-- function, shown in the reports, and checked where a signature lists them.
+-- `IO` covers them all, so a contract that lists `IO` means what it did.
+-- Nothing handles a label, and nothing is lowered for one.
+ioLabels :: [Name]
+ioLabels = ["IO.Proc", "IO.Fs", "IO.Net", "IO.Env", "IO.Clock", "IO.Console", "IO.Serial"]
+
+isIOLabel :: Name -> Bool
+isIOLabel = (`elem` ioLabels)
+
+-- `IO` or one of its labels: the names of the built-in effect
+builtinEffect :: Name -> Bool
+builtinEffect e = e == ioEffect || isIOLabel e
+
 hofEffectSigs :: [STop] -> M.Map Name HofEffectSig
 hofEffectSigs tops =
   M.fromListWith mergeHof
@@ -251,7 +281,7 @@ hofEffectSigs tops =
         { hofCoeffectVars = S.fromList [v | Just ("$coeffectVar", SStrI [SegStr v]) <- pres],
           hofEffectVars = S.fromList [v | Just ("$effectVar", SStrI [SegStr v]) <- pres],
           hofParamCoeffects = M.fromListWith S.union [(fromInteger i, S.singleton c) | Just ("$paramCoeffect", STup [SInt i, SVar c]) <- pres],
-          hofParamEffects = M.fromListWith S.union [(fromInteger i, S.singleton e) | Just ("$paramEffect", STup [SInt i, SVar e]) <- pres, e /= ioEffect],
+          hofParamEffects = M.fromListWith S.union [(fromInteger i, S.singleton e) | Just ("$paramEffect", STup [SInt i, SVar e]) <- pres, not (builtinEffect e)],
           hofParamCoeffectVars = M.fromListWith S.union [(fromInteger i, S.singleton v) | Just ("$paramCoeffectVar", STup [SInt i, SStrI [SegStr v]]) <- pres],
           hofParamEffectVars = M.fromListWith S.union [(fromInteger i, S.singleton v) | Just ("$paramEffectVar", STup [SInt i, SStrI [SegStr v]]) <- pres]
         }
@@ -325,11 +355,15 @@ data EffectEnv = EffectEnv
     envLibrary :: Name -> Bool,
     envPlain :: Name -> Bool,
     -- the mutation class of a primitive, where the profile has a table
-    envClass :: Name -> Maybe MutClass
+    envClass :: Name -> Maybe MutClass,
+    -- the labels of a primitive, where the profile has a table: `IO` alone
+    -- for one no label describes, none for one that only passes work on.
+    -- An impure primitive the table leaves out counts as `IO`.
+    envLabels :: Name -> Maybe (S.Set Name)
   }
 
 defaultEffectEnv :: EffectEnv
-defaultEffectEnv = EffectEnv (const False) (const False) (const False) (const Nothing)
+defaultEffectEnv = EffectEnv (const False) (const False) (const False) (const Nothing) (const Nothing)
 
 -- | Check with nothing trusted: `| trusted pure` is refused everywhere.
 checkEffects :: S.Set Name -> [STop] -> EffectResult
@@ -363,7 +397,8 @@ checkEffectsIn impurePrims env tops0 =
           effectDeclaredEffects = ccEffMap ctx,
           effectExitingEffects = ccExitingSet ctx,
           effectInferred = M.keysSet (ccInferredContracts ctx),
-          effectHandledParams = ccHandledParams ctx
+          effectHandledParams = ccHandledParams ctx,
+          effectIOLabels = ccIOLabels ctx
         }
 
 -- | The first of some searches to find something, in order. They share their
@@ -403,7 +438,7 @@ handledParams tops =
                 [ (fromInteger i, ([c], []))
                   | Just ("$paramCoeffect", STup [SInt i, SVar c]) <- pres, c `notElem` ownC, M.member c coeffMap ]
                   ++ [ (fromInteger i, ([], [e]))
-                       | Just ("$paramEffect", STup [SInt i, SVar e]) <- pres, e `notElem` ownE, e /= ioEffect, M.member e effMap ]
+                       | Just ("$paramEffect", STup [SInt i, SVar e]) <- pres, e `notElem` ownE, not (builtinEffect e), M.member e effMap ]
       ]
   where
     defined = S.fromList [n | TBind n _ _ _ <- tops]
@@ -783,6 +818,54 @@ solPrimitiveClasses =
                     "Child.kill", "Serial.openWith", "Proc.runWith", "Proc.streamWith", "Proc.inheritWith",
                     "Http.requestWith", "Http.downloadWith", "Fs.copyWith", "Fs.removeWith", "Fs.renameWith" ]
          ]
+
+-- The labels of Sol's primitives (direct-calls intent, section 3): every
+-- name in Sol's impure, immediate and capability-token lists and in the
+-- class table above has a row, and EffectsCheck group 52 fails when one is
+-- added without. `IO` alone is a primitive no label describes: what `read`
+-- and `write` touch is decided by their argument, and a stream may be a
+-- file, the terminal or a socket. `Defer.run` has none of its own: it
+-- causes what the work it is given does. The capability token forms carry
+-- the labels of the operation they guard, for the reports; no contract has
+-- to declare them (they are not in the impure set).
+solPrimitiveLabels :: M.Map Name (S.Set Name)
+solPrimitiveLabels =
+  M.fromList $
+    [(n, S.fromList ls) | (ls, ns) <- rows, n <- ns]
+  where
+    rows =
+      [ ( ["IO.Proc"],
+          [ "sh", "shq", "shStatus", "shNow", "Try.sh", "NowSh", "Proc.runNow", "Proc.streamNow", "Proc.inheritNow",
+            "Proc.pipeline", "Proc.start", "Proc.later", "Proc.afterCommit", "Proc.query", "Proc.queryWith",
+            "Proc.queryReplayable", "Proc.runUndoable", "Proc.runWith", "Proc.streamWith", "Proc.inheritWith",
+            "Child.open", "Child.write", "Child.read", "Child.expect", "Child.wait", "Child.kill" ] ),
+        ( ["IO.Fs"],
+          [ "open", "readAll", "writeAll", "close", "Try.readPath", "fileRead", "fileReadIfPresent", "fileWrite",
+            "fileAppend", "fileExists", "Try.ls", "Try.stat", "Try.exists", "Try.lstat", "Try.statKind", "Try.walk",
+            "Try.tempDir", "Try.tempFile", "logTo", "readPath", "readPathOr", "writePath", "mkdirp", "rm", "rmdir",
+            "moveText", "mv", "ls", "stat", "exists", "isDir", "isLink", "tempDir", "tempFile", "Fs.tempDir",
+            "Host.snapshot", "readNow", "writeNow", "appendNow", "Now", "NowSet", "NowAdd", "Fs.copyNew",
+            "Fs.renameNew", "Fs.copyNow", "Fs.copyPublishNow", "Fs.removeNow", "Fs.renameNow", "Fs.copyWith",
+            "Fs.removeWith", "Fs.renameWith", "Stream.openRead", "Stream.openWrite", "Sys.mtime",
+            "NativeGit.afterCommit", "NativeGit.query", "NativeGit.headLater", "NativeGit.tagAt",
+            "NativeGit.commitNow", "NativeArchive.afterCommit" ] ),
+        (["IO.Fs", "IO.Net"], ["NativeGit.push", "NativeGit.pushLater", "Http.download", "Http.downloadWith"]),
+        (["IO.Net"], ["Http.request", "Http.requestWith", "Http.get", "Http.head", "View.serve", "View.liveApp"]),
+        ( ["IO.Env"],
+          [ "Env.get", "Env.all", "Env.set", "Env.unset", "Env.switch", "Sys.env", "Sys.args", "Sys.name", "args",
+            "Script.args", "Script.name", "Fs.cwd", "Fs.home" ] ),
+        (["IO.Clock"], ["timeNow", "sleepMs", "Sys.uptimeMs", "Sys.timeUs", "Sys.sleepUs"]),
+        ( ["IO.Console"],
+          [ "print", "log", "input", "IO.print", "IO.eprint", "IO.readAll", "IO.readLine", "Sys.readLine", "Sys.stderr",
+            "readLineNow", "NowLine", "Stream.stdin" ] ),
+        ( ["IO.Serial"],
+          ["Serial.open", "Serial.openWith", "Serial.write", "Serial.read", "Serial.expect", "Serial.close"] ),
+        ( [ioEffect],
+          [ "read", "write", "use", "run", "fuelPreempts", "Script.exit", "Plan.record", "Plan.openTrace",
+            "Plan.noteTrace", "Plan.finishTrace", "Stream.readChunk", "Stream.readLine", "Stream.readCsv",
+            "Stream.writeChunk", "Sha256.stream" ] ),
+        ([], ["Defer.run"])
+      ]
 
 -- `Defer.run label work` does not run `work` where it stands: the work lands
 -- after the statement commits, as immediate work. So what `work` reaches is
@@ -1182,6 +1265,17 @@ lowerEffectsTraced tracing res emitHelpers tops0 =
       ctx = buildLowerCtx tracing res emitHelpers tops
    in evalState (concat <$> mapM (lowerTop ctx) tops) 0
 
+-- The raw I/O a report shows for a function: what its contract declares
+-- (`IO`, or its labels), or for one without a contract what was inferred.
+-- Labels come first and `IO` last: beside labels it says that something no
+-- label describes is reached as well.
+rawIOOf :: EffectResult -> Name -> [Name]
+rawIOOf res fn =
+  let found = case M.lookup fn (effectContractsMap res) of
+        Just c | not (S.member fn (effectInferred res)) -> if ecIO c then S.singleton ioEffect else ecIOLabels c
+        _ -> M.findWithDefault S.empty fn (effectIOLabels res)
+   in S.toList (S.delete ioEffect found) ++ [ioEffect | S.member ioEffect found]
+
 --------------------------------------------------------------------------------
 -- Startup requirements report (`sol --requirements`)
 --------------------------------------------------------------------------------
@@ -1336,21 +1430,22 @@ formatRequirementsReport path res tops =
                 | (n, ops) <- effs
               ]
     hofs = M.filterWithKey (\fn _ -> S.member fn userFns) (effectHofMap res)
-    contractNames = sort (nub (map fst contracts ++ M.keys hofs))
+    labelled = M.filterWithKey (\fn _ -> S.member fn userFns) (effectIOLabels res)
+    contractNames = sort (nub (map fst contracts ++ M.keys hofs ++ M.keys labelled))
     contractSection =
       if null contractNames
         then []
         else
           "  Checked functions:"
-            : [ "    - " ++ displayName fn ++ renderContract (M.lookup fn (effectContractsMap res)) (M.lookup fn hofs)
-                  ++ (if S.member fn (effectInferred res) then "  (inferred)" else "")
+            : [ "    - " ++ displayName fn ++ renderContract fn (M.lookup fn (effectContractsMap res)) (M.lookup fn hofs)
+                  ++ (if S.member fn (effectInferred res) || M.member fn labelled then "  (inferred)" else "")
                 | fn <- contractNames
               ]
-    renderContract mC mH =
+    renderContract fn mC mH =
       let isP = maybe False ecPure mC
           cs = maybe [] (map displayName . sort . S.toList . ecCoeffects) mC ++ maybe [] (sort . S.toList . hofCoeffectVars) mH
           es = maybe [] (map displayName . sort . S.toList . ecEffects) mC ++ maybe [] (sort . S.toList . hofEffectVars) mH
-                 ++ [ioEffect | maybe False ecIO mC]
+                 ++ rawIOOf res fn
        in if isP
             then (if maybe False ecTrusted mC then " | trusted pure" else " | pure")
             else
@@ -1502,11 +1597,11 @@ formatEffectsReport path res tops =
     effFns =
       sort
         [ fn
-          | fn <- nub (M.keys contracts ++ M.keys hofs),
+          | fn <- nub (M.keys contracts ++ M.keys hofs ++ M.keys labelled),
             let cs = maybe S.empty ecEffects (M.lookup fn contracts),
             let vs = maybe S.empty hofEffectVars (M.lookup fn hofs),
             let ps = maybe M.empty hofParamEffects (M.lookup fn hofs),
-            let io = maybe False ecIO (M.lookup fn contracts),
+            let io = not (null (rawIOOf res fn)),
             io || not (S.null cs) || not (S.null vs) || not (M.null ps)
         ]
     fnSection =
@@ -1515,13 +1610,14 @@ formatEffectsReport path res tops =
         else
           "  Effectful functions:"
             : [ "    - " ++ displayName fn ++ " | effect " ++ intercalate ", " (effList fn)
-                  ++ (if S.member fn (effectInferred res) then "  (inferred)" else "")
+                  ++ (if S.member fn (effectInferred res) || M.member fn labelled then "  (inferred)" else "")
                 | fn <- effFns
               ]
+    labelled = M.filterWithKey (\fn _ -> S.member fn userFns) (effectIOLabels res)
     effList fn =
       let cs = maybe [] (map displayName . sort . S.toList . ecEffects) (M.lookup fn contracts)
           vs = maybe [] (sort . S.toList . hofEffectVars) (M.lookup fn hofs)
-       in cs ++ vs ++ [ioEffect | maybe False ecIO (M.lookup fn contracts)]
+       in cs ++ vs ++ rawIOOf res fn
     statusSection =
       case effectDiagnostics res of
         [] -> ["Static check: OK"]
@@ -1857,7 +1953,8 @@ data CheckCtx = CheckCtx
     ccInferredContracts :: M.Map Name EffectContract,
     ccAllContracts :: M.Map Name EffectContract,
     ccHelperObligations :: M.Map Name (S.Set Name, S.Set Name),
-    ccHandledParams :: M.Map Name (M.Map Int ([Name], [Name]))
+    ccHandledParams :: M.Map Name (M.Map Int ([Name], [Name])),
+    ccIOLabels :: M.Map Name (S.Set Name)
   }
 
 buildCheckCtx :: S.Set Name -> EffectEnv -> [STop] -> CheckCtx
@@ -1885,7 +1982,7 @@ buildCheckCtx impurePrims env tops0 =
       inferredReqs = inferEffectReqs contracts coeffMap effMap siteMap
       inferredContracts =
         M.fromList
-          [ (fn, EffectContract cs es False True False False)
+          [ (fn, EffectContract cs es False True False False S.empty)
             | (fn, (cs, es)) <- M.toList inferredReqs,
               not (S.null cs && S.null es)
           ]
@@ -1911,8 +2008,55 @@ buildCheckCtx impurePrims env tops0 =
           ccInferredContracts = inferredContracts,
           ccAllContracts = allContracts,
           ccHelperObligations = helperObligations,
-          ccHandledParams = handled
+          ccHandledParams = handled,
+          ccIOLabels = inferIOLabels impurePrims env contracts siteMap
         }
+
+-- The labels of a primitive: what the profile's table says, or `IO` for an
+-- impure primitive the table does not have. Nothing for any other name.
+primLabels :: S.Set Name -> EffectEnv -> Name -> Maybe (S.Set Name)
+primLabels impurePrims env t = case envLabels env t of
+  Just ls -> Just ls
+  Nothing | S.member t impurePrims -> Just (S.singleton ioEffect)
+  Nothing -> Nothing
+
+-- What raw I/O a contract admits to: nothing for `| pure`, `IO` itself, or
+-- its labels.
+declaredIO :: EffectContract -> S.Set Name
+declaredIO c
+  | ecPure c = S.empty
+  | ecIO c = S.singleton ioEffect
+  | otherwise = ecIOLabels c
+
+-- The labels every function without a contract may reach, by the fixed point
+-- that infers named requirements: a primitive gives its own, a callee with a
+-- contract what the contract declares (its own check holds it to that), and
+-- any other callee what was found for it. Work handed to a primitive
+-- (`Defer.run`) counts where it is written, since the function causes it.
+-- This is a report, so it also follows the capability token forms, which no
+-- contract has to declare (`envLabels` has them, the impure set does not).
+inferIOLabels :: S.Set Name -> EffectEnv -> M.Map Name EffectContract -> M.Map Name [Site] -> M.Map Name (S.Set Name)
+inferIOLabels impurePrims env contracts siteMap =
+  M.filter (not . S.null) (M.map fst (leastByComponent siteTargets summary open))
+  where
+    open = M.filterWithKey (\fn _ -> M.notMember fn contracts) siteMap
+    summary memo sites = (S.unions (map (reach memo) (siteTargets sites)), S.empty)
+    reach memo t
+      | Just ls <- primLabels impurePrims env t = ls
+      | Just c <- M.lookup t contracts = declaredIO c
+      | otherwise = maybe S.empty fst (M.lookup t memo)
+
+-- every name a body refers to, calls, or passes on, lambdas' bodies included
+siteTargets :: [Site] -> [Name]
+siteTargets = concatMap $ \case
+  SiteRef _ _ t -> [t]
+  SiteCall _ _ t args -> t : concatMap (argTargets . snd) args
+  _ -> []
+  where
+    argTargets = \case
+      ArgVar t -> [t]
+      ArgLam ss -> siteTargets ss
+      _ -> []
 
 callbackPositionsOf :: M.Map Name (S.Set Int) -> Name -> S.Set Int
 callbackPositionsOf sigCallbackPositions fn =
@@ -2123,7 +2267,7 @@ checkEffectSig ctx (TSig fn _ pres) =
       badEffs =
         [ inDefinition fn (diagnostic EffectError Nothing (unknownEffectMsg ctx e))
           | e <- nub (effs ++ pEffs),
-            e /= ioEffect,
+            not (builtinEffect e),
             M.notMember e (ccEffMap ctx)
         ]
       unboundCoeffVars =
@@ -2148,6 +2292,7 @@ unknownCoeffectMsg ctx c =
 unknownEffectMsg :: CheckCtx -> Name -> String
 unknownEffectMsg ctx e
   | e == ioEffect = "'IO' has no operations: it cannot be performed or handled (raw I/O primitives perform it)"
+  | isIOLabel e = "'" ++ e ++ "' is a built-in label of raw I/O and has no operations: it cannot be performed or handled"
   | otherwise =
       if M.member e (ccCoeffMap ctx)
         then "'" ++ displayName e ++ "' is a coeffect, not an effect"
@@ -2266,38 +2411,60 @@ checkFunction ctx fn mContract sites =
       -- a declared contract without IO is a promise of no raw I/O
       -- (v1.0 Q3, option A3); `main`, `>` statements and functions
       -- without a contract may do I/O
+      -- one that lists labels promises no raw I/O but those kinds
+      declared = maybe S.empty ecIOLabels mContract
       ioErrs
         | not isChecked || isPure || maybe False ecIO mContract = []
-        | otherwise = case evalState (ioReach ctx sites) S.empty of
+        | otherwise = case evalState (ioReach ctx declared sites) S.empty of
             Nothing -> []
-            Just why -> [inDefinition fn (diagnostic EffectError Nothing ("missing effect 'IO': " ++ why ++ " (declare '| effect IO')"))]
+            Just (need, why) -> [inDefinition fn (diagnostic EffectError Nothing ("missing effect '" ++ need ++ "': " ++ why ++ " (declare '| effect " ++ need ++ "')"))]
    in nub (localErrs ++ callErrs ++ ioErrs)
 
--- Why this body may reach raw I/O: an impure primitive, a callee
--- whose contract lists IO, or either through an unannotated helper
--- or a callback it passes. Callees with a contract without IO stop
--- the walk: their own check covers them.
-ioReach :: CheckCtx -> [Site] -> State (S.Set Name) (Maybe String)
-ioReach ctx = firstFound . map (ioSite ctx)
+-- Why this body may reach raw I/O its contract does not declare, and what
+-- the contract would have to list: an impure primitive, a callee whose
+-- contract declares more, or either through an unannotated helper or a
+-- callback it passes. `declared` is the contract's labels. With none, any
+-- raw I/O is too much and `IO` is asked for, as before there were labels.
+-- With some, a primitive is too much when it has a label outside them, or
+-- no label at all (then only `IO` will do). Callees with a contract that
+-- stays inside `declared` stop the walk: their own check covers them.
+ioReach :: CheckCtx -> S.Set Name -> [Site] -> State (S.Set Name) (Maybe (Name, String))
+ioReach ctx declared = firstFound . map (ioSite ctx declared)
 
-ioSite :: CheckCtx -> Site -> State (S.Set Name) (Maybe String)
-ioSite ctx = \case
-  SiteRef _ _ t -> ioRef ctx t
-  SiteCall _ _ t args -> firstFound (ioRef ctx t : [ioArg ctx a | (_, a) <- args])
+ioSite :: CheckCtx -> S.Set Name -> Site -> State (S.Set Name) (Maybe (Name, String))
+ioSite ctx declared = \case
+  SiteRef _ _ t -> ioRef ctx declared t
+  SiteCall _ _ t args -> firstFound (ioRef ctx declared t : [ioArg ctx declared a | (_, a) <- args])
   _ -> pure Nothing
 
-ioArg :: CheckCtx -> ArgSummary -> State (S.Set Name) (Maybe String)
-ioArg ctx = \case
-  ArgVar t -> ioRef ctx t
-  ArgLam ss -> ioReach ctx ss
+ioArg :: CheckCtx -> S.Set Name -> ArgSummary -> State (S.Set Name) (Maybe (Name, String))
+ioArg ctx declared = \case
+  ArgVar t -> ioRef ctx declared t
+  ArgLam ss -> ioReach ctx declared ss
   _ -> pure Nothing
 
-ioRef :: CheckCtx -> Name -> State (S.Set Name) (Maybe String)
-ioRef ctx t
-  | S.member t (ccImpurePrims ctx) = pure (Just ("it reaches the impure primitive '" ++ displayName t ++ "'"))
-  | Just c <- M.lookup t (ccContracts ctx) = pure (if ecIO c then Just ("it calls '" ++ displayName t ++ "', which declares IO") else Nothing)
-  | Just ss <- M.lookup t (ccSiteMap ctx) = visitHelper t (ioReach ctx ss)
+ioRef :: CheckCtx -> S.Set Name -> Name -> State (S.Set Name) (Maybe (Name, String))
+ioRef ctx declared t
+  | S.member t (ccImpurePrims ctx) =
+      let reaches = "it reaches the impure primitive '" ++ displayName t ++ "'"
+          ls = fromMaybe (S.singleton ioEffect) (envLabels (ccEnv ctx) t)
+       in pure $ case undeclared ls of
+            _ | S.null declared -> Just (ioEffect, reaches)
+            [] -> Nothing
+            need : _
+              | need == ioEffect -> Just (ioEffect, reaches ++ ", which no label describes")
+              | otherwise -> Just (need, reaches)
+  | Just c <- M.lookup t (ccContracts ctx) =
+      pure $ case undeclared (declaredIO c) of
+        [] -> Nothing
+        need : _
+          | ecIO c -> Just (ioEffect, "it calls '" ++ displayName t ++ "', which declares IO")
+          | otherwise -> Just (if S.null declared then ioEffect else need, "it calls '" ++ displayName t ++ "', which declares " ++ intercalate ", " (S.toList (ecIOLabels c)))
+  | Just ss <- M.lookup t (ccSiteMap ctx) = visitHelperWith fmap t (ioReach ctx declared ss)
   | otherwise = pure Nothing
+  where
+    -- `IO` first: no label makes up for it
+    undeclared ls = [ioEffect | S.member ioEffect ls] ++ S.toList (S.delete ioEffect ls `S.difference` declared)
 
 -- Into a helper's body, once per walk: a helper on the way down is
 -- looked for already, and one walked before found nothing, or the
@@ -2307,13 +2474,17 @@ ioRef ctx t
 -- exponential in the call depth. What the walk finds names the
 -- helpers it went through.
 visitHelper :: Name -> State (S.Set Name) (Maybe String) -> State (S.Set Name) (Maybe String)
-visitHelper t walk = do
+visitHelper = visitHelperWith id
+
+-- the same for a walk that finds more than the reason (`over` reaches it)
+visitHelperWith :: ((String -> String) -> a -> a) -> Name -> State (S.Set Name) (Maybe a) -> State (S.Set Name) (Maybe a)
+visitHelperWith over t walk = do
   seen <- get
   if S.member t seen
     then pure Nothing
     else do
       put (S.insert t seen)
-      fmap (fmap (\why -> why ++ " via '" ++ displayName t ++ "'")) walk
+      fmap (fmap (over (\why -> why ++ " via '" ++ displayName t ++ "'"))) walk
 
 checkLocalSite :: CheckCtx -> Name -> S.Set Name -> S.Set Name -> S.Set Name -> Bool -> Site -> [Diagnostic]
 checkLocalSite ctx fn pureLocals baseC baseE isPure = \case
@@ -2477,6 +2648,7 @@ refImpurity ctx pureLocals (provided, handled) target
   | S.member target (ccImpurePrims ctx) = pure (Just ("it reaches the impure primitive '" ++ displayName target ++ "'"))
   | Just c <- M.lookup target (ccContracts ctx), ecPure c = pure Nothing
   | Just c <- M.lookup target (ccContracts ctx), ecIO c = pure (Just ("'" ++ displayName target ++ "' declares IO"))
+  | Just c <- M.lookup target (ccContracts ctx), not (S.null (ecIOLabels c)) = pure (Just ("'" ++ displayName target ++ "' declares " ++ intercalate ", " (S.toList (ecIOLabels c))))
   | not (S.null unprovided) || not (S.null unhandled) =
       pure (Just ("'" ++ displayName target ++ "' requires " ++ describeCaps unprovided unhandled))
   -- a helper's body is walked once, so what it may need there is what its own
