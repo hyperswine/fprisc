@@ -1,19 +1,36 @@
-# Estimated electricity used by each printer, and what it cost.
+# Electricity used by each printer, and what it cost: measured where a printer
+# has a power meter, estimated where it has none.
 #
-# Intent: nothing here is measured. The host has no power meter, so it counts
-# the seconds each printer reports a job running or preparing and multiplies
-# them by one average wattage for that model (`watts`, the maker's published
-# "average power when printing PLA"). Heating peaks, hotter materials, idle
-# time and an AMS drying are not seen, so read the figure as a rough floor for
-# PLA and too low for ABS or PC. Entry points: `start` (the counting actor),
-# `step` (one look, pure), `energyText` and `costText` (what the page shows),
-# `loadShown`/`saveShown` (the page's "show power usage" setting).
+# Intent: the host itself has no power meter. For a printer without one it
+# counts the seconds the printer reports a job running or preparing and
+# multiplies them by one average wattage for that model (`watts`, the maker's
+# published "average power when printing PLA"). Heating peaks, hotter
+# materials, idle time and an AMS drying are not seen, so read that figure as
+# a rough floor for PLA and too low for ABS or PC.
 #
-# The host writes two small files beside its store and reads nothing else:
+# A printer on an energy plug is measured instead. A separate process
+# (tapo-meter.sol, on a timer) writes each plug's reading to STORE.meters.json,
+# and this file adds up the differences of the plug's own energy counter. A
+# measured total is everything the plug delivered: idle time, heating and an
+# AMS drying included, so it reads higher than the estimate did. While a meter
+# is silent its printer's total waits for it (the counter's next difference
+# covers the silence); after `meterHoldS` without a reading the printer goes
+# back to the estimate.
+#
+# Entry points: `start` (the counting actor), `stepWith` (one look, pure; `step`
+# is the same look with no meters), `energyText` and `costText` (what the page
+# shows), `loadShown`/`saveShown` (the page's "show power usage" setting).
+#
+# The host writes two small files beside its store, and reads a third:
 #
 #   STORE.power.json     {"schema": 1, "since": TIME, "printers": [
-#                          {"id": "a1", "print_s": 5400, "energy_ws": 513000}]}
+#                          {"id": "a1", "print_s": 5400, "energy_ws": 513000,
+#                           "meter_wh": 101, "meter_at": 1798788193}]}
 #   STORE.settings.json  {"schema": 1, "show_power": true}
+#   STORE.meters.json    {"schema": 1, "meters": [
+#                          {"id": "x2d", "at": 1798788193, "watts": 93, "month_wh": 101}]}
+#                        (read only; `at` is Unix seconds, `month_wh` the plug's
+#                        counter for the calendar month)
 #
 # Energy is kept in watt-seconds as whole numbers, so nothing drifts and a
 # changed wattage only affects the seconds counted after it. A missing,
@@ -39,6 +56,17 @@ priceText = "33.14 c/kWh".
 # was stopped must not count the gap as printing.
 lookS = 5.
 maxGapS = 15.
+# A meter that has not answered for a day is taken as gone, and its printer is
+# estimated again. Shorter silences wait: the plug keeps counting while nobody
+# reads it, so the next reading's difference is the energy of the silence.
+meterHoldS = 86400.
+# The draw shown as "now" is a reading at most this old: three of the reader's
+# one-minute passes.
+meterFreshS = 180.
+# No reading may add more than the socket can deliver: 10 A at 240 V, which is
+# both the Australian outlet and the P110's rating, plus the counter's 1 Wh
+# step. A larger jump is a replaced or reset plug and only moves the baseline.
+socketWatts = 2400.
 # Average watts while printing PLA, by the model text of the printer's
 # configuration (Bambu Lab wiki, "Printer and AMS power parameters", read
 # 2026-12-26). Order matters: "a1 mini" before "a1", "x1e" before "x1".
@@ -56,15 +84,38 @@ text key value = O.withDefault "" (O.andThen J.asString (J.field key value)).
 whole key value = case get key value of J.Integer n -> (if n >= 0 then n else 0) | _ -> 0.
 # A printer draws its printing power while it heats for a job and while it runs it.
 printing p = text "connection" p == "ONLINE" and L.member (text "state" p) ["RUNNING", "PREPARE"].
-fresh id = {id = id, printS = 0, energyWs = 0}.
+# `meterWh` is the plug's counter at its last reading (-1 before the first), `meterAt` when that was (0 for never).
+fresh id = {id = id, printS = 0, energyWs = 0, meterWh = 0 - 1, meterAt = 0}.
 recall id rows = O.withDefault (fresh id) (L.find (fn r -> r.id == id) rows).
-# One look, `gapS` seconds after the last: every known printer's new totals.
-# A printer that is not in `printers`, or is not printing, keeps its totals.
-step gapS rows printers =
+# A reading of the meters file: the printer's id, when, the draw then, the plug's month counter.
+reading entry = {id = text "id" entry, at = whole "at" entry, watts = whole "watts" entry, monthWh = whole "month_wh" entry}.
+# Whether the printer's total is waiting on its meter at `now`, and not estimated.
+metered now r = r.meterAt > 0 and now - r.meterAt <= meterHoldS.
+# Watt-seconds a new reading adds. The first reading only sets the baseline. A
+# counter that went down restarted with the month, so its value is what the
+# plug delivered since. A jump the socket could not have delivered adds nothing.
+measured r m =
+  wh = if r.meterWh < 0 then 0 else if m.monthWh >= r.meterWh then m.monthWh - r.meterWh else m.monthWh;
+  if wh * 3600 <= socketWatts * (m.at - r.meterAt) + 3600 then wh * 3600 else 0.
+# One look at time `now`, `gapS` seconds after the last: every known printer's
+# new totals. Printing seconds are counted for every printer. Energy comes from
+# a new meter reading when there is one, from nothing while a meter is awaited,
+# and from the model's wattage otherwise. A printer that is not in `printers`
+# keeps its seconds; a reading dated after `now` is not taken.
+stepWith now meters gapS rows printers =
   dt = if gapS < 0 then 0 else if gapS > maxGapS then maxGapS else gapS;
-  L.map (fn r -> case L.find (fn p -> text "id" p == r.id) printers of
-      O.Some p -> (if printing p then {r | printS = r.printS + dt, energyWs = r.energyWs + dt * watts (text "model" p)} else r)
-    | O.None -> r) rows.
+  L.map (fn r ->
+    found = L.find (fn p -> text "id" p == r.id) printers;
+    busy = case found of O.Some p -> printing p | O.None -> False;
+    model = case found of O.Some p -> text "model" p | O.None -> "";
+    timed = if busy then {r | printS = r.printS + dt} else r;
+    case L.find (fn m -> m.id == r.id and m.at > r.meterAt and m.at <= now) meters of
+        O.Some m -> {timed | energyWs = timed.energyWs + measured r m, meterWh = m.monthWh, meterAt = m.at}
+      | O.None -> (if metered now r then timed
+          else (forgotten = {timed | meterWh = 0 - 1, meterAt = 0};
+                if busy then {forgotten | energyWs = forgotten.energyWs + dt * watts model} else forgotten))) rows.
+# The same look with no meters: every printer estimated.
+step gapS rows printers = stepWith 0 Nil gapS rows printers.
 pad2 n = if n < 10 then "0{n}" else str n.
 # "1.25 kWh" from watt-seconds, cut (not rounded) to hundredths.
 energyText ws = n = ws / 36000; "{n / 100}.{pad2 (n % 100)} kWh".
@@ -74,10 +125,16 @@ costText ws = c = costCents ws; "A${c / 100}.{pad2 (c % 100)}".
 # "12 h 05 min" of counted printing.
 timeText seconds = "{seconds / 3600} h {pad2 (seconds % 3600 / 60)} min".
 # What the register is given for one printer (merged into its public row).
-public since model r = J.object [("power_ws", J.Integer r.energyWs), ("power_print_s", J.Integer r.printS),
-  ("power_watts", J.Integer (watts model)), ("power_since", J.Text since)].
+# `power_metered` says the total is being measured; `power_now_w` is the plug's
+# latest draw, or -1 when there is no reading young enough to call "now".
+public now meters since model r =
+  latest = L.find (fn m -> m.id == r.id and now - m.at <= meterFreshS and m.at <= now) meters;
+  J.object [("power_ws", J.Integer r.energyWs), ("power_print_s", J.Integer r.printS),
+    ("power_watts", J.Integer (watts model)), ("power_since", J.Text since),
+    ("power_metered", J.Boolean (metered now r)),
+    ("power_now_w", J.Integer (case latest of O.Some m -> m.watts | O.None -> 0 - 1))].
 # ---- Files ----
-paths store = {totals = store + ".power.json", settings = store + ".settings.json"}.
+paths store = {totals = store + ".power.json", settings = store + ".settings.json", meters = store + ".meters.json"}.
 document path = case F.info path of
     Err _ -> J.object Nil
   | Ok about -> if about.size > limit then J.object Nil else
@@ -89,11 +146,13 @@ document path = case F.info path of
 restore ids doc =
   saved = items (get "printers" doc);
   rows = L.map (fn id -> case L.find (fn e -> text "id" e == id) saved of
-      O.Some e -> {id = id, printS = whole "print_s" e, energyWs = whole "energy_ws" e}
+      O.Some e -> {id = id, printS = whole "print_s" e, energyWs = whole "energy_ws" e,
+                   meterWh = (case get "meter_wh" e of J.Integer n -> (if n >= 0 then n else 0 - 1) | _ -> 0 - 1), meterAt = whole "meter_at" e}
     | O.None -> fresh id) ids;
   (rows, S.left 32 (text "since" doc)).
 render since rows = J.render (J.object [("schema", J.Integer 1), ("since", J.Text since),
-  ("printers", J.Sequence (L.map (fn r -> J.object [("id", J.Text r.id), ("print_s", J.Integer r.printS), ("energy_ws", J.Integer r.energyWs)]) rows))]) + "\n".
+  ("printers", J.Sequence (L.map (fn r -> J.object [("id", J.Text r.id), ("print_s", J.Integer r.printS), ("energy_ws", J.Integer r.energyWs),
+    ("meter_wh", J.Integer r.meterWh), ("meter_at", J.Integer r.meterAt)]) rows))]) + "\n".
 note what = _ = Sys.stderr "{C.iso (C.now Unit)} power usage: {what}\n"; Unit.
 save path since rows = case F.writeDurable path (render since rows) of Ok _ -> Unit | Err why -> note "cannot write {path}: {why}".
 modelOf printers id = case L.find (fn p -> text "id" p == id) printers of O.Some p -> text "model" p | O.None -> "".
@@ -106,8 +165,10 @@ watch registry at ids me =
     (rows, last, written, turn) = state;
     now = C.now Unit;
     printers = items (get "printers" (Registry.get registry));
-    next = step (now - last) rows printers;
-    _ = L.map (fn r -> Registry.put registry (Registry.Power r.id (public since (modelOf printers r.id) r))) next;
+    # The meters file is small and read on every look; a missing or broken one is no meters.
+    meters = L.map reading (items (get "meters" (document at.meters)));
+    next = stepWith now meters (now - last) rows printers;
+    _ = L.map (fn r -> Registry.put registry (Registry.Power r.id (public now meters since (modelOf printers r.id) r))) next;
     # The file is written once a minute, and only when a total moved.
     due = turn % 12 == 0 and next != written;
     _ = if due then save at.totals since next else Unit;

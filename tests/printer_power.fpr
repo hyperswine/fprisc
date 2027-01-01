@@ -2,6 +2,8 @@
 # only seconds a connected printer reports heating or running are counted, a
 # long gap between looks is capped (a host that slept must not bill the gap),
 # each model has its own wattage, and the texts the page shows are exact.
+# A printer on a power meter takes its energy from the differences of the
+# plug's counter instead: see the second half of `main`.
 unsafe base.
 Power = use "examples/printer-dashboard/powerusage".
 J = use "../std/json".
@@ -29,4 +31,33 @@ main =
   _ = check "time text: {Power.timeText 43500}" (Power.timeText 43500 == "12 h 05 min");
   (back, since) = Power.restore ["a1", "new"] (case J.parse (Power.render "2026-12-26T00:00:00Z" r2) of Ok v -> v | Err why -> P.fail 1 why);
   _ = check "totals survive the file, and a new printer starts at zero" (total "a1" back == total "a1" r2 and total "new" back == (0, 0) and since == "2026-12-26T00:00:00Z");
+  # ---- a printer on a power meter ----
+  meter at wh = [{id = "x2d", at = at, watts = 90, monthWh = wh}];
+  busy = [printer "x2d" "X2D" "RUNNING" "ONLINE", printer "a1" "A1" "RUNNING" "ONLINE"];
+  m0 = [Power.fresh "x2d", Power.fresh "a1"];
+  m1 = Power.stepWith 1000 (meter 990 100) 5 m0 busy;
+  _ = check "the first reading sets the baseline and adds nothing" (total "x2d" m1 == (5, 0));
+  _ = check "a printer without a meter is still estimated" (total "a1" m1 == (5, 475));
+  m2 = Power.stepWith 1005 (meter 990 100) 5 m1 busy;
+  _ = check "the same reading again adds nothing, and no estimate either" (total "x2d" m2 == (10, 0));
+  m3 = Power.stepWith 1065 (meter 1050 102) 5 m2 [printer "x2d" "X2D" "IDLE" "ONLINE"];
+  _ = check "a new reading adds the counter's difference, printing or not" (total "x2d" m3 == (10, 7200));
+  m4 = Power.stepWith 5000 (meter 4990 1) 5 m3 busy;
+  _ = check "a counter that restarted adds what it holds" (total "x2d" m4 == (15, 7200 + 3600));
+  m5 = Power.stepWith 5100 (meter 5050 900) 5 m4 busy;
+  _ = check "a jump the socket could not deliver only moves the baseline" (total "x2d" m5 == (20, 10800));
+  m6 = Power.stepWith 5105 (meter 6000 901) 5 m5 busy;
+  _ = check "a reading from the future is not taken" (total "x2d" m6 == (25, 10800));
+  m7 = Power.stepWith (5050 + Power.meterHoldS) Nil 5 m6 busy;
+  _ = check "a silent meter is waited for a day" (total "x2d" m7 == (30, 10800));
+  m8 = Power.stepWith (5051 + Power.meterHoldS) Nil 5 m7 busy;
+  _ = check "after a day of silence the printer is estimated again" (total "x2d" m8 == (35, 10800 + 1250));
+  shown = Power.public 1070 (meter 1050 102) "2027-01-01T00:00:00Z" "X2D" (case L.find (fn r -> r.id == "x2d") m3 of Option.Some r -> r | Option.None -> Power.fresh "x2d");
+  _ = check "the page is told the total is measured and the draw now" (J.field "power_metered" shown == Option.Some (J.Boolean True) and J.field "power_now_w" shown == Option.Some (J.Integer 90));
+  old = Power.public 2000 (meter 1050 102) "2027-01-01T00:00:00Z" "X2D" (case L.find (fn r -> r.id == "x2d") m3 of Option.Some r -> r | Option.None -> Power.fresh "x2d");
+  _ = check "an old reading is not shown as the draw now" (J.field "power_now_w" old == Option.Some (J.Integer (0 - 1)));
+  (kept, since2) = Power.restore ["x2d"] (case J.parse (Power.render "2027-01-01T00:00:00Z" m3) of Ok v -> v | Err why -> P.fail 1 why);
+  _ = check "the meter's baseline survives the file" (kept == [case L.find (fn r -> r.id == "x2d") m3 of Option.Some r -> r | Option.None -> Power.fresh "x2d"]);
+  (older, since3) = Power.restore ["a1"] (case J.parse "\{\"schema\":1,\"since\":\"x\",\"printers\":[\{\"id\":\"a1\",\"print_s\":7,\"energy_ws\":9}]}" of Ok v -> v | Err why -> P.fail 1 why);
+  _ = check "a file from before meters has no baseline" (older == [{id = "a1", printS = 7, energyWs = 9, meterWh = 0 - 1, meterAt = 0}]);
   print "printer power: ok".

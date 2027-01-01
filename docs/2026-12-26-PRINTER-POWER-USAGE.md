@@ -5,6 +5,10 @@ printer, an estimate of the electricity it has used and what that cost. It is of
 turns it on under **Settings** in the page header. The setting is one for every viewer and the
 host keeps it across restarts.
 
+> Since 1 January 2027 a printer on an energy plug is measured instead of estimated: see
+> [2027-01-01-TAPO-PLUG-IN-SOL.md](2027-01-01-TAPO-PLUG-IN-SOL.md). What follows still holds for
+> every printer without a plug.
+
 ## How the figure is reckoned
 
 Nothing is measured: the host has no power meter. `powerusage.fpr` looks at the register every

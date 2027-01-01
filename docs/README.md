@@ -826,3 +826,4 @@ they began.
 ## 1 January 2027
 
 - [FP-RISC codebase architecture review](2027-01-01-ARCHITECTURE-REVIEW.md) (1 January 2027, review): layout, nomenclature and hierarchy at `3464f79e`, no code changed. The top level and the dependency direction hold; `bench/` holds result records while benchmark programs are in `tests/bench/`, 29 modules sit loose at the root of `compiler/`, and `sol-vm/`, `tools/` and `tests/` mix concerns. Twelve ranked findings with proposed moves, none of them made.
+- [Reading a Tapo energy plug in Sol](2027-01-01-TAPO-PLUG-IN-SOL.md) (1 January 2027, done): the TPAP login (SPAKE2+ on P-256, AES-128-CCM) ported to Sol for the printer dashboard's power figures; 23 known answers pass and a real P110 reads the same as the Python client. The dashboard measures a plugged printer with it (`tapo-meter.sol` on a timer, counter differences in `powerusage.fpr`).
