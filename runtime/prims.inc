@@ -44,6 +44,29 @@ static V g_strJoin(V sepv, V list) {
   }
   return (V)out;
 }
+/* Intent: process complete SHA-256 blocks on hosted targets, retaining
+ * std/sha's immutable state, tail buffering and final padding. No input
+ * pointer survives an allocation. Non-hosted builds select the fallback. */
+#if defined(FPR_POSIX) && !defined(FPR_QOSAPP)
+#include "sha256.h"
+#endif
+static V g_sha256_blocks(V state, V bytes) {
+#if defined(FPR_POSIX) && !defined(FPR_QOSAPP)
+  str_t *s = want_str(state, "SHA-256 state"), *buf = want_str(bytes, "SHA-256 input");
+  if (s->len != 32) return (V)&empty_string;
+  uint32_t h[8];
+  for (unsigned i=0; i<8; ++i) h[i] = fpr_sha256_be32(s->bytes+4*i);
+  for (uw block=0; block<buf->len/64; ++block)
+    fpr_sha256_compress(h, buf->bytes+64*block);
+  uint8_t out[32];
+  for (unsigned i=0; i<32; ++i) out[i]=(uint8_t)(h[i/4]>>(24-8*(i%4)));
+  return (V)fpr_mkstr(out, sizeof out);
+#else
+  (void)state; (void)bytes;
+  return (V)&empty_string;
+#endif
+}
+
 /* ---- strCompare: byte order, -1 / 0 / 1 (prelude strCmp) ---------------
  * memcmp (a byte loop off posix) over the shorter length, then the lengths: the answer the
  * prelude's byte loop gave, at memcmp's speed (a map keyed by String

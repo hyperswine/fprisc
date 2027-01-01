@@ -992,6 +992,7 @@ FPR_FN(fpr_g_strlen, g_strlen, 1);
 FPR_FN(fpr_g_chr, g_chr, 1);
 FPR_FN(fpr_g_substr, g_substr, 3);
 FPR_FN(fpr_g_strJoin, g_strJoin, 2);
+FPR_FN(fpr_g_strSha256Blocks, g_sha256_blocks, 2);
 FPR_FN(fpr_g_strCompare, g_strCompare, 2);
 FPR_FN(fpr_g_strFindByte, g_strFindByte, 4);
 FPR_FN(fpr_g_strFindSpace, g_strFindSpace, 3);

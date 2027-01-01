@@ -126,7 +126,7 @@ else ifneq ($(FPR_TOOLCHAIN),.)
 fpr:
 	$(MAKE) -C "$(FPR_TOOLCHAIN)" fpr
 else
-fpr: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) $(SOL_PIXEL_SRC) compiler/cbits/fsx.c compiler/cbits/vecgpu.c compiler/cbits/handjit.c compiler/cbits/native_git.c compiler/cbits/native_archive.c compiler/cbits/native_host.c compiler/cbits/sol_digest.c compiler/cbits/fpr_blake3.c $(wildcard compiler/cbits/blake3/*) compiler/cbits/sol_http.c fp-risc.cabal Makefile
+fpr: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) $(SOL_PIXEL_SRC) compiler/cbits/fsx.c compiler/cbits/vecgpu.c compiler/cbits/handjit.c compiler/cbits/native_git.c compiler/cbits/native_archive.c compiler/cbits/native_host.c compiler/cbits/sol_digest.c runtime/sha256.h compiler/cbits/fpr_blake3.c $(wildcard compiler/cbits/blake3/*) compiler/cbits/sol_http.c fp-risc.cabal Makefile
 	@set -e; fresh=$$(mktemp ./.fpr.tmp.XXXXXX); trap 'rm -f "$$fresh"' 0; \
 	if command -v cabal >/dev/null 2>&1; then \
 	  $(NATIVE_PKG_ENV) cabal build exe:fpr; cp "$$($(NATIVE_PKG_ENV) cabal list-bin fpr)" "$$fresh"; \

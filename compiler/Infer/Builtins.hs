@@ -459,6 +459,7 @@ builtinEnv =
       ("String.sub", mono (TFn tStr (TFn tInt (TFn tInt tStr)))),
       -- Sol's names and contracts (Sol/Infer.hs): byte strings, 0-based, -1 = not found
       ("strJoin", mono (TFn tStr (TFn (TAp (TC "List") tStr) tStr))),
+      ("strSha256Blocks", mono (TFn tStr (TFn tStr tStr))), -- std/digest, empty means portable fallback
       ("strCompare", mono (TFn tStr (TFn tStr tInt))), -- byte order, -1/0/1 (runtime.c g_strCompare)
       -- std/string's byte scans (runtime.c g_strFindByte/g_strFindSpace/g_strDigits):
       -- charFrom s c i n, wordEnd s pos n, digitsGo s i n 0, answered and trapped as

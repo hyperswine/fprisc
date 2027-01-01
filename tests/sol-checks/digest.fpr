@@ -1,5 +1,6 @@
 unsafe base.
 D = use "std/digest".
+Sha = use "std/sha".
 bytes n = strJoin "" (byteGo (n - 1) Nil).
 byteGo i acc = if i < 0 then acc else byteGo (i - 1) (String.fromCode (band (i * 37 + 11) 255) :: acc).
 check ns = case ns of
@@ -8,6 +9,8 @@ check ns = case ns of
   s = bytes n;
   at = n / 2;
   st = D.init |> D.update (String.sub s 0 at) |> D.update "" |> D.update (String.sub s at (n - at));
+  # Cross-check the hosted update and the portable implementation.
+  _ = (if D.finish st == Sha.sha256 s then Unit else error "SHA-256 mismatch at {n}");
   _ = print "{n} {D.sha256 s} {D.sha1 s} {D.finish st}";
   check rest.
 main =

@@ -1,0 +1,14 @@
+# Intent: hosted blocks agree with the Builtin path across padding,
+# binary data, partial prefixes and a file read boundary.
+D = use "std/digest".
+S = use "std/sha".
+Lists = use "../std/list".
+check n =
+  bytes = strJoin "" (List.map (fn i -> String.fromCode (i % 256)) (Lists.range 1 n));
+  split = n / 3;
+  st = D.update (String.sub bytes 0 split) D.init;
+  got = D.finish (D.update (String.sub bytes split (n - split)) st);
+  if got == S.sha256 bytes and got == D.sha256 bytes then Unit else error "SHA-256 length {n}".
+main =
+  _ = Lists.each check [0,1,55,56,63,64,65,119,120,127,128,129,65535,65536,65537];
+  print "hosted SHA-256 OK".

@@ -57,6 +57,18 @@ update : String -> State -> State .
 update bytes st = case st of State h pending total ->
   buf = String.cat pending bytes;
   _blocks buf 0 (String.len buf) h (total + String.len bytes).
+# Keep the native acceleration boundary byte-oriented. A custom or
+# unsupported state always follows the reference implementation.
+updateWith : (String -> String -> String) -> String -> State -> State .
+updateWith blocks bytes st = case st of State h pending total ->
+  buf = String.cat pending bytes;
+  n = String.len buf;
+  if n < 64 then State h buf (total + String.len bytes)
+  else
+    raw = blocks (strJoin "" (_wordsToBytes h Nil)) buf;
+    if String.len raw != 32 then update bytes st
+    else State (List.map (fn i -> _word raw 0 i) [0,1,2,3,4,5,6,7]) (String.sub buf (n - n % 64) (n % 64)) (total + String.len bytes).
+
 # whole 64-byte blocks from `at`; what is left becomes the pending bytes
 _blocks : String -> Int -> (rem : Int | measure rem) -> List Int -> Int -> State .
 _blocks buf at rem h total =

@@ -1,5 +1,6 @@
 # docs/: a chronological record
 
+- [Debug information and remote debugging: intent](2026-12-30-DEBUG-INFO-AND-REMOTE-DEBUG-INTENT.md) — intent doc: DWARF from `fpr build` in three steps (line tables, unwind information, variables and types), then debugging ESP32 RISC-V boards running FP-RISC images or QOS from another machine over JTAG, with the open questions. Nothing built.
 - [Faster SRS simulations on the Sol VM](2026-12-26-SRS-SIMULATION-OPTIMIZATIONS-PROPOSAL.md) proposes shared rule dispatch and numerical loops that Sol can JIT compile.
 - [Sol ML threaded AVX2 matrix product](2026-12-25-SOL-ML-CPU-MATMUL.md) makes the portable CPU product up to 23.9 times faster and CPU Adam fits 6.1 to 15.5 times faster with bit-identical results, and lists what limits CPU training next.
 - [Sol GPU training on NVIDIA and PyTorch comparison](2026-12-25-SOL-ML-NVIDIA-RUNPOD.md) runs the GLES Adam shaders on a RunPod RTX PRO 4000, compares PyTorch CUDA, CPU and DirectML, and lists the 0.24.0 Linux release gaps.
