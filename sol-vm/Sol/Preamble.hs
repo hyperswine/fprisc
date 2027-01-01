@@ -514,10 +514,15 @@ prelude =
       -- Shared std collection modules use the native fork/join on Base;
       -- Sol assigns independent chunks to bounded GHC capabilities.
       "SolPar.listRun : (List a -> b) -> (b -> b -> b) -> List a -> b.",
+      "SolPar.listRunGrain : Int -> (List a -> b) -> (b -> b -> b) -> List a -> b.",
+      "parMapListGrain grain length splitAt chunkFn join input = SolPar.listRunGrain grain chunkFn join input.",
       "parMapList length splitAt mapChunk append xs = SolPar.listRun mapChunk append xs.",
-      "parMapVector f v = parVectorRun (fn chunk -> Vector.Lin.map f chunk) _solVectorAppend v.",
+      "parMapVector f v = parMapVectorGrain 128 f v.",
+      "parMapVectorGrain grain f v = parVectorRunGrain grain (fn chunk -> Vector.Lin.map f chunk) _solVectorAppend v.",
       "_solVectorAppend a b = (v, consumed) = Vector.Lin.fold (fn dst x -> Vector.Lin.push x dst) a b; _ = Vector.Lin.free consumed; v.",
       "SolPar.vectorRun : (VectorLin a -> b) -> (b -> b -> b) -> VectorLin a -> b.",
+      "SolPar.vectorRunGrain : Int -> (VectorLin a -> b) -> (b -> b -> b) -> VectorLin a -> b.",
+      "parVectorRunGrain grain chunkFn join input = SolPar.vectorRunGrain grain chunkFn join input.",
       "parVectorRun chunkFn join v = SolPar.vectorRun chunkFn join v.",
       "sortVecWith cmp v = Vector.Lin.fromList (sortListWith cmp (Vector.Lin.toList v)).",
       -- recursive fields live here as marked top-level helpers (struct fields take no signature)
@@ -606,7 +611,7 @@ halArities =
       ("F64.sqrt", 1), ("F64.sin", 1), ("F64.cos", 1), ("F64.tan", 1), ("F64.asin", 1), ("F64.acos", 1), ("F64.atan", 1), ("F64.exp", 1), ("F64.log", 1), ("F64.log2", 1), ("F32.sqrt", 1), ("F32.sin", 1), ("F32.cos", 1), ("F32.tan", 1), ("F32.asin", 1), ("F32.acos", 1), ("F32.atan", 1), ("F32.exp", 1), ("F32.log", 1), ("F32.log2", 1), ("F64.pow", 2), ("F64.atan2", 2), ("F32.pow", 2), ("F32.atan2", 2), ("F64.ofInt", 1), ("F64.toInt", 1), ("F64.ofF32", 1), ("F64.str", 1), ("F32.ofInt", 1), ("F32.toInt", 1), ("F32.ofF64", 1), ("F32.str", 1), ("Try.parseF64", 1),
       ("band", 2), ("bor", 2), ("bxor", 2), ("BITSET", 2), ("BITCLEAR", 2), ("BITMASK", 2), ("BITSHIFTL", 2), ("BITSHIFTR", 2), ("BITTEST", 2),
       ("map", 2), ("filter", 2), ("foldl", 3),
-      ("Pixel.tint", 3), ("SolPar.listRun", 3), ("SolPar.vectorRun", 3), ("Vector.Lin.new", 1), ("Vector.Lin.range", 2), ("Vector.Lin.mmul", 5), ("Vector.Lin.push", 2), ("Vector.Lin.len", 1), ("Vector.Lin.get", 2),
+      ("Pixel.tint", 3), ("SolPar.listRunGrain", 4), ("SolPar.vectorRunGrain", 4), ("SolPar.listRun", 3), ("SolPar.vectorRun", 3), ("Vector.Lin.new", 1), ("Vector.Lin.range", 2), ("Vector.Lin.mmul", 5), ("Vector.Lin.push", 2), ("Vector.Lin.len", 1), ("Vector.Lin.get", 2),
       ("Vector.Lin.set", 3), ("Vector.Lin.pack", 3), ("Vector.Lin.map", 2), ("Vector.Lin.filter", 2), ("Vector.Lin.fold", 3),
       ("Vector.Lin.toList", 1), ("Vector.Lin.fromList", 1), ("Vector.Lin.free", 1),
       ("Vector.Lin.dup", 1), ("Vector.Lin.Experimental.iota", 1),

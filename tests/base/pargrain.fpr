@@ -1,0 +1,24 @@
+# Intent: distinguish actual small-batch workers from a sequential stub.
+# Only prelude instrumentation may observe hart IDs, public callbacks stay pure.
+unsafe base.
+L = use "std/list".
+V = use "std/vector".
+check ok name = if ok then Unit else error "grain: {name}".
+mark i = "[{i}]".
+join a b = String.cat a b.
+nested x = L.sum (L.parMapGrain 1 (fn i -> i+x) [1,2,3]).
+run n grain =
+  xs = L.range 0 (n - 1);
+  expected = L.map mark xs;
+  _ = check (L.parMapGrain grain mark xs == expected) "list order";
+  _ = check (Vector.Lin.toList (V.parMapGrain grain mark (Vector.Lin.fromList xs)) == expected) "vector order";
+  _ = check (L.parMapReduceGrain grain mark join "" xs == strJoin "" expected) "list reduce";
+  check (V.parMapReduceGrain grain mark join "" (Vector.Lin.fromList xs) == strJoin "" expected) "vector reduce".
+main =
+  _ = L.each (fn n -> L.each (run n) [-1,0,1,3,128,9999999999999999999999999]) [0,1,2,3,7,8,31,255,256,257];
+  _ = check (L.parMapGrain 1 nested [1,2,3] == [9,12,15]) "nested";
+  ids = fn grain -> parMapListGrain grain L.length L.splitAt (fn chunk -> L.map (fn x -> hartId x) chunk) L.append (L.range 1 7);
+  count = fn grain -> L.length (L.unique (ids grain));
+  _ = check (count 1 == Int.min 7 (Sys.harts Unit) and count 3 == Int.min 2 (Sys.harts Unit)) "placement";
+  _ = check (count 0 == 1 and count 4 == 1 and count 128 == 1) "serial";
+  print "grain OK".

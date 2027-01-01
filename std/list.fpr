@@ -427,6 +427,14 @@ _eachGo f xs = case xs of Nil -> Unit | x :: r -> _ = f x; _eachGo f r.
 parMap : (a -> b | pure) -> List a -> List b | trusted pure .
 parMap f xs = parMapList length splitAt (fn chunk -> map f chunk) append xs.
 
+# Minimum items per lane for expensive pure work. Nonpositive means serial.
+parMapGrain : Int -> (a -> b | pure) -> List a -> List b | trusted pure .
+parMapGrain grain f xs = parMapListGrain grain length splitAt (fn chunk -> map f chunk) append xs.
+
 # Ordered chunk reduction. combine must be associative with two-sided identity zero.
 parMapReduce : (a -> b | pure) -> (b -> b -> b | pure) -> b -> List a -> b | trusted pure .
 parMapReduce project combine zero xs = parMapList length splitAt (fn chunk -> fold (fn acc x -> combine acc (project x)) zero chunk) combine xs.
+
+# Minimum items per lane for expensive pure work. Nonpositive means serial.
+parMapReduceGrain : Int -> (a -> b | pure) -> (b -> b -> b | pure) -> b -> List a -> b | trusted pure .
+parMapReduceGrain grain project combine zero xs = parMapListGrain grain length splitAt (fn chunk -> fold (fn acc x -> combine acc (project x)) zero chunk) combine xs.

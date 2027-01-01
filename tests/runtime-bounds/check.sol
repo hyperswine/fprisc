@@ -42,6 +42,8 @@ maps args = check (String.contains "parallel maps agree" (invoke args 0)) "paral
       check (parseInt (String.trim (invoke ["FPR_HARTS=1",exe] 0)) == 1) "one hart" >>
       build exe "tests/base/parmap.fpr" [];
   List.map (fn n -> maps ["FPR_HARTS={n}",exe]) [1,2,if online < 4 then online else 4] >>
+  build exe "tests/base/pargrain.fpr" [] >>
+  List.map (fn n -> check (String.contains "grain OK" (invoke ["FPR_HARTS={n}",exe] 0)) "grain {n}") [1,2,if online < 4 then online else 4] >>
   build exe "tests/base/parmap.fpr" ["--harts","1"] >>
   maps [exe] >>
   invoke ["FPR_HARTS=2",exe] 2 >>

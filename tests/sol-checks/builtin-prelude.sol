@@ -2,7 +2,7 @@
 #  - every std module that std/layers.tsv puts at core or builtin type-checks
 #    under `profile builtin` on bare metal, with that prelude;
 #  - core/builtin.fpr and core/prelude.fpr define no top-level name twice,
-#    except the functions the Base prelude replaces (parMapList);
+#    except the functions the Base prelude replaces (parMapList and parMapListGrain);
 #  - one builtin image that imports every one of those modules (a builtin
 #    image emits an imported module whole, so each one must link) and uses the
 #    prelude links, boots on QEMU virt and prints what it should, std/sha's
@@ -12,7 +12,7 @@
 # A finding is "builtin-prelude:<item>"; known gaps are rows in
 # tests/sol-checks-known-failures.tsv.
 H = use "helpers".
-replaced = ["parMapList"].
+replaced = ["parMapList", "parMapListGrain"].
 rowOf line = case String.split 9 line of n :: l :: rest -> [(n, l, String.join "\t" rest)] | _ -> [].
 catalogue root = List.concat (List.map rowOf (List.filter (fn l -> l != "" and not (String.startsWith "#" l)) (String.lines (readPath "{root}/std/layers.tsv")))).
 low root = List.concat (List.map (fn r -> (n, l, note) = r; if l == "core" or l == "builtin" then [(n, note)] else []) (catalogue root)).

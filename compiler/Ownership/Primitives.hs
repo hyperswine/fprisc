@@ -173,7 +173,7 @@ rows = M.fromList $
   -- pieces of a list or a vector that lanes work on at the same time are cut out of
   -- it, and what the lanes answer is joined two by two.
   ++ [ (f, Variables [Moved]) | f <- ["Defer.run", "Defer.done", "Defer.value", "Plan.record", "Script.replayable", "Stage.once", "BStr.cat"] ]
-  ++ [ (f, Variables [Moved, Moved]) | f <- ["SolPar.listRun", "SolPar.vectorRun"] ]
+  ++ [ (f, Variables [Moved, Moved]) | f <- ["SolPar.listRun", "SolPar.vectorRun", "SolPar.listRunGrain", "SolPar.vectorRunGrain"] ]
   -- A fold over a stream gives back what its function made of the state. Where reading
   -- fails, the `Err` comes without it, and nothing is left open: a file's writer
   -- closes with its statement (Sol.ScriptIO.closeRuntime), and the VM collects a store.

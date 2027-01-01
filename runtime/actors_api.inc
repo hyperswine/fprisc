@@ -1553,9 +1553,9 @@ FPR_FN(fpr_g_Sys_x2emailboxDeferredBytes, mailbox_deferred, 1);
 static V g_hart_id(V d) { (void)d; return TAG((sw)fpr_hart()->id); }
 static V g_harts(V d) { (void)d; return TAG((sw)fpr_live_harts); }
 
-static V par_claim(V size) {
+static V par_claim_lanes(V requested) {
   /* A local lease is meaningful only when this runtime owns the actors. */
-  if (fpr_plane_actors || fpr_current_pid() != 0 || fpr_live_harts < 2 || UNTAG(size) < 256) return TAG(1);
+  if (fpr_plane_actors || fpr_current_pid() != 0 || fpr_live_harts < 2 || !ISINT(requested) || UNTAG(requested) < 2) return TAG(1);
   acb_t *none = 0;
   if (!__atomic_compare_exchange_n(&par_owner, &none, fpr_hart()->current, 0,
                                    __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return TAG(1);
@@ -1563,8 +1563,11 @@ static V par_claim(V size) {
     par_release(fpr_hart()->current);
     return TAG(1);
   }
-  uw chunks = (uw)UNTAG(size) / 128;
+  uw chunks = (uw)UNTAG(requested);
   return TAG((sw)(chunks < fpr_live_harts ? chunks : fpr_live_harts));
+}
+static V par_claim(V size) {
+  return ISINT(size) ? par_claim_lanes(TAG(UNTAG(size) / 128)) : TAG(1);
 }
 static V par_worker(V slot, V entry) {
   uw hart = (uw)UNTAG(slot);
@@ -1617,6 +1620,7 @@ static V par_finish(V ignored) {
   }
   return V_UNIT;
 }
+FPR_FN(fpr_g_Par_x2eclaimLanes, par_claim_lanes, 1);
 FPR_FN(fpr_g_Par_x2eclaim, par_claim, 1);
 FPR_FN(fpr_g_Par_x2efinish, par_finish, 1);
 

@@ -586,6 +586,11 @@ par2 h f a g b =
 # Shared fork/join protocol. Only one group claims extra harts at a time.
 # Callbacks must be pure and their captures and results message-transferable.
 Par.claim : Int -> Int .
+Par.claimLanes : Int -> Int .
+
+# Intent: never split below the requested per-lane minimum. Divide first
+# so huge or nonpositive grain values cannot overflow the native boundary.
+_parLanes n grain = if grain <= 0 then 1 else Par.claimLanes (n / grain).
 Par.finish : Unit -> Unit .
 
 Par.worker : Int -> (Self q -> Unit) -> Actor q .
@@ -615,10 +620,13 @@ _parMapReply parent chunkFn chunk u = case sendLinear parent (chunkFn chunk) of
 _parMapHart offset = (hartId 0 + offset) % Sys.harts Unit.
 
 parMapList : unsafe (a -> Int) -> (Int -> a -> (a, a)) -> (a -> b) -> (b -> b -> b) -> a -> b .
-parMapList length splitAt mapChunk append xs | Sys.harts Unit == 1 = mapChunk xs.
-parMapList length splitAt mapChunk append xs =
+parMapList length splitAt mapChunk append xs = parMapListGrain 128 length splitAt mapChunk append xs.
+
+parMapListGrain : unsafe Int -> (a -> Int) -> (Int -> a -> (a, a)) -> (a -> b) -> (b -> b -> b) -> a -> b .
+parMapListGrain grain length splitAt mapChunk append xs | Sys.harts Unit == 1 = mapChunk xs.
+parMapListGrain grain length splitAt mapChunk append xs =
   n = length xs;
-  lanes = Par.claim n;
+  lanes = _parLanes n grain;
   if lanes < 2 then mapChunk xs else
     result = _parListChunks splitAt mapChunk append (myself Unit) xs n lanes (_parMapHart 1) Nil;
     _ = Par.finish Unit;
@@ -642,16 +650,21 @@ Par.splitTail : Int -> Vector 1 a -> (Vector 1 a, Vector 1 a) .
 # Consume the input. Each worker maps a detached contiguous range, and the
 # caller maps the first range. The prototype pays normal message copy costs.
 parMapVector : unsafe (a -> b) -> Vector 1 a -> Vector 1 b .
-parMapVector f v = parVectorRun (fn input -> Vector.Lin.map f input) _parVectorAppend v.
+parMapVector f v = parMapVectorGrain 128 f v.
+parMapVectorGrain : unsafe Int -> (a -> b) -> Vector 1 a -> Vector 1 b .
+parMapVectorGrain grain f v = parVectorRunGrain grain (fn input -> Vector.Lin.map f input) _parVectorAppend v.
 _parVectorAppend output chunk =
   (next, consumed) = Vector.Lin.fold (fn dst x -> Vector.Lin.push x dst) output chunk;
   _ = Vector.Lin.free consumed;
   next.
 
 parVectorRun : unsafe (Vector 1 a -> b) -> (b -> b -> b) -> Vector 1 a -> b .
-parVectorRun chunkFn join v =
+parVectorRun chunkFn join v = parVectorRunGrain 128 chunkFn join v.
+
+parVectorRunGrain : unsafe Int -> (Vector 1 a -> b) -> (b -> b -> b) -> Vector 1 a -> b .
+parVectorRunGrain grain chunkFn join v =
   (n, input) = Vector.Lin.len v;
-  lanes = Par.claim n;
+  lanes = _parLanes n grain;
   if lanes < 2 then chunkFn input else
     result = _parVectorChunks chunkFn join (myself Unit) input n lanes (_parMapHart 1) Nil;
     _ = Par.finish Unit;

@@ -36,9 +36,17 @@ sortBy cmp key v = sortVecWith (Ord.by cmp key) v.
 parMap : (a -> b | pure) -> Vector 1 a -> Vector 1 b | trusted pure .
 parMap f v = parMapVector f v.
 
+# Minimum items per lane for expensive pure work. Nonpositive means serial.
+parMapGrain : Int -> (a -> b | pure) -> Vector 1 a -> Vector 1 b | trusted pure .
+parMapGrain grain f v = parMapVectorGrain grain f v.
+
 # Ordered chunk reduction. combine must be associative with two-sided identity zero.
 parMapReduce : (a -> b | pure) -> (b -> b -> b | pure) -> b -> Vector 1 a -> b | trusted pure .
 parMapReduce project combine zero xs = parVectorRun (fn chunk -> _reduceChunk project combine zero chunk) combine xs.
+
+# Minimum items per lane for expensive pure work. Nonpositive means serial.
+parMapReduceGrain : Int -> (a -> b | pure) -> (b -> b -> b | pure) -> b -> Vector 1 a -> b | trusted pure .
+parMapReduceGrain grain project combine zero xs = parVectorRunGrain grain (fn chunk -> _reduceChunk project combine zero chunk) combine xs.
 _reduceChunk project combine zero chunk =
   (value, consumed) = Vector.Lin.fold (fn acc x -> combine acc (project x)) zero chunk;
   _ = Vector.Lin.free consumed;

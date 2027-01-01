@@ -15,6 +15,10 @@ failWorker self =
   L.parMap (fn x -> if x == 130 then error "parallel callback failed" else x) (L.range 0 1026) >>
   Unit.
 main =
+  _ = check (L.parMapGrain 1 mark [0,128,256] == ["[0]","[128]","[256]"]) >>
+      check (V.parMapReduceGrain 1 mark join "" (Vector.Lin.fromList [0,128,256]) == "[0][128][256]") >>
+      check (Vector.Lin.toList (V.parMapGrain 1 mark (Vector.Lin.fromList [128,0])) == ["[128]","[0]"]) >>
+      check (L.parMapReduceGrain 0 mark join "" [0,128] == "[0][128]");
   xs = L.range 0 1026;
   _ = check (L.parMap nested xs == L.map nested xs) >>
       check (Vector.Lin.toList (V.parMap nested (Vector.Lin.fromList xs)) == L.map nested xs);

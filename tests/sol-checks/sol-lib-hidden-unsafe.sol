@@ -28,15 +28,17 @@ finding name line =
     | _ -> fnName);
   "{moduleName}:{at}".
 # These four modules import std/list transitively. The no-trust switch
-# rejects both of its trusted-pure contracts before running safety.
-# Recognize only that pair, not arbitrary effects errors or compiler failures.
+# rejects all four of its trusted-pure contracts before running safety.
+# Recognize only that set, not arbitrary effects errors or compiler failures.
 effectsTrustBlocked name code said =
   qualifier = (case name of "apihttp.sol" -> "Audit.C.L" | "config.sol" -> "Audit.J.L" | "live.sol" -> "Audit.Core.L" | "project.sol" -> "Audit.J.L" | _ -> "");
   detail = ": '| trusted pure' is allowed only in modules on the trust list; use '| pure', which is checked";
   errors = List.filter (String.startsWith "  * ") said;
   code == 1 and qualifier != "" and List.has "=== EFFECTS: ERRORS ===" said
-    and List.len errors == 2 and List.has "  * in {qualifier}.parMap{detail}" errors
-    and List.has "  * in {qualifier}.parMapReduce{detail}" errors.
+    and List.len errors == 4 and List.has "  * in {qualifier}.parMap{detail}" errors
+    and List.has "  * in {qualifier}.parMapReduce{detail}" errors
+    and List.has "  * in {qualifier}.parMapGrain{detail}" errors
+    and List.has "  * in {qualifier}.parMapReduceGrain{detail}" errors.
 
 check root work e name =
   # Import under an alias so exports such as unix.run and fifo.write don't

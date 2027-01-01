@@ -52,3 +52,32 @@ Use `fpr build ENTRY -o OUTPUT` with the matching compiler and prelude. Commands
 - PCB full runs use `src/main.fpr rlc DIR`. The original unrestricted compiler run reached about 16 GB and was stopped. Both CLI builds used `FPR_NO_INLINE=1 FPR_NO_SPEC=1 GHCRTS="-M6200m -A8m"`. Both generated 19 byte-identical files. Existing DFM and assembly warnings remain. No external KiCad run or manufacturing approval is implied.
 - The separate `tests/tidy_bench.fpr` driver runs the pipeline with automatic tidy off, then passes the routed traces to `Tidy.tracks` with empty extra keepouts, stubs and vias. It times this isolated pass through point counting, then prints all geometry. These are workload comparisons, not fabrication outputs. An optional ECP5DSP trial was stopped due to memory pressure.
 - QRepo used `--root DIR status` after committing 100 files. Inventory used a fresh directory per invocation. The QRepo comparison changes compilers. Neither control establishes a performance gain from the changes.
+
+## 6. Replace ambiguous application states with ADTs
+
+- **Image platform.** A signed grant has three roles. Effective access has five tiers. Only local configuration can confer operator authority. Grant parsing rejects unknown roles and the encoder preserves the signed JSON spellings. All 42 log checks passed. Local HTTP checks covered 200, 304, HEAD, missing objects, read failures and recovery.
+- **Video platform.** Job kind, queue status and reported player state now have distinct types. Unknown reports leave the session unchanged. A pending seek uses an option so zero is a valid position. The existing page interface still receives -1 for absence. Both media applications built locally. Ten player and job tests passed, including coverage of the state machine transition names.
+- **Terra II.** Eight screens and seven motions now have names. The terminal and diagnostics use an explicit screen encoder. Save and replay formats are unchanged. The native entry point and pinned headless test type-checked. QOS Portable 0.9.8 ran the headless game to completion with 413 checks on a temporary disk. The SDK used libgit2 1.9 from the installed FP-RISC 0.24.0 distribution for this run. The scene suite passed 304 checks including the screen codes and motion durations.
+
+The migration targets permission, playback and game transitions. Numeric identifiers, board coordinates, hardware widths and unrelated application states remain unchanged.
+
+## 7. Small parallel batches
+
+Use `L.parMapGrain 1 score candidates` for expensive independent work. Both std/list and std/vector also provide `parMapReduceGrain grain project combine zero xs`. Callbacks must be pure. Reduction requires an associative combine function with a two-sided identity. Input order is preserved, but grouping can change.
+
+Grain is the minimum number of items per lane. Native and Sol use at most floor(n / grain) lanes, capped by available workers. Fewer than two lanes, nonpositive grain or an unavailable worker pool gives serial execution. Ordinary calls retain grain 128, so the first split is at 256 items. Builtin list execution remains serial. The compiler, prelude, standard library and runtime should be upgraded together.
+
+### Local map timings
+
+Median microseconds across 15 process runs after one discarded run on a Mac mini M4. Build with `fpr build tests/bench/parmap/grain.fpr --harts 4 -o /tmp/grain-bench`. Each invocation times serial, default and grain-one mapping in fixed order, then checks all six results for equality. The cheap row includes first dispatch. The later rows reuse the pool.
+
+| Items | Mix rounds per item | List serial | Default | Grain 1 | Vector serial | Default | Grain 1 |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 8 | 1 | 2 | 5 | 77 | 1 | 3 | 64 |
+| 8 | 20,000 | 1,030 | 1,022 | 328 | 1,024 | 1,041 | 357 |
+| 32 | 20,000 | 4,166 | 4,205 | 1,184 | 4,186 | 4,203 | 1,230 |
+| 64 | 20,000 | 8,390 | 8,369 | 2,456 | 8,416 | 8,452 | 2,478 |
+
+Grain one improved the expensive cases by 2.92–3.55× over the existing defaults. The cheap case paid far more for dispatch than computation. These synthetic CPU measurements do not predict application speedups or a universal crossover point. A separate run during other builds gave 2.54–3.12×.
+
+Native regressions ran with 1, 2 and 4 harts, including actual lane participation, nested work, tiny inputs, ordering, reductions and extreme grain values. The runtime bounds suite passed. A bare-metal list probe type-checked and the effects checker rejected a callback that read the clock. Sol reported three workers for three items and two for two. The existing failure and recovery probes produced the expected outcomes. No FPGA performance claims are made.

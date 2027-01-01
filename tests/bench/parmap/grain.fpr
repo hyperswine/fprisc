@@ -1,0 +1,36 @@
+# Intent: what grain-one list and vector maps gain over the sequential maps.
+# Build with --harts 4. Columns are n, rounds, then serial/default/grain-one
+# list and serial/default/grain-one vector times in us. Timers enclose only
+# mapping. Compare each result with the sequential reference outside the timer.
+unsafe base.
+L = use "std/list".
+V = use "std/vector".
+mix n x = if n == 0 then x else mix (n - 1) ((x * 48271 + 1) % 2147483647).
+trial n rounds =
+  xs = L.range 0 (n - 1);
+  a = Vector.Lin.Experimental.iota n;
+  b = Vector.Lin.Experimental.iota n;
+  c = Vector.Lin.Experimental.iota n;
+  t0 = Sys.timeUs Unit;
+  lst = L.map (mix rounds) xs;
+  t1 = Sys.timeUs Unit;
+  dlst = L.parMap (mix rounds) xs;
+  td = Sys.timeUs Unit;
+  plst = L.parMapGrain 1 (mix rounds) xs;
+  t2 = Sys.timeUs Unit;
+  vec = Vector.Lin.map (mix rounds) a;
+  t3 = Sys.timeUs Unit;
+  dvec = V.parMap (mix rounds) c;
+  te = Sys.timeUs Unit;
+  pvec = V.parMapGrain 1 (mix rounds) b;
+  t4 = Sys.timeUs Unit;
+  vs = Vector.Lin.toList vec; # before `and`, which may skip its right side
+  pvs = Vector.Lin.toList pvec;
+  dvs = Vector.Lin.toList dvec;
+  ok = dvs == lst and dlst == lst and lst == plst and vs == lst and pvs == lst;
+  if ok then print "{n} {rounds} {t1 - t0} {td - t1} {t2 - td} {t3 - t2} {te - t3} {t4 - te}" else error "map mismatch".
+main =
+  _ = trial 8 1;
+  _ = trial 8 20000;
+  _ = trial 32 20000;
+  trial 64 20000.

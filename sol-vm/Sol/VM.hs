@@ -786,7 +786,7 @@ builtinArities =
         ("heapUsed", 1),
         ("Sys.poolReset", 1), ("Sys.mtime", 1), ("Sys.uptimeMs", 1), ("Sys.sleepUs", 1), ("Sys.logAt", 2), ("Sys.memStats", 1), ("Sys.memInfo", 1), ("Sys.loop", 2),
         ("use", 1), ("run", 2), ("View.serve", 5), ("View.liveApp", 10),
-        ("Pixel.tint", 3), ("SolPar.listRun", 3), ("SolPar.vectorRun", 3), ("Vector.Lin.new", 1), ("Vector.Lin.range", 2), ("Vector.Lin.mmul", 5), ("Vector.Lin.push", 2), ("Vector.Lin.len", 1), ("Vector.Lin.get", 2),
+        ("Pixel.tint", 3), ("SolPar.listRunGrain", 4), ("SolPar.vectorRunGrain", 4), ("SolPar.listRun", 3), ("SolPar.vectorRun", 3), ("Vector.Lin.new", 1), ("Vector.Lin.range", 2), ("Vector.Lin.mmul", 5), ("Vector.Lin.push", 2), ("Vector.Lin.len", 1), ("Vector.Lin.get", 2),
         ("Vector.Lin.set", 3), ("Vector.Lin.pack", 3), ("Vector.Lin.map", 2), ("Vector.Lin.filter", 2), ("Vector.Lin.fold", 3),
         ("Vector.Lin.toList", 1), ("Vector.Lin.fromList", 1), ("Vector.Lin.free", 1),
         ("Vector.Lin.dup", 1), ("Vector.Lin.Experimental.iota", 1),
@@ -818,15 +818,16 @@ builtinCall env g args
   | g == "use" || g == "run" = modCall env g args
   | g == "View.serve" = viewServe env args
   | g == "View.liveApp" = viewLiveApp env args
-  | g == "SolPar.vectorRun" || g == "SolPar.listRun" = parallelChunks env args
+  | g == "SolPar.vectorRun" || g == "SolPar.listRun" = parallelChunks env (VInt 128 : args)
+  | g == "SolPar.vectorRunGrain" || g == "SolPar.listRunGrain" = parallelChunks env args
   | S.member g actorNames = actorCallWith (apply env) (vmActors env) g args
   | otherwise = vecCallWith (vecHooks env) g args
 
 parallelChunks :: VMEnv -> [Value] -> IO Value
-parallelChunks env [chunkFn, join, input] = do
+parallelChunks env [VInt grain, chunkFn, join, input] = do
   let caps = parallelBudget
       serial = apply env chunkFn input
-  if caps <= 1 then serial else mask $ \restore -> do
+  if caps <= 1 || grain <= 0 then serial else mask $ \restore -> do
     lease <- Control.Concurrent.tryTakeMVar parallelLease
     case lease of
       Nothing -> restore serial
@@ -849,7 +850,7 @@ parallelChunks env [chunkFn, join, input] = do
                                         in pure (pack prefix) : split rs suffix
               values = unpack input
           pure (length values, \rs -> split rs values)
-      let lanes = min caps (count `div` 128)
+      let lanes = min caps (fromInteger (toInteger count `div` grain))
       if lanes < 2 then serial else do
         active <- Control.Concurrent.getNumCapabilities
         when (active < lanes) (Control.Concurrent.setNumCapabilities lanes)
