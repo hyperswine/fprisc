@@ -1059,7 +1059,8 @@ _routedPageOf cfg app seen = case seen of
       document cfg app sid view (case app.title of O.Some f -> f view | O.None -> cfg.title)).
 document cfg app sid view title = case app.view sid view app.cache of ((s, d), _) ->
   W.document cfg (app.css view) s d title.
-# the upgrade, then THIS actor is the session's reader and a new one its writer.
+# the upgrade, then THIS actor attends the session (_attended): a reader and a
+# writer of its own, and it ends the session when either ends.
 # The page says which protocol it speaks (lv=3) and, for routes, the address
 # it was opened at (url=/watch/abc).
 _session : unsafe Actor (Reg msg view gate ans) -> PL.Poller -> { cache : b | c } -> ST.Stream -> { headers : List (String, String) | d } -> ST.Reader -> Bool .
@@ -1070,8 +1071,53 @@ _session reg poller app conn req rd = case WS.accept req of
       params = Enc.query req.query;
       writer = T.startWith (A.Dynamic 64) (fn self -> _writerStart poller (W.protocolOf (W.param "lv" params)) reg app conn self);
       sid = _ask (T.current Unit) reg (Join writer (W.param "url" params));
-      _ = (if sid == 0 then _writerFinished writer else _readingRouted reg app.codec app.route writer sid rd conn A.tidySmall 0);
+      _ = (if sid == 0 then _writerFinished writer else _attended reg app.codec app.route writer sid rd conn);
       False.
+
+# Intent: a session must not outlive either of its actors.  The reader and the
+# writer can each fail alone: a view or a decoder that fails, or no memory
+# for the next page (a board with eight large pages open: the writers that
+# were rendering died, their sockets stayed open and silent, and the pages
+# showed old entries for good).  Nothing told anybody, because an actor is told
+# of another's end only while it waits on that one actor.
+#
+# So this actor, the connection's, waits on the reader and does nothing else,
+# and a guard waits on the writer.  A writer that ends takes the reader with
+# it (the guard stops it); a reader that ends, in any way, ends the session
+# HERE, once: the register is told it left, the writer is stopped, and Tcp
+# closes the socket when this returns.  The page sees the close and connects
+# again (std/livejs), to a new session and a page drawn from the model as it is.
+#
+# A stopped actor may run on to the end of its slice; this actor is woken when
+# it has really gone (runtime/actors_api.inc, actor_gone), so nothing of the
+# reader's is still to come when the socket closes.  The guard is stopped
+# before the writer is told to finish: it must not take an orderly end for a
+# failure.  Two more actors a session, both asleep for its whole life.
+#
+# A reader that RETURNED saw the peer leave: the writer says goodbye as before
+# (_writerFinished).  One that failed or was stopped did not, and a goodbye
+# would tell the page the server meant to close (codes 1000 and 1001, after
+# which the page stays away): the writer is stopped without a word, so the
+# page sees its socket drop and comes back.
+_attended : Actor (Reg m view gate ans) -> { dec : Wire -> Result m String | r } -> O.Option (String -> m) -> Actor (Ans view) -> Int -> ST.Reader -> ST.Stream -> Unit .
+_attended reg codec route writer sid rd conn =
+  reader = T.startWith (A.Dynamic 64) (fn self -> _readingRouted reg codec route writer sid rd conn A.tidySmall 0);
+  guard = T.startWith (A.Dynamic 64) (fn self -> _ = _untilEnded self (T.any writer); T.stop reader);
+  returned = _untilEnded (A.answers (T.current Unit)) (T.any reader);
+  _ = T.stop guard;
+  _ = T.tellSure (T.current Unit) reg (Leave sid);
+  if returned then _writerFinished writer else
+  _ = T.stop writer;
+  # it may be in the middle of a write: gone before the socket is closed
+  _ = T.awaitEnd (A.nowMs Unit + 2000) (T.any writer);
+  Unit.
+
+# parked until `who` has ended; what it sends meanwhile is dropped.  True when
+# it returned, False when it failed or was stopped.
+_untilEnded : Self p -> AnyActor -> Bool .
+_untilEnded self who = Sys.loop False (fn _ -> case T.takeFromAny self who of
+    Ok m -> _ = T.unanswered m; (True, False)
+  | Err why -> (False, why == "dead actor")).
 
 # frames in, events out.  A frame is {"msg": wire, "arg": text} (the client
 # script's shape); what it decodes to is a message of the app's type, or Refused.
@@ -1079,7 +1125,10 @@ _session reg poller app conn req rd = case WS.accept req of
 # routes, the session's `route url`.
 # one frame per turn until the peer leaves: an actor loop, unbounded by design
 reading : unsafe Actor (Reg m view gate ans) -> { dec : Wire -> Result m String | r } -> Actor (Ans view) -> Int -> ST.Reader -> ST.Stream -> A.Tidy -> Unit .
-reading reg codec writer sid r0 conn t0 = _readingRouted reg codec O.None writer sid r0 conn t0 0.
+reading reg codec writer sid r0 conn t0 =
+  _ = _readingRouted reg codec O.None writer sid r0 conn t0 0;
+  _ = T.tellSure (T.current Unit) reg (Leave sid);
+  _writerFinished writer.
 _readingRouted : unsafe Actor (Reg m view gate ans) -> { dec : Wire -> Result m String | r } -> O.Option (String -> m) -> Actor (Ans view) -> Int -> ST.Reader -> ST.Stream -> A.Tidy -> Int -> Unit .
 # frames: the text frames this socket has brought so far; the page counts the
 # same ones as it sends them, and every one is acknowledged by its number
@@ -1092,9 +1141,9 @@ _readingRouted reg codec route writer sid r0 conn t0 frames = case T.tidyHere (r
             _readingRouted reg codec route writer sid r2 conn t (frames + 1)
         | WS.Ping payload -> _ = T.tell writer (Pong payload); _readingRouted reg codec route writer sid r2 conn t frames
         | WS.Binary _ -> _readingRouted reg codec route writer sid r2 conn t frames
-        | _ -> _ = T.tellSure (T.current Unit) reg (Leave sid); _writerFinished writer)).
+        | _ -> Unit)).   # the peer left: whoever started this reader ends the session (_attended)
 
-# Tcp closes this descriptor when the reader returns. The writer must stop
+# Tcp closes this descriptor when the connection's actor returns. The writer must stop
 # first: a late close frame could otherwise hit a newly reused descriptor.
 # Both actors are pinned to this hart (spawnWith above), so killing the writer
 # after a bounded drain cannot race a write on another hart. A peer that stops
