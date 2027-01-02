@@ -104,3 +104,4 @@ artifact-cache	240	tests/sol-checks/artifact-cache.sol	push
 neomath	300	tools/neomath/conformance.sol	push
 optimizer-probes	600	tests/sol-checks/optimizer-probes.sol	push
 qos-native-opt	480	tests/sol-checks/qos-native-opt.sol	push
+tapo-check	120	examples/printer-dashboard/tapo-check.sol	push

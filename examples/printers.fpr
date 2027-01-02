@@ -275,20 +275,28 @@ cameraPane v p camera =
         , El "button" (List.append (UI.btn (if camera then "" else "primary") False)
             [G.send codec (Camera id), Att "type" "button", Att "role" "switch", Att "aria-checked" (if camera then "true" else "false"), Att "aria-label" (if camera then "Stop watching {text "name" p}" else "Watch {text "name" p}")])
             [Txt (if camera then "UNWATCH" else "WATCH")]]].
-# The estimate of electricity used (powerusage.fpr), as one line; the tooltip says how it is reckoned.
-powerLine p = "Power est. {Power.energyText (integer "power_ws" p)} · {Power.costText (integer "power_ws" p)} · {Power.timeText (integer "power_print_s" p)} printing".
-powerTip p = "Estimated, not measured: {integer "power_watts" p} W average while printing, counted since {S.left 10 (text "power_since" p)}, at {Power.priceText} (Sydney 2026).".
+# The electricity used (powerusage.fpr), as one line; the tooltip says how it is reckoned.
+# A printer on a power meter reads "Power", with the draw now when the meter has just answered;
+# one without reads "Power est.".
+powerLine p =
+  totals = "{Power.energyText (integer "power_ws" p)} · {Power.costText (integer "power_ws" p)} · {Power.timeText (integer "power_print_s" p)} printing";
+  if not (boolean "power_metered" p) then "Power est. {totals}"
+  else if integer "power_now_w" p >= 0 then "Power {integer "power_now_w" p} W now · {totals}"
+  else "Power {totals}".
+powerTip p = if boolean "power_metered" p
+  then "Measured at the printer's power plug since it was fitted, idle time included; estimated before that. Counted since {S.left 10 (text "power_since" p)}, at {Power.priceText} (Sydney 2026)."
+  else "Estimated, not measured: {integer "power_watts" p} W average while printing, counted since {S.left 10 (text "power_since" p)}, at {Power.priceText} (Sydney 2026).".
 # The settings popup of one tab. Its one setting is shared by every viewer.
 settingsPopup v =
   ws = List.fold (fn acc p -> acc + integer "power_ws" p) 0 v.printers;
   popup v.session.settings "Settings" "Settings" Settings
     [ El "div" [UI.flex, UI.between, UI.u [G.Gap (G.Px 12), G.FlexWrap G.Wrap]]
-        [ El "div" Nil [El "strong" Nil [Txt "Show power usage"], El "p" UI.footnote [Txt "An estimate of the electricity each printer has used and what it cost, beside each printer."]]
+        [ El "div" Nil [El "strong" Nil [Txt "Show power usage"], El "p" UI.footnote [Txt "The electricity each printer has used and what it cost, beside each printer."]]
         , El "button" (List.append (UI.btn (if v.showPower then "primary" else "") False)
             [G.send codec TogglePower, Att "type" "button", Att "role" "switch", Att "aria-checked" (if v.showPower then "true" else "false"), Att "aria-label" "Show power usage"])
             [Txt (if v.showPower then "ON" else "OFF")]]
     , El "p" (UI.hidden (not v.showPower) :: UI.notice) [Dyn "All printers: {Power.energyText ws} · {Power.costText ws}"]
-    , El "p" UI.footnote [Txt "Not measured. Each second a printer reports a job heating or running counts at the maker's average power for that model when printing PLA (X2D 250 W, X1C and P1S 105 W, A1 95 W). Idle time, heating peaks and hotter materials are not counted. Cost uses ", Txt Power.priceText, Txt ", the regulator's 2026-27 flat rate for homes on Sydney's Ausgrid network. This setting is the same for everyone who signs in."]].
+    , El "p" UI.footnote [Txt "A printer on a power-metering plug is measured, idle time included, and its line shows the draw now. The others are not measured: each second a printer reports a job heating or running counts at the maker's average power for that model when printing PLA (X2D 250 W, X1C and P1S 105 W, A1 95 W). Idle time, heating peaks and hotter materials are not counted. Cost uses ", Txt Power.priceText, Txt ", the regulator's 2026-27 flat rate for homes on Sydney's Ausgrid network. This setting is the same for everyone who signs in."]].
 # Every card reserves the same lines whatever its printer is doing, so cards in a row are
 # one height: the job name and the alert and status lines are each one line cut with an
 # ellipsis, every button is always there, and anything longer opens in a popup.

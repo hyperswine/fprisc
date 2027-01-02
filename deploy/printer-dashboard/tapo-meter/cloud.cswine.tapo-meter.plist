@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>cloud.cswine.tapo-meter</string>
+  <key>ProgramArguments</key><array>
+    <string>/Users/jq/.fpr/0.24.0/bin/sol</string>
+    <string>/Users/jq/printer-host/ops/tapo/tapo-meter.sol</string>
+    <string>/Users/jq/.config/tapo-meters.json</string>
+    <string>/Users/jq/printer-host/data/native-view.kvlog.meters.json</string>
+  </array>
+  <key>EnvironmentVariables</key><dict>
+    <key>TAPO_TRANSPORT</key><string>curl</string>
+  </dict>
+  <key>StartInterval</key><integer>60</integer>
+  <key>RunAtLoad</key><true/>
+  <key>ProcessType</key><string>Background</string>
+  <key>Umask</key><integer>63</integer>
+  <key>StandardOutPath</key><string>/Users/jq/printer-host/logs/tapo-meter.log</string>
+  <key>StandardErrorPath</key><string>/Users/jq/printer-host/logs/tapo-meter.log</string>
+</dict></plist>

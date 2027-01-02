@@ -164,6 +164,13 @@ reports printing and an average wattage for its model, not a measurement; see
 [docs/2026-12-26-PRINTER-POWER-USAGE.md](../../docs/2026-12-26-PRINTER-POWER-USAGE.md).
 The host keeps the totals in `STORE.power.json` and the switch in `STORE.settings.json`.
 
+A printer on a Tapo P110 energy plug is measured instead. `tapo-meter.sol`, run every minute by a
+timer ([deploy notes](../../deploy/printer-dashboard/tapo-meter/README.md)), logs in to each plug over
+the LAN and writes `STORE.meters.json`; the host adds up the differences of the plug's energy counter,
+idle time included, and the printer's line reads "Power 93 W now" instead of "Power est."
+([docs/2027-01-01-TAPO-PLUG-IN-SOL.md](../../docs/2027-01-01-TAPO-PLUG-IN-SOL.md)). `tapo-read.sol HOST`
+reads one plug by hand.
+
 ### Storage and recovery
 
 `--maintenance-store=PATH` selects a persistent JSON snapshot. By default it is
