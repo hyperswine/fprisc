@@ -421,19 +421,22 @@ each f xs = _eachGo f xs.
 _eachGo : (a -> b) -> (xs : List a | measure xs) -> Unit .
 _eachGo f xs = case xs of Nil -> Unit | x :: r -> _ = f x; _eachGo f r.
 
-# Ordered parallel map for pure, transferable callbacks on hosted Base.
-# The callback must be shown pure (v1.0 Q3); parMap is observably pure
-# though it runs on actors, so its own purity is trusted, not checked.
-parMap : (a -> b | pure) -> List a -> List b | trusted pure .
-parMap f xs = parMapList length splitAt (fn chunk -> map f chunk) append xs.
+# Ordered parallel map for pure, transferable callbacks on hosted Base, at
+# least 128 items a lane. The callback must be shown pure (v1.0 Q3). Its own
+# purity is parMapGrain's, the one contract here that is trusted: a second
+# contract for the same machinery would be a second thing to believe.
+parMap : (a -> b | pure) -> List a -> List b .
+parMap f xs = parMapGrain 128 f xs.
 
 # Minimum items per lane for expensive pure work. Nonpositive means serial.
+# It is observably pure though it runs on actors, so its purity is trusted,
+# not checked.
 parMapGrain : Int -> (a -> b | pure) -> List a -> List b | trusted pure .
 parMapGrain grain f xs = parMapListGrain grain length splitAt (fn chunk -> map f chunk) append xs.
 
 # Ordered chunk reduction. combine must be associative with two-sided identity zero.
-parMapReduce : (a -> b | pure) -> (b -> b -> b | pure) -> b -> List a -> b | trusted pure .
-parMapReduce project combine zero xs = parMapList length splitAt (fn chunk -> fold (fn acc x -> combine acc (project x)) zero chunk) combine xs.
+parMapReduce : (a -> b | pure) -> (b -> b -> b | pure) -> b -> List a -> b .
+parMapReduce project combine zero xs = parMapReduceGrain 128 project combine zero xs.
 
 # Minimum items per lane for expensive pure work. Nonpositive means serial.
 parMapReduceGrain : Int -> (a -> b | pure) -> (b -> b -> b | pure) -> b -> List a -> b | trusted pure .

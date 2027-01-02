@@ -15,8 +15,8 @@
 # MARKED is the number of functions with an `unsafe` signature, CONTRACTS the
 # number of `| trusted pure` contracts.
 list	std/live.fpr	8	0	The live server's loops: the driver and its start, a connection's requests, a session and its reader. Each runs until its peer leaves, by design, and is written as plain recursion. `driver` and `reading` are public.
-list	std/list.fpr	0	2	parMap and parMapReduce run the callback on worker actors. The result is the same as map's, so they are called pure; the checker sees the actors and cannot agree.
-list	std/vector.fpr	0	2	parMap and parMapReduce on a linear Vector: as std/list's.
-prelude	core/prelude.fpr	53	0	Handle primitives, the interrupt router, the log service's client, `serve` and `ask`, and the workers behind parMap. Actor loops and unchecked handles.
+list	std/list.fpr	0	2	parMapGrain and parMapReduceGrain run the callback on worker actors. The result is the same as map's, so they are called pure; the checker sees the actors and cannot agree. parMap and parMapReduce are those at 128 items a lane, with no contract of their own.
+list	std/vector.fpr	0	2	parMapGrain and parMapReduceGrain on a linear Vector: as std/list's.
+prelude	core/prelude.fpr	56	0	Handle primitives, the interrupt router, the log service's client, `serve` and `ask`, and the workers behind parMap. Actor loops and unchecked handles.
 prelude	core/builtin.fpr	1	0	_intPow: exponentiation by squaring, behind `^`, with no measure.
 prelude	sol-vm/Sol/Preamble.hs	4	0	Sol's own prelude: _solIntPowGo, serve and its turn, ask.
