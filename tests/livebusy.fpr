@@ -1,0 +1,29 @@
+profile extbase.
+# The waiting mark of a live page (tests/check_live_busy.cjs drives it in a
+# browser): one message that changes what the page shows and one that changes
+# nothing, which the server must acknowledge all the same.
+G = use "std/view".
+Mvu = use "std/mvu".
+Live = use "std/live".
+LJ = use "std/livejs".
+
+Msg = Type (Bump | Nothing).
+codec = @Msg.
+
+update ev m = case ev of
+    Live.Msg sid Bump -> ({ m | count = m.count + 1 }, Nil)
+  | _ -> (m, Nil).
+subs m = Nil.
+
+view sid m old = (G.renderStyled (G.El "main" []
+  [ G.El "button" [G.Att "id" "bump", G.send codec Bump] [G.Txt "bump"]
+  , G.El "button" [G.Att "id" "nothing", G.send codec Nothing] [G.Txt "nothing"]
+  , G.El "div" [G.Att "id" "count"] [G.Dyn "{m.count}"] ]), old).
+
+main =
+  liveConfig = {Live.defaults | port = 0, script = LJ.src Unit, journal = False};
+  liveSpec = {init = {count = 0}, update = update, subs = subs, fields = Nil,
+     codec = codec, project = (fn sid m -> m), same = (fn a b -> a == b),
+     cache = Unit, view = view, css = (fn m -> "")};
+  _ = Mvu.run (Live.driver (Live.projected liveConfig Nil (fn port -> Unit) liveSpec)) (Live.application liveSpec);
+  0.

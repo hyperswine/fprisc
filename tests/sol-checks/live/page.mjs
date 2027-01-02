@@ -6,8 +6,12 @@
 // a snapshot, changed slots, or a list of splices -- and counts which it saw.
 export function open(port, query = '') {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?lv=3${query}`);
-  const page = { ws, s: [], d: [], text: '', title: '', others: [], seen: [], closed: 0,
+  const page = { ws, s: [], d: [], text: '', title: '', others: [], seen: [], closed: 0, posted: 0, done: 0,
                  kinds: { snapshot: 0, slots: 0, splices: 0 } };
+  // every frame this page sends is counted, as std/livejs counts them: the
+  // server acknowledges them by that number ({"done": n})
+  const post = ws.send.bind(ws);
+  ws.send = (text) => { page.posted++; post(text); };
   const splice = (arr, [at, n, ins]) => {
     if (at < 0 || n < 0 || at + n > arr.length) throw new Error(`splice ${at},${n} of ${arr.length}`);
     return arr.slice(0, at).concat(ins, arr.slice(at + n));
@@ -20,6 +24,10 @@ export function open(port, query = '') {
     else if (f.s) { page.kinds.snapshot++; page.s = f.s; page.d = f.d; }
     else if (f.d) { page.kinds.slots++; for (const i of Object.keys(f.d)) page.d[+i] = f.d[i]; }
     else if (typeof f.title === 'string') { page.title = f.title; return; }
+    else if (typeof f.done === 'number') {
+      if (f.done <= page.done || f.done > page.posted) throw new Error(`acknowledged ${f.done} after ${page.done}, of ${page.posted} sent`);
+      page.done = f.done; return;
+    }
     else { page.others.push(f); return; }
     if (page.s.length !== page.d.length + 1) throw new Error(`${page.s.length} statics, ${page.d.length} dynamics`);
     page.text = page.s.map((t, i) => t + (page.d[i] ?? '')).join('')

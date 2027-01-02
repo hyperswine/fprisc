@@ -260,13 +260,20 @@ session server conn key query = do
     liveInput app arrived sid query >>= takeTurn server app
     pure (Just sid)
   forM_ opened $ \sid -> do
-    let listenToPage = (try (wsReceiveText (writeChan (queue page) . Pong) conn) :: IO (Either IOException (Maybe String))) >>= \case
-          Right (Just text) -> reporting server (liveInput app heard sid text >>= turn server app) >> listenToPage
+    -- n: the number of the next text frame on this socket. Each is acknowledged by
+    -- its number once its turn is over (std/livewire doneFrame, as std/live's
+    -- Settle): what that turn told the page to draw is ahead of the
+    -- acknowledgement in the page's queue, so the page has the change first.
+    let listenToPage n = (try (wsReceiveText (writeChan (queue page) . Pong) conn) :: IO (Either IOException (Maybe String))) >>= \case
+          Right (Just text) -> do
+            reporting server (liveInput app heard sid text >>= turn server app)
+            writeChan (queue page) (Push ("{\"done\":" ++ show n ++ "}"))
+            listenToPage (n + 1)
           _ -> pure ()
         hang = try (shutdown conn ShutdownBoth) :: IO (Either IOException ())
     -- however the writer ends, the socket goes with it, which ends this reader too
     job server ((writer server conn sid page `catch` \PageGone -> pure ()) `finally` (hang >> putMVar (writerDone page) ()))
-    listenToPage
+    listenToPage (1 :: Int)
     inTurn server () $ do
       modifyIORef' (sessions server) (M.delete sid)
       liveInput app left sid "" >>= takeTurn server app

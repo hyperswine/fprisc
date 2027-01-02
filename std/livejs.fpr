@@ -239,7 +239,7 @@ _flushBody22 u = [
   JS.If (JS.Binary JS.Or (JS.Binary JS.Or (JS.Binary JS.Or (JS.Unary JS.Not (JS.Name "sync")) (JS.Unary JS.Not (JS.Name "dirty"))) (JS.Unary JS.Not (JS.Name "ws"))) (JS.Binary JS.NotEqual (JS.Field (JS.Name "ws") "readyState") (JS.Number 1))) [JS.ReturnVoid] [],
   JS.Do (JS.AssignValue (JS.Name "dirty") (JS.Boolean False)),
   JS.Do (JS.AssignValue (JS.Name "t0") (JS.Call (JS.Field (JS.Name "performance") "now") [])),
-  JS.Do (JS.Call (JS.Field (JS.Name "ws") "send") [(JS.Call (JS.Field (JS.Name "JSON") "stringify") [(JS.Object [("msg", JS.Field (JS.Name "sync") "msg"), ("arg", JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Choose (JS.Binary JS.Equal (JS.Index (JS.Field (JS.Name "sync") "msg") (JS.Number 0)) (JS.Text "*")) (JS.Array [JS.Call (JS.Name "mirrored") []]) (JS.Call (JS.Name "mirrored") [])])])])]),
+  JS.Do (JS.Call (JS.Name "post") [(JS.Call (JS.Field (JS.Name "JSON") "stringify") [(JS.Object [("msg", JS.Field (JS.Name "sync") "msg"), ("arg", JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Choose (JS.Binary JS.Equal (JS.Index (JS.Field (JS.Name "sync") "msg") (JS.Number 0)) (JS.Text "*")) (JS.Array [JS.Call (JS.Name "mirrored") []]) (JS.Call (JS.Name "mirrored") [])])])])]),
   JS.Do (JS.Call (JS.Field (JS.Name "document") "dispatchEvent") [(JS.New (JS.Name "Event") [(JS.Text "live:sent")])])
 ].
 
@@ -364,7 +364,7 @@ _sendBody40 u = [
   JS.Do (JS.Call (JS.Name "flush") []),
   JS.Do (JS.AssignValue (JS.Name "t0") (JS.Call (JS.Field (JS.Name "performance") "now") [])),
   JS.Do (JS.Increment (JS.Name "sent")),
-  JS.Do (JS.Call (JS.Field (JS.Name "ws") "send") [(JS.Call (JS.Field (JS.Name "JSON") "stringify") [(JS.Object [("msg", JS.Name "msg"), ("arg", JS.Call (JS.Name "String") [(JS.Name "arg")])])])]),
+  JS.Do (JS.Call (JS.Name "post") [(JS.Call (JS.Field (JS.Name "JSON") "stringify") [(JS.Object [("msg", JS.Name "msg"), ("arg", JS.Call (JS.Name "String") [(JS.Name "arg")])])])]),
   JS.Do (JS.Call (JS.Field (JS.Name "document") "dispatchEvent") [(JS.New (JS.Name "Event") [(JS.Text "live:sent")])])
 ].
 
@@ -381,6 +381,11 @@ _splicedAllBody42 u = [
 ].
 
 _applyBody43 u = [
+  # an acknowledgement (std/livewire doneFrame): nothing to render
+  JS.If (JS.Binary JS.Equal (JS.Unary JS.TypeOf (JS.Field (JS.Name "res") "done")) (JS.Text "number"))
+    [JS.If (JS.Binary JS.Greater (JS.Field (JS.Name "res") "done") (JS.Name "settled")) [JS.Do (JS.AssignValue (JS.Name "settled") (JS.Field (JS.Name "res") "done"))] [],
+     JS.Do (JS.Call (JS.Name "busy") []),
+     JS.ReturnVoid] [],
   JS.If (JS.Field (JS.Name "res") "nav") [JS.Do (JS.AssignValue (JS.Field (JS.Name "location") "href") (JS.Field (JS.Name "res") "nav")), JS.ReturnVoid] [],
   # Live.Visit: the page's new address, pushed onto its history (the route
   # follows as a render); the document's title for this session's page
@@ -426,6 +431,9 @@ _statusBody44 u = [
 
 _bodyBody46 u = [
   JS.Do (JS.AssignValue (JS.Name "wait") (JS.Number 500)),
+  JS.Do (JS.AssignValue (JS.Name "posted") (JS.Number 0)),
+  JS.Do (JS.AssignValue (JS.Name "settled") (JS.Number 0)),
+  JS.Do (JS.Call (JS.Name "busy") []),
   JS.Do (JS.Call (JS.Name "status") [(JS.Text "live")]),
   # for the page's other std scripts (std/media tells the session again what
   # it missed while the socket was down)
@@ -440,6 +448,9 @@ _bodyBody47 u = [
 ].
 
 _bodyBody48 u = [
+  JS.Do (JS.AssignValue (JS.Name "posted") (JS.Number 0)),
+  JS.Do (JS.AssignValue (JS.Name "settled") (JS.Number 0)),
+  JS.Do (JS.Call (JS.Name "busy") []),
   JS.Do (JS.AssignValue (JS.Name "initSpec") JS.Null),
   JS.Do (JS.AssignValue (JS.Name "initSent") (JS.Boolean False)),
   JS.Do (JS.AssignValue (JS.Name "initPending") (JS.Boolean False)),
@@ -467,7 +478,7 @@ _goBody u = [
   JS.Do (JS.Call (JS.Name "flush") []),
   JS.Do (JS.AssignValue (JS.Name "t0") (JS.Call (JS.Field (JS.Name "performance") "now") [])),
   JS.Do (JS.Increment (JS.Name "sent")),
-  JS.Do (JS.Call (JS.Field (JS.Name "ws") "send") [JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Object [("nav", _here Unit)]]]),
+  JS.Do (JS.Call (JS.Name "post") [JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Object [("nav", _here Unit)]]]),
   JS.Do (JS.Call (JS.Field (JS.Name "document") "dispatchEvent") [JS.New (JS.Name "Event") [JS.Text "live:sent"]]),
   JS.Return (JS.Boolean True)
 ].
@@ -498,6 +509,44 @@ _navClickBody u = [
   JS.Do (JS.Call (JS.Field (JS.Name "window") "scrollTo") [JS.Number 0, JS.Number 0])
 ].
 
+# Every frame the page sends goes through here, counted: the server
+# acknowledges frames by that count ({"done": n}, std/livewire doneFrame).
+_postBody u = [
+  JS.Do (JS.Call (JS.Field (JS.Name "ws") "send") [JS.Name "text"]),
+  JS.Do (JS.Increment (JS.Name "posted")),
+  JS.Do (JS.Call (JS.Name "busy") [])
+].
+
+# Intent: nobody should wonder whether a click was heard.  While a frame the
+# page sent is unacknowledged it is waiting; a wait shorter than 300 ms reads
+# as immediate and shows nothing, a longer one shows the mark until the
+# acknowledgement comes.  300 ms is counted from when the page last had
+# nothing outstanding, so a second click during a wait does not restart it.
+# The server acknowledges every frame, so the mark cannot outlast the
+# socket: a closed socket clears the count (what it carried is lost, and the
+# link state says so).
+_busyBody u = [
+  JS.If (JS.Binary JS.LessEqual (JS.Name "posted") (JS.Name "settled"))
+    [JS.If (JS.Name "busyTimer") [JS.Do (JS.Call (JS.Name "clearTimeout") [JS.Name "busyTimer"]), JS.Do (JS.AssignValue (JS.Name "busyTimer") JS.Null)] [],
+     JS.If (JS.Name "busyOn") [JS.Do (JS.Call (JS.Name "busyShow") [JS.Boolean False])] [],
+     JS.ReturnVoid] [],
+  JS.If (JS.Binary JS.Or (JS.Name "busyTimer") (JS.Name "busyOn")) [JS.ReturnVoid] [],
+  JS.Do (JS.AssignValue (JS.Name "busyTimer") (JS.Call (JS.Name "setTimeout") [JS.Function []
+    [JS.Do (JS.AssignValue (JS.Name "busyTimer") JS.Null),
+     JS.If (JS.Binary JS.Greater (JS.Name "posted") (JS.Name "settled")) [JS.Do (JS.Call (JS.Name "busyShow") [JS.Boolean True])] []],
+    JS.Number 300]))
+].
+
+# The mark is an element of the document (std/livewire `document`), shown
+# and hidden here, with aria-busy on the page for a screen reader.  A page
+# of another shell has no mark and gets aria-busy alone.
+_busyShowBody u = [
+  JS.Do (JS.AssignValue (JS.Name "busyOn") (JS.Name "on")),
+  JS.Const "el" (JS.Call (JS.Field (JS.Name "document") "getElementById") [JS.Text "lv-busy"]),
+  JS.If (JS.Name "el") [JS.Do (JS.AssignValue (JS.Field (JS.Name "el") "hidden") (JS.Unary JS.Not (JS.Name "on")))] [],
+  JS.If (JS.Name "root") [JS.Do (JS.Call (JS.Field (JS.Name "root") "toggleAttribute") [JS.Text "aria-busy", JS.Name "on"])] []
+].
+
 _connectBody45 u = [
   JS.Var "url" (JS.Binary JS.Add (JS.Binary JS.Add (JS.Binary JS.Add (JS.Choose (JS.Binary JS.Equal (JS.Field (JS.Name "location") "protocol") (JS.Text "https:")) (JS.Text "wss://") (JS.Text "ws://")) (JS.Field (JS.Name "location") "host")) (JS.Text "/ws?lv=3&url="))
     (JS.Call (JS.Name "encodeURIComponent") [_here Unit])),
@@ -526,6 +575,12 @@ _bodyBody1 u = [
   JS.Var "initSent" (JS.Boolean False),
   JS.Var "initPending" (JS.Boolean False),
   JS.Var "retrying" (JS.Boolean False),
+  # frames sent on this socket, frames the server has acknowledged, and the
+  # waiting mark's timer and whether it shows
+  JS.Var "posted" (JS.Number 0),
+  JS.Var "settled" (JS.Number 0),
+  JS.Var "busyTimer" (JS.Null),
+  JS.Var "busyOn" (JS.Boolean False),
   JS.If (JS.Unary JS.Not (JS.Field (JS.Name "window") "__LV_SOURCES__")) [JS.Assign (JS.Field (JS.Name "window") "__LV_SOURCES__") (JS.Call (JS.Field (JS.Name "Object") "create") [JS.Null])] [],
   JS.Var "secrets" (JS.Call (JS.Field (JS.Name "Object") "create") [(JS.Null)]),
   JS.Var "initial" (JS.Call (JS.Field (JS.Name "Object") "create") [JS.Null]),
@@ -553,6 +608,9 @@ _bodyBody1 u = [
   JS.Define "apply" ["res"] (_applyBody43 Unit),
   JS.Define "timed" ["kind", "n"] (_timedBody Unit),
   JS.Define "status" ["s"] (_statusBody44 Unit),
+  JS.Define "busyShow" ["on"] (_busyShowBody Unit),
+  JS.Define "busy" [] (_busyBody Unit),
+  JS.Define "post" ["text"] (_postBody Unit),
   JS.Define "connect" [] (_connectBody45 Unit),
   JS.Define "go" [] (_goBody Unit),
   # listeners, not on* properties: `wire` clears those on every build
@@ -607,17 +665,17 @@ _tryFinishInitBody u = [
      JS.If (JS.Unary JS.Not (JS.Name "st")) [JS.ReturnVoid] [],
      JS.If (JS.Binary JS.Equal (JS.Field (JS.Name "st") "ok") (JS.Boolean False))
        [JS.Do (JS.AssignValue (JS.Name "initSent") (JS.Boolean True)),
-        JS.Do (JS.Call (JS.Field (JS.Name "ws") "send") [JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Object [("init", JS.Field (JS.Name "initSpec") "gen"), ("error", JS.Call (JS.Name "String") [JS.Binary JS.Or (JS.Field (JS.Name "st") "error") (JS.Binary JS.Add (JS.Text "source failed: ") (JS.Name "sname"))])]]]),
+        JS.Do (JS.Call (JS.Name "post") [JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Object [("init", JS.Field (JS.Name "initSpec") "gen"), ("error", JS.Call (JS.Name "String") [JS.Binary JS.Or (JS.Field (JS.Name "st") "error") (JS.Binary JS.Add (JS.Text "source failed: ") (JS.Name "sname"))])]]]),
         JS.ReturnVoid] [],
      JS.If (JS.Binary JS.And (JS.Field (JS.Name "st") "refused") (JS.Field (JS.Name "initSpec") "failOnRefusal"))
        [JS.Do (JS.AssignValue (JS.Name "initSent") (JS.Boolean True)),
-        JS.Do (JS.Call (JS.Field (JS.Name "ws") "send") [JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Object [("init", JS.Field (JS.Name "initSpec") "gen"), ("error", JS.Binary JS.Add (JS.Text "storage refused: ") (JS.Name "sname"))]]]),
+        JS.Do (JS.Call (JS.Name "post") [JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Object [("init", JS.Field (JS.Name "initSpec") "gen"), ("error", JS.Binary JS.Add (JS.Text "storage refused: ") (JS.Name "sname"))]]]),
         JS.ReturnVoid] []],
   JS.Do (JS.AssignValue (JS.Name "initSent") (JS.Boolean True)),
   JS.Do (JS.AssignValue (JS.Name "dirty") (JS.Boolean False)),
   JS.Do (JS.AssignValue (JS.Name "t0") (JS.Call (JS.Field (JS.Name "performance") "now") [])),
   JS.Const "payload" (JS.Choose (JS.Binary JS.Equal (JS.Index (JS.Field (JS.Name "initSpec") "msg") (JS.Number 0)) (JS.Text "*")) (JS.Array [JS.Call (JS.Name "mirrored") []]) (JS.Call (JS.Name "mirrored") [])),
-  JS.Do (JS.Call (JS.Field (JS.Name "ws") "send") [JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Object [("init", JS.Field (JS.Name "initSpec") "gen"), ("msg", JS.Field (JS.Name "initSpec") "msg"), ("arg", JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Name "payload"])]]]),
+  JS.Do (JS.Call (JS.Name "post") [JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Object [("init", JS.Field (JS.Name "initSpec") "gen"), ("msg", JS.Field (JS.Name "initSpec") "msg"), ("arg", JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Name "payload"])]]]),
   JS.Do (JS.Call (JS.Field (JS.Name "document") "dispatchEvent") [JS.New (JS.Name "Event") [JS.Text "live:sent"]])
 ].
 

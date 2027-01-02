@@ -11,7 +11,7 @@ run(async (port) => {
   const get = async (path) => {
     const r = await fetch(`http://127.0.0.1:${port}${path}`);
     const body = await r.text();
-    say(`GET ${path}: ${r.status} ${r.headers.get('content-type')}, ${/<title>(.*?)<\/title>/.exec(body)?.[1]}, ${/at (\S+);/.exec(body.replace(/<[^>]*>/g, ''))?.[1]}`);
+    say(`GET ${path}: ${r.status} ${r.headers.get('content-type')}, ${/<title>(.*?)<\/title>/.exec(body)?.[1]}, ${/at (\S+);/.exec(body.replace(/<style[^]*?<\/style>/g, '').replace(/<[^>]*>/g, ''))?.[1]}`);
   };
   // an address is a page of its own, with a title and a status
   await get('/'); await get('/first'); await get('/first?q=1'); await get('/first?'); await get('/missing/here');
@@ -66,6 +66,10 @@ run(async (port) => {
   await pause(600);
   a.send('=["Count"]');
   await step(() => /count 21\b/.test(b.text), 'one more');
+  // every frame a page sent is acknowledged by its number, whether it changed
+  // what the page shows, changed nothing, or was refused
+  await step(() => a.done === a.posted && b.done === b.posted, `acknowledgements: a ${a.done} of ${a.posted}, b ${b.done} of ${b.posted}`);
+  say(`acknowledged: a ${a.done}, b ${b.done}`);
   b.ws.close();
   await step(() => /1 here/.test(a.text), 'b leaves');
   say(`a: ${a.text.replace(/now \d+/, 'now N')}`);
