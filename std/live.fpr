@@ -1099,7 +1099,7 @@ _session reg poller app conn req rd = case WS.accept req of
 # would tell the page the server meant to close (codes 1000 and 1001, after
 # which the page stays away): the writer is stopped without a word, so the
 # page sees its socket drop and comes back.
-_attended : unsafe Actor (Reg m view gate ans) -> { dec : Wire -> Result m String | r } -> O.Option (String -> m) -> Actor (Ans view) -> Int -> ST.Reader -> ST.Stream -> Unit .
+_attended : Actor (Reg m view gate ans) -> { dec : Wire -> Result m String | r } -> O.Option (String -> m) -> Actor (Ans view) -> Int -> ST.Reader -> ST.Stream -> Unit .
 _attended reg codec route writer sid rd conn =
   reader = T.startWith (A.Dynamic 64) (fn self -> _readingRouted reg codec route writer sid rd conn A.tidySmall 0);
   guard = T.startWith (A.Dynamic 64) (fn self -> _ = _untilEnded self (T.any writer); T.stop reader);
