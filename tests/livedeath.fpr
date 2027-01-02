@@ -1,0 +1,37 @@
+profile extbase.
+# A live session whose writer or reader fails (tests/check_live_death.cjs
+# drives it in a browser).  Break makes the view fail for the session that
+# sent it, so that session's writer ends; Snap is a message the decoder fails
+# on, so the reader ends.  Either way the page must be cut off, connect again
+# and work, and the app must hear Left once for the session that was lost.
+G = use "std/view".
+Mvu = use "std/mvu".
+Live = use "std/live".
+LJ = use "std/livejs".
+
+Msg = Type (Bump | Break | Snap).
+base = @Msg.
+codec = { base | dec = (fn w -> case base.dec w of Ok Snap -> error "the decoder failed" | other -> other) }.
+
+update ev m = case ev of
+    Live.Msg sid Bump -> ({ m | count = m.count + 1 }, Nil)
+  | Live.Msg sid Break -> ({ m | broken = sid }, Nil)
+  | Live.Left sid -> ({ m | left = m.left + 1 }, Nil)
+  | _ -> (m, Nil).
+subs m = Nil.
+
+view sid m old = if sid != 0 and m.broken == sid then error "the view failed" else
+  (G.renderStyled (G.El "main" []
+  [ G.El "button" [G.Att "id" "bump", G.send codec Bump] [G.Txt "bump"]
+  , G.El "button" [G.Att "id" "break", G.send codec Break] [G.Txt "break"]
+  , G.El "button" [G.Att "id" "snap", G.send codec Snap] [G.Txt "snap"]
+  , G.El "div" [G.Att "id" "count"] [G.Dyn "{m.count}"]
+  , G.El "div" [G.Att "id" "left"] [G.Dyn "{m.left}"] ]), old).
+
+main =
+  liveConfig = {Live.defaults | port = 0, script = LJ.src Unit, journal = False};
+  liveSpec = {init = {count = 0, broken = 0, left = 0}, update = update, subs = subs, fields = Nil,
+     codec = codec, project = (fn sid m -> m), same = (fn a b -> a == b),
+     cache = Unit, view = view, css = (fn m -> "")};
+  _ = Mvu.run (Live.driver (Live.projected liveConfig Nil (fn port -> Unit) liveSpec)) (Live.application liveSpec);
+  0.
