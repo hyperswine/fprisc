@@ -1183,12 +1183,12 @@ _writerStart poller patches reg app conn self =
       | _ -> _ = drop m; (False, (O.None, held0))));
   (case got of
       O.None -> Unit
-    | O.Some (WelcomeView sid view) -> (case app.view sid view app.cache of ((s, d), cache) ->
-        _ = WS.sendTextOn poller (W.full s d) conn;
-        title = _titleOf app view;
-        _ = (if String.len title > 0 then WS.sendTextOn poller (W.titleFrame title) conn else Ok Unit);
-        _ = L.each (fn text -> _ = WS.sendTextOn poller text conn; Unit) (L.reverse held);
-        _writing poller patches reg app conn sid self (Wr (keep s) (keep d) 0 False 0 (keep cache) (O.Some view) (keep title) 0) A.tidySmall)
+    # The first page is drawn by the loop's first turn, not here: what drawing
+    # it leaves behind (several times the page) is then the turn's to give
+    # back, where drawn here it stayed in this actor's own heap for the
+    # session's whole life (960 KiB a session for a 140 kB page).
+    | O.Some (WelcomeView sid view) ->
+        _writing poller patches reg app conn sid self (Opening view (L.reverse held)) A.tidySmall
     | O.Some (WelcomeInit sid s d) ->
         _ = WS.sendTextOn poller (W.full s d) conn;
         _ = L.each (fn text -> _ = WS.sendTextOn poller text conn; Unit) (L.reverse held);
@@ -1200,7 +1200,9 @@ _titleOf app view = case app.title of O.Some f -> f view | O.None -> "".
 # shows, whether a pull is in flight, the newest version heard of, the view
 # cache, the projection the page was rendered from, the title it has, and the
 # frame number whose acknowledgement waits for the next model (0: none does)
-Wr cache view = Type (Wr (List String) (List String) Int Bool Int cache (O.Option view) String Int).
+# Opening: no page yet; the projection to draw it from, and the frames kept
+# for after it.
+Wr cache view = Type (Wr (List String) (List String) Int Bool Int cache (O.Option view) String Int | Opening view (List String)).
 # A model has just been shown: send the acknowledgement that waited for it.
 # Answers whether the socket took it.
 _acknowledge : PL.Poller -> ST.Stream -> Int -> Bool .
@@ -1211,7 +1213,14 @@ _acknowledge poller conn due =
 _writing : PL.Poller -> Int -> Actor (Reg msg p gate ans) -> { view : Int -> p -> cache -> ((List String, List String), cache), same : p -> p -> Bool, title : O.Option (p -> String) | r } -> ST.Stream -> Int -> Self (Ans p) -> Wr cache p -> A.Tidy -> Unit .
 _writing poller patches reg app conn sid self wInit tInit =
   _ = Sys.loop (wInit, tInit) (fn pair -> case pair of (w0, t0) ->
-    case T.tidy self (w0, t0) of (Wr s d seen asked latest cache view title due, t) ->
+    case T.tidy self (w0, t0) of
+      (Opening view0 held, t) -> (case app.view sid view0 app.cache of ((s1, d1), cache1) ->
+        first = WS.sendTextOn poller (W.full s1 d1) conn;
+        title1 = _titleOf app view0;
+        _ = (if String.len title1 > 0 then WS.sendTextOn poller (W.titleFrame title1) conn else Ok Unit);
+        _ = L.each (fn text -> _ = WS.sendTextOn poller text conn; Unit) held;
+        ((case first of Ok _ -> True | Err _ -> False), (Wr (keep s1) (keep d1) 0 False 0 (keep cache1) (O.Some view0) (keep title1) 0, t)))
+    | (Wr s d seen asked latest cache view title due, t) ->
       m = T.take self;
       renderModel = fn force v view2 ->
         more = latest > v;
