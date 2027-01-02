@@ -28,9 +28,16 @@ _rev xs acc = ListCore.revOnto xs acc.
 # script, `css` is the app's stylesheet for what is shown
 document cfg css s d title =
   strJoin "" ("<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>"
-    :: G.esc title :: "</title><style>" :: G.localCss (G.atomNames (G.localAtoms cfg.body)) :: css
+    :: G.esc title :: "</title><style>" :: _busyCss :: G.localCss (G.atomNames (G.localAtoms cfg.body)) :: css
     :: "</style></head><body" :: G.attrsOf cfg.body :: "><div id=\"lv-root\">" :: firstPaint s d :: "</div><script>"
-    :: _bootstrap s d :: "</script><script>" :: cfg.script :: "</script></body></html>" :: Nil).
+    :: _bootstrap s d :: "</script><script>" :: cfg.script :: "</script><div id=\"lv-busy\" role=\"status\" aria-label=\"Loading\" hidden></div></body></html>" :: Nil).
+
+# The waiting mark (std/livejs `busy` shows it): a turning ring in the corner,
+# outside the rendered page so a render cannot remove it, and last in the
+# body so nothing that reads the page up to its scripts meets it.  Its rules come
+# before the app's, so an app's style sheet restyles or moves #lv-busy.  It
+# does not turn for a viewer who asked for reduced motion.
+_busyCss = "#lv-busy\{position:fixed;top:12px;right:12px;width:18px;height:18px;box-sizing:border-box;border:3px solid currentColor;border-right-color:transparent;border-radius:50%;opacity:.7;pointer-events:none;z-index:2147483647;animation:lv-busy .8s linear infinite\}#lv-busy[hidden]\{display:none\}@keyframes lv-busy\{to\{transform:rotate(360deg)\}\}@media (prefers-reduced-motion:reduce)\{#lv-busy\{animation:none\}\}".
 
 _bootstrap statics dynamics = JS.program [JS.Assign (JS.Field (JS.Name "window") "__LV__")
   (JS.Object [("s", JS.Array (L.map JS.Text statics)), ("d", JS.Array (L.map JS.Text dynamics))])].
@@ -123,6 +130,12 @@ _withLast arg w = case w of
   | other -> other.
 
 # ---- server to page ------------------------------------------------------------------------
+# An acknowledgement: what the first n frames this page sent on this socket
+# asked for is on its screen now (or changed nothing it shows).  The page counts
+# what it sends, so it knows from this whether it is still waiting, and shows
+# that it is once the wait is long enough to notice (std/livejs, `busy`).
+doneFrame : Int -> String .
+doneFrame n = J.render (J.object (("done", J.Integer n) :: Nil)).
 # the document's title
 titleFrame : String -> String .
 titleFrame t = J.render (J.object (("title", J.Text t) :: Nil)).

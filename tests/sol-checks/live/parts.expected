@@ -23,4 +23,5 @@ saved not saved
 mirrored seen
 refused 1
 counted to 20
+acknowledged: a 36, b 0
 a: at /back; 1 here; count 21; now N; spans 1 count asked 200 True second saved not saved mirrored seen refused 1
