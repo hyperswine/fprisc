@@ -669,7 +669,10 @@ static V dc_dup(V v, dctx_t *c) {
  * the slab under a slower dropper's window, which is why the holds
  * exist. */
 #ifndef FPR_MSG_SLAB_SZ
-#define FPR_MSG_SLAB_SZ ((uw)64 * 1024)
+/* less the buddy's header, as FPR_SLAB_MIN is: a request for the whole
+ * floor was served from the order above it, so every message slab, and
+ * every loop's state slab, was a 128 KiB block that 64 KiB was used of */
+#define FPR_MSG_SLAB_SZ ((uw)64 * 1024 - 2 * sizeof(uw))
 #endif
 #define MSG_SLAB_SZ FPR_MSG_SLAB_SZ
 static unsigned clz64(uint64_t x);
@@ -678,8 +681,8 @@ uw fpr_msg_slab_charge(uw need) {
   if (need > (uw)-1 - sizeof(fpr_slab_t) - FPR_SLAB_PAD - 32) return (uw)-1;
   uw want = need + sizeof(fpr_slab_t) + FPR_SLAB_PAD + 32;
   if (want < MSG_SLAB_SZ) want = MSG_SLAB_SZ;
-  /* The ordinary floor is already a power of two. Oversized graphs and
-   * non-power-of-two floors round up with one leading-zero count. */
+  /* What the buddy hands out: the next power of two (the floor, less its
+   * header, rounds up to the floor's own block). */
   if (!(want & (want - 1))) return want;
   if (want > ((uw)-1 >> 1)) return (uw)-1;
   return (uw)1 << (64 - clz64(want - 1));
